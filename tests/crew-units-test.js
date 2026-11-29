@@ -201,6 +201,7 @@ async function check(name, fn) {
     assert.strictEqual(counts.data.counts.approved, 1);
     assert.strictEqual(counts.data.counts.not_started, 1);
     assert.strictEqual(counts.data.counts.percent, 50);
+    assert.strictEqual(counts.data.counts.work_percent, 50, 'work progress: the approved unit counts fully, the unit not started counts nothing');
     const notStarted = await call('GET', '/api/admin/units?status=Not%20started', undefined);
     assert.ok(notStarted.data.units.length === 1 && notStarted.data.units.every(u => u.display_status === 'Not started'));
     return `job counts ${JSON.stringify(counts.data.counts)}; filter shows the unit not started`;

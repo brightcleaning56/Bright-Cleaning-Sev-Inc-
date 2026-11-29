@@ -196,7 +196,7 @@
     const checked = i => (o.checklist && o.checklist[i] !== undefined) ? o.checklist[i] : !!j.checklist[i].done;
     const label = done ? 'Completed' : inHere ? 'In progress' : j.status;
     const stripe = done ? 'done' : inHere ? 'live' : '';
-    const uc = j.unit_counts || {}, total = uc.total || 0, pctU = uc.percent || 0;
+    const uc = j.unit_counts || {}, total = uc.total || 0, pctU = uc.percent || 0, pctW = uc.work_percent != null ? uc.work_percent : pctU;
     const detailOpen = !!featured || openJobId === j.id;
     const elsewhere = !!(d.clocked_in && d.clocked_in.visit_id !== j.id); // checked in to a different job
     return `<div class="card job ${stripe}" data-id="${j.id}">
@@ -204,7 +204,7 @@
       <div class="jtop"><h2>${esc(j.title)}</h2><span class="pill ${done ? 'done' : ''}">${esc(label)}</span></div>
       <div class="chips"><span class="chip">${esc(fmt(j.date))} · ${esc(j.start_time || '')}${j.end_time ? '–' + esc(j.end_time) : ''}</span><span class="chip">Crew ${(j.crew || []).length}</span>${total ? `<span class="chip">Approved ${uc.approved || 0} of ${total}</span>` : ''}</div>
       <div class="meta">${esc(j.address || 'Address not set yet')}</div>
-      ${total ? `<div class="pbar"><span>Job progress</span><div class="track"><i style="width:${pctU}%"></i></div><b>${pctU}%</b></div>` : ''}
+      ${total ? `<div class="pbar"><span>Job progress</span><div class="track"><i style="width:${pctW}%"></i></div><b>${pctW}%</b></div>` : ''}
       </div></div>
       ${j.on_site_minutes || inHere ? `<div class="meta">Time on site: ${esc(fmtMins(j.on_site_minutes || 0))}${j.break_minutes ? ' · breaks ' + esc(fmtMins(j.break_minutes)) : ''}${j.on_break ? ' · on break' : ''}</div>` : ''}
       ${j.unit_counts && j.unit_counts.total ? `<div class="meta">Units ${j.unit_counts.total} · Not started ${j.unit_counts.not_started} · In progress ${j.unit_counts.in_progress} · With office ${j.unit_counts.with_office} · Sent back ${j.unit_counts.sent_back} · Approved ${j.unit_counts.approved} (${j.unit_counts.percent}%)</div>` : ''}

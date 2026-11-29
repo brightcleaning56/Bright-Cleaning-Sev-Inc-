@@ -85,7 +85,16 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
       const k = { 'Not started': 'not_started', 'In progress': 'in_progress', 'With office': 'with_office', 'Sent back': 'sent_back', Approved: 'approved' }[u.display_status];
       c[k]++;
     }
-    c.percent = c.total ? Math.round((c.approved / c.total) * 100) : 0;
+    c.percent = c.total ? Math.round((c.approved / c.total) * 100) : 0; // approved only
+    // Work done: each unit counts its before photos, after photos and checklist items done. A unit sent to the office or approved counts as all done.
+    let work = 0;
+    for (const u of unitsForVisit(vid)) {
+      if (['Submitted', 'Done'].includes(u.status)) { work += 1; continue; }
+      const p = u.progress, steps = AREAS_REQUIRED.length * 2 + p.checklist_total;
+      if (!steps) continue;
+      work += ((AREAS_REQUIRED.length - p.before_missing.length) + (AREAS_REQUIRED.length - p.after_missing.length) + (p.checklist_total - p.checklist_open)) / steps;
+    }
+    c.work_percent = c.total ? Math.round((work / c.total) * 100) : 0;
     return c;
   }
 
