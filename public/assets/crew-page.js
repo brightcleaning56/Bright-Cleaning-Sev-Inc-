@@ -244,7 +244,7 @@
     $('#who').textContent = d.employee.name;
     $('#av').textContent = String(d.employee.name || '').split(' ').map(w => w[0] || '').join('').slice(0, 2).toUpperCase() || '?';
     const clockedIn = d.clocked_in ? hm(d.clocked_in.since) : null;
-    $('#sub').textContent = `${d.employee.role || ''}${d.employee.crew ? ' · Crew ' + d.employee.crew : ''}${clockedIn ? ' · Checked in since ' + clockedIn : ''}`;
+    $('#sub').textContent = d.employee.role || '';
     document.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('on', b.dataset.view === view));
     ['jobs', 'schedule', 'units', 'checklist', 'photos', 'notes', 'team', 'incidents', 'messages', 'profile'].forEach(v => { const el = $('#v-' + v); if (el) el.hidden = v !== view; });
 
@@ -332,6 +332,7 @@
       $('#v-profile').innerHTML = `<h1 style="font-size:22px;margin:4px 0 10px">Profile</h1><div class="card"><b>${esc(d.employee.name)}</b><p class="muted" style="margin:4px 0 0">${esc(d.employee.role || '')}${d.employee.crew ? ' · Crew ' + esc(d.employee.crew) : ''}</p>${clockedIn ? `<p class="muted">Checked in since ${esc(clockedIn)}</p>` : '<p class="muted">Not checked in.</p>'}</div>`;
     }
     if (view === 'profile') { $('#v-profile').insertAdjacentHTML('beforeend', '<div class="card"><b>More</b><p class="muted">Schedule and incidents are here.</p><div class="qa" style="margin-top:10px"><button type="button" class="ghost" data-view-go="schedule">Schedule</button><button type="button" class="danger" data-view-go="incidents">Incidents</button></div></div>'); }
+    if (view === 'profile') { $('#v-profile').insertAdjacentHTML('beforeend', '<p class="muted" style="margin:12px 0">' + esc($('#ver').textContent) + '</p>'); }
     wire();
     banner();
     if (scrollUnitNext) { scrollUnitNext = false; const w = document.querySelector('[data-unit-work] .nextphoto') || document.querySelector('[data-unit-work] .utiles'); if (w && w.scrollIntoView) w.scrollIntoView({ block: 'start' }); }
