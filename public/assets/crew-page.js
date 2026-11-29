@@ -194,6 +194,7 @@
       <div class="meta">${esc(fmt(j.date))} · ${esc(j.start_time || '')}${j.end_time ? '–' + esc(j.end_time) : ''}</div>
       <div class="meta">${esc(j.address || 'Address not set yet')}</div>
       ${j.on_site_minutes || inHere ? `<div class="meta">Time on site: ${esc(fmtMins(j.on_site_minutes || 0))}${j.break_minutes ? ' · breaks ' + esc(fmtMins(j.break_minutes)) : ''}${j.on_break ? ' · on break' : ''}</div>` : ''}
+      ${j.unit_counts && j.unit_counts.total ? `<div class="meta">Units ${j.unit_counts.total} · Not started ${j.unit_counts.not_started} · In progress ${j.unit_counts.in_progress} · With office ${j.unit_counts.with_office} · Sent back ${j.unit_counts.sent_back} · Approved ${j.unit_counts.approved} (${j.unit_counts.percent}%)</div>` : ''}
       <div class="tags">${pending ? '<span class="pill">Waiting to send</span>' : ''}${j.dispatched ? '' : '<span class="pill">Upcoming · office confirms</span>'}</div>
       ${done ? '' : `${rv === 'Returned' ? `<div class="msg err">Sent back by the office: ${esc(j.review_note || 'see the office')}. Fix it, then submit again.</div>` : ''}
       <div class="actions">
@@ -214,6 +215,7 @@
       ${(j.notes || []).length ? (j.notes || []).slice(-5).map(n => `<div class="bubble me"><small>${esc(new Date(n.created_at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}</small>${esc(n.body)}</div>`).join('') : '<p class="muted">No notes yet. Say what was done here, or anything that happened.</p>'}
       <textarea rows="2" placeholder="What was done, or anything that happened here" data-note-text aria-label="Job note"></textarea>
       <div class="links"><button class="ghost" type="button" data-note-send>Add note to job</button></div>
+      <div class="links"><button class="ghost" type="button" data-contact-office>Contact office</button></div>
       <div class="links">${j.address ? `<a class="btn ghost" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(j.address)}">Directions</a>` : ''}</div>
       <details><summary>Job details</summary>
         ${j.instructions ? `<div class="sec">Instructions</div><div>${esc(j.instructions)}</div>` : ''}${j.rooms ? `<div class="sec">Rooms and areas</div><div style="white-space:pre-wrap">${esc(j.rooms)}</div>` : ''}${j.customer_requests ? `<div class="sec">Customer requests</div><div style="white-space:pre-wrap">${esc(j.customer_requests)}</div>` : ''}${j.equipment ? `<div class="sec">Equipment &amp; supplies</div><div>${esc(j.equipment)}</div>` : ''}
@@ -333,6 +335,7 @@
   // ---- Unit workstation: one unit at a time. The server enforces the order; the page shows what is still missing. ----
   const UNIT_REQ = ['Living room', 'Kitchen', 'Bathrooms', 'Bedrooms'], UNIT_OPT = ['Floors', 'Other'];
   let openUnitId = null; // the unit open on screen; kept across refreshes so the crew resumes where they were
+  let pendingMsgJob = null; // set by Contact office: the messages screen opens with this job selected
   const unitStatus = s => ({ 'In progress': 'In progress', Submitted: 'With office', Correction: 'Sent back', Done: 'Approved' }[s] || s);
   const photoCount = (u, stage, area) => { const r = (u.progress.photos || []).find(p => p.stage === stage && p.area === area); return r ? r.count : 0; };
   const reqDone = (u, stage) => UNIT_REQ.filter(a => photoCount(u, stage, a) > 0).length;
@@ -347,7 +350,7 @@
     const why = [beforeOk ? '' : 'the required before photos', p.checklist_open ? `${p.checklist_open} checklist item(s)` : '', p.after_missing.length ? 'the required after photos' : ''].filter(Boolean);
     const tiles = stage => UNIT_REQ.map(a => unitTile(u, stage, a, true, ro)).concat(UNIT_OPT.map(a => unitTile(u, stage, a, false, ro))).join('');
     return `<div class="uwork" data-unit-work="${u.id}">
-      <div class="ugrid"><b>Unit ${esc(u.unit_number)}</b><span class="pill">${esc(unitStatus(u.status))}</span></div>
+      <div class="ugrid"><b>Unit ${esc(u.unit_number)}</b><span class="pill">${esc(u.display_status || unitStatus(u.status))}</span></div>
       ${u.status === 'Correction' ? `<div class="msg err">Sent back by the office: ${esc(u.review_note || 'see the office')}. Fix it, then send again.</div>` : ''}
       ${u.status === 'Submitted' ? '<div class="msg good">Sent to the office. It stays locked until they review it.</div>' : ''}
       ${u.status === 'Done' ? '<div class="msg good">Approved by the office.</div>' : ''}
@@ -357,20 +360,27 @@
       <div class="sec">3. During photos (as needed)</div>
       ${ro ? '' : `<div class="ugrid"><select data-unit-during-area aria-label="Area">${UNIT_REQ.concat(UNIT_OPT).map(a => `<option>${esc(a)}</option>`).join('')}</select><label class="btn ghost ph-up">Add during photo<input type="file" accept="image/*" multiple style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden" data-unit-photo="${u.id}" data-stage="During" data-area-from="select"></label></div>`}
       <div class="sec">4. After photos</div><div class="utiles">${tiles('After')}</div>
+      <div class="sec">Notes, issues and history</div>
+      ${ro ? '' : `<form data-unit-note="${u.id}" class="uform"><label>Note on this unit<textarea name="body" rows="2" maxlength="1000" placeholder="What was found or left">${esc(u.notes)}</textarea></label><button class="ghost" type="submit">Save note</button></form>
+        <form data-unit-issue="${u.id}" class="uform"><div class="ugrid"><label>Type<select name="category"><option>Safety</option><option>Damage / incident</option><option>Equipment</option><option>Customer request</option><option>Other</option></select></label><label>Priority<select name="priority"><option>High</option><option>Normal</option><option>Urgent</option><option>Low</option></select></label></div>
+        <label>What was found<input name="title" required maxlength="200" placeholder="e.g. Cracked tile in kitchen"></label><label>Details (optional)<textarea name="description" rows="2" maxlength="3000"></textarea></label><button class="danger" type="submit">Report issue to office</button></form>`}
+      <ol class="uhist">${(u.history || []).map(h => `<li><small>${esc(new Date(h.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}${h.actor ? ' · ' + esc(h.actor) : ''}</small> ${esc(h.action)}${h.detail ? ': ' + esc(h.detail) : ''}</li>`).join('') || '<li class="muted">No history yet.</li>'}</ol>
       <div class="sec">5. Send to office</div>
       ${ro ? '' : `<p class="muted">${ready ? 'Everything is in. Send this unit to the office.' : 'Still needed: ' + esc(why.join(', ')) + '.'}</p><button class="ok big" type="button" data-unit-submit="${u.id}" ${ready ? '' : 'disabled'}>Send unit to office<small>Office reviews it next</small></button>`}
     </div>`;
   }
   function unitsSection(j, done) {
     const units = j.units || [], open = units.find(u => u.id === openUnitId) || null;
-    const list = units.map(u => `<div class="urow${open && open.id === u.id ? ' on' : ''}"><div><b>Unit ${esc(u.unit_number)}</b> <span class="pill${u.status === 'Done' ? ' done' : ''}">${esc(unitStatus(u.status))}</span>
+    const list = units.map(u => `<div class="urow${open && open.id === u.id ? ' on' : ''}"><div><b>Unit ${esc(u.unit_number)}</b> <span class="pill${u.status === 'Done' ? ' done' : ''}">${esc(u.display_status || unitStatus(u.status))}</span>
         <div class="meta">${esc([u.building, u.floor ? 'Floor ' + u.floor : '', u.phase].filter(Boolean).join(' · ') || 'No location details')}</div>
         <div class="meta">Before ${reqDone(u, 'Before')}/4 · After ${reqDone(u, 'After')}/4 · Checklist ${u.progress.checklist_total - u.progress.checklist_open}/${u.progress.checklist_total}</div></div>
         <button class="ghost" type="button" data-unit-open="${u.id}">${open && open.id === u.id ? 'Close' : 'Open'}</button></div>`).join('');
     const addForm = done ? '' : `<form data-unit-add class="uform">
         <div class="ugrid"><label>Unit number<input name="unit_number" required maxlength="20" placeholder="e.g. 102"></label><label>Building<input name="building" maxlength="60" placeholder="Optional"></label>
-        <label>Floor<input name="floor" maxlength="20" placeholder="Optional"></label><label>Phase<input name="phase" maxlength="40" placeholder="Optional"></label></div>
+        <label>Floor<input name="floor" maxlength="20" placeholder="Optional"></label><label>Phase<input name="phase" maxlength="40" placeholder="Optional"></label>
+        <label>Area (commercial)<input name="area" maxlength="60" placeholder="e.g. Lobby"></label><label>Room (commercial)<input name="room" maxlength="60" placeholder="e.g. Restroom 2"></label></div>
         <label>Unit type<input name="unit_type" maxlength="60" placeholder="e.g. 2 bed / 2 bath"></label>
+        <label>Notes<input name="notes" maxlength="1000" placeholder="Optional"></label>
         <button class="primary" type="submit">Add unit</button></form>`;
     return `<details class="uwrap" ${units.length || open ? 'open' : ''}><summary>Units${units.length ? ' (' + units.length + ')' : ''}</summary>
       <p class="muted">Work one unit at a time. Each unit keeps its own photos, checklist and status.</p>
@@ -391,6 +401,20 @@
       if (!navigator.onLine) { c.checked = !c.checked; return say('Checklist changes need signal. Connect and try again.'); }
       try { await post(`/api/crew/${token}/jobs/${id}/units/${uid}/checklist`, { index: Number(c.dataset.unitCk), done: c.checked }); await refresh(); }
       catch (e) { c.checked = !c.checked; say(isOffline(e) ? 'Checklist changes need signal. Connect and try again.' : e.message); }
+    });
+    card.querySelectorAll('[data-unit-note]').forEach(f => f.onsubmit = async ev => {
+      ev.preventDefault();
+      const body = (f.elements.body.value || '').trim();
+      if (!body) return say('Write the note first.');
+      if (!navigator.onLine) return say('Notes need signal. Save it when you are connected.');
+      try { await post(`/api/crew/${token}/jobs/${id}/units/${f.dataset.unitNote}/notes`, { body }); say('Note saved to the unit.', true); await refresh(); }
+      catch (e) { say(isOffline(e) ? 'Notes need signal. Save it when you are connected.' : e.message); }
+    });
+    card.querySelectorAll('[data-unit-issue]').forEach(f => f.onsubmit = async ev => {
+      ev.preventDefault();
+      if (!navigator.onLine) return say('Issues need signal. Report it when you are connected.');
+      try { await post(`/api/crew/${token}/jobs/${id}/units/${f.dataset.unitIssue}/issues`, Object.fromEntries(new FormData(f).entries())); f.reset(); say('Issue reported to the office.', true); await refresh(); }
+      catch (e) { say(isOffline(e) ? 'Issues need signal. Report it when you are connected.' : e.message); }
     });
     card.querySelectorAll('[data-unit-submit]').forEach(b => b.onclick = async () => {
       if (!navigator.onLine) return say('Sending a unit needs signal. Try again when you are connected.');
@@ -460,6 +484,7 @@
         say(queue().length ? `${saved} saved on this phone. It will send when you have signal.` : done, true);
         if (!queue().length) await refresh(); else render();
       });
+      card.querySelectorAll('[data-contact-office]').forEach(b => b.onclick = () => { pendingMsgJob = id; const t = document.querySelector('nav.tabs [data-view="messages"]'); if (t) t.click(); });
       const noteBtn = card.querySelector('[data-note-send]');
       if (noteBtn) noteBtn.onclick = async () => {
         const body = ((card.querySelector('[data-note-text]') || {}).value || '').trim();
@@ -506,7 +531,7 @@
     const jobs = d ? d.jobs : [];
     box.innerHTML = `<h1 style="font-size:22px;margin:4px 0 4px">Messages</h1><p class="muted">Messages go straight to the office. Pick a job if your message is about one.</p>
       <div class="card">${list.length ? list.map(m => `<div class="bubble ${m.direction === 'crew' ? 'me' : 'office'}"><small>${m.direction === 'crew' ? 'You' : 'Office'} · ${esc(hm(m.created_at))}</small><div>${esc(m.body)}</div></div>`).join('') : '<p class="muted">No messages yet.</p>'}</div>
-      <form id="msgForm" class="card"><select id="msgJob" aria-label="About which job"><option value="">General (no job)</option>${jobs.map(j => `<option value="${j.id}">${esc(fmt(j.date))} · ${esc(j.title)}</option>`).join('')}</select>
+      <form id="msgForm" class="card"><select id="msgJob" aria-label="About which job"><option value="">General (no job)</option>${jobs.map(j => `<option value="${j.id}"${j.id === pendingMsgJob ? ' selected' : ''}>${esc(fmt(j.date))} · ${esc(j.title)}</option>`).join('')}</select>
         <textarea id="msgBody" rows="3" maxlength="1000" placeholder="Write a message to the office" style="margin-top:8px"></textarea>
         <button type="submit" class="primary big" style="margin-top:8px;width:100%">Send to office</button></form>`;
     box.querySelector('#msgForm').onsubmit = async ev => {

@@ -540,7 +540,7 @@
   // ---------- Navigation ----------
   // The Accounting page's current tab (set from the sidebar drop-down or the tab bar on the page).
   let accTab = 'overview';
-  const VIEWS = ['website','overview', 'workqueue', 'leads', 'customers', 'issues', 'calls', 'emails', 'proposals', 'estimator', 'contracts', 'projects', 'invoices', 'subscriptions', 'clientmsgs', 'schedule', 'quality', 'documents', 'takeoffs', 'reports', 'accounting', 'scopes', 'activity', 'settings', 'insurance'];
+  const VIEWS = ['website','overview', 'workqueue', 'leads', 'customers', 'issues', 'calls', 'emails', 'proposals', 'estimator', 'contracts', 'projects', 'invoices', 'subscriptions', 'clientmsgs', 'schedule', 'units', 'quality', 'documents', 'takeoffs', 'reports', 'accounting', 'scopes', 'activity', 'settings', 'insurance'];
   function go(view, replace) {
     view = String(view || '').split('/')[0];
     if (view === 'customer') view = 'customers';
@@ -590,6 +590,7 @@
       if (view === 'issues') await loadIssues();
       if (view === 'calls') await loadCalls();
       if (view === 'schedule') await loadSchedule();
+      if (view === 'units') await loadUnits();
       if (view === 'quality') await loadQuality();
       if (view === 'documents') await loadDocuments();
       if (view === 'reports') await loadReports();
@@ -4843,6 +4844,33 @@
   $('#crewMsgBtn').addEventListener('click', () => openCrewMessages());
   $('#schedRange').addEventListener('change', () => loadSchedule());
   $('#schedMode').addEventListener('change', () => { if ($('#schedMode').value === 'week' && $('#schedRange').value === 'past') $('#schedRange').value = '14'; loadSchedule(); });
+  // ---------- Units: office view of crew unit work, by building, floor, area, room and unit; sent-back queue via the filter ----------
+  async function loadUnits() {
+    const box = $('#unitsBody'); if (!box) return;
+    const f = box.dataset.status || '';
+    const t = new Date(), from = localISO(new Date(+t - 30 * 864e5)), to = localISO(new Date(+t + 30 * 864e5));
+    const r = await api(`/api/admin/units?from=${from}&to=${to}${f ? '&status=' + encodeURIComponent(f) : ''}`);
+    const all = Object.values(r.counts).reduce((a, b) => a + b, 0);
+    const chips = ['', 'Not started', 'In progress', 'With office', 'Sent back', 'Approved'].map(s => `<button class="btn small${f === s ? '' : ' ghost'}" data-unit-filter="${esc(s)}" type="button">${s || 'All'} · ${s ? (r.counts[s] || 0) : all}</button>`).join(' ');
+    const reqPh = (u, stage) => ['Living room', 'Kitchen', 'Bathrooms', 'Bedrooms'].filter(a => (u.progress.photos || []).some(p => p.stage === stage && p.area === a && p.count > 0)).length;
+    const units = r.units.slice().sort((a, b) => (a.building || '').localeCompare(b.building || '') || (a.floor || '').localeCompare(b.floor || '', undefined, { numeric: true })
+      || (a.area || '').localeCompare(b.area || '') || (a.room || '').localeCompare(b.room || '') || String(a.unit_number).localeCompare(String(b.unit_number), undefined, { numeric: true }));
+    let last = null;
+    const rows = units.map(u => {
+      const grp = [u.building || 'No building', u.floor ? 'Floor ' + u.floor : 'No floor'].join(' · ');
+      const head = grp !== last ? `<tr><td colspan="6" style="background:#eef3f9;font-weight:700">${esc(grp)}</td></tr>` : ''; last = grp;
+      return head + `<tr data-unit-job="${u.visit_id}" style="cursor:pointer"><td><b>Unit ${esc(u.unit_number)}</b>${u.phase ? ` <small class="muted">${esc(u.phase)}</small>` : ''}</td>
+        <td>${esc([u.area, u.room].filter(Boolean).join(' · ') || '—')}</td><td>${esc(u.visit_title || '')}<br><small class="muted">${esc(fmtDate(u.visit_date))}</small></td>
+        <td><span class="badge">${esc(u.display_status)}</span></td>
+        <td><small class="muted">Before ${reqPh(u, 'Before')}/4 · After ${reqPh(u, 'After')}/4 · Checklist ${u.progress.checklist_total - u.progress.checklist_open}/${u.progress.checklist_total}</small></td>
+        <td><small>${esc(u.review_note || '')}</small></td></tr>`;
+    }).join('');
+    box.innerHTML = `<div class="card"><h2>Units</h2><p class="muted">Crew unit work for the last and next 30 days. Click a unit to open its job.</p>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0">${chips}</div>
+      <div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Unit</th><th>Area · room</th><th>Job</th><th>Status</th><th>Progress</th><th>Office note</th></tr></thead><tbody>${rows || '<tr><td colspan="6" class="muted">No units in this range.</td></tr>'}</tbody></table></div></div>`;
+    box.querySelectorAll('[data-unit-filter]').forEach(b => b.onclick = () => { box.dataset.status = b.dataset.unitFilter; loadUnits(); });
+    box.querySelectorAll('[data-unit-job]').forEach(tr => tr.onclick = () => openJob(Number(tr.dataset.unitJob)));
+  }
   async function loadSchedule() {
     const v = $('#schedRange').value, t = new Date();
     const from = v === 'past' ? new Date(t - 30 * 864e5) : t, to = v === 'past' ? t : new Date(+t + Number(v) * 864e5);

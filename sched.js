@@ -400,7 +400,7 @@ module.exports = function mountSched(app, ctx) {
         const site = v.project_id ? J((db.prepare('SELECT site_info FROM projects WHERE id=?').get(v.project_id) || {}).site_info, {}) : {};
         // Access details only for crew on today's or tomorrow's jobs; never billing or pricing.
         const near = v.date <= addDays(today(), 1);
-        return { id: v.id, dispatched: !!v.dispatched_at, review_status: v.review_status || null, review_note: v.review_note || null, on_my_way_at: v.on_my_way_at || null, ...siteTime(v, e.id), on_break: !!db.prepare('SELECT 1 FROM visit_breaks WHERE visit_id=? AND employee_id=? AND end_at IS NULL').get(v.id, e.id), notes: db.prepare('SELECT id, body, created_at FROM visit_notes WHERE visit_id=? ORDER BY id DESC LIMIT 10').all(v.id).reverse(), title: v.title, date: v.date, start_time: v.start_time, end_time: v.end_time, address: v.address, status: v.status, instructions: v.instructions || '', equipment: v.equipment || '', rooms: v.rooms || '', customer_requests: v.customer_requests || '', checklist: J(v.checklist, []), units: crewUnits.unitsForVisit(v.id),
+        return { id: v.id, dispatched: !!v.dispatched_at, review_status: v.review_status || null, review_note: v.review_note || null, on_my_way_at: v.on_my_way_at || null, ...siteTime(v, e.id), on_break: !!db.prepare('SELECT 1 FROM visit_breaks WHERE visit_id=? AND employee_id=? AND end_at IS NULL').get(v.id, e.id), notes: db.prepare('SELECT id, body, created_at FROM visit_notes WHERE visit_id=? ORDER BY id DESC LIMIT 10').all(v.id).reverse(), title: v.title, date: v.date, start_time: v.start_time, end_time: v.end_time, address: v.address, status: v.status, instructions: v.instructions || '', equipment: v.equipment || '', rooms: v.rooms || '', customer_requests: v.customer_requests || '', checklist: J(v.checklist, []), units: crewUnits.unitsForVisit(v.id), unit_counts: crewUnits.countsFor(v.id),
           crew: crewOf(v.id).map(x => x.name), access: near ? (site.access || '') : 'Shown the day before the job.', site_contact: near ? (site.contact || '') : '', safety: site.safety || '', arrived_at: v.arrived_at, completed_at: v.completed_at };
       }) });
   };
@@ -662,7 +662,7 @@ module.exports = function mountSched(app, ctx) {
     let photos = []; try { photos = db.prepare("SELECT id, title, file_name, file_url, created_at, uploaded_by, unit_id, unit_area, unit_stage FROM documents WHERE visit_id=? AND kind='Photos' ORDER BY id").all(v.id); } catch { photos = []; }
     const notes = db.prepare('SELECT n.id, n.body, n.created_at, e.name AS by FROM visit_notes n JOIN employees e ON e.id=n.employee_id WHERE n.visit_id=? ORDER BY n.id').all(v.id);
     const arrival = v.arrived_lat != null ? { lat: v.arrived_lat, lng: v.arrived_lng, accuracy: v.arrived_accuracy, map: `https://www.google.com/maps?q=${v.arrived_lat},${v.arrived_lng}` } : null;
-    res.json({ photos, units: crewUnits.unitsForVisit(v.id), notes, track_url: trackUrl(v), client_email: (clientOf(v) || {}).email || null, time: siteTime(v, null), money: jobMoney(v), arrival });
+    res.json({ photos, units: crewUnits.unitsForVisit(v.id), unit_counts: crewUnits.countsFor(v.id), notes, track_url: trackUrl(v), client_email: (clientOf(v) || {}).email || null, time: siteTime(v, null), money: jobMoney(v), arrival });
   });
   // ---------- Client job tracking: every job has a private link the client can follow, no sign-up needed ----------
   const trackToken = v => {
@@ -769,7 +769,7 @@ module.exports = function mountSched(app, ctx) {
       if (crewUnits.hasUnits(req.crewVisit.id) || req.body.unit_id) {
         const c = crewUnits.checkUnitPhoto(req.crewVisit, req.body);
         if (c.error) { dropFiles(); return res.status(400).json({ error: c.error }); }
-        meta = crewUnits.recordUnitPhoto(c.unit, c.area, c.stage);
+        meta = crewUnits.recordUnitPhoto(c.unit, c.area, c.stage, req.crewEmp.name);
       }
       const stage = meta ? meta.unit_stage : (['Before', 'During', 'After', 'Issue'].includes(req.body.stage) ? req.body.stage : 'After');
       try { if (!db.prepare('PRAGMA table_info(documents)').all().some(c => c.name === 'visit_id')) db.exec('ALTER TABLE documents ADD COLUMN visit_id INTEGER'); } catch { /* */ }

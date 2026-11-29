@@ -7,6 +7,7 @@ const Database = require('better-sqlite3');
 const express = require('express');
 
 const db = new Database(':memory:');
+db.exec(`CREATE TABLE customer_issues(id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER, project_id INTEGER, type TEXT, category TEXT, title TEXT, description TEXT, priority TEXT, status TEXT, source TEXT, reported_by TEXT, customer_comms TEXT, created_by TEXT, created_at TEXT, updated_at TEXT);`);
 db.exec(`CREATE TABLE visits(id INTEGER PRIMARY KEY, title TEXT, date TEXT, status TEXT, checklist TEXT DEFAULT '[]', project_id INTEGER, customer_id INTEGER, type TEXT);
   CREATE TABLE visit_crew(visit_id INTEGER, employee_id INTEGER, PRIMARY KEY(visit_id, employee_id));
   CREATE TABLE documents(id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER, customer_id INTEGER, title TEXT, kind TEXT, file_name TEXT, file_url TEXT, size INTEGER, uploaded_by TEXT, created_at TEXT, visit_id INTEGER);
@@ -30,7 +31,7 @@ const C = mod(app, { db, auth, logAction, who: req => req.user.email, now: () =>
 
 // Stores a photo the same way the photo route does (documents row with unit columns).
 function storePhoto(u, area, stage) {
-  const meta = C.recordUnitPhoto(u, area, stage);
+  const meta = C.recordUnitPhoto(u, area, stage, 'Sam Crew');
   db.prepare("INSERT INTO documents(project_id,customer_id,title,kind,file_name,file_url,size,uploaded_by,created_at,visit_id,unit_id,unit_area,unit_stage) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)")
     .run(null, null, meta.title, 'Photos', 'p.jpg', '/api/files/p.jpg', 5, 'crew: Sam Crew', new Date().toISOString(), u.visit_id || 1, meta.unit_id, meta.unit_area, meta.unit_stage);
 }
@@ -171,12 +172,46 @@ async function check(name, fn) {
     assert.strictEqual(approved.status, 409);
   });
 
+  let cuid;
+  await check('Commercial location: area and room', async () => {
+    const r = await call('POST', base, { unit_number: 'R2', building: 'Tower', floor: '3', area: 'Lobby', room: 'Restroom 2' });
+    assert.strictEqual(r.status, 201, JSON.stringify(r.data));
+    cuid = r.data.unit.id;
+    assert.strictEqual(r.data.unit.area, 'Lobby');
+    assert.strictEqual(r.data.unit.room, 'Restroom 2');
+    return 'area and room saved on the unit';
+  });
+
+  await check('Unit notes and issues are kept, with history', async () => {
+    const n = await call('POST', base + '/' + cuid + '/notes', { body: 'Grout stain by the sink' });
+    assert.strictEqual(n.status, 201);
+    assert.strictEqual(n.data.unit.notes, 'Grout stain by the sink');
+    const i = await call('POST', base + '/' + cuid + '/issues', { title: 'Cracked tile', category: 'Damage / incident', priority: 'High', description: 'Near the door' });
+    assert.strictEqual(i.status, 201, JSON.stringify(i.data));
+    const issue = db.prepare('SELECT title, category, priority, type FROM customer_issues WHERE id=?').get(i.data.issue_id);
+    assert.ok(issue && /Restroom|Cracked tile/.test(issue.title) && issue.category === 'Damage / incident' && issue.priority === 'High', JSON.stringify(issue));
+    const actions = i.data.unit.history.map(h => h.action);
+    assert.ok(actions.includes('issue') && actions.includes('note') && actions.includes('added unit'), actions.join(', '));
+    return 'note saved on the unit; issue sent to the office list; history lists each change';
+  });
+
+  await check('Job counts and the office status filter', async () => {
+    const counts = await call('GET', '/api/admin/visits/1/units', undefined);
+    assert.strictEqual(counts.data.counts.total, 2);
+    assert.strictEqual(counts.data.counts.approved, 1);
+    assert.strictEqual(counts.data.counts.not_started, 1);
+    assert.strictEqual(counts.data.counts.percent, 50);
+    const notStarted = await call('GET', '/api/admin/units?status=Not%20started', undefined);
+    assert.ok(notStarted.data.units.length === 1 && notStarted.data.units.every(u => u.display_status === 'Not started'));
+    return `job counts ${JSON.stringify(counts.data.counts)}; filter shows the unit not started`;
+  });
+
   await check('Office view lists units with counts', async () => {
     const r = await call('GET', '/api/admin/units', undefined);
     assert.strictEqual(r.status, 200);
-    assert.strictEqual(r.data.units.length, 1);
-    assert.strictEqual(r.data.counts.Done, 1);
-    assert.strictEqual(r.data.units[0].building, 'Building A');
+    assert.strictEqual(r.data.units.length, 2);
+    assert.strictEqual(r.data.counts.Approved, 1);
+    assert.strictEqual(r.data.units.find(u => u.unit_number === '102').building, 'Building A');
     return `counts ${JSON.stringify(r.data.counts)}`;
   });
 

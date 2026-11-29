@@ -24,7 +24,8 @@ const payload = {
   jobs: [{ id: 1, title: 'Goldfinch Lofts final clean', date: '2026-11-28', start_time: '09:00', end_time: '12:00', address: '3404 Ingersoll Ave',
     status: 'In progress', dispatched: true, review_status: null, review_note: null, on_my_way_at: null, on_site_minutes: 0, on_break: false,
     notes: [], instructions: '', equipment: '', rooms: '', customer_requests: '', checklist: [{ text: 'Visit-level item', done: false }],
-    crew: ['Sam Crew'], access: '', site_contact: '', safety: '', arrived_at: '2026-11-28T09:00:00Z', completed_at: null, units: [unit] }],
+    crew: ['Sam Crew'], access: '', site_contact: '', safety: '', arrived_at: '2026-11-28T09:00:00Z', completed_at: null, units: [unit],
+    unit_counts: { total: 1, not_started: 0, in_progress: 1, with_office: 0, sent_back: 0, approved: 0, percent: 0 } }],
 };
 
 (async () => {
@@ -76,7 +77,7 @@ const payload = {
     const work = doc.querySelector('[data-unit-work="5"]');
     assert.ok(work, 'workstation not shown after opening the unit');
     const steps = [...work.querySelectorAll('.sec')].map(s => s.textContent.trim());
-    assert.deepStrictEqual(steps.map(s => s.replace(/\s*\(.*\)$/, '')), ['1. Before photos', '2. Checklist', '3. During photos', '4. After photos', '5. Send to office']);
+    assert.deepStrictEqual(steps.map(s => s.replace(/\s*\(.*\)$/, '')), ['1. Before photos', '2. Checklist', '3. During photos', '4. After photos', 'Notes, issues and history', '5. Send to office']);
     return steps.length + ' steps';
   });
   check('Required before areas are marked, the done one shows its count', () => {
@@ -99,6 +100,17 @@ const payload = {
     const need = doc.querySelector('[data-unit-work="5"] p.muted').textContent;
     assert.ok(/required before photos/.test(need) && /checklist item/.test(need) && /after photos/.test(need), need);
     return need.trim();
+  });
+  check('Job shows unit counts and a Contact office button', () => {
+    const counts = [...doc.querySelectorAll('.meta')].map(m => m.textContent).find(t => /Units 1 · Not started 0/.test(t));
+    assert.ok(counts, 'counts line missing');
+    assert.ok(doc.querySelector('[data-contact-office]'), 'contact office button missing');
+    assert.ok(doc.querySelector('[data-unit-note="5"] textarea[name="body"]'), 'unit note form missing');
+    assert.ok(doc.querySelector('[data-unit-issue="5"] input[name="title"][required]'), 'unit issue form missing');
+    return 'counts line, contact office, note and issue forms present';
+  });
+  check('Adding a unit form has area, room and notes for commercial jobs', () => {
+    for (const n of ['area', 'room', 'notes']) assert.ok(doc.querySelector(`[data-unit-add] input[name="${n}"]`), n + ' input missing');
   });
   check('Adding a unit form is offered on an open job', () => {
     assert.ok(doc.querySelector('[data-unit-add]'), 'add-unit form missing');
