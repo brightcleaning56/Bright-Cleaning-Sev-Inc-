@@ -151,6 +151,54 @@ const payload = {
     return 'stats, search and filter';
   });
 
+  // Unit search and status filter hide the rows that do not match
+  const search = doc.querySelector('[data-unit-search]'), statusSel = doc.querySelector('[data-unit-filter]');
+  const fire = (el, v) => { el.value = v; el.dispatchEvent(new w.Event('input')); el.dispatchEvent(new w.Event('change')); };
+  check('Unit search hides units that do not match', () => {
+    fire(search, '999');
+    const rows = [...doc.querySelectorAll('#v-jobs .urow')];
+    assert.ok(rows.length >= 1 && rows.every(r => r.hidden), 'rows should be hidden for 999');
+    fire(search, '102');
+    assert.ok(rows.every(r => !r.hidden), 'rows should show for 102');
+    fire(search, '');
+    return null;
+  });
+  check('Unit status filter hides units with another status', () => {
+    fire(statusSel, 'Approved');
+    assert.ok([...doc.querySelectorAll('#v-jobs .urow')].every(r => r.hidden), 'approved filter should hide the in-progress unit');
+    fire(statusSel, 'In progress');
+    assert.ok([...doc.querySelectorAll('#v-jobs .urow')].every(r => !r.hidden), 'in-progress filter should show it');
+    fire(statusSel, '');
+    return null;
+  });
+
+  // Checklist, Notes and Team tabs show the next unfinished job
+  for (const [view, text] of [['checklist', 'Checklist'], ['notes', 'Notes'], ['team', 'Crew on this job']]) {
+    doc.querySelector(`[data-view="${view}"]`).click();
+    await wait(50);
+    check(`${view} tab shows the next job`, () => {
+      const el = doc.querySelector(`#v-${view}`);
+      assert.ok(!el.hidden, view + ' tab hidden');
+      assert.ok(el.textContent.includes(text), el.textContent.replace(/\s+/g, ' ').slice(0, 160));
+      return null;
+    });
+  }
+  doc.querySelector('[data-view="jobs"]').click();
+  await wait(50);
+
+  // Contact office opens the Messages screen, which is now on the bottom bar
+  check('Contact office opens Messages', () => {
+    doc.querySelector('[data-contact-office]').click();
+    return null;
+  });
+  await wait(50);
+  check('Messages screen is visible after Contact office', () => {
+    assert.ok(!doc.querySelector('#v-messages').hidden, 'messages screen should be visible');
+    return null;
+  });
+  doc.querySelector('[data-view="jobs"]').click();
+  await wait(50);
+
   check('No script errors on the page', () => {
     assert.strictEqual(errors.length, 0, errors.join('; '));
   });

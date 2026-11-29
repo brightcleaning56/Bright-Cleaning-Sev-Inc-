@@ -263,6 +263,7 @@
       const nextUp = all.filter(x => !x.done && x.j.status !== 'Cancelled').sort((a, b) => (a.j.date + (a.j.start_time || '')).localeCompare(b.j.date + (b.j.start_time || ''))); // the next unfinished job, today or earlier if it is still open
       const todayFeatured = nextUp[0] || null;
       const featured = openJobId ? (all.find(x => x.j.id === openJobId) || null) : todayFeatured;
+      if (openJobId && !featured) openJobId = null; // the job is no longer on the list: back to the list
       const others = all.filter(x => !x.done && x.j.status !== 'Cancelled' && (!featured || x.j.id !== featured.j.id));
       $('#v-jobs').innerHTML = `
         ${openJobId ? '<button type="button" class="ghost backlink" data-back-jobs>&larr; All jobs</button>' : ''}
@@ -552,7 +553,7 @@
         say(queue().length ? `${saved} saved on this phone. It will send when you have signal.` : done, true);
         if (!queue().length) await refresh(); else render();
       });
-      card.querySelectorAll('[data-contact-office]').forEach(b => b.onclick = () => { pendingMsgJob = id; const t = document.querySelector('nav.tabs [data-view="messages"]'); if (t) t.click(); });
+      card.querySelectorAll('[data-contact-office]').forEach(b => b.onclick = () => { pendingMsgJob = id; const t = document.querySelector('[data-view="messages"]'); if (t) t.click(); });
       const noteBtn = card.querySelector('[data-note-send]');
       if (noteBtn) noteBtn.onclick = async () => {
         const body = ((card.querySelector('[data-note-text]') || {}).value || '').trim();
