@@ -382,7 +382,7 @@
         <label>Unit type<input name="unit_type" maxlength="60" placeholder="e.g. 2 bed / 2 bath"></label>
         <label>Notes<input name="notes" maxlength="1000" placeholder="Optional"></label>
         <button class="primary" type="submit">Add unit</button></form>`;
-    return `<details class="uwrap" ${units.length || open ? 'open' : ''}><summary>Units${units.length ? ' (' + units.length + ')' : ''}</summary>
+    return `<details class="uwrap" ${!done || units.length || open ? 'open' : ''}><summary>Units${units.length ? ' (' + units.length + ')' : ''}</summary>
       <p class="muted">Work one unit at a time. Each unit keeps its own photos, checklist and status.</p>
       ${list || '<p class="muted">No units yet. Add the first unit to start.</p>'}${addForm}${open ? unitWork(open, done) : ''}</details>`;
   }
