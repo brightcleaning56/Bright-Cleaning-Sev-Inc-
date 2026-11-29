@@ -4897,6 +4897,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     assert(s3.data.status === 'In progress' && s3.data.steps[2].at, 'tracking should show In progress with arrival, got ' + s3.data.status);
     const b1 = await req('POST', `/api/crew/${tk}/jobs/${vid}/break`, { json: {} });
     assert(b1.status === 200 && b1.data.on_break === true, 'start break should work, got ' + b1.status + ' ' + JSON.stringify(b1.data));
+    assert((await req('GET', `/api/admin/visits/${vid}/photos`, { token: T })).data.time.on_break_now === true, 'office should see the crew member is on a break now');
     const onB = (await req('GET', `/api/crew/${tk}`)).data.jobs.find(j => j.id === vid);
     assert(onB.on_break === true, 'crew should see they are on break');
     const b2 = await req('POST', `/api/crew/${tk}/jobs/${vid}/break`, { json: {} });

@@ -698,7 +698,7 @@ module.exports = function mountSched(app, ctx) {
     let photos = []; try { photos = db.prepare("SELECT id, title, file_name, file_url, created_at, uploaded_by, unit_id, unit_area, unit_stage FROM documents WHERE visit_id=? AND kind='Photos' ORDER BY id").all(v.id); } catch { photos = []; }
     const notes = db.prepare('SELECT n.id, n.body, n.created_at, e.name AS by FROM visit_notes n JOIN employees e ON e.id=n.employee_id WHERE n.visit_id=? ORDER BY n.id').all(v.id);
     const arrival = v.arrived_lat != null ? { lat: v.arrived_lat, lng: v.arrived_lng, accuracy: v.arrived_accuracy, map: `https://www.google.com/maps?q=${v.arrived_lat},${v.arrived_lng}` } : null;
-    res.json({ photos, units: crewUnits.unitsForVisit(v.id), unit_counts: crewUnits.countsFor(v.id), notes, track_url: trackUrl(v), client_email: (clientOf(v) || {}).email || null, time: siteTime(v, null), money: jobMoney(v), arrival });
+    res.json({ photos, units: crewUnits.unitsForVisit(v.id), unit_counts: crewUnits.countsFor(v.id), notes, track_url: trackUrl(v), client_email: (clientOf(v) || {}).email || null, time: { ...siteTime(v, null), on_break_now: !!db.prepare('SELECT 1 FROM visit_breaks WHERE visit_id=? AND end_at IS NULL').get(v.id) }, money: jobMoney(v), arrival });
   });
   // ---------- Client job tracking: every job has a private link the client can follow, no sign-up needed ----------
   const trackToken = v => {
