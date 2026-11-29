@@ -309,9 +309,13 @@
 
     if (view === 'photos') {
       $('#v-photos').innerHTML = `<h1 style="font-size:22px;margin:4px 0 4px">Photos</h1><p class="muted">Add before and after photos to a job. You can add more at any time.</p>` +
-        (todays.length ? todays.map(x => `<div class="card job" data-id="${x.j.id}"><h2>${esc(x.j.title)}</h2><div class="meta">${esc(x.j.address || '')}</div><p class="muted" ${(x.j.units || []).length ? '' : 'hidden'}>Unit photos are taken from the job, unit by unit.</p><div class="photos" ${(x.j.units || []).length ? 'hidden' : ''}><label class="btn ghost ph-up">Before<input type="file" accept="image/*" multiple style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden" data-ph="Before"></label><label class="btn ghost ph-up">After<input type="file" accept="image/*" multiple style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden" data-ph="After"></label></div></div>`).join('') : '<div class="card"><b>No jobs for today.</b></div>');
+        (todays.length ? todays.map(x => `<div class="card job" data-id="${x.j.id}"><h2>${esc(x.j.title)}</h2><div class="meta">${esc(x.j.address || '')}</div><div class="pickunits" ${(x.j.units || []).length ? '' : 'hidden'}><p class="muted">Unit photos are taken unit by unit. Tap a unit to add its before, during and after photos.</p>${(x.j.units || []).map(u => `<button type="button" class="ghost" data-photo-unit="${x.j.id}:${u.id}">Unit ${esc(u.unit_number)} · ${esc(u.display_status || unitStatus(u.status))} · add photos</button>`).join('')}</div><div class="photos" ${(x.j.units || []).length ? 'hidden' : ''}><label class="btn ghost ph-up">Before<input type="file" accept="image/*" multiple style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden" data-ph="Before"></label><label class="btn ghost ph-up">After<input type="file" accept="image/*" multiple style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden" data-ph="After"></label></div></div>`).join('') : '<div class="card"><b>No jobs for today.</b></div>');
     }
 
+    if (view === 'photos') {
+      // A unit's photos are added in its workstation on the job screen
+      $('#v-photos').querySelectorAll('[data-photo-unit]').forEach(b => b.onclick = () => { const [jid, uid] = b.dataset.photoUnit.split(':').map(Number); openJobId = jid; openUnitId = uid; view = 'jobs'; render(); scrollTo(0, 0); });
+    }
     if (view === 'photos') { $('#v-photos').insertAdjacentHTML('beforeend', receiptCardHtml(todays)); wireReceipt(); }
     if (view === 'incidents') {
       $('#v-incidents').innerHTML = `<h1 style="font-size:22px;margin:4px 0 4px">Report an incident</h1><p class="muted">Use this for damage, access problems, missing supplies, complaints or safety issues. Reporting needs signal.</p>` +

@@ -151,6 +151,22 @@ const payload = {
     return 'stats, search and filter';
   });
 
+  // Photos tab: a unit with work to do opens its workstation, where its photos are added
+  doc.querySelector('[data-view="photos"]').click();
+  await wait(50);
+  check('Photos tab opens a unit to add its photos', () => {
+    const b = doc.querySelector('#v-photos [data-photo-unit="1:5"]');
+    assert.ok(b, 'unit photo button missing on the Photos tab');
+    b.click();
+    return null;
+  });
+  await wait(50);
+  check('Unit photo tiles are on the workstation after opening from Photos', () => {
+    assert.ok(doc.querySelector('[data-unit-work="5"]'), 'workstation not shown');
+    assert.ok(doc.querySelector('[data-unit-work="5"] [data-unit-photo="5"][data-stage="Before"]'), 'before photo inputs missing');
+    return 'before photo inputs present';
+  });
+
   // Unit search and status filter hide the rows that do not match
   const search = doc.querySelector('[data-unit-search]'), statusSel = doc.querySelector('[data-unit-filter]');
   const fire = (el, v) => { el.value = v; el.dispatchEvent(new w.Event('input')); el.dispatchEvent(new w.Event('change')); };
