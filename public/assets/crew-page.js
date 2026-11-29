@@ -334,7 +334,7 @@
     if (view === 'profile') { $('#v-profile').insertAdjacentHTML('beforeend', '<div class="card"><b>More</b><p class="muted">Schedule and incidents are here.</p><div class="qa" style="margin-top:10px"><button type="button" class="ghost" data-view-go="schedule">Schedule</button><button type="button" class="danger" data-view-go="incidents">Incidents</button></div></div>'); }
     wire();
     banner();
-    if (scrollUnitNext) { scrollUnitNext = false; const w = document.querySelector('[data-unit-work] .utiles'); if (w && w.scrollIntoView) w.scrollIntoView({ block: 'start' }); }
+    if (scrollUnitNext) { scrollUnitNext = false; const w = document.querySelector('[data-unit-work] .nextphoto') || document.querySelector('[data-unit-work] .utiles'); if (w && w.scrollIntoView) w.scrollIntoView({ block: 'start' }); }
   }
 
   // Crew receipt (Phase 2): a photo or PDF of a purchase, sent with the job. The office reviews it before it posts.
@@ -422,10 +422,13 @@
     const flags = [true, beforeOk, !p.checklist_open, !p.after_missing.length, ro]; // unit info, before, checklist, after, send
     const active = flags.findIndex(f => !f);
     const tiles = stage => UNIT_REQ.map(a => unitTile(u, stage, a, true, ro)).concat(UNIT_OPT.map(a => unitTile(u, stage, a, false, ro))).join('');
+    const stageNow = !beforeOk ? 'Before' : p.after_missing.length ? 'After' : '';
+    const missingNow = stageNow && !ro ? UNIT_REQ.find(a => photoCount(u, stageNow, a) === 0) : null; // the next area that still needs its photo, in order
     return `<div class="uwork" data-unit-work="${u.id}">
       <ol class="stepper" aria-label="Unit steps">${['Unit Info', 'Before Photos', 'Cleaning Checklist', 'After Photos', 'Complete'].map((s, i) => `<li class="${flags[i] ? 'done' : i === active ? 'on' : ''}"><span class="dot">${flags[i] ? '&#10003;' : i + 1}</span>${s}</li>`).join('')}</ol>
       <div class="ugrid"><b>Unit ${esc(u.unit_number)}</b><span class="pill">${esc(u.display_status || unitStatus(u.status))}</span></div>
       ${(() => { const hint = !beforeOk ? 'Next: take the before photos. Tap a box below; the camera opens.' : p.checklist_open ? 'Next: finish the checklist.' : p.after_missing.length ? 'Next: take the after photos. Tap a box below.' : ro ? '' : 'Everything is in. Send the unit to the office.'; return hint ? `<p class="nexthint">${hint}</p>` : ''; })()}
+      ${missingNow ? `<label class="btn ok nextphoto">Take ${esc(stageNow.toLowerCase())} photo: ${esc(missingNow)}<input type="file" accept="image/*" capture="environment" style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden" data-unit-photo="${u.id}" data-stage="${stageNow}" data-area="${esc(missingNow)}"></label>` : ''}
       ${u.status === 'Correction' ? `<div class="msg err">Sent back by the office: ${esc(u.review_note || 'see the office')}. Fix it, then send again.</div>` : ''}
       ${u.status === 'Submitted' ? '<div class="msg good">Sent to the office. It stays locked until they review it.</div>' : ''}
       ${u.status === 'Done' ? '<div class="msg good">Approved by the office.</div>' : ''}
@@ -527,7 +530,7 @@
           const fd = new FormData(); fd.append('stage', stage); fd.append('unit_id', String(uid)); fd.append('area', area); files.slice(i, i + 6).forEach(f => fd.append('photos', f));
           const r = await fetch(`/api/crew/${token}/jobs/${id}/photos`, { method: 'POST', headers: authHdr(), body: fd }).then(x => x.json().then(j => ({ ok: x.ok, j }))); if (!r.ok) throw new Error(r.j.error || 'Upload failed'); sent += r.j.ids.length;
         }
-        inp.value = ''; say(`${sent} ${stage.toLowerCase()} photo(s) saved to the unit (${area}).`, true); await refresh();
+        inp.value = ''; say(`${sent} ${stage.toLowerCase()} photo(s) saved to the unit (${area}).`, true); scrollUnitNext = true; await refresh();
       } catch (e) { if (isOffline(e)) return keepOffline(files.slice(sent)); say(e.message); }
     });
   }

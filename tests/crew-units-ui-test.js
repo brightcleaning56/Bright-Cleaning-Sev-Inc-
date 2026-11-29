@@ -172,6 +172,13 @@ const payload = {
     return 'before photo inputs present';
   });
 
+  check('The next photo button is the next area that needs a photo', () => {
+    const b = doc.querySelector('.nextphoto');
+    assert.ok(b, 'next photo button missing');
+    assert.ok(/Kitchen/.test(b.textContent), 'should point at Kitchen (Living room is done): ' + b.textContent);
+    assert.ok(b.querySelector('input[data-unit-photo="5"][data-stage="Before"][data-area="Kitchen"][capture]'), 'camera input for Kitchen missing');
+    return b.textContent.trim();
+  });
   check('An open unit shows a Working on bar and folds the unit list away', () => {
     const bar = doc.querySelector('.workingon');
     assert.ok(bar && /Unit 102/.test(bar.textContent), 'working on bar missing');
