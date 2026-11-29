@@ -1749,6 +1749,13 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     assert(si.status === 200 && cookieOf(si), 'crew should sign in: ' + si.status);
     const mine = await req('GET', '/api/crew/me', { headers: { Cookie: cookieOf(si) } });
     assert(mine.status === 200 && (mine.data.jobs || []).some(j => j.id === vid), 'the signed-in crew should see the dispatched job');
+    // A visit the crew member is clocked in to still lists after they are unassigned from it
+    const ci = await req('POST', '/api/crew/me/jobs/' + vid + '/checkin', { headers: { Cookie: cookieOf(si) }, json: {} });
+    assert(ci.status === 200, 'check-in should be accepted: ' + ci.status + ' ' + JSON.stringify(ci.data));
+    { const dbx = new Database(path.join(dataDir, 'brightclean.db')); dbx.prepare('DELETE FROM visit_crew WHERE visit_id=? AND employee_id=?').run(vid, eid); dbx.close(); }
+    const stillClocked = await req('GET', '/api/crew/me', { headers: { Cookie: cookieOf(si) } });
+    assert((stillClocked.data.clocked_in || {}).visit_id === vid && (stillClocked.data.jobs || []).some(j => j.id === vid), 'a clocked-in visit should list even when the crew member is no longer assigned');
+    { const dbx = new Database(path.join(dataDir, 'brightclean.db')); dbx.prepare('UPDATE time_entries SET clock_out=? WHERE employee_id=? AND clock_out IS NULL').run(new Date().toISOString(), eid); dbx.close(); }
     await req('PATCH', '/api/admin/employees/' + eid, { token: T, json: { active: false } });
     return 'dispatched job shows on the personal link and to the signed-in crew member (reached: ' + disp.data.notified + ', not reached: ' + disp.data.not_reached.length + ')';
   });
