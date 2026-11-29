@@ -172,6 +172,16 @@ const payload = {
     return null;
   });
 
+  check('Unit phase filter hides units in another phase', () => {
+    const phaseSel = doc.querySelector('[data-unit-phase]');
+    assert.ok(phaseSel, 'phase filter missing');
+    assert.ok([...phaseSel.options].some(o => o.value === 'Phase 1'), 'Phase 1 should be an option');
+    fire(phaseSel, 'Phase 1');
+    assert.ok([...doc.querySelectorAll('#v-jobs .urow')].every(r => !r.hidden), 'Phase 1 should keep unit 102');
+    fire(phaseSel, '');
+    return null;
+  });
+
   // Checklist, Notes and Team tabs show the next unfinished job
   for (const [view, text] of [['checklist', 'Checklist'], ['notes', 'Notes'], ['team', 'Crew on this job']]) {
     doc.querySelector(`[data-view="${view}"]`).click();
