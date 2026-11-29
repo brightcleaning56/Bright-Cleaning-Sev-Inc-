@@ -13,8 +13,8 @@ const script = fs.readFileSync(path.join(root, 'public', 'assets', 'crew-page.js
 const area = (stage, a, n) => ({ stage, area: a, count: n });
 // Unit 102: before photos are missing for Kitchen, Bathrooms and Bedrooms; the checklist has two items.
 const unit = {
-  id: 5, unit_number: '102', building: 'Building A', floor: '1', phase: 'Phase 1', unit_type: '2 Bed / 2 Bath', notes: '',
-  status: 'In progress', review_note: null, submitted_at: null,
+  id: 5, project_unit_id: 8, unit_number: '102', building: 'Building A', floor: '1', phase: 'Phase 1', unit_type: 'Apartment', unit_detail: '2 Bed / 2 Bath', notes: '',
+  status: 'In progress', display_status: 'In progress', review_note: null, submitted_at: null,
   checklist: [{ text: 'Kitchen counters and sink', done: false }, { text: 'Floors vacuumed and mopped', done: false }],
   progress: { before_missing: ['Kitchen', 'Bathrooms', 'Bedrooms'], after_missing: ['Living room', 'Kitchen', 'Bathrooms', 'Bedrooms'],
     checklist_total: 2, checklist_open: 2, photos: [area('Before', 'Living room', 1)] },
@@ -25,7 +25,12 @@ const payload = {
     status: 'In progress', dispatched: true, review_status: null, review_note: null, on_my_way_at: null, on_site_minutes: 0, on_break: false,
     notes: [], instructions: '', equipment: '', rooms: '', customer_requests: '', checklist: [{ text: 'Visit-level item', done: false }],
     crew: ['Sam Crew'], access: '', site_contact: '', safety: '', arrived_at: '2026-11-28T09:00:00Z', completed_at: null, units: [unit],
-    unit_counts: { total: 1, not_started: 0, in_progress: 1, with_office: 0, sent_back: 0, approved: 0, percent: 0 } }],
+    unit_counts: { total: 1, not_started: 0, in_progress: 1, with_office: 0, sent_back: 0, approved: 0, percent: 0 },
+    project_units: [
+      { id: 7, unit_type: 'Apartment', unit_number: '101', building: 'Building A', floor: '1', area: '', room: '', active: true },
+      { id: 8, unit_type: 'Apartment', unit_number: '102', building: 'Building A', floor: '1', area: '', room: '', active: true },
+      { id: 9, unit_type: 'Office', unit_number: 'Suite 300', building: 'Tower', floor: '3', area: 'Lobby', room: '', active: true },
+    ] }],
 };
 
 (async () => {
@@ -40,6 +45,7 @@ const payload = {
     const body = /\/api\/crew\//.test(String(url)) ? payload : {};
     return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body), headers: { get: () => null } };
   };
+  w.scrollTo = () => {};
   w.prompt = () => null; w.confirm = () => true; w.alert = () => {};
   Object.defineProperty(w.navigator, 'onLine', { value: true, configurable: true });
   w.eval(script);
@@ -115,6 +121,26 @@ const payload = {
   check('Adding a unit form is offered on an open job', () => {
     assert.ok(doc.querySelector('[data-unit-add]'), 'add-unit form missing');
     assert.ok(doc.querySelector('[data-unit-add] input[name="unit_number"][required]'), 'unit number should be required');
+  });
+
+  // Units tab: every unit on the project list, grouped by building and floor, with where each one stands
+  doc.querySelector('[data-view="units"]').click();
+  await wait(50);
+  check('Units tab lists the project units grouped by building and floor', () => {
+    const v = doc.querySelector('#v-units');
+    assert.ok(!v.hidden, 'units tab should be visible');
+    const groups = [...v.querySelectorAll('h3.day')].map(h => h.textContent);
+    assert.deepStrictEqual(groups, ['Building A · Floor 1', 'Tower · Floor 3'], groups.join(' | '));
+    const rows = [...v.querySelectorAll('.urow')].map(r => r.textContent.replace(/\s+/g, ' ').trim());
+    assert.ok(rows.some(r => /Apartment 101.*Not started/.test(r)), rows.join(' | '));
+    assert.ok(rows.some(r => /Apartment 102.*In progress/.test(r)), rows.join(' | '));
+    assert.ok(rows.some(r => /Office Suite 300.*Lobby.*Not started/.test(r)), rows.join(' | '));
+    return rows.length + ' units';
+  });
+  check('Units tab: a unit with no work shows Start; one with work shows Open', () => {
+    const start = doc.querySelector('#v-units [data-pu="7"]'), open = doc.querySelector('#v-units [data-vu="5"]');
+    assert.ok(start && /Start/.test(start.textContent), 'Start button for 101');
+    assert.ok(open && /Open/.test(open.textContent), 'Open button for 102');
   });
 
   check('No script errors on the page', () => {

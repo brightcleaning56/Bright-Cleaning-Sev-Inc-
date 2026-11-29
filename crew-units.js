@@ -11,6 +11,7 @@ const AREAS = [...AREAS_REQUIRED, ...AREAS_OPTIONAL];
 const STAGES = ['Before', 'During', 'After'];
 const OPEN_VISIT = ['Cancelled', 'Skipped', 'Done'];
 const ISSUE_CATEGORIES = ['Safety', 'Damage / incident', 'Equipment', 'Customer request', 'Other'];
+const UNIT_TYPES = ['Apartment', 'Office', 'Room', 'Area', 'Other'];
 
 module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J, clean, crewAuth, assigned }) {
   db.exec(`CREATE TABLE IF NOT EXISTS visit_units(
@@ -24,6 +25,17 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
   try {
     const cols = db.prepare('PRAGMA table_info(visit_units)').all().map(c => c.name);
     for (const c of ['area', 'room']) if (!cols.includes(c)) db.exec(`ALTER TABLE visit_units ADD COLUMN ${c} TEXT`);
+  } catch { /* table created above */ }
+  // The project's unit register: every apartment, office, room or area the project has, set up once by the office.
+  // A job's units are taken from this register (or added to it), so a unit is the same unit on every job at that project.
+  db.exec(`CREATE TABLE IF NOT EXISTS project_units(
+    id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL, location_key TEXT NOT NULL,
+    unit_type TEXT NOT NULL DEFAULT 'Apartment', unit_number TEXT NOT NULL, building TEXT, floor TEXT, area TEXT, room TEXT,
+    phase TEXT, unit_detail TEXT, notes TEXT, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+    UNIQUE(project_id, location_key))`);
+  try {
+    const cols = db.prepare('PRAGMA table_info(visit_units)').all().map(c => c.name);
+    for (const [c, t] of [['project_unit_id', 'INTEGER'], ['unit_type', 'TEXT'], ['unit_detail', 'TEXT']]) if (!cols.includes(c)) db.exec(`ALTER TABLE visit_units ADD COLUMN ${c} ${t}`);
   } catch { /* table created above */ }
   // Unit history: every change the crew or the office makes to a unit, with who and when.
   db.exec(`CREATE TABLE IF NOT EXISTS visit_unit_events(id INTEGER PRIMARY KEY AUTOINCREMENT, unit_id INTEGER NOT NULL, at TEXT NOT NULL, actor TEXT, action TEXT NOT NULL, detail TEXT)`);
@@ -58,7 +70,7 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
   function unitView(u) {
     const p = progressOf(u);
     return { id: u.id, unit_number: u.unit_number, building: u.building || '', floor: u.floor || '', area: u.area || '', room: u.room || '',
-      phase: u.phase || '', unit_type: u.unit_type || '', notes: u.notes || '', status: u.status, display_status: displayStatus(u, p),
+      phase: u.phase || '', unit_type: u.unit_type || 'Apartment', unit_detail: u.unit_detail || '', project_unit_id: u.project_unit_id || null, notes: u.notes || '', status: u.status, display_status: displayStatus(u, p),
       checklist: J(u.checklist, []), submitted_at: u.submitted_at || null, review_note: u.review_note || null,
       reviewed_by: u.reviewed_by || null, completed_at: u.completed_at || null, progress: p,
       history: db.prepare('SELECT at, actor, action, detail FROM visit_unit_events WHERE unit_id=? ORDER BY id DESC LIMIT 60').all(u.id),
@@ -97,21 +109,28 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
     const v = assigned(e, req.params.vid); if (!v) return res.status(404).json({ error: 'This job is not assigned to you.' });
     if (OPEN_VISIT.includes(v.status)) return res.status(409).json({ error: `This job is ${v.status.toLowerCase()}, so units can no longer be added.` });
     const b = req.body || {};
-    const number = clean(b.unit_number, 20), building = clean(b.building, 60), floor = clean(b.floor, 20), area = clean(b.area, 60), room = clean(b.room, 60);
-    if (!number) return res.status(400).json({ error: 'Enter the unit number first.' });
-    const key = locKey(building, floor, area, room, number), t = now();
+    // A unit picked from the project's list uses the register's details. A new unit is saved to the register too.
+    let f;
+    const pu = b.project_unit_id ? db.prepare('SELECT * FROM project_units WHERE project_id=? AND id=? AND active=1').get(v.project_id || -1, Number(b.project_unit_id)) : null;
+    if (b.project_unit_id && !pu) return res.status(400).json({ error: 'That unit is not on this project\'s list.' });
+    if (pu) f = fieldsOf(pView(pu)); else f = fieldsOf(b);
+    if (!f.unit_number) return res.status(400).json({ error: 'Enter the unit number first.' });
+    const number = f.unit_number, building = f.building, floor = f.floor, area = f.area, room = f.room, t = now();
+    const reg = v.project_id ? registerFor(v.project_id, f) : null;
+    const key = locKey(f.unit_type, building, floor, area, room, number);
     const existing = db.prepare('SELECT * FROM visit_units WHERE visit_id=? AND location_key=?').get(v.id, key);
-    const fields = { phase: clean(b.phase, 40) || null, unit_type: clean(b.unit_type, 60) || null, notes: clean(b.notes, 1000) || null };
+    const fields = { phase: f.phase || null, unit_type: f.unit_type, unit_detail: f.unit_detail || null, notes: clean(b.notes, 1000) || null };
     if (existing) {
       if (existing.status === 'Done') return res.status(409).json({ error: 'This unit is already approved.' });
-      db.prepare('UPDATE visit_units SET phase=?, unit_type=?, notes=?, updated_at=? WHERE id=?').run(fields.phase, fields.unit_type, fields.notes, t, existing.id);
+      db.prepare('UPDATE visit_units SET phase=?, unit_type=?, unit_detail=?, notes=?, project_unit_id=COALESCE(?,project_unit_id), updated_at=? WHERE id=?')
+        .run(fields.phase, fields.unit_type, fields.unit_detail, fields.notes, reg ? reg.id : null, t, existing.id);
       logEvent(existing.id, e.name, 'updated details', null);
       return res.json({ unit: unitView(unitOf(v.id, existing.id)) });
     }
     const template = J(v.checklist, []).map(x => ({ text: x.text || x.title || '', done: false }));
-    const id = db.prepare(`INSERT INTO visit_units(visit_id,location_key,unit_number,building,floor,area,room,phase,unit_type,notes,status,checklist,created_at,updated_at)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(v.id, key, number, building || null, floor || null, area || null, room || null, fields.phase, fields.unit_type, fields.notes, 'In progress', JSON.stringify(template), t, t).lastInsertRowid;
-    logEvent(id, e.name, 'added unit', [building, floor && 'floor ' + floor, area, room].filter(Boolean).join(', ') || null);
+    const id = db.prepare(`INSERT INTO visit_units(visit_id,location_key,project_unit_id,unit_number,building,floor,area,room,phase,unit_type,unit_detail,notes,status,checklist,created_at,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(v.id, key, reg ? reg.id : null, number, building || null, floor || null, area || null, room || null, fields.phase, fields.unit_type, fields.unit_detail, fields.notes, 'In progress', JSON.stringify(template), t, t).lastInsertRowid;
+    logEvent(id, e.name, 'added unit', [fields.unit_type, building, floor && 'floor ' + floor, area, room].filter(Boolean).join(', ') || null);
     db.prepare("INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)").run(e.name, 'added unit', 'visit', v.id, `${v.title}: unit ${number}`, t);
     res.status(201).json({ unit: unitView(unitOf(v.id, id)) });
   });
@@ -240,6 +259,83 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
     res.json({ from, to, counts, units });
   });
 
+  // ---- Project unit register ----
+  const pidOf = req => Number(req.params.pid);
+  const pView = r => ({ id: r.id, project_id: r.project_id, unit_type: r.unit_type, building: r.building || '', floor: r.floor || '', area: r.area || '',
+    room: r.room || '', unit_number: r.unit_number, phase: r.phase || '', unit_detail: r.unit_detail || '', notes: r.notes || '', active: !!r.active });
+  const projectUnitsFor = pid => db.prepare('SELECT * FROM project_units WHERE project_id=? AND active=1 ORDER BY building, floor, area, room, unit_number LIMIT 500').all(Number(pid)).map(pView);
+  const fieldsOf = b => ({ unit_type: UNIT_TYPES.includes(b.unit_type) ? b.unit_type : 'Apartment', building: clean(b.building, 60), floor: clean(b.floor, 20),
+    area: clean(b.area, 60), room: clean(b.room, 60), unit_number: clean(b.unit_number, 20), phase: clean(b.phase, 40), unit_detail: clean(b.unit_detail, 120), notes: clean(b.notes, 500) });
+  const projectKey = f => locKey(f.unit_type, f.building, f.floor, f.area, f.room, f.unit_number);
+  // Adds a unit to the register. Returns { row } or { error, status }.
+  function addProjectUnit(pid, f) {
+    if (!f.unit_number) return { error: 'Enter the unit number.', status: 400 };
+    const key = projectKey(f), t = now();
+    if (db.prepare('SELECT 1 FROM project_units WHERE project_id=? AND location_key=?').get(pid, key)) return { error: `Unit ${f.unit_number} is already in this project's list.`, status: 409 };
+    const id = db.prepare(`INSERT INTO project_units(project_id,location_key,unit_type,building,floor,area,room,unit_number,phase,unit_detail,notes,active,created_at,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,1,?,?)`).run(pid, key, f.unit_type, f.building || null, f.floor || null, f.area || null, f.room || null, f.unit_number, f.phase || null, f.unit_detail || null, f.notes || null, t, t).lastInsertRowid;
+    return { row: db.prepare('SELECT * FROM project_units WHERE id=?').get(id) };
+  }
+  // Finds the register unit for a job's unit, or adds it, so every job at the project uses the same unit.
+  function registerFor(pid, f) {
+    const key = projectKey(f), row = db.prepare('SELECT * FROM project_units WHERE project_id=? AND location_key=?').get(pid, key);
+    if (row) return row;
+    const added = addProjectUnit(pid, f);
+    return added.row || null;
+  }
+  // Count of jobs and approved units per register unit, for the project screen.
+  const registerStats = pid => {
+    const rows = db.prepare("SELECT project_unit_id pu, COUNT(*) n, SUM(CASE WHEN status='Done' THEN 1 ELSE 0 END) done FROM visit_units WHERE project_unit_id IN (SELECT id FROM project_units WHERE project_id=?) GROUP BY project_unit_id").all(Number(pid));
+    return Object.fromEntries(rows.map(r => [r.pu, { jobs: r.n, approved: r.done || 0 }]));
+  };
+  app.get('/api/admin/pm/projects/:pid/units', auth, (req, res) => {
+    const pid = pidOf(req), st = registerStats(pid);
+    const units = db.prepare('SELECT * FROM project_units WHERE project_id=? ORDER BY active DESC, building, floor, area, room, unit_number LIMIT 1000').all(pid)
+      .map(r => ({ ...pView(r), jobs: (st[r.id] || {}).jobs || 0, approved: (st[r.id] || {}).approved || 0 }));
+    res.json({ units, unit_types: UNIT_TYPES });
+  });
+  app.post('/api/admin/pm/projects/:pid/units', auth, (req, res) => {
+    const r = addProjectUnit(pidOf(req), fieldsOf(req.body || {}));
+    if (r.error) return res.status(r.status).json({ error: r.error });
+    logAction(req, 'added project unit', 'project', pidOf(req), `Unit ${r.row.unit_number}`);
+    res.status(201).json({ unit: pView(r.row) });
+  });
+  // Bulk add: one unit per line, columns separated by |: Building | Floor | Unit | Type | Area | Room | Detail
+  // Example: "Building A | 2 | 201 | Apartment | | | 2 Bed / 2 Bath". Lines that already exist are skipped.
+  app.post('/api/admin/pm/projects/:pid/units/bulk', auth, (req, res) => {
+    const lines = String((req.body || {}).text || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    if (!lines.length) return res.status(400).json({ error: 'Paste at least one unit, one per line.' });
+    if (lines.length > 500) return res.status(400).json({ error: 'Import at most 500 units at a time.' });
+    const pid = pidOf(req), out = { added: 0, skipped: [], errors: [] };
+    lines.forEach((line, i) => {
+      const c = line.split('|').map(s => s.trim());
+      const f = fieldsOf({ building: c[0], floor: c[1], unit_number: c[2], unit_type: c[3] || 'Apartment', area: c[4], room: c[5], unit_detail: c[6] });
+      if (!f.unit_number) return out.errors.push(`Line ${i + 1}: the unit number is missing.`);
+      const r = addProjectUnit(pid, f);
+      if (r.error) out.skipped.push(`Line ${i + 1}: ${r.error}`); else out.added++;
+    });
+    logAction(req, 'imported project units', 'project', pid, `${out.added} added, ${out.skipped.length} skipped`);
+    res.json(out);
+  });
+  // Edit a register unit, or take it off the list (active = false). A unit with work on a job cannot be removed.
+  app.patch('/api/admin/pm/project-units/:uid', auth, (req, res) => {
+    const u = db.prepare('SELECT * FROM project_units WHERE id=?').get(Number(req.params.uid));
+    if (!u) return res.status(404).json({ error: 'Unit not found.' });
+    const b = req.body || {};
+    if (b.active === false) {
+      if (db.prepare('SELECT 1 FROM visit_units WHERE project_unit_id=? LIMIT 1').get(u.id)) return res.status(409).json({ error: 'This unit has work on a job, so it cannot be removed. Keep it on the list.' });
+      db.prepare('UPDATE project_units SET active=0, updated_at=? WHERE id=?').run(now(), u.id);
+      return res.json({ unit: pView(db.prepare('SELECT * FROM project_units WHERE id=?').get(u.id)) });
+    }
+    const f = { ...fieldsOf({ ...pView(u), ...b }) };
+    const key = projectKey(f);
+    const clash = db.prepare('SELECT 1 FROM project_units WHERE project_id=? AND location_key=? AND id<>?').get(u.project_id, key, u.id);
+    if (clash) return res.status(409).json({ error: 'Another unit in this project already has these details.' });
+    db.prepare('UPDATE project_units SET location_key=?, unit_type=?, building=?, floor=?, area=?, room=?, unit_number=?, phase=?, unit_detail=?, notes=?, active=1, updated_at=? WHERE id=?')
+      .run(key, f.unit_type, f.building || null, f.floor || null, f.area || null, f.room || null, f.unit_number, f.phase || null, f.unit_detail || null, f.notes || null, now(), u.id);
+    res.json({ unit: pView(db.prepare('SELECT * FROM project_units WHERE id=?').get(u.id)) });
+  });
+
   const hasUnits = vid => !!db.prepare('SELECT 1 FROM visit_units WHERE visit_id=? LIMIT 1').get(Number(vid));
-  return { unitsForVisit, unitView, countsFor, checkUnitPhoto, recordUnitPhoto, visitUnitsBlock, hasUnits, AREAS, AREAS_REQUIRED, STAGES };
+  return { unitsForVisit, unitView, countsFor, checkUnitPhoto, recordUnitPhoto, visitUnitsBlock, hasUnits, projectUnitsFor, UNIT_TYPES, AREAS, AREAS_REQUIRED, STAGES };
 };

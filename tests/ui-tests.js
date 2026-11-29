@@ -223,7 +223,7 @@ async function check(area, name, fn) {
     assert(kpis === 6 && sums === 4 && tabs === 5 && steps === 8 && /Scope of work/.test(body) && /Internal costs/.test(body) && /Versions/.test(body) && /Approval & history/.test(body) && /Download PDF/.test(foot) && /Duplicate/.test(foot) && estRows.every(t => !/Accepted|Sent|Viewed/.test(t.split('$').pop())), JSON.stringify({ kpis, sums, tabs, steps, foot }));
     return `6 KPI cards, 4 summary figures, 5 tabs, 8-step workflow; Details: scope, costs & margin, versions, history; footer: ${foot.replace(/\s+/g, ' ').trim()}`;
   });
-  await check('Projects UI', 'Mockup layout: 7 KPI tiles, status tabs, table, details panel; workspace opens with 14 tabs that all render; readiness boxes and work plan buttons present', async () => {
+  await check('Projects UI', 'Mockup layout: 7 KPI tiles, status tabs, table, details panel; workspace opens with 15 tabs that all render; readiness boxes and work plan buttons present', async () => {
     await nav('projects'); await sleep(1200);
     const kpis = d.querySelectorAll('#pjKpis .ktile').length, tabs = d.querySelectorAll('#pjTabs button').length, flow = d.querySelectorAll('#pjFlow span').length;
     const row = d.querySelector('#rows-projects [data-pj]'); row.click(); await sleep(1200);
@@ -235,8 +235,8 @@ async function check(area, name, fn) {
     d.querySelector('#pjWork [data-wt="tasks"]').click(); await sleep(80);
     const plan = !!$('#planForm') || d.querySelectorAll('#pjBody .tk').length > 0;
     $('#pjBack').click(); await sleep(800);
-    assert(kpis === 7 && tabs === 9 && flow === 8 && /Project progress/.test(side) && /Open project workspace/.test(side) && wt.length === 14 && ok.length === 14 && rdy === 6 && plan && !$('#pjList').hidden, JSON.stringify({ kpis, tabs, flow, wt: wt.length, ok: ok.length, rdy }));
-    return `7 KPI tiles, 8 status tabs, 8-step workflow; details panel; workspace: ${ok.length}/14 tabs render; 6 readiness checks; work plan available`;
+    assert(kpis === 7 && tabs === 9 && flow === 8 && /Project progress/.test(side) && /Open project workspace/.test(side) && wt.length === 15 && ok.length === 15 && rdy === 6 && plan && !$('#pjList').hidden, JSON.stringify({ kpis, tabs, flow, wt: wt.length, ok: ok.length, rdy }));
+    return `7 KPI tiles, 8 status tabs, 8-step workflow; details panel; workspace: ${ok.length}/15 tabs render; 6 readiness checks; work plan available`;
   });
   await check('Schedule UI', 'Dispatch center: 8 KPI cards, 4 tabs, side panel; add employee from the screen; job panel ranks crew and assigns; time sheets tab renders', async () => {
     await nav('schedule'); await sleep(1300);

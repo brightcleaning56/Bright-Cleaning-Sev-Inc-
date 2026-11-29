@@ -215,6 +215,45 @@ async function check(name, fn) {
     return `counts ${JSON.stringify(r.data.counts)}`;
   });
 
+  // ---- Project unit register ----
+  await check('Project list: bulk import, skips and errors', async () => {
+    db.prepare('UPDATE visits SET project_id=1 WHERE id=1').run();
+    const r = await call('POST', '/api/admin/pm/projects/1/units/bulk', { text: 'Tower | 3 | 301 | Office | Lobby | Restroom 2 | 240 sq ft\nTower | 3 | 301 | Office | Lobby | Restroom 2\n | | | Apartment\nTower | 3 | 302 | Apartment | | | 1 Bed' });
+    assert.strictEqual(r.status, 200, JSON.stringify(r.data));
+    assert.strictEqual(r.data.added, 2, JSON.stringify(r.data));
+    assert.strictEqual(r.data.skipped.length, 1, 'duplicate line skipped');
+    assert.strictEqual(r.data.errors.length, 1, 'line without a unit number is an error');
+    const list = await call('GET', '/api/admin/pm/projects/1/units', undefined);
+    assert.ok(list.data.units.some(u => u.unit_type === 'Office' && u.unit_number === '301' && u.room === 'Restroom 2'), 'office unit saved with its room');
+    return 'two units added, duplicate skipped, unnamed line reported';
+  });
+
+  let puid;
+  await check('Crew starts a unit from the project list', async () => {
+    const list = await call('GET', '/api/admin/pm/projects/1/units', undefined);
+    const office = list.data.units.find(u => u.unit_number === '301');
+    const r = await call('POST', base, { project_unit_id: office.id });
+    assert.strictEqual(r.status, 201, JSON.stringify(r.data));
+    assert.strictEqual(r.data.unit.project_unit_id, office.id);
+    assert.strictEqual(r.data.unit.unit_type, 'Office');
+    assert.strictEqual(r.data.unit.building, 'Tower');
+    puid = r.data.unit.id;
+    return 'unit 301 (Office, Tower, floor 3) started from the list';
+  });
+
+  await check('A register unit with work on a job cannot be removed; an unused one can', async () => {
+    const list = await call('GET', '/api/admin/pm/projects/1/units', undefined);
+    const used = list.data.units.find(u => u.unit_number === '301');
+    const unused = list.data.units.find(u => u.unit_number === '302');
+    const no = await call('PATCH', '/api/admin/pm/project-units/' + used.id, { active: false });
+    assert.strictEqual(no.status, 409);
+    const yes = await call('PATCH', '/api/admin/pm/project-units/' + unused.id, { active: false });
+    assert.strictEqual(yes.status, 200);
+    const after = await call('GET', '/api/admin/pm/projects/1/units', undefined);
+    assert.ok(!after.data.units.find(u => u.id === unused.id && u.active), 'removed unit is not active');
+    return 'unit 301 kept; unit 302 removed from the list';
+  });
+
   // Fails the run on any failed check
   let failed = 0;
   for (const [status, name, note] of results) {

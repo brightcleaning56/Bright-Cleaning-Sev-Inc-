@@ -6386,12 +6386,25 @@
     const q = v => `"${csvText(v)}"`, rows = [['Project', 'Name', 'Customer', 'Service', 'Manager', 'Status', 'Progress %', 'Contract value', 'Budget', 'Actual cost', 'Start', 'Due', 'Actual start', 'Actual end'], ...pj.list.map(p => [p.number, p.name, p.company || p.customer_name, p.service_label, p.manager, p.status, p.progress, p.contract_value, p.budget, p.actual_cost, p.start_date, p.due_date, p.actual_start, p.actual_end])];
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([rows.map(r => r.map(q).join(',')).join('\n')], { type: 'text/csv' })); a.download = 'projects.csv'; a.click();
   });
-  const WTABS = [['overview', 'Overview', 'overview'], ['scope', 'Scope of work', 'proposals'], ['schedule', 'Schedule', 'cal'], ['crew', 'Crew & staffing', 'leads'], ['tasks', 'Tasks & milestones', 'check'], ['documents', 'Documents & drawings', 'documents'], ['site', 'Site information', 'pin'], ['photos', 'Photos & evidence', 'documents'], ['quality', 'Quality inspections', 'quality'], ['issues', 'Issues & risks', 'issues'], ['costs', 'Costs & budget', 'money'], ['comms', 'Customer communications', 'emails'], ['contract', 'Contract', 'contracts'], ['activity', 'Activity history', 'activity']];
+  const WTABS = [['overview', 'Overview', 'overview'], ['scope', 'Scope of work', 'proposals'], ['schedule', 'Schedule', 'cal'], ['crew', 'Crew & staffing', 'leads'], ['tasks', 'Tasks & milestones', 'check'], ['documents', 'Documents & drawings', 'documents'], ['site', 'Site information', 'pin'], ['units', 'Units', 'projects'], ['photos', 'Photos & evidence', 'documents'], ['quality', 'Quality inspections', 'quality'], ['issues', 'Issues & risks', 'issues'], ['costs', 'Costs & budget', 'money'], ['comms', 'Customer communications', 'emails'], ['contract', 'Contract', 'contracts'], ['activity', 'Activity history', 'activity']];
   async function openProject(id, tab) {
     if (state.view !== 'projects') { go('projects'); await new Promise(r => setTimeout(r, 400)); }
     try { pj.d = await api('/api/admin/pm/projects/' + id); } catch (e) { return toast(e.message, true); }
     pj.sel = id; if (tab) pj.wtab = tab; else if (!pj.d || pj.d.project.id !== id) pj.wtab = 'overview';
     $('#pjList').hidden = true; $('#pjWork').hidden = false; drawWork();
+  }
+  // Units tab on a project: the project's register of apartments, offices, rooms and areas. Crew pick units from it on each job.
+  async function loadProjectUnits(p, B) {
+    let r; try { r = await api(`/api/admin/pm/projects/${p.id}/units`); } catch (e) { B.innerHTML = `<div class="error">${esc(e.message)}</div>`; return; }
+    const types = r.unit_types || ['Apartment', 'Office', 'Room', 'Area', 'Other'];
+    const rowsU = r.units.map(u => `<tr><td><b>${esc(u.unit_type)} ${esc(u.unit_number)}</b></td><td>${esc([u.building, u.floor ? 'Floor ' + u.floor : '', u.area, u.room].filter(Boolean).join(' · ') || '—')}</td><td>${esc(u.unit_detail || '')}</td><td class="num">${u.jobs}</td><td class="num">${u.approved}</td><td>${u.active ? `<button class="btn small ghost danger" data-uoff="${u.id}" type="button">Remove</button>` : '<span class="badge">Removed</span>'}</td></tr>`).join('');
+    B.innerHTML = `<div class="card"><h2>Units</h2><p class="muted">Every apartment, office, room or area on this project. Crew pick units from this list on each job, so a unit stays the same unit on every visit.</p>
+      <div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Unit</th><th>Location</th><th>Detail</th><th>Jobs</th><th>Approved</th><th></th></tr></thead><tbody>${rowsU || '<tr><td colspan="6" class="muted">No units yet. Add them below or paste a list.</td></tr>'}</tbody></table></div></div>
+      <div class="card"><h2>Add a unit</h2><form class="inl" id="puForm"><div><label>Type</label><select name="unit_type">${types.map(x => `<option>${esc(x)}</option>`).join('')}</select></div><div><label>Unit number *</label><input name="unit_number" required></div><div><label>Building</label><input name="building"></div><div><label>Floor</label><input name="floor"></div><div><label>Area (commercial)</label><input name="area"></div><div><label>Room (commercial)</label><input name="room"></div><div><label>Detail</label><input name="unit_detail" placeholder="2 Bed / 2 Bath"></div><div class="wide"><button class="btn">Add unit</button></div></form></div>
+      <div class="card"><h2>Paste a list</h2><p class="muted">One unit per line: Building | Floor | Unit | Type | Area | Room | Detail. Example: Building A | 2 | 201 | Apartment | | | 2 Bed / 2 Bath. Units already on the list are skipped.</p><textarea id="puBulk" rows="6" style="width:100%"></textarea><p><button class="btn" id="puBulkGo" type="button">Import</button></p></div>`;
+    $('#puForm').onsubmit = async ev => { ev.preventDefault(); try { await api(`/api/admin/pm/projects/${p.id}/units`, { method: 'POST', json: formObj($('#puForm')) }); toast('Unit added'); openProject(p.id, 'units'); } catch (e) { toast(e.message, true); } };
+    $('#puBulkGo').onclick = async () => { try { const x = await api(`/api/admin/pm/projects/${p.id}/units/bulk`, { method: 'POST', json: { text: $('#puBulk').value } }); toast(`${x.added} added, ${x.skipped.length + x.errors.length} not added`); openProject(p.id, 'units'); } catch (e) { toast(e.message, true); } };
+    B.querySelectorAll('[data-uoff]').forEach(b => b.onclick = async () => { if (!confirm('Remove this unit from the list? Past job history keeps it.')) return; try { await api(`/api/admin/pm/project-units/${b.dataset.uoff}`, { method: 'PATCH', json: { active: false } }); openProject(p.id, 'units'); } catch (e) { toast(e.message, true); } });
   }
   // Milestone billing card on the project's Tasks & milestones tab. Billing is for owners and managers; the server enforces it too.
   async function loadMilestones(p, B) {
@@ -6458,6 +6471,8 @@
     } else if (t === 'crew') {
       const crew = [...new Set([p.manager, ...d.tasks.map(x => x.assigned_to), ...d.visits.map(v => v.assigned_to)].filter(Boolean))];
       B.innerHTML = `<div class="card"><h2>Crew &amp; staffing</h2>${crew.length ? '<ul class="mini">' + crew.map(c => `<li><span class="avs"><i>${initials(c)}</i>${esc(c)}</span></li>`).join('') + '</ul>' : '<p class="muted">No one assigned yet. Assign a manager, task owners or work-order crews.</p>'}<p class="muted">Employee availability, shifts and time tracking are part of Scheduling &amp; Dispatch.</p></div>`;
+    } else if (t === 'units') {
+      loadProjectUnits(p, B);
     } else if (t === 'tasks') {
       const by = {}; d.tasks.forEach(x => (by[x.phase || 'Other'] = by[x.phase || 'Other'] || []).push(x));
       B.innerHTML = `<div class="card"><h2>Tasks &amp; milestones</h2><p class="muted">Progress = verified tasks (full weight) + done tasks (half weight). Someone other than the person who did the work verifies it.</p>

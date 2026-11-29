@@ -233,7 +233,7 @@
     const clockedIn = d.clocked_in ? hm(d.clocked_in.since) : null;
     $('#sub').textContent = `${d.employee.role || ''}${d.employee.crew ? ' · Crew ' + d.employee.crew : ''}${clockedIn ? ' · Checked in since ' + clockedIn : ''}`;
     document.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('on', b.dataset.view === view));
-    ['jobs', 'schedule', 'photos', 'incidents', 'messages', 'profile'].forEach(v => { const el = $('#v-' + v); if (el) el.hidden = v !== view; });
+    ['jobs', 'schedule', 'units', 'photos', 'incidents', 'messages', 'profile'].forEach(v => { const el = $('#v-' + v); if (el) el.hidden = v !== view; });
 
     const all = d.jobs.map(j => ({ j, ...jobState(j, ov, q) }));
     const sameDay = all.filter(x => x.j.date === today);
@@ -279,6 +279,8 @@
         return `<h3 class="day">${esc(fmt(day))}${day === today ? ' · Today' : ''}</h3>` + (rows.length ? rows.map(x => `<div class="card row-job"><b>${esc(x.j.start_time || 'Any time')}${x.j.end_time ? '–' + esc(x.j.end_time) : ''}</b> · ${esc(x.j.title)}<div class="meta">${esc(x.j.address || 'Address not set yet')}</div><div class="meta">Crew: ${esc(x.j.crew.join(', '))}</div></div>`).join('') : '<p class="muted" style="margin:0 0 6px">No jobs</p>');
       }).join('');
     }
+
+    if (view === 'units') { $('#v-units').innerHTML = unitsTabHtml(all); bindUnitsTab(); }
 
     if (view === 'photos') {
       $('#v-photos').innerHTML = `<h1 style="font-size:22px;margin:4px 0 4px">Photos</h1><p class="muted">Add before and after photos to a job. You can add more at any time.</p>` +
@@ -330,6 +332,36 @@
         rc.reset(); msg.textContent = 'Receipt sent. The office will review it.';
       } catch (e) { msg.textContent = e.message; }
     };
+  }
+
+  // ---- Units tab: every unit on the project list for the jobs on this phone, grouped by building and floor ----
+  function unitsTabHtml(all) {
+    const jobs = all.map(x => x.j).filter(j => (j.project_units || []).length || (j.units || []).length);
+    const head = '<h1 style="font-size:22px;margin:4px 0 10px">Units</h1>';
+    if (!jobs.length) return head + '<div class="card"><p class="muted">No units on your jobs yet. The office sets up each project\'s units, and they show here once a job at that project is on your list.</p></div>';
+    return head + '<p class="muted">Tap a unit to open its work on that job. Units not started yet can be started from here.</p>' + jobs.map(j => {
+      const byReg = new Map((j.units || []).filter(u => u.project_unit_id).map(u => [u.project_unit_id, u]));
+      const rows = (j.project_units || []).length
+        ? j.project_units.map(p => ({ p, vu: byReg.get(p.id) || null }))
+        : (j.units || []).map(u => ({ p: { id: null, unit_type: u.unit_type, building: u.building, floor: u.floor, area: u.area, room: u.room, unit_number: u.unit_number }, vu: u }));
+      const groups = {};
+      rows.forEach(r => { const g = [r.p.building || 'No building', r.p.floor ? 'Floor ' + r.p.floor : 'No floor'].join(' · '); (groups[g] = groups[g] || []).push(r); });
+      return `<div class="card"><b>${esc(j.title)}</b><div class="meta">${esc(j.address || '')}</div>` + Object.entries(groups).map(([g, list]) =>
+        `<h3 class="day">${esc(g)}</h3>` + list.map(({ p, vu }) => `<div class="urow"><div><b>${esc(p.unit_type || 'Unit')} ${esc(p.unit_number)}</b>${(p.area || p.room) ? `<div class="meta">${esc([p.area, p.room].filter(Boolean).join(' · '))}</div>` : ''}<span class="pill">${esc(vu ? vu.display_status : 'Not started')}</span></div>
+          <button class="ghost" type="button" data-units-open="${j.id}" data-pu="${p.id || ''}" data-vu="${vu ? vu.id : ''}" ${j.status === 'Done' && !vu ? 'disabled' : ''}>${vu ? 'Open' : 'Start'}</button></div>`).join('')).join('') + '</div>';
+    }).join('');
+  }
+  function bindUnitsTab() {
+    $('#v-units').querySelectorAll('[data-units-open]').forEach(b => b.onclick = async () => {
+      const jid = Number(b.dataset.unitsOpen), vu = Number(b.dataset.vu) || null, pu = Number(b.dataset.pu) || null;
+      if (vu) { openUnitId = vu; view = 'jobs'; render(); scrollTo(0, 0); return; }
+      if (!navigator.onLine) return say('Starting a unit needs signal. Connect and try again.');
+      b.disabled = true;
+      try {
+        const r = await post(`/api/crew/${token}/jobs/${jid}/units`, { project_unit_id: pu });
+        openUnitId = r.unit.id; view = 'jobs'; say(`Unit ${r.unit.unit_number} started.`, true); await refresh(); scrollTo(0, 0);
+      } catch (e) { say(isOffline(e) ? 'Starting a unit needs signal. Connect and try again.' : e.message); b.disabled = false; }
+    });
   }
 
   // ---- Unit workstation: one unit at a time. The server enforces the order; the page shows what is still missing. ----
