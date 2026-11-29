@@ -139,7 +139,9 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
   app.post(crewPaths('/units/:uid/notes'), (req, res) => {
     const e = crewAuth(req, res); if (!e) return;
     const v = assigned(e, req.params.vid); if (!v) return res.status(404).json({ error: 'This job is not assigned to you.' });
+    if (OPEN_VISIT.includes(v.status)) return res.status(409).json({ error: `This job is ${v.status.toLowerCase()}, so nothing more can be recorded on it.` });
     const u = unitOf(v.id, req.params.uid); if (!u) return res.status(404).json({ error: 'That unit is not on this job.' });
+    if (['Submitted', 'Done'].includes(u.status)) return res.status(409).json({ error: u.status === 'Done' ? 'This unit is already approved, so its notes are closed.' : 'This unit is with the office. Ask them to return it before adding notes.' });
     if (u.status === 'Done') return res.status(409).json({ error: 'This unit is already approved.' });
     const body = clean((req.body || {}).body, 1000);
     if (!body) return res.status(400).json({ error: 'Write the note first.' });

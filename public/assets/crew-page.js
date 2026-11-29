@@ -322,7 +322,7 @@
       // A unit's photos are added in its workstation on the job screen
       $('#v-photos').querySelectorAll('[data-photo-unit]').forEach(b => b.onclick = () => { const [jid, uid] = b.dataset.photoUnit.split(':').map(Number); openJobId = jid; openUnitId = uid; view = 'jobs'; render(); scrollTo(0, 0); });
     }
-    if (view === 'photos') { $('#v-photos').insertAdjacentHTML('beforeend', receiptCardHtml(todays)); wireReceipt(); }
+    if (view === 'photos') { $('#v-photos').insertAdjacentHTML('beforeend', receiptCardHtml(todays.filter(x => x.j.project_id))); wireReceipt(); }
     if (view === 'incidents') {
       $('#v-incidents').innerHTML = `<h1 style="font-size:22px;margin:4px 0 4px">Report an incident</h1><p class="muted">Use this for damage, access problems, missing supplies, complaints or safety issues. Reporting needs signal.</p>` +
         (todays.length ? todays.map(x => `<div class="card job" data-id="${x.j.id}"><h2>${esc(x.j.title)}</h2><div class="meta">${esc(x.j.address || '')}</div><div class="actions" style="grid-template-columns:1fr"><button class="danger big" data-a="incident">Report an incident for this job</button></div></div>`).join('') : '<div class="card"><b>No jobs for today.</b><p class="muted">Pick the job from My jobs when you have one.</p></div>');
