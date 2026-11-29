@@ -320,7 +320,7 @@
 
     if (view === 'photos') {
       // A unit's photos are added in its workstation on the job screen
-      $('#v-photos').querySelectorAll('[data-photo-unit]').forEach(b => b.onclick = () => { const [jid, uid] = b.dataset.photoUnit.split(':').map(Number); openJobId = jid; openUnitId = uid; view = 'jobs'; render(); scrollTo(0, 0); });
+      $('#v-photos').querySelectorAll('[data-photo-unit]').forEach(b => b.onclick = () => { const [jid, uid] = b.dataset.photoUnit.split(':').map(Number); openJobId = jid; openUnitId = uid; view = 'jobs'; scrollUnitNext = true; render(); scrollTo(0, 0); });
     }
     if (view === 'photos') { $('#v-photos').insertAdjacentHTML('beforeend', receiptCardHtml(todays.filter(x => x.j.project_id))); wireReceipt(); }
     if (view === 'incidents') {
@@ -334,6 +334,7 @@
     if (view === 'profile') { $('#v-profile').insertAdjacentHTML('beforeend', '<div class="card"><b>More</b><p class="muted">Schedule and incidents are here.</p><div class="qa" style="margin-top:10px"><button type="button" class="ghost" data-view-go="schedule">Schedule</button><button type="button" class="danger" data-view-go="incidents">Incidents</button></div></div>'); }
     wire();
     banner();
+    if (scrollUnitNext) { scrollUnitNext = false; const w = document.querySelector('[data-unit-work] .utiles'); if (w && w.scrollIntoView) w.scrollIntoView({ block: 'start' }); }
   }
 
   // Crew receipt (Phase 2): a photo or PDF of a purchase, sent with the job. The office reviews it before it posts.
@@ -390,7 +391,7 @@
   function bindUnitsTab() {
     $('#v-units').querySelectorAll('[data-units-open]').forEach(b => b.onclick = async () => {
       const jid = Number(b.dataset.unitsOpen), vu = Number(b.dataset.vu) || null, pu = Number(b.dataset.pu) || null;
-      if (vu) { openUnitId = vu; view = 'jobs'; render(); scrollTo(0, 0); return; }
+      if (vu) { openUnitId = vu; view = 'jobs'; scrollUnitNext = true; render(); scrollTo(0, 0); return; }
       if (!navigator.onLine) return say('Starting a unit needs signal. Connect and try again.');
       b.disabled = true;
       try {
@@ -402,7 +403,8 @@
 
   // ---- Unit workstation: one unit at a time. The server enforces the order; the page shows what is still missing. ----
   const UNIT_REQ = ['Living room', 'Kitchen', 'Bathrooms', 'Bedrooms'], UNIT_OPT = ['Floors', 'Other'];
-  let openUnitId = null; // the unit open on screen; kept across refreshes so the crew resumes where they were
+  let openUnitId = null;
+  let scrollUnitNext = false; // after a unit opens, the page moves to its photo boxes // the unit open on screen; kept across refreshes so the crew resumes where they were
   let openJobId = null; // the job opened full screen from its card; null shows the job list
   let pendingMsgJob = null; // set by Contact office: the messages screen opens with this job selected
   const unitStatus = s => ({ 'In progress': 'In progress', Submitted: 'With office', Correction: 'Sent back', Done: 'Approved' }[s] || s);
@@ -410,7 +412,7 @@
   const reqDone = (u, stage) => UNIT_REQ.filter(a => photoCount(u, stage, a) > 0).length;
   function unitTile(u, stage, area, req, locked) {
     const n = photoCount(u, stage, area);
-    return `<label class="utile${n ? ' done' : ''}${req && !n ? ' req' : ''}"><b>${esc(area)}</b><small>${n ? '✓ ' + n + (n === 1 ? ' photo' : ' photos') : req ? 'Required' : 'Optional'}</small>${locked ? '' : `<input type="file" accept="image/*" multiple style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden" data-unit-photo="${u.id}" data-stage="${stage}" data-area="${esc(area)}">`}</label>`;
+    return `<label class="utile${n ? ' done' : ''}${req && !n ? ' req' : ''}"><b>${esc(area)}</b><small>${n ? '✓ ' + n + (n === 1 ? ' photo' : ' photos') : req ? 'Required' : 'Optional'}</small>${locked ? '' : `<input type="file" accept="image/*" capture="environment" style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden" data-unit-photo="${u.id}" data-stage="${stage}" data-area="${esc(area)}">`}</label>`;
   }
   function unitWork(u, done) {
     const p = u.progress, ro = done || u.status === 'Done' || u.status === 'Submitted';
@@ -422,8 +424,8 @@
     const tiles = stage => UNIT_REQ.map(a => unitTile(u, stage, a, true, ro)).concat(UNIT_OPT.map(a => unitTile(u, stage, a, false, ro))).join('');
     return `<div class="uwork" data-unit-work="${u.id}">
       <ol class="stepper" aria-label="Unit steps">${['Unit Info', 'Before Photos', 'Cleaning Checklist', 'After Photos', 'Complete'].map((s, i) => `<li class="${flags[i] ? 'done' : i === active ? 'on' : ''}"><span class="dot">${flags[i] ? '&#10003;' : i + 1}</span>${s}</li>`).join('')}</ol>
-      <div class="udet"><b>Unit details</b><div class="muted">${esc([u.building, u.floor ? 'Floor ' + u.floor : '', u.phase ? 'Phase ' + u.phase : '', u.unit_type].filter(Boolean).join(' · ') || 'No details recorded')}</div></div>
       <div class="ugrid"><b>Unit ${esc(u.unit_number)}</b><span class="pill">${esc(u.display_status || unitStatus(u.status))}</span></div>
+      ${(() => { const hint = !beforeOk ? 'Next: take the before photos. Tap a box below; the camera opens.' : p.checklist_open ? 'Next: finish the checklist.' : p.after_missing.length ? 'Next: take the after photos. Tap a box below.' : ro ? '' : 'Everything is in. Send the unit to the office.'; return hint ? `<p class="nexthint">${hint}</p>` : ''; })()}
       ${u.status === 'Correction' ? `<div class="msg err">Sent back by the office: ${esc(u.review_note || 'see the office')}. Fix it, then send again.</div>` : ''}
       ${u.status === 'Submitted' ? '<div class="msg good">Sent to the office. It stays locked until they review it.</div>' : ''}
       ${u.status === 'Done' ? '<div class="msg good">Approved by the office.</div>' : ''}
@@ -438,6 +440,7 @@
         <form data-unit-issue="${u.id}" class="uform"><div class="ugrid"><label>Type<select name="category"><option>Safety</option><option>Damage / incident</option><option>Equipment</option><option>Customer request</option><option>Other</option></select></label><label>Priority<select name="priority"><option>High</option><option>Normal</option><option>Urgent</option><option>Low</option></select></label></div>
         <label>What was found<input name="title" required maxlength="200" placeholder="e.g. Cracked tile in kitchen"></label><label>Details (optional)<textarea name="description" rows="2" maxlength="3000"></textarea></label><button class="danger" type="submit">Report issue to office</button></form>`}
       <ol class="uhist">${(u.history || []).map(h => `<li><small>${esc(new Date(h.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}${h.actor ? ' · ' + esc(h.actor) : ''}</small> ${esc(h.action)}${h.detail ? ': ' + esc(h.detail) : ''}</li>`).join('') || '<li class="muted">No history yet.</li>'}</ol>
+      <details class="udetails"><summary>Unit details</summary><div class="udet"><b>Unit details</b><div class="muted">${esc([u.building, u.floor ? 'Floor ' + u.floor : '', u.phase ? 'Phase ' + u.phase : '', u.unit_type].filter(Boolean).join(' · ') || 'No details recorded')}</div></div></details>
       <div class="sec">5. Send to office</div>
       ${ro ? '' : `<p class="muted">${ready ? 'Everything is in. Send this unit to the office.' : 'Still needed: ' + esc(why.join(', ')) + '.'}</p><button class="ok big" type="button" data-unit-submit="${u.id}" ${ready ? '' : 'disabled'}>Send unit to office<small>Office reviews it next</small></button>`}
     </div>`;
@@ -468,7 +471,7 @@
   function wireUnits(card, id) {
     const applyUnitFilter = () => { const val = sel => ((card.querySelector(sel) || {}).value || ''); const q = val('[data-unit-search]').trim().toLowerCase(), fv = val('[data-unit-filter]'), pv = val('[data-unit-phase]'), av = val('[data-unit-area]'); card.querySelectorAll('.urow').forEach(r => { r.hidden = (!!q && !r.textContent.toLowerCase().includes(q)) || (!!fv && r.dataset.status !== fv) || (!!pv && r.dataset.phase !== pv) || (!!av && r.dataset.area !== av); }); };
     card.querySelectorAll('[data-unit-search], [data-unit-filter], [data-unit-phase], [data-unit-area]').forEach(i => { i.oninput = applyUnitFilter; i.onchange = applyUnitFilter; });
-    card.querySelectorAll('[data-unit-open]').forEach(b => b.onclick = () => { const uid = Number(b.dataset.unitOpen); openUnitId = openUnitId === uid ? null : uid; render(); });
+    card.querySelectorAll('[data-unit-open]').forEach(b => b.onclick = () => { const uid = Number(b.dataset.unitOpen); openUnitId = openUnitId === uid ? null : uid; scrollUnitNext = !!openUnitId; render(); });
     const addForm = card.querySelector('[data-unit-add]');
     if (addForm) addForm.onsubmit = async ev => {
       ev.preventDefault();
