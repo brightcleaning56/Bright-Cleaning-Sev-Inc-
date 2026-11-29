@@ -418,7 +418,14 @@ module.exports = function mountSched(app, ctx) {
     // A visit the crew member is clocked in to always lists, even if it is outside the date window or no longer assigned to them.
     const jobs = db.prepare("SELECT v.* FROM visits v WHERE ((v.status NOT IN ('Cancelled','Skipped','Tentative') AND v.id IN (SELECT visit_id FROM visit_crew WHERE employee_id=?) AND v.date BETWEEN ? AND ?) OR v.id IN (SELECT visit_id FROM time_entries WHERE employee_id=? AND clock_out IS NULL)) ORDER BY v.date, v.start_time").all(e.id, d, addDays(d, 30), e.id);
     const open = db.prepare('SELECT * FROM time_entries WHERE employee_id=? AND clock_out IS NULL ORDER BY id DESC').get(e.id);
-    res.json({ employee: { name: e.name, role: e.role, crew: e.crew }, date: d, clocked_in: open ? { visit_id: open.visit_id, since: open.clock_in } : null,
+    // Finished and cancelled jobs from the last 90 days, with this crew member's own time and breaks. No prices.
+    const past = db.prepare("SELECT v.* FROM visits v WHERE v.status IN ('Done','Cancelled','Skipped') AND v.date >= ? AND v.date < ? AND (v.id IN (SELECT visit_id FROM visit_crew WHERE employee_id=?) OR v.id IN (SELECT visit_id FROM time_entries WHERE employee_id=?)) ORDER BY v.date DESC, v.start_time DESC LIMIT 100").all(addDays(d, -90), d, e.id, e.id);
+    const history = past.map(v => {
+      const entries = db.prepare('SELECT clock_in, clock_out, minutes, time_flag FROM time_entries WHERE visit_id=? AND employee_id=? ORDER BY clock_in').all(v.id, e.id);
+      const total = entries.filter(t => t.clock_out).reduce((sum, t) => sum + (Number(t.minutes) || 0), 0);
+      return { id: v.id, title: v.title, date: v.date, start_time: v.start_time || '', end_time: v.end_time || '', address: v.address || '', status: v.status, completed_at: v.completed_at || null, arrived_at: v.arrived_at || null, departed_at: v.departed_at || null, time: { entries, total_minutes: total, break_minutes: Math.round(breakMinutes(v.id, e.id)) }, units: crewUnits.countsFor(v.id) };
+    });
+    res.json({ employee: { name: e.name, role: e.role, crew: e.crew }, date: d, history, clocked_in: open ? { visit_id: open.visit_id, since: open.clock_in } : null,
       jobs: jobs.map(v => {
         const site = v.project_id ? J((db.prepare('SELECT site_info FROM projects WHERE id=?').get(v.project_id) || {}).site_info, {}) : {};
         // Access details only for crew on today's or tomorrow's jobs; never billing or pricing.

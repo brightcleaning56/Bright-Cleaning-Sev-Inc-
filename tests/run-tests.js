@@ -3909,6 +3909,15 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     assert(ci.status === 200 && cancelRefused.status === 409 && !!entry && closed.status === 200 && again.status === 409 && cancelOk.status === 200, JSON.stringify({ ci: ci.status, cancelRefused: cancelRefused.status, closed: closed.status, again: again.status, cancelOk: cancelOk.status }));
     return 'cancel refused while checked in; office ends the entry; cancel then allowed';
   });
+  await check('Crew history', 'A finished job stays in the crew member\'s history with their own time and breaks, and no prices', async () => {
+    const emp = globalThis.__sch.a, v1 = globalThis.__sch.v1;
+    const tok = (await req('GET', `/api/admin/employees/${emp.id}/link`, { token: T })).data.url.split('/').pop();
+    const h = await req('GET', `/api/crew/${tok}?date=2026-12-10`);
+    const job = ((h.data && h.data.history) || []).find(x => x.id === v1);
+    assert(job && job.status === 'Done' && job.time.entries.length >= 1 && job.time.total_minutes > 0, 'finished job should be in history with time, got ' + JSON.stringify(job ? { status: job.status, entries: job.time.entries.length, total: job.time.total_minutes } : null));
+    assert(!/hourly_rate|proposal_total|amount|price/i.test(JSON.stringify(h.data.history)), 'history must not show prices');
+    return `finished job in history with ${job.time.entries.length} time entr${job.time.entries.length === 1 ? 'y' : 'ies'} (${job.time.total_minutes} min)`;
+  });
   await check('Crew offline', 'A queued check-in and check-out sent twice (same client id) are applied once; a refused repeat is answered, not repeated', async () => {
     const emp = globalThis.__sch.a;
     const vis = (await req('POST', '/api/admin/visits', { token: T, json: { title: 'Offline replay check', date: '2027-01-12', start_time: '08:00', end_time: '10:00' } })).data;

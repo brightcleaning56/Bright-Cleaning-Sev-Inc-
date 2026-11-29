@@ -247,7 +247,7 @@
     const clockedIn = d.clocked_in ? hm(d.clocked_in.since) : null;
     $('#sub').textContent = d.employee.role || '';
     document.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('on', b.dataset.view === view));
-    ['jobs', 'schedule', 'units', 'checklist', 'photos', 'notes', 'team', 'incidents', 'messages', 'profile'].forEach(v => { const el = $('#v-' + v); if (el) el.hidden = v !== view; });
+    ['jobs', 'schedule', 'units', 'checklist', 'photos', 'notes', 'team', 'history', 'incidents', 'messages', 'profile'].forEach(v => { const el = $('#v-' + v); if (el) el.hidden = v !== view; });
 
     const all = d.jobs.map(j => ({ j, ...jobState(j, ov, q) }));
     const sameDay = all.filter(x => x.j.date === today);
@@ -322,6 +322,10 @@
         (todays.length ? todays.map(x => `<div class="card job" data-id="${x.j.id}"><h2>${esc(x.j.title)}</h2><div class="meta">${esc(x.j.address || '')}</div><div class="pickunits" ${(x.j.units || []).length ? '' : 'hidden'}><p class="muted">Unit photos are taken unit by unit. Tap a unit to add its before, during and after photos.</p>${(x.j.units || []).map(u => `<button type="button" class="ghost" data-photo-unit="${x.j.id}:${u.id}">Unit ${esc(u.unit_number)} · ${esc(u.display_status || unitStatus(u.status))} · add photos</button>`).join('')}</div><div class="photos" ${(x.j.units || []).length ? 'hidden' : ''}><label class="btn ghost ph-up">Before<input type="file" accept="image/*" multiple style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden" data-ph="Before"></label><label class="btn ghost ph-up">After<input type="file" accept="image/*" multiple style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden" data-ph="After"></label></div></div>`).join('') : '<div class="card"><b>No jobs for today.</b></div>');
     }
 
+    if (view === 'history') {
+      const hist = d.history || [];
+      $('#v-history').innerHTML = sectionHead('History') + (hist.length ? hist.map(j => `<div class="card"><div class="jtop"><div><b>${esc(j.title)}</b><div class="meta">${esc(fmt(j.date))}${j.start_time ? ' · ' + esc(j.start_time) : ''}${j.address ? ' · ' + esc(j.address) : ''}</div></div><span class="pill${j.status === 'Done' ? ' done' : ''}">${esc(j.status)}</span></div><div class="chips"><span class="chip">My time ${esc(fmtMins(j.time.total_minutes))}</span><span class="chip">Breaks ${esc(fmtMins(j.time.break_minutes))}</span>${j.units && j.units.total ? `<span class="chip">Units approved ${j.units.approved} of ${j.units.total}</span>` : ''}</div>${j.time.entries.length ? `<ul class="check">${j.time.entries.map(t => `<li><span>${esc(hm(t.clock_in))} to ${t.clock_out ? esc(hm(t.clock_out)) : 'still on the clock'}</span><span class="muted">${t.clock_out ? esc(fmtMins(t.minutes)) : ''}${t.time_flag ? ' · ' + esc(t.time_flag) : ''}</span></li>`).join('')}</ul>` : '<p class="muted">No time recorded on this job.</p>'}${j.completed_at ? `<p class="muted">Completed ${esc(new Date(j.completed_at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}</p>` : ''}</div>`).join('') : '<div class="card"><b>No finished jobs in the last 90 days.</b></div>');
+    }
     if (view === 'photos') {
       // A unit's photos are added in its workstation on the job screen
       $('#v-photos').querySelectorAll('[data-photo-unit]').forEach(b => b.onclick = () => { const [jid, uid] = b.dataset.photoUnit.split(':').map(Number); openJobId = jid; openUnitId = uid; view = 'jobs'; scrollUnitNext = true; render(); scrollTo(0, 0); });
@@ -335,7 +339,7 @@
     if (view === 'profile') {
       $('#v-profile').innerHTML = `<h1 style="font-size:22px;margin:4px 0 10px">Profile</h1><div class="card"><b>${esc(d.employee.name)}</b><p class="muted" style="margin:4px 0 0">${esc(d.employee.role || '')}${d.employee.crew ? ' · Crew ' + esc(d.employee.crew) : ''}</p>${clockedIn ? `<p class="muted">Checked in since ${esc(clockedIn)}</p>` : '<p class="muted">Not checked in.</p>'}</div>`;
     }
-    if (view === 'profile') { $('#v-profile').insertAdjacentHTML('beforeend', '<div class="card"><b>More</b><p class="muted">Schedule and incidents are here.</p><div class="qa" style="margin-top:10px"><button type="button" class="ghost" data-view-go="schedule">Schedule</button><button type="button" class="danger" data-view-go="incidents">Incidents</button></div></div>'); }
+    if (view === 'profile') { $('#v-profile').insertAdjacentHTML('beforeend', '<div class="card"><b>More</b><p class="muted">Schedule and incidents are here.</p><div class="qa" style="margin-top:10px"><button type="button" class="ghost" data-view-go="history">History</button><button type="button" class="ghost" data-view-go="schedule">Schedule</button><button type="button" class="danger" data-view-go="incidents">Incidents</button></div></div>'); }
     if (view === 'profile') { $('#v-profile').insertAdjacentHTML('beforeend', '<p class="muted" style="margin:12px 0">' + esc($('#ver').textContent) + '</p>'); }
     wire();
     banner();
