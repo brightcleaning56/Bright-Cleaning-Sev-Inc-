@@ -110,7 +110,13 @@
         try {
           const fd = new FormData(); fd.append('stage', it.stage); if (it.unit_id) { fd.append('unit_id', String(it.unit_id)); fd.append('area', it.area || ''); } fd.append('photos', it.blob, it.name || 'photo.jpg');
           const r = await fetch(`/api/crew/${it.token}/jobs/${it.visitId}/photos`, { method: 'POST', headers: authHdr(), body: fd });
-          if (!r.ok) continue; // keep it and try again later
+          if (!r.ok) {
+            // A server or sign-in problem: keep the photo and try again later. A refusal (closed job, unit already sent, job not yours): drop it and say why.
+            if (r.status === 401 || r.status >= 500) continue;
+            const j = await r.json().catch(() => ({}));
+            await removePhoto(it.key); say(`A photo could not be uploaded: ${j.error || 'the office refused it'}`);
+            continue;
+          }
           await removePhoto(it.key); sent++;
         } catch { break; } // still no signal: stop and try later
       }
@@ -140,7 +146,8 @@
         try { await post(item.url, item.body); }
         catch (e) {
           // No signal, a server error, or a sign-in or link that is not valid right now: keep the change and try again later.
-          if (isOffline(e) || !e.status || e.status >= 500 || [401, 403, 404].includes(e.status)) { say('Some changes are waiting to be sent. They will send when the connection is back.'); break; }
+          // Only no signal, a server error or an expired sign-in are retried. A refusal (for example the job was unassigned) is dropped, so it cannot block the changes behind it.
+          if (isOffline(e) || !e.status || e.status >= 500 || e.status === 401) { say('Some changes are waiting to be sent. They will send when the connection is back.'); break; }
           lastRefusal = e.message;
           say(`Could not send one change: ${e.message}`);
         }
@@ -451,7 +458,8 @@
         <div class="ugrid"><label>Unit number<input name="unit_number" required maxlength="20" placeholder="e.g. 102"></label><label>Building<input name="building" maxlength="60" placeholder="Optional"></label>
         <label>Floor<input name="floor" maxlength="20" placeholder="Optional"></label><label>Phase<input name="phase" maxlength="40" placeholder="Optional"></label>
         <label>Area (commercial)<input name="area" maxlength="60" placeholder="e.g. Lobby"></label><label>Room (commercial)<input name="room" maxlength="60" placeholder="e.g. Restroom 2"></label></div>
-        <label>Unit type<input name="unit_type" maxlength="60" placeholder="e.g. 2 bed / 2 bath"></label>
+        <label>Unit type<select name="unit_type">${['Apartment', 'Office', 'Room', 'Area', 'Other'].map(t => `<option>${t}</option>`).join('')}</select></label>
+        <label>Details<input name="unit_detail" maxlength="120" placeholder="e.g. 2 bed / 2 bath"></label>
         <label>Notes<input name="notes" maxlength="1000" placeholder="Optional"></label>
         <button class="primary" type="submit">Add unit</button></form>`;
     return `<details class="uwrap" open><summary>Units${units.length ? ' (' + units.length + ')' : ''}</summary>

@@ -225,6 +225,7 @@ module.exports = function mountSched(app, ctx) {
   app.post('/api/admin/dispatch/visits/:id/crew', auth, async (req, res) => {
     const v = getVisit(req.params.id); if (!v) return res.status(404).json({ error: 'Job not found.' });
     const b = req.body || {}, e = getEmp(b.employee_id); if (!e) return res.status(400).json({ error: 'Choose an employee.' });
+    if (['Cancelled', 'Skipped', 'Done'].includes(v.status) && !b.remove) return res.status(409).json({ error: 'This job is closed, so crew cannot be added to it.' });
     if (b.remove) {
       db.prepare('DELETE FROM visit_crew WHERE visit_id=? AND employee_id=?').run(v.id, e.id);
       logAction(req, 'unassigned', 'visit', v.id, `${e.name} from ${v.title} ${v.date}`);
@@ -278,6 +279,7 @@ module.exports = function mountSched(app, ctx) {
     if (!require('./roles').canRunOperations(roleOf(req))) return res.status(403).json({ error: 'Only an owner, manager or supervisor can dispatch crews.' });
     const crew = crewOf(v.id); if (!crew.length) return res.status(409).json({ error: 'Assign at least one crew member before dispatching.' });
     if (v.status === 'Tentative') return res.status(409).json({ error: 'This work order is still tentative: the project needs dispatch approval first.' });
+    if (['Cancelled', 'Skipped', 'Done'].includes(v.status)) return res.status(409).json({ error: `This job is ${v.status.toLowerCase()}, so it cannot be dispatched.` });
     if (v.project_id) { const p = db.prepare('SELECT status, dispatch_approved_by FROM projects WHERE id=?').get(v.project_id); if (p && !p.dispatch_approved_by && p.status === 'Planning') return res.status(409).json({ error: 'The project is still in Planning: approve dispatch on the project first.' }); }
     // Assignments are checked when made; time off or a new clash added since then must stop the dispatch, not just show on the board.
     const clashes = crew.map(c => ({ name: c.name, ...check(getEmp(c.id), v) })).filter(x => x.block.length);
@@ -394,7 +396,7 @@ module.exports = function mountSched(app, ctx) {
     const e = crewAuth(req, res); if (!e) return;
     const d = clean(req.query.date, 10) || today();
     // A visit the crew member is clocked in to always lists, even if it is outside the date window or no longer assigned to them.
-    const jobs = db.prepare("SELECT v.* FROM visits v WHERE v.status NOT IN ('Cancelled','Skipped','Tentative') AND ((v.id IN (SELECT visit_id FROM visit_crew WHERE employee_id=?) AND v.date BETWEEN ? AND ?) OR v.id IN (SELECT visit_id FROM time_entries WHERE employee_id=? AND clock_out IS NULL)) ORDER BY v.date, v.start_time").all(e.id, d, addDays(d, 30), e.id);
+    const jobs = db.prepare("SELECT v.* FROM visits v WHERE ((v.status NOT IN ('Cancelled','Skipped','Tentative') AND v.id IN (SELECT visit_id FROM visit_crew WHERE employee_id=?) AND v.date BETWEEN ? AND ?) OR v.id IN (SELECT visit_id FROM time_entries WHERE employee_id=? AND clock_out IS NULL)) ORDER BY v.date, v.start_time").all(e.id, d, addDays(d, 30), e.id);
     const open = db.prepare('SELECT * FROM time_entries WHERE employee_id=? AND clock_out IS NULL ORDER BY id DESC').get(e.id);
     res.json({ employee: { name: e.name, role: e.role, crew: e.crew }, date: d, clocked_in: open ? { visit_id: open.visit_id, since: open.clock_in } : null,
       jobs: jobs.map(v => {
@@ -475,8 +477,11 @@ module.exports = function mountSched(app, ctx) {
   const crewAction = async (req, res, next) => {
     if (req.params.action === 'photos') return next(); // photo uploads have their own route below (was unreachable: D-22)
     const e = crewAuth(req, res); if (!e) return;
-    const v = assigned(e, req.params.vid); if (!v) return res.status(404).json({ error: 'This job is not assigned to you.' });
     const a = req.params.action, t = now();
+    // A crew member clocked in to a job can always check out of it, even if the office has unassigned them or closed the job.
+    const openHere = db.prepare('SELECT * FROM time_entries WHERE employee_id=? AND visit_id=? AND clock_out IS NULL').get(e.id, Number(req.params.vid));
+    const v = assigned(e, req.params.vid) || (a === 'checkout' && openHere ? db.prepare('SELECT * FROM visits WHERE id=?').get(openHere.visit_id) : null);
+    if (!v) return res.status(404).json({ error: 'This job is not assigned to you.' });
     // Offline changes carry a client_id. A repeat of an action that already went through is answered, not applied again.
     const cid = clean((req.body || {}).client_id, 80);
     if (cid) {
@@ -485,7 +490,7 @@ module.exports = function mountSched(app, ctx) {
       res.json = body => { if (res.statusCode < 300) { try { db.prepare('INSERT OR IGNORE INTO crew_actions(client_id,employee_id,action,visit_id,created_at) VALUES(?,?,?,?,?)').run(cid, e.id, a, v.id, t); } catch { /* recorded best effort */ } } return sendOnce(body); };
     }
     // Closed jobs take no more field actions. An incident is still accepted, so a safety report is never refused.
-    if (['Cancelled', 'Skipped', 'Done'].includes(v.status) && a !== 'incident') {
+    if (['Cancelled', 'Skipped', 'Done'].includes(v.status) && a !== 'incident' && !(a === 'checkout' && openHere)) {
       const why = v.status === 'Done' ? 'already complete' : v.status === 'Skipped' ? 'skipped' : 'cancelled';
       return res.status(409).json({ error: `This job is ${why}, so nothing more can be recorded on it. Ask the office if you think this is wrong.` });
     }
@@ -495,7 +500,8 @@ module.exports = function mountSched(app, ctx) {
     // Closes an open time entry at the action time, never before its check-in.
     const closeAt = entry => {
       const early = Date.parse(et) < Date.parse(entry.clock_in);
-      const when = early ? t : et, flag = early ? 'device time before check-in; server time used' : ev.flag;
+      let when = early ? t : et, flag = early ? 'device time before check-in; server time used' : ev.flag;
+      if (Date.parse(when) - Date.parse(entry.clock_in) > 16 * 3600000) { when = new Date(Date.parse(entry.clock_in) + 16 * 3600000).toISOString(); flag = 'longer than 16 h; capped at 16 h'; }
       const m = closeEntry(entry, when, 'crew');
       db.prepare('UPDATE time_entries SET device_clock_out=?, synced_at=?, time_flag=COALESCE(?, time_flag) WHERE id=?').run(ev.device, t, flag, entry.id);
       return { m, when };
@@ -503,6 +509,7 @@ module.exports = function mountSched(app, ctx) {
     if (a === 'checkin') {
       if (['Tentative', 'Cancelled', 'Skipped'].includes(v.status)) return res.status(409).json({ error: v.status === 'Tentative' ? 'This job is still tentative. Dispatch has to confirm it before you check in.' : `This job is ${v.status.toLowerCase()}. Check in is not available.` });
       if (db.prepare('SELECT 1 FROM time_entries WHERE employee_id=? AND clock_out IS NULL').get(e.id)) return res.status(409).json({ error: 'You are already checked in. Check out of the other job first.' });
+      if (db.prepare('SELECT 1 FROM time_entries WHERE employee_id=? AND clock_out > ? AND clock_in < ?').get(e.id, et, t)) return res.status(409).json({ error: 'This check-in time overlaps time already recorded for you. Check the phone clock.' });
       db.prepare('INSERT INTO time_entries(employee_id,visit_id,project_id,clock_in,source,created_at,device_clock_in,synced_at,time_flag) VALUES(?,?,?,?,?,?,?,?,?)').run(e.id, v.id, v.project_id, et, 'crew', t, ev.device, t, ev.flag);
       db.prepare("UPDATE visits SET arrived_at=COALESCE(arrived_at,?), status=CASE WHEN status IN ('Scheduled','Tentative') THEN 'In progress' ELSE status END, updated_at=? WHERE id=?").run(et, t, v.id);
       db.prepare("INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)").run(e.name, 'checked in', 'visit', v.id, v.title + (ev.flag ? ` (${ev.flag})` : ''), t);
@@ -522,6 +529,7 @@ module.exports = function mountSched(app, ctx) {
       return res.json({ ok: true, minutes: m });
     }
     if (a === 'checklist') {
+      if (['Submitted', 'Approved'].includes(v.review_status)) return res.status(409).json({ error: v.review_status === 'Approved' ? 'This job is approved. The office has to return it before the checklist can change.' : 'This job is with the office. Ask them to return it before the checklist changes.' });
       const list = J(v.checklist, []), i = Number((req.body || {}).index);
       if (!list[i]) return res.status(400).json({ error: 'Unknown checklist item.' });
       list[i] = { ...list[i], done: !!req.body.done, by: e.name, at: et };
@@ -529,6 +537,8 @@ module.exports = function mountSched(app, ctx) {
       return res.json({ checklist: list });
     }
     if (a === 'submit') {
+      if (v.review_status === 'Submitted') return res.status(409).json({ error: 'This job is already with the office for review.' });
+      if (v.review_status === 'Approved') return res.status(409).json({ error: 'This job is already approved.' });
       // A job with units is ready when every unit is ready; the unit checks carry the checklist and photo rules.
       if (crewUnits.hasUnits(v.id)) {
         const ub = crewUnits.visitUnitsBlock(v.id, 'submit'); if (ub) return res.status(409).json({ error: ub });
@@ -556,7 +566,10 @@ module.exports = function mountSched(app, ctx) {
       if (v.type === 'Corrective work') { let n = 0; try { n = db.prepare("SELECT COUNT(*) n FROM documents WHERE visit_id=? AND kind='Photos' AND title LIKE 'After –%'").get(v.id).n; } catch { n = 0; } if (!n) return res.status(409).json({ error: 'Take at least one AFTER photo of the corrected area before completing this job.' }); }
       if (v.review_status !== 'Approved') return res.status(409).json({ error: v.review_status === 'Submitted' ? 'Waiting for the office to approve this job.' : 'Submit the job for review before completing it.' });
       const open = db.prepare('SELECT * FROM time_entries WHERE employee_id=? AND visit_id=? AND clock_out IS NULL').get(e.id, v.id);
+      const others = db.prepare('SELECT COUNT(*) n FROM time_entries WHERE visit_id=? AND clock_out IS NULL AND employee_id<>?').get(v.id, e.id).n;
+      if (others) return res.status(409).json({ error: 'Another crew member is still checked in to this job. They need to check out first.' });
       const doneAt = open ? closeAt(open).when : et;
+      db.prepare('UPDATE visit_breaks SET end_at=? WHERE visit_id=? AND end_at IS NULL').run(doneAt, v.id);
       db.prepare("UPDATE visits SET status='Done', completed_at=?, departed_at=COALESCE(departed_at,?), updated_at=? WHERE id=?").run(doneAt, doneAt, t, v.id);
       db.prepare("INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)").run(e.name, 'completed', 'visit', v.id, v.title, t);
       await clientNote(v, `${v.title}: complete`, 'The job is complete. Photos and the completion record are on your tracking page.');

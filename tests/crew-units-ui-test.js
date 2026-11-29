@@ -118,6 +118,11 @@ const payload = {
   check('Adding a unit form has area, room and notes for commercial jobs', () => {
     for (const n of ['area', 'room', 'notes']) assert.ok(doc.querySelector(`[data-unit-add] input[name="${n}"]`), n + ' input missing');
   });
+  check('Unit type is a choice and the details are kept', () => {
+    assert.ok(doc.querySelector('[data-unit-add] select[name="unit_type"]'), 'unit type should be a select');
+    assert.ok(doc.querySelector('[data-unit-add] input[name="unit_detail"]'), 'details field missing');
+    return null;
+  });
   check('Adding a unit form is offered on an open job', () => {
     assert.ok(doc.querySelector('[data-unit-add]'), 'add-unit form missing');
     assert.ok(doc.querySelector('[data-unit-add] input[name="unit_number"][required]'), 'unit number should be required');

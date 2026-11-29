@@ -3856,6 +3856,24 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     assert(JSON.stringify(vend).includes('Test Lumber Co'), 'the vendor should be on the vendor list');
     return `receipt #${bill.id} open with its photo; approved → job cost +$42.50 on the job; vendor listed`;
   });
+  await check('Crew time rules', 'Check-in refused on time already recorded; a job still checks out after unassignment; a cancelled job cannot be dispatched', async () => {
+    const emp = globalThis.__sch.a;
+    const ltok = (await req('GET', `/api/admin/employees/${emp.id}/link`, { token: T })).data.url.split('/').pop();
+    const jA = vid(await mkVisit('Rule job A', '2027-03-02', '08:00', '09:00'));
+    const jB = vid(await mkVisit('Rule job B', '2027-03-02', '10:00', '11:00'));
+    const jC = vid(await mkVisit('Rule job C', '2027-03-03', '08:00', '09:00'));
+    for (const j of [jA, jB, jC]) await req('POST', `/api/admin/dispatch/visits/${j}/crew`, { token: T, json: { employee_id: emp.id } });
+    const inA = await req('POST', `/api/crew/${ltok}/jobs/${jA}/checkin`, { json: {} });
+    const outA = await req('POST', `/api/crew/${ltok}/jobs/${jA}/checkout`, { json: {} });
+    const overlap = await req('POST', `/api/crew/${ltok}/jobs/${jB}/checkin`, { json: { device_at: new Date(Date.now() - 60000).toISOString() } });
+    const inB = await req('POST', `/api/crew/${ltok}/jobs/${jB}/checkin`, { json: {} });
+    await req('POST', `/api/admin/dispatch/visits/${jB}/crew`, { token: T, json: { employee_id: emp.id, remove: true } });
+    const outB = await req('POST', `/api/crew/${ltok}/jobs/${jB}/checkout`, { json: {} });
+    await req('PATCH', `/api/admin/visits/${jC}`, { token: T, json: { status: 'Cancelled' } });
+    const dispC = await req('POST', `/api/admin/dispatch/visits/${jC}/dispatch`, { token: T });
+    assert(inA.status === 200 && outA.status === 200 && overlap.status === 409 && /overlaps/.test(overlap.data.error) && inB.status === 200 && outB.status === 200 && dispC.status === 409, JSON.stringify({ inA: inA.status, outA: outA.status, overlap: overlap.status, inB: inB.status, outB: outB.status, dispC: dispC.status, dispErr: dispC.data }));
+    return 'overlap refused; checkout after unassignment ok; cancelled job not dispatchable';
+  });
   await check('Crew offline', 'A queued check-in and check-out sent twice (same client id) are applied once; a refused repeat is answered, not repeated', async () => {
     const emp = globalThis.__sch.a;
     const vis = (await req('POST', '/api/admin/visits', { token: T, json: { title: 'Offline replay check', date: '2027-01-12', start_time: '08:00', end_time: '10:00' } })).data;
