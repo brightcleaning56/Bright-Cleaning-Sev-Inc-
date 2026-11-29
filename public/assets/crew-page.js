@@ -189,10 +189,14 @@
     const checked = i => (o.checklist && o.checklist[i] !== undefined) ? o.checklist[i] : !!j.checklist[i].done;
     const label = done ? 'Completed' : inHere ? 'In progress' : j.status;
     const stripe = done ? 'done' : inHere ? 'live' : '';
+    const uc = j.unit_counts || {}, total = uc.total || 0, pctU = uc.percent || 0;
     return `<div class="card job ${stripe}" data-id="${j.id}">
+      <div class="hero-job"><div class="hero-img"><b>${total}</b><span>${total === 1 ? 'unit' : 'units'}</span></div><div class="hero-body">
       <div class="jtop"><h2>${esc(j.title)}</h2><span class="pill ${done ? 'done' : ''}">${esc(label)}</span></div>
-      <div class="meta">${esc(fmt(j.date))} · ${esc(j.start_time || '')}${j.end_time ? '–' + esc(j.end_time) : ''}</div>
+      <div class="chips"><span class="chip">${esc(fmt(j.date))} · ${esc(j.start_time || '')}${j.end_time ? '–' + esc(j.end_time) : ''}</span><span class="chip">Crew ${(j.crew || []).length}</span>${total ? `<span class="chip">Approved ${uc.approved || 0} of ${total}</span>` : ''}</div>
       <div class="meta">${esc(j.address || 'Address not set yet')}</div>
+      ${total ? `<div class="pbar"><span>Job progress</span><div class="track"><i style="width:${pctU}%"></i></div><b>${pctU}%</b></div>` : ''}
+      </div></div>
       ${j.on_site_minutes || inHere ? `<div class="meta">Time on site: ${esc(fmtMins(j.on_site_minutes || 0))}${j.break_minutes ? ' · breaks ' + esc(fmtMins(j.break_minutes)) : ''}${j.on_break ? ' · on break' : ''}</div>` : ''}
       ${j.unit_counts && j.unit_counts.total ? `<div class="meta">Units ${j.unit_counts.total} · Not started ${j.unit_counts.not_started} · In progress ${j.unit_counts.in_progress} · With office ${j.unit_counts.with_office} · Sent back ${j.unit_counts.sent_back} · Approved ${j.unit_counts.approved} (${j.unit_counts.percent}%)</div>` : ''}
       <div class="tags">${pending ? '<span class="pill">Waiting to send</span>' : ''}${j.dispatched ? '' : '<span class="pill">Upcoming · office confirms</span>'}</div>
@@ -230,6 +234,7 @@
   function render() {
     const ov = overlay(), q = queue(), today = todayStr();
     $('#who').textContent = d.employee.name;
+    $('#av').textContent = String(d.employee.name || '').split(' ').map(w => w[0] || '').join('').slice(0, 2).toUpperCase() || '?';
     const clockedIn = d.clocked_in ? hm(d.clocked_in.since) : null;
     $('#sub').textContent = `${d.employee.role || ''}${d.employee.crew ? ' · Crew ' + d.employee.crew : ''}${clockedIn ? ' · Checked in since ' + clockedIn : ''}`;
     document.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('on', b.dataset.view === view));
@@ -380,8 +385,12 @@
     const beforeOk = !p.before_missing.length;
     const ready = beforeOk && !p.checklist_open && !p.after_missing.length && !ro;
     const why = [beforeOk ? '' : 'the required before photos', p.checklist_open ? `${p.checklist_open} checklist item(s)` : '', p.after_missing.length ? 'the required after photos' : ''].filter(Boolean);
+    const flags = [true, beforeOk, !p.checklist_open, !p.after_missing.length, ro]; // unit info, before, checklist, after, send
+    const active = flags.findIndex(f => !f);
     const tiles = stage => UNIT_REQ.map(a => unitTile(u, stage, a, true, ro)).concat(UNIT_OPT.map(a => unitTile(u, stage, a, false, ro))).join('');
     return `<div class="uwork" data-unit-work="${u.id}">
+      <ol class="stepper" aria-label="Unit steps">${['Unit info', 'Before photos', 'Checklist', 'After photos', 'Send'].map((s, i) => `<li class="${flags[i] ? 'done' : i === active ? 'on' : ''}"><span class="dot">${flags[i] ? '&#10003;' : i + 1}</span>${s}</li>`).join('')}</ol>
+      <div class="udet"><b>Unit details</b><div class="muted">${esc([u.building, u.floor ? 'Floor ' + u.floor : '', u.phase ? 'Phase ' + u.phase : '', u.unit_type].filter(Boolean).join(' · ') || 'No details recorded')}</div></div>
       <div class="ugrid"><b>Unit ${esc(u.unit_number)}</b><span class="pill">${esc(u.display_status || unitStatus(u.status))}</span></div>
       ${u.status === 'Correction' ? `<div class="msg err">Sent back by the office: ${esc(u.review_note || 'see the office')}. Fix it, then send again.</div>` : ''}
       ${u.status === 'Submitted' ? '<div class="msg good">Sent to the office. It stays locked until they review it.</div>' : ''}

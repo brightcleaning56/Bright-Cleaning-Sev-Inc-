@@ -58,11 +58,38 @@
   .utile.done { border-style: solid; border-color: var(--green); } .utile.done small { color: var(--green); font-weight: 700; }
   .utile.req { border-color: var(--red); } .utile.req small { color: var(--red); font-weight: 700; }
   .uwork button.ok.big { width: 100%; margin-top: 8px; }
+/* Markup v2: header avatar, job hero, progress, unit stepper, bottom nav */
+  .av { width: 42px; height: 42px; border-radius: 50%; background: #1f6fd1; color: #fff; display: inline-flex; align-items: center; justify-content: center; font-weight: 800; flex: none; border: 2px solid #fff; }
+  header .who { display: flex; align-items: center; gap: 10px; }
+  header .who > div { text-align: right; }
+  .hero-job { display: grid; grid-template-columns: minmax(86px, 120px) minmax(0, 1fr); gap: 12px; align-items: start; }
+  .hero-img { min-height: 112px; border-radius: 14px; background: linear-gradient(160deg, #a9c3dd, #4f7aa3 62%, #223f5e); color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+  .hero-img b { font-size: 28px; line-height: 1; } .hero-img span { font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; opacity: .9; }
+  .hero-body { min-width: 0; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
+  .chip { background: #f3f7fb; border: 1px solid var(--line); border-radius: 10px; padding: 6px 9px; font-size: 13px; color: #10263e; font-weight: 600; }
+  .pbar { display: flex; align-items: center; gap: 10px; margin: 8px 0 2px; font-weight: 700; font-size: 14px; }
+  .pbar .track { flex: 1; height: 10px; background: #e6edf5; border-radius: 999px; overflow: hidden; min-width: 0; }
+  .pbar .track i { display: block; height: 100%; background: var(--green); border-radius: 999px; }
+  .job .actions { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
+  .stepper { display: flex; list-style: none; padding: 0; margin: 10px 0 12px; gap: 4px; }
+  .stepper li { flex: 1; min-width: 0; text-align: center; font-size: 12px; color: var(--muted); font-weight: 600; }
+  .stepper .dot { display: inline-flex; width: 30px; height: 30px; border-radius: 50%; align-items: center; justify-content: center; background: #e6edf5; color: var(--muted); font-weight: 800; margin-bottom: 4px; }
+  .stepper li.done .dot { background: var(--green); color: #fff; }
+  .stepper li.on .dot { background: var(--blue); color: #fff; } .stepper li.on { color: var(--blue); font-weight: 800; }
+  .udet { background: #f7fafd; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin: 6px 0 10px; }
+  .uwork .utiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .utile { min-height: 84px; text-align: center; align-items: center; }
+  .uwork button.ok.big { border-radius: 14px; }
+  .bottom { position: fixed; left: 0; right: 0; bottom: 0; background: #fff; border-top: 1px solid var(--line); display: flex; justify-content: space-around; gap: 4px; padding: 6px max(8px, env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); z-index: 6; }
+  .bottom button { flex: 1 1 0; min-width: 0; min-height: 52px; background: transparent; color: var(--muted); font-size: 12px; font-weight: 700; padding: 4px 2px; border-radius: 12px; }
+  .bottom button.on { color: var(--blue); background: #eaf2fd; }
+  main { padding-bottom: 104px !important; }
 </style></head>
 <body>
 <header>
-  <div class="brand"><small>Bright Clean Operations</small><b>Crew Portal</b><small id="ver" style="color:#9fb6cc">Version 13 · Units</small></div>
-  <div class="who"><b id="who">Loading…</b><small id="sub"></small></div>
+  <div class="brand"><small>Bright Clean Operations</small><b>Crew Portal</b><small id="ver" style="color:#9fb6cc">Version 14 · New layout</small></div>
+  <div class="who"><div><b id="who">Loading…</b><small id="sub"></small></div><span id="av" class="av" aria-hidden="true"></span></div>
 </header>
 <nav class="tabs" aria-label="Crew portal">
   <button type="button" data-view="jobs" class="on">My jobs</button>
@@ -84,4 +111,11 @@
   <div id="v-messages" hidden></div>
   <div id="v-profile" hidden></div>
 </main>
+<nav class="bottom" aria-label="Quick links">
+  <button type="button" data-view="jobs" class="on">Home</button>
+  <button type="button" data-view="units">Units</button>
+  <button type="button" data-view="photos">Photos</button>
+  <button type="button" data-view="messages">Messages</button>
+  <button type="button" data-view="profile">More</button>
+</nav>
 <script src="/assets/crew-page.js"></script></body></html>
