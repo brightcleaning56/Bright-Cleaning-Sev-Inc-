@@ -13,7 +13,7 @@ const OPEN_VISIT = ['Cancelled', 'Skipped', 'Done'];
 const ISSUE_CATEGORIES = ['Safety', 'Damage / incident', 'Equipment', 'Customer request', 'Other'];
 const UNIT_TYPES = ['Apartment', 'Office', 'Room', 'Area', 'Other'];
 
-module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J, clean, crewAuth, assigned }) {
+module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J, clean, crewAuth, assigned, roleOf, notifyOffice }) {
   db.exec(`CREATE TABLE IF NOT EXISTS visit_units(
     id INTEGER PRIMARY KEY AUTOINCREMENT, visit_id INTEGER NOT NULL, location_key TEXT NOT NULL,
     unit_number TEXT NOT NULL, building TEXT, floor TEXT, phase TEXT, unit_type TEXT, notes TEXT,
@@ -197,6 +197,7 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
     db.prepare("UPDATE visit_units SET status='Submitted', submitted_at=?, review_note=NULL, updated_at=? WHERE id=?").run(t, t, u.id);
     logEvent(u.id, e.name, 'sent to office', null);
     db.prepare("INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)").run(e.name, 'submitted unit', 'visit', v.id, `${v.title}: unit ${u.unit_number}`, t);
+    if (notifyOffice) notifyOffice(`Unit ready for review: ${v.title} · unit ${u.unit_number}`, `${e.name} sent unit ${u.unit_number} on ${v.title} (${v.date}) to the office.\nOpen: https://brightclean.net/admin/#schedule`);
     res.json({ unit: unitView(unitOf(v.id, u.id)) });
   });
 
@@ -227,6 +228,7 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
   });
   // Approve a unit (it leaves the active list and stays in history) or return it to the correction queue with a note.
   app.post('/api/admin/visits/:id/units/:uid/review', auth, (req, res) => {
+    if (!require('./roles').canRunOperations(roleOf(req))) return res.status(403).json({ error: 'Only an owner, manager or supervisor can approve or return units.' });
     const v = visitOf(req.params.id); if (!v) return res.status(404).json({ error: 'Job not found.' });
     const u = unitOf(v.id, req.params.uid); if (!u) return res.status(404).json({ error: 'Unit not found on this job.' });
     const decision = String((req.body || {}).decision || '');

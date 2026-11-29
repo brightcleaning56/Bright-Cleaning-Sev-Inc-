@@ -413,7 +413,7 @@ function createCrewReceipt(db, { employee, project_id, vendor, amount, descripti
   const amt = r2(amount);
   if (!(amt > 0)) throw new Error('The amount must be above zero.');
   if (!file || !file.filename) throw new Error('Attach a photo or PDF of the receipt.');
-  const date = isDate(bill_date) ? bill_date : new Date().toISOString().slice(0, 10);
+  const date = isDate(bill_date) ? bill_date : bizdate.today();
   const cat = ['materials', 'equipment', 'travel', 'other'].includes(category) ? category : 'materials';
   const pid = project_id ? Number(project_id) : null;
   return db.transaction(() => {

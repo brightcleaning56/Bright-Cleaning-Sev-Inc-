@@ -27,7 +27,7 @@ const auth = (req, res, next) => { req.user = { email: 'owner@t.test' }; next();
 const logAction = (req, action, entity, id, details) => logs.push({ action, details });
 const J = (s, d) => { try { return JSON.parse(s || '') || d; } catch { return d; } };
 const clean = (v, n) => (v == null ? '' : String(v)).trim().slice(0, n);
-const C = mod(app, { db, auth, logAction, who: req => req.user.email, now: () => new Date().toISOString(), J, clean, crewAuth, assigned });
+const C = mod(app, { db, auth, logAction, who: req => req.user.email, now: () => new Date().toISOString(), J, clean, crewAuth, assigned, roleOf: req => (req.user.role || 'owner'), notifyOffice: () => {} });
 
 // Stores a photo the same way the photo route does (documents row with unit columns).
 function storePhoto(u, area, stage) {
