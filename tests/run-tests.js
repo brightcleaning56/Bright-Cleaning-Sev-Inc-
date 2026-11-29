@@ -4865,6 +4865,45 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     await req('PATCH', '/api/admin/employees/' + eid, { token: T, json: { active: false } });
     return 'upcoming job shown to the signed-in crew; photo uploaded from the session; refused without sign-in';
   });
+  await check('Crew units', 'A job with units: the crew adds a unit, its checklist waits for the before photos, unit photos are tied to the unit, and the office sees the unit', async () => {
+    const emp = await req('POST', '/api/admin/employees', { token: T, json: { name: 'Unit Crew Test', email: 'unit.crew@t.test', phone: '5155550177', role: 'Cleaner' } });
+    const eid = emp.data.id || (emp.data.employee && emp.data.employee.id);
+    assert(eid, 'employee not created: ' + emp.status);
+    await req('POST', '/api/admin/employees/' + eid + '/crew-pin', { token: T, json: { pin: '770118' } });
+    const today = require('../bizdate').today();
+    const vis = await req('POST', '/api/admin/visits', { token: T, json: { title: 'Unit job', date: today, start_time: '09:00', end_time: '12:00', address: '17 Unit Way' } });
+    const vid = vis.data.id || (vis.data.visit && vis.data.visit.id);
+    assert(vid, 'visit not created');
+    await req('POST', '/api/admin/dispatch/visits/' + vid + '/crew', { token: T, json: { employee_id: eid } });
+    const si = await req('POST', '/api/crew/login', { json: { login: 'unit.crew@t.test', pin: '770118' } });
+    assert(si.status === 200 && cookieOf(si), 'sign in should work');
+    const auth = { Cookie: cookieOf(si) };
+    const add = await req('POST', '/api/crew/me/jobs/' + vid + '/units', { headers: auth, json: { unit_number: '102', building: 'Building A', floor: '1' } });
+    assert(add.status === 201 && add.data.unit && add.data.unit.id, 'unit should be added, got ' + add.status + ' ' + JSON.stringify(add.data));
+    const uid = add.data.unit.id;
+    const tick = await req('POST', '/api/crew/me/jobs/' + vid + '/units/' + uid + '/checklist', { headers: auth, json: { index: 0, done: true } });
+    assert(tick.status === 409 && /before photos first/.test(tick.data.error || ''), 'checklist should wait for before photos, got ' + tick.status);
+    const noUnit = new FormData();
+    noUnit.append('photos', new Blob([Buffer.from('89504e470d0a1a0a', 'hex')], { type: 'image/png' }), 'kitchen.png');
+    noUnit.append('stage', 'Before');
+    const refused = await req('POST', '/api/crew/me/jobs/' + vid + '/photos', { headers: auth, body: noUnit });
+    assert(refused.status === 400 && /unit/i.test(refused.data.error || ''), 'a photo with no unit should be refused, got ' + refused.status);
+    const fd = new FormData();
+    fd.append('photos', new Blob([Buffer.from('89504e470d0a1a0a', 'hex')], { type: 'image/png' }), 'living.png');
+    fd.append('stage', 'Before'); fd.append('unit_id', String(uid)); fd.append('area', 'Living room');
+    const up = await req('POST', '/api/crew/me/jobs/' + vid + '/photos', { headers: auth, body: fd });
+    assert(up.status === 201, 'unit photo should upload, got ' + up.status + ' ' + JSON.stringify(up.data).slice(0, 200));
+    const office = await req('GET', '/api/admin/visits/' + vid + '/units', { token: T });
+    const u = (office.data.units || [])[0];
+    assert(u && u.unit_number === '102' && u.progress.before_missing.includes('Kitchen') && !u.progress.before_missing.includes('Living room'), 'office should see the unit and its missing before areas: ' + JSON.stringify(office.data).slice(0, 300));
+    const photos = await req('GET', '/api/admin/visits/' + vid + '/photos', { token: T });
+    const tied = (photos.data.photos || []).find(p => p.unit_id === uid);
+    assert(tied && tied.unit_area === 'Living room' && tied.unit_stage === 'Before' && /Unit 102/.test(tied.title), 'photo should be tied to the unit: ' + JSON.stringify(tied));
+    const sub = await req('POST', '/api/crew/me/jobs/' + vid + '/submit', { headers: auth, json: {} });
+    assert(sub.status === 409, 'the job should not go to the office while the unit is open, got ' + sub.status);
+    await req('PATCH', '/api/admin/employees/' + eid, { token: T, json: { active: false } });
+    return 'unit added; checklist gated by before photos; photo without a unit refused; unit photo tied to unit 102 and seen by the office; job held until the unit is ready';
+  });
   await check('Work queue', 'Email: a new email is in Needs Attention; a follow-up for a future date leaves Today and shows in Scheduled; it returns on its date; handled emails are Completed; opening it changes nothing', async () => {
     const pdb = new Database(path.join(dataDir, 'brightclean.db'));
     const mid = pdb.prepare("INSERT INTO inbox_messages(graph_id,from_addr,from_name,subject,preview,received_at,created_at) VALUES(?,?,?,?,?,?,?)")

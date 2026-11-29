@@ -43,6 +43,21 @@
   textarea, select { width: 100%; padding: 10px; border: 1px solid var(--line); border-radius: 10px; font: inherit; background: #fff; }
   .bubble { max-width: 85%; padding: 8px 12px; border-radius: 12px; margin: 6px 0; } .bubble.me { background: #e6f0fd; margin-left: auto; } .bubble.office { background: #f1f5f9; }
   .bubble small { color: var(--muted); display: block; }
+  /* Unit workstation */
+  details.uwrap > summary { font-weight: 700; color: var(--navy); }
+  .urow { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
+  .urow.on { background: #f3f8ff; }
+  .uform, .uwork { margin-top: 10px; } .uwork .sec { margin-top: 12px; }
+  .ugrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; align-items: end; margin: 6px 0; }
+  .ugrid label, .uform label { display: block; font-size: 14px; color: var(--muted); min-width: 0; }
+  .ugrid input, .ugrid select, .uform input { width: 100%; min-height: 44px; margin-top: 3px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; font: inherit; background: #fff; color: #10263e; }
+  .uform .primary { margin-top: 8px; width: 100%; }
+  .utiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .utile { position: relative; border: 1.5px dashed var(--line); border-radius: 12px; padding: 10px; min-height: 64px; display: flex; flex-direction: column; justify-content: center; font-size: 14px; cursor: pointer; background: #fff; min-width: 0; }
+  .utile b { font-size: 14px; } .utile small { color: var(--muted); }
+  .utile.done { border-style: solid; border-color: var(--green); } .utile.done small { color: var(--green); font-weight: 700; }
+  .utile.req { border-color: var(--red); } .utile.req small { color: var(--red); font-weight: 700; }
+  .uwork button.ok.big { width: 100%; margin-top: 8px; }
 </style></head>
 <body>
 <header>

@@ -1,0 +1,116 @@
+// Checks the crew page's unit workstation in a browser-like page (jsdom): the units section shows the job's units,
+// opening a unit shows its five steps, and the checklist and submit stay locked until the before photos are on file.
+// Run: node tests/crew-units-ui-test.js
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const { JSDOM, VirtualConsole } = require('jsdom');
+
+const root = path.join(__dirname, '..');
+const html = fs.readFileSync(path.join(root, 'public', 'crew.html'), 'utf8');
+const script = fs.readFileSync(path.join(root, 'public', 'assets', 'crew-page.js'), 'utf8');
+
+const area = (stage, a, n) => ({ stage, area: a, count: n });
+// Unit 102: before photos are missing for Kitchen, Bathrooms and Bedrooms; the checklist has two items.
+const unit = {
+  id: 5, unit_number: '102', building: 'Building A', floor: '1', phase: 'Phase 1', unit_type: '2 Bed / 2 Bath', notes: '',
+  status: 'In progress', review_note: null, submitted_at: null,
+  checklist: [{ text: 'Kitchen counters and sink', done: false }, { text: 'Floors vacuumed and mopped', done: false }],
+  progress: { before_missing: ['Kitchen', 'Bathrooms', 'Bedrooms'], after_missing: ['Living room', 'Kitchen', 'Bathrooms', 'Bedrooms'],
+    checklist_total: 2, checklist_open: 2, photos: [area('Before', 'Living room', 1)] },
+};
+const payload = {
+  employee: { name: 'Sam Crew', role: 'Cleaner', crew: 'A' }, date: '2026-11-28', clocked_in: null,
+  jobs: [{ id: 1, title: 'Goldfinch Lofts final clean', date: '2026-11-28', start_time: '09:00', end_time: '12:00', address: '3404 Ingersoll Ave',
+    status: 'In progress', dispatched: true, review_status: null, review_note: null, on_my_way_at: null, on_site_minutes: 0, on_break: false,
+    notes: [], instructions: '', equipment: '', rooms: '', customer_requests: '', checklist: [{ text: 'Visit-level item', done: false }],
+    crew: ['Sam Crew'], access: '', site_contact: '', safety: '', arrived_at: '2026-11-28T09:00:00Z', completed_at: null, units: [unit] }],
+};
+
+(async () => {
+  const vc = new VirtualConsole();
+  const errors = [];
+  vc.on('jsdomError', e => errors.push(String(e && e.message || e)));
+  const dom = new JSDOM(html.replace('<script src="/assets/crew-page.js"></script>', ''), {
+    url: 'https://brightclean.net/crew/tok-test-123', runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: vc,
+  });
+  const w = dom.window;
+  w.fetch = async (url) => {
+    const body = /\/api\/crew\//.test(String(url)) ? payload : {};
+    return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body), headers: { get: () => null } };
+  };
+  w.prompt = () => null; w.confirm = () => true; w.alert = () => {};
+  Object.defineProperty(w.navigator, 'onLine', { value: true, configurable: true });
+  w.eval(script);
+
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  let failures = 0; const lines = [];
+  const check = (name, fn) => { try { const note = fn(); lines.push(`PASS  ${name}${note ? ' — ' + note : ''}`); } catch (e) { failures++; lines.push(`FAIL  ${name} — ${e.message}`); } };
+
+  await wait(300);
+  const doc = w.document;
+  check('Units section lists the job\'s units', () => {
+    const summary = [...doc.querySelectorAll('details.uwrap > summary')].map(s => s.textContent.trim());
+    assert.ok(summary.some(s => /Units \(1\)/.test(s)), 'summary: ' + summary.join(' | '));
+    const row = doc.querySelector('.urow');
+    assert.ok(row && /Unit 102/.test(row.textContent), 'unit row missing');
+    assert.ok(/Before 1\/4/.test(row.textContent), 'before progress: ' + row.textContent.replace(/\s+/g, ' '));
+    return 'Unit 102 shown with progress Before 1/4';
+  });
+  check('Visit-level checklist and photo buttons are hidden for a job with units', () => {
+    const visitPhotos = doc.querySelector('#v-jobs .photos[hidden]');
+    assert.ok(visitPhotos, 'visit-level photos should be hidden');
+    const visitChecklist = [...doc.querySelectorAll('ul.check')].filter(ul => /Visit-level item/.test(ul.textContent));
+    assert.strictEqual(visitChecklist.length, 0, 'visit-level checklist should not show for unit jobs');
+  });
+
+  // Open the unit
+  const openBtn = doc.querySelector('[data-unit-open="5"]');
+  check('Open the unit shows its five steps', () => {
+    assert.ok(openBtn, 'open button missing');
+    openBtn.click();
+    return null;
+  });
+  await wait(50);
+  check('Unit workstation shows the five steps in order', () => {
+    const work = doc.querySelector('[data-unit-work="5"]');
+    assert.ok(work, 'workstation not shown after opening the unit');
+    const steps = [...work.querySelectorAll('.sec')].map(s => s.textContent.trim());
+    assert.deepStrictEqual(steps.map(s => s.replace(/\s*\(.*\)$/, '')), ['1. Before photos', '2. Checklist', '3. During photos', '4. After photos', '5. Send to office']);
+    return steps.length + ' steps';
+  });
+  check('Required before areas are marked, the done one shows its count', () => {
+    const tiles = [...doc.querySelectorAll('[data-unit-work="5"] .utiles')][0].querySelectorAll('.utile');
+    const kitchen = [...tiles].find(t => /Kitchen/.test(t.textContent));
+    const living = [...tiles].find(t => /Living room/.test(t.textContent));
+    assert.ok(kitchen.classList.contains('req'), 'Kitchen should show Required');
+    assert.ok(living.classList.contains('done') && /1 photo/.test(living.textContent), 'Living room should show done');
+    return null;
+  });
+  check('Checklist is locked until the required before photos are done', () => {
+    const boxes = [...doc.querySelectorAll('[data-unit-work="5"] [data-unit-ck]')];
+    assert.strictEqual(boxes.length, 2);
+    assert.ok(boxes.every(b => b.disabled), 'checkboxes should be disabled');
+    return 'both items disabled';
+  });
+  check('Send to office is disabled and says what is still needed', () => {
+    const btn = doc.querySelector('[data-unit-submit="5"]');
+    assert.ok(btn && btn.disabled, 'submit should be disabled');
+    const need = doc.querySelector('[data-unit-work="5"] p.muted').textContent;
+    assert.ok(/required before photos/.test(need) && /checklist item/.test(need) && /after photos/.test(need), need);
+    return need.trim();
+  });
+  check('Adding a unit form is offered on an open job', () => {
+    assert.ok(doc.querySelector('[data-unit-add]'), 'add-unit form missing');
+    assert.ok(doc.querySelector('[data-unit-add] input[name="unit_number"][required]'), 'unit number should be required');
+  });
+
+  check('No script errors on the page', () => {
+    assert.strictEqual(errors.length, 0, errors.join('; '));
+  });
+
+  for (const l of lines) console.log(l);
+  console.log(`\n${lines.length - failures}/${lines.length} crew unit page checks passed`);
+  w.close();
+  process.exit(failures ? 1 : 0);
+})();

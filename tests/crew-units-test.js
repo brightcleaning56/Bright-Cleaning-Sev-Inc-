@@ -1,0 +1,192 @@
+// Checks the crew unit workstation (crew-units.js): each unit keeps its own photos, checklist and status, and the
+// server enforces the order: before photos, then the checklist, then after photos, then the office.
+// The office can approve a unit (it stays in history) or return it to the correction queue.
+// Run: node tests/crew-units-test.js
+const assert = require('assert');
+const Database = require('better-sqlite3');
+const express = require('express');
+
+const db = new Database(':memory:');
+db.exec(`CREATE TABLE visits(id INTEGER PRIMARY KEY, title TEXT, date TEXT, status TEXT, checklist TEXT DEFAULT '[]', project_id INTEGER, customer_id INTEGER, type TEXT);
+  CREATE TABLE visit_crew(visit_id INTEGER, employee_id INTEGER, PRIMARY KEY(visit_id, employee_id));
+  CREATE TABLE documents(id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER, customer_id INTEGER, title TEXT, kind TEXT, file_name TEXT, file_url TEXT, size INTEGER, uploaded_by TEXT, created_at TEXT, visit_id INTEGER);
+  CREATE TABLE audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT, action TEXT, entity TEXT, entity_id INTEGER, details TEXT, created_at TEXT);
+  INSERT INTO visits(id,title,date,status,checklist) VALUES(1,'Goldfinch Lofts final clean','2026-11-28','Scheduled','[{"text":"Kitchen counters and sink","done":false},{"text":"Floors vacuumed and mopped","done":false}]');
+  INSERT INTO visits(id,title,date,status) VALUES(2,'Closed job','2026-11-20','Done');
+  INSERT INTO visit_crew(visit_id,employee_id) VALUES(1,7),(2,7);`);
+
+const mod = require('../crew-units');
+const logs = [];
+const app = express();
+app.use(express.json());
+// Stand-ins for sched.js: the crew member is employee 7 when the request says so; the office user is always allowed.
+const crewAuth = (req, res) => { if (req.headers['x-crew'] !== '7') { res.status(401).json({ error: 'Sign in' }); return null; } return { id: 7, name: 'Sam Crew' }; };
+const assigned = (e, vid) => db.prepare('SELECT v.* FROM visit_crew c JOIN visits v ON v.id=c.visit_id WHERE c.employee_id=? AND v.id=?').get(e.id, Number(vid));
+const auth = (req, res, next) => { req.user = { email: 'owner@t.test' }; next(); };
+const logAction = (req, action, entity, id, details) => logs.push({ action, details });
+const J = (s, d) => { try { return JSON.parse(s || '') || d; } catch { return d; } };
+const clean = (v, n) => (v == null ? '' : String(v)).trim().slice(0, n);
+const C = mod(app, { db, auth, logAction, who: req => req.user.email, now: () => new Date().toISOString(), J, clean, crewAuth, assigned });
+
+// Stores a photo the same way the photo route does (documents row with unit columns).
+function storePhoto(u, area, stage) {
+  const meta = C.recordUnitPhoto(u, area, stage);
+  db.prepare("INSERT INTO documents(project_id,customer_id,title,kind,file_name,file_url,size,uploaded_by,created_at,visit_id,unit_id,unit_area,unit_stage) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)")
+    .run(null, null, meta.title, 'Photos', 'p.jpg', '/api/files/p.jpg', 5, 'crew: Sam Crew', new Date().toISOString(), u.visit_id || 1, meta.unit_id, meta.unit_area, meta.unit_stage);
+}
+const unitRow = id => db.prepare('SELECT * FROM visit_units WHERE id=?').get(id);
+
+let server;
+const results = [];
+async function call(method, path, body) {
+  const r = await fetch('http://127.0.0.1:' + server.address().port + path, { method, headers: { 'Content-Type': 'application/json', 'x-crew': '7' }, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(() => ({}));
+  return { status: r.status, data: j };
+}
+async function check(name, fn) {
+  try { const note = await fn(); results.push(['ok', name, note || '']); }
+  catch (e) { results.push(['FAIL', name, e.message]); }
+}
+
+(async () => {
+  server = app.listen(0);
+  const base = '/api/crew/me/jobs/1/units';
+  let uid;
+
+  await check('Add a unit', async () => {
+    const r = await call('POST', base, { unit_number: '102', building: 'Building A', floor: '1', phase: 'Phase 1', unit_type: '2 Bed / 2 Bath' });
+    assert.strictEqual(r.status, 201, JSON.stringify(r.data));
+    uid = r.data.unit.id;
+    assert.strictEqual(r.data.unit.status, 'In progress');
+    assert.strictEqual(r.data.unit.checklist.length, 2, 'checklist is copied from the job');
+    assert.strictEqual(r.data.unit.checklist[0].done, false);
+    const again = await call('POST', base, { unit_number: '102', building: 'Building A', floor: '1', phase: 'Phase 2' });
+    assert.strictEqual(again.status, 200);
+    assert.strictEqual(again.data.unit.id, uid, 'same unit is updated, not duplicated');
+    assert.strictEqual(again.data.unit.phase, 'Phase 2');
+    return 'unit 102 added, checklist copied (2 items), repeat updates the same unit';
+  });
+
+  await check('Unit number required', async () => {
+    const r = await call('POST', base, { unit_number: '  ' });
+    assert.strictEqual(r.status, 400);
+  });
+
+  await check('Closed job takes no new units', async () => {
+    const r = await call('POST', '/api/crew/me/jobs/2/units', { unit_number: '1' });
+    assert.strictEqual(r.status, 409);
+  });
+
+  await check('Checklist locked until required before photos are on file', async () => {
+    const r = await call('POST', base + '/' + uid + '/checklist', { index: 0, done: true });
+    assert.strictEqual(r.status, 409);
+    assert.match(r.data.error, /before photos first: Living room, Kitchen, Bathrooms, Bedrooms/);
+    return 'refused with the list of missing areas';
+  });
+
+  await check('Photo must name the unit, area and stage', async () => {
+    const u = unitRow(uid);
+    assert.match(C.checkUnitPhoto({ id: 1 }, { area: 'Kitchen', stage: 'Before' }).error, /Choose the unit/);
+    assert.match(C.checkUnitPhoto({ id: 1 }, { unit_id: uid, area: 'Garage', stage: 'Before' }).error, /area/);
+    assert.match(C.checkUnitPhoto({ id: 1 }, { unit_id: uid, area: 'Kitchen', stage: 'Later' }).error, /Before, During or After/);
+    assert.match(C.checkUnitPhoto({ id: 1 }, { unit_id: 999, area: 'Kitchen', stage: 'Before' }).error, /not on this job/);
+    const ok = C.checkUnitPhoto({ id: 1 }, { unit_id: uid, area: 'Kitchen', stage: 'Before' });
+    assert.ok(ok.unit && ok.unit.id === uid);
+  });
+
+  await check('Photo titles and unit columns', async () => {
+    storePhoto({ ...unitRow(uid), visit_id: 1 }, 'Kitchen', 'Before');
+    const row = db.prepare('SELECT title, unit_id, unit_area, unit_stage FROM documents WHERE unit_id=?').get(uid);
+    assert.strictEqual(row.title, 'Before – Unit 102 · Kitchen');
+    assert.strictEqual(row.unit_area, 'Kitchen');
+    assert.strictEqual(row.unit_stage, 'Before');
+  });
+
+  await check('Optional areas are not required', async () => {
+    const before = ['Living room', 'Bathrooms', 'Bedrooms'];
+    for (const a of before) storePhoto({ ...unitRow(uid), visit_id: 1 }, a, 'Before');
+    storePhoto({ ...unitRow(uid), visit_id: 1 }, 'Floors', 'Before');
+    // Required before photos are all in now, so the checklist opens
+    const c = await call('POST', base + '/' + uid + '/checklist', { index: 0, done: true });
+    assert.strictEqual(c.status, 200, JSON.stringify(c.data));
+    assert.strictEqual(c.data.unit.checklist[0].done, true);
+    assert.strictEqual(c.data.unit.progress.before_missing.length, 0);
+    return 'floors photo optional; checklist opens once the four required before areas are on file';
+  });
+
+  await check('Send to office refused while items or after photos are missing', async () => {
+    const r = await call('POST', base + '/' + uid + '/submit', {});
+    assert.strictEqual(r.status, 409);
+    assert.match(r.data.error, /checklist item/);
+    const c = await call('POST', base + '/' + uid + '/checklist', { index: 1, done: true });
+    assert.strictEqual(c.status, 200);
+    const s = await call('POST', base + '/' + uid + '/submit', {});
+    assert.strictEqual(s.status, 409);
+    assert.match(s.data.error, /after photos first: Living room, Kitchen, Bathrooms, Bedrooms/);
+    return 'refused, listing the four after areas';
+  });
+
+  await check('Visit cannot be sent while a unit is open', async () => {
+    const msg = C.visitUnitsBlock(1, 'submit');
+    assert.match(msg, /1 unit\(s\) are not ready to send: 102/);
+  });
+
+  await check('Unit sent once after photos are in; then locked', async () => {
+    for (const a of ['Living room', 'Kitchen', 'Bathrooms', 'Bedrooms']) storePhoto({ ...unitRow(uid), visit_id: 1 }, a, 'After');
+    const s = await call('POST', base + '/' + uid + '/submit', {});
+    assert.strictEqual(s.status, 200, JSON.stringify(s.data));
+    assert.strictEqual(s.data.unit.status, 'Submitted');
+    const lock = await call('POST', base + '/' + uid + '/checklist', { index: 0, done: false });
+    assert.strictEqual(lock.status, 409);
+    const again = await call('POST', base + '/' + uid + '/submit', {});
+    assert.strictEqual(again.status, 409);
+    assert.match(C.checkUnitPhoto({ id: 1 }, { unit_id: uid, area: 'Kitchen', stage: 'During' }).error, /with the office/);
+    return 'status Submitted; checklist, submit and photos refused until returned';
+  });
+
+  await check('Office returns a unit with a reason', async () => {
+    const noNote = await call('POST', '/api/admin/visits/1/units/' + uid + '/review', { decision: 'return' });
+    assert.strictEqual(noNote.status, 400);
+    const r = await call('POST', '/api/admin/visits/1/units/' + uid + '/review', { decision: 'return', note: 'Kitchen grease on the hood' });
+    assert.strictEqual(r.status, 200);
+    assert.strictEqual(r.data.unit.status, 'Correction');
+    assert.strictEqual(r.data.unit.review_note, 'Kitchen grease on the hood');
+  });
+
+  await check('Returned unit reopens for the crew, then can be sent again', async () => {
+    storePhoto({ ...unitRow(uid), visit_id: 1 }, 'Kitchen', 'During');
+    assert.strictEqual(unitRow(uid).status, 'In progress', 'photo on a returned unit reopens it');
+    const s = await call('POST', base + '/' + uid + '/submit', {});
+    assert.strictEqual(s.status, 200, JSON.stringify(s.data));
+  });
+
+  await check('Office approves: unit leaves the active list, job readiness follows', async () => {
+    const early = await call('POST', '/api/admin/visits/1/units/' + uid + '/review', { decision: 'approve' });
+    assert.strictEqual(early.status, 200);
+    assert.strictEqual(early.data.unit.status, 'Done');
+    const bad = await call('POST', '/api/admin/visits/1/units/' + uid + '/review', { decision: 'approve' });
+    assert.strictEqual(bad.status, 409, 'an approved unit cannot be approved again');
+    assert.strictEqual(C.visitUnitsBlock(1, 'complete'), null);
+    const approved = await call('POST', base + '/' + uid + '/checklist', { index: 0, done: false });
+    assert.strictEqual(approved.status, 409);
+  });
+
+  await check('Office view lists units with counts', async () => {
+    const r = await call('GET', '/api/admin/units', undefined);
+    assert.strictEqual(r.status, 200);
+    assert.strictEqual(r.data.units.length, 1);
+    assert.strictEqual(r.data.counts.Done, 1);
+    assert.strictEqual(r.data.units[0].building, 'Building A');
+    return `counts ${JSON.stringify(r.data.counts)}`;
+  });
+
+  // Fails the run on any failed check
+  let failed = 0;
+  for (const [status, name, note] of results) {
+    console.log(`${status === 'ok' ? 'PASS' : 'FAIL'}  ${name}${note ? ' — ' + note : ''}`);
+    if (status !== 'ok') failed++;
+  }
+  server.close();
+  console.log(`\n${results.length - failed}/${results.length} crew unit checks passed`);
+  process.exit(failed ? 1 : 0);
+})();

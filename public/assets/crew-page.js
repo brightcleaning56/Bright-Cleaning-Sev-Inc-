@@ -108,7 +108,7 @@
       const items = await pendingPhotos().catch(() => []);
       for (const it of items) {
         try {
-          const fd = new FormData(); fd.append('stage', it.stage); fd.append('photos', it.blob, it.name || 'photo.jpg');
+          const fd = new FormData(); fd.append('stage', it.stage); if (it.unit_id) { fd.append('unit_id', String(it.unit_id)); fd.append('area', it.area || ''); } fd.append('photos', it.blob, it.name || 'photo.jpg');
           const r = await fetch(`/api/crew/${it.token}/jobs/${it.visitId}/photos`, { method: 'POST', headers: authHdr(), body: fd });
           if (!r.ok) continue; // keep it and try again later
           await removePhoto(it.key); sent++;
@@ -204,11 +204,12 @@
           : rv === 'Approved' ? '<button class="ok big" data-a="complete">Mark complete<small>Job approved</small></button>'
           : '<button class="ok big" data-a="submit">Submit for review<small>Checklist and photos</small></button>'}
       </div>`}
-      <div class="photos"><b>Photos</b>
+      <div class="photos" ${(j.units || []).length ? 'hidden' : ''}><b>Photos</b>
         <label class="btn ghost ph-up">Before<input type="file" accept="image/*" multiple style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden" data-ph="Before"></label>
         <label class="btn ghost ph-up">During<input type="file" accept="image/*" multiple style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden" data-ph="During"></label>
         <label class="btn ghost ph-up">After<input type="file" accept="image/*" multiple style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden" data-ph="After"></label>
       </div>
+      ${unitsSection(j, done)}
       <div class="photos"><b>Job notes</b><span class="muted">Saved on this job for the office to read at review</span></div>
       ${(j.notes || []).length ? (j.notes || []).slice(-5).map(n => `<div class="bubble me"><small>${esc(new Date(n.created_at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}</small>${esc(n.body)}</div>`).join('') : '<p class="muted">No notes yet. Say what was done here, or anything that happened.</p>'}
       <textarea rows="2" placeholder="What was done, or anything that happened here" data-note-text aria-label="Job note"></textarea>
@@ -218,7 +219,7 @@
         ${j.instructions ? `<div class="sec">Instructions</div><div>${esc(j.instructions)}</div>` : ''}${j.rooms ? `<div class="sec">Rooms and areas</div><div style="white-space:pre-wrap">${esc(j.rooms)}</div>` : ''}${j.customer_requests ? `<div class="sec">Customer requests</div><div style="white-space:pre-wrap">${esc(j.customer_requests)}</div>` : ''}${j.equipment ? `<div class="sec">Equipment &amp; supplies</div><div>${esc(j.equipment)}</div>` : ''}
         <div class="sec">Site access</div><div>${esc(j.access || '—')}${j.site_contact ? '<br>Contact: ' + esc(j.site_contact) : ''}</div>${j.safety ? `<div class="sec">Safety</div><div>${esc(j.safety)}</div>` : ''}
         <div class="muted" style="margin-top:6px">Crew: ${esc(j.crew.join(', '))}</div>
-        ${j.checklist.length ? `<div class="sec">Checklist</div><ul class="check">${j.checklist.map((c, i) => `<li><input type="checkbox" data-ck="${i}" ${checked(i) ? 'checked' : ''} ${done ? 'disabled' : ''} aria-label="${esc(c.text || c.title || '')}"><span>${esc(c.text || c.title || '')}</span></li>`).join('')}</ul>` : ''}
+        ${j.checklist.length && !(j.units || []).length ? `<div class="sec">Checklist</div><ul class="check">${j.checklist.map((c, i) => `<li><input type="checkbox" data-ck="${i}" ${checked(i) ? 'checked' : ''} ${done ? 'disabled' : ''} aria-label="${esc(c.text || c.title || '')}"><span>${esc(c.text || c.title || '')}</span></li>`).join('')}</ul>` : ''}
         <div class="row"><label style="display:block;width:100%"><span class="muted">What kind of incident?</span><select data-inc-cat><option>Safety</option><option>Damage / incident</option><option>Equipment</option><option>Customer request</option><option>Other</option></select></label><button class="danger" data-a="incident">Report an incident</button></div>
       </details>
     </div>`;
@@ -279,7 +280,7 @@
 
     if (view === 'photos') {
       $('#v-photos').innerHTML = `<h1 style="font-size:22px;margin:4px 0 4px">Photos</h1><p class="muted">Add before and after photos to a job. You can add more at any time.</p>` +
-        (todays.length ? todays.map(x => `<div class="card job" data-id="${x.j.id}"><h2>${esc(x.j.title)}</h2><div class="meta">${esc(x.j.address || '')}</div><div class="photos"><label class="btn ghost ph-up">Before<input type="file" accept="image/*" multiple style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden" data-ph="Before"></label><label class="btn ghost ph-up">After<input type="file" accept="image/*" multiple style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden" data-ph="After"></label></div></div>`).join('') : '<div class="card"><b>No jobs for today.</b></div>');
+        (todays.length ? todays.map(x => `<div class="card job" data-id="${x.j.id}"><h2>${esc(x.j.title)}</h2><div class="meta">${esc(x.j.address || '')}</div><p class="muted" ${(x.j.units || []).length ? '' : 'hidden'}>Unit photos are taken from the job, unit by unit.</p><div class="photos" ${(x.j.units || []).length ? 'hidden' : ''}><label class="btn ghost ph-up">Before<input type="file" accept="image/*" multiple style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden" data-ph="Before"></label><label class="btn ghost ph-up">After<input type="file" accept="image/*" multiple style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden" data-ph="After"></label></div></div>`).join('') : '<div class="card"><b>No jobs for today.</b></div>');
     }
 
     if (view === 'photos') { $('#v-photos').insertAdjacentHTML('beforeend', receiptCardHtml(todays)); wireReceipt(); }
@@ -327,6 +328,95 @@
         rc.reset(); msg.textContent = 'Receipt sent. The office will review it.';
       } catch (e) { msg.textContent = e.message; }
     };
+  }
+
+  // ---- Unit workstation: one unit at a time. The server enforces the order; the page shows what is still missing. ----
+  const UNIT_REQ = ['Living room', 'Kitchen', 'Bathrooms', 'Bedrooms'], UNIT_OPT = ['Floors', 'Other'];
+  let openUnitId = null; // the unit open on screen; kept across refreshes so the crew resumes where they were
+  const unitStatus = s => ({ 'In progress': 'In progress', Submitted: 'With office', Correction: 'Sent back', Done: 'Approved' }[s] || s);
+  const photoCount = (u, stage, area) => { const r = (u.progress.photos || []).find(p => p.stage === stage && p.area === area); return r ? r.count : 0; };
+  const reqDone = (u, stage) => UNIT_REQ.filter(a => photoCount(u, stage, a) > 0).length;
+  function unitTile(u, stage, area, req, locked) {
+    const n = photoCount(u, stage, area);
+    return `<label class="utile${n ? ' done' : ''}${req && !n ? ' req' : ''}"><b>${esc(area)}</b><small>${n ? '✓ ' + n + (n === 1 ? ' photo' : ' photos') : req ? 'Required' : 'Optional'}</small>${locked ? '' : `<input type="file" accept="image/*" multiple style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden" data-unit-photo="${u.id}" data-stage="${stage}" data-area="${esc(area)}">`}</label>`;
+  }
+  function unitWork(u, done) {
+    const p = u.progress, ro = done || u.status === 'Done' || u.status === 'Submitted';
+    const beforeOk = !p.before_missing.length;
+    const ready = beforeOk && !p.checklist_open && !p.after_missing.length && !ro;
+    const why = [beforeOk ? '' : 'the required before photos', p.checklist_open ? `${p.checklist_open} checklist item(s)` : '', p.after_missing.length ? 'the required after photos' : ''].filter(Boolean);
+    const tiles = stage => UNIT_REQ.map(a => unitTile(u, stage, a, true, ro)).concat(UNIT_OPT.map(a => unitTile(u, stage, a, false, ro))).join('');
+    return `<div class="uwork" data-unit-work="${u.id}">
+      <div class="ugrid"><b>Unit ${esc(u.unit_number)}</b><span class="pill">${esc(unitStatus(u.status))}</span></div>
+      ${u.status === 'Correction' ? `<div class="msg err">Sent back by the office: ${esc(u.review_note || 'see the office')}. Fix it, then send again.</div>` : ''}
+      ${u.status === 'Submitted' ? '<div class="msg good">Sent to the office. It stays locked until they review it.</div>' : ''}
+      ${u.status === 'Done' ? '<div class="msg good">Approved by the office.</div>' : ''}
+      <div class="sec">1. Before photos</div><div class="utiles">${tiles('Before')}</div>
+      <div class="sec">2. Checklist${beforeOk ? '' : ' (opens when the required before photos are done)'}</div>
+      <ul class="check">${u.checklist.length ? u.checklist.map((c, i) => `<li><input type="checkbox" data-unit-ck="${i}" data-unit="${u.id}" ${c.done ? 'checked' : ''} ${ro || !beforeOk ? 'disabled' : ''} aria-label="${esc(c.text)}"><span>${esc(c.text)}</span></li>`).join('') : '<li class="muted">No checklist items for this job.</li>'}</ul>
+      <div class="sec">3. During photos (as needed)</div>
+      ${ro ? '' : `<div class="ugrid"><select data-unit-during-area aria-label="Area">${UNIT_REQ.concat(UNIT_OPT).map(a => `<option>${esc(a)}</option>`).join('')}</select><label class="btn ghost ph-up">Add during photo<input type="file" accept="image/*" multiple style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden" data-unit-photo="${u.id}" data-stage="During" data-area-from="select"></label></div>`}
+      <div class="sec">4. After photos</div><div class="utiles">${tiles('After')}</div>
+      <div class="sec">5. Send to office</div>
+      ${ro ? '' : `<p class="muted">${ready ? 'Everything is in. Send this unit to the office.' : 'Still needed: ' + esc(why.join(', ')) + '.'}</p><button class="ok big" type="button" data-unit-submit="${u.id}" ${ready ? '' : 'disabled'}>Send unit to office<small>Office reviews it next</small></button>`}
+    </div>`;
+  }
+  function unitsSection(j, done) {
+    const units = j.units || [], open = units.find(u => u.id === openUnitId) || null;
+    const list = units.map(u => `<div class="urow${open && open.id === u.id ? ' on' : ''}"><div><b>Unit ${esc(u.unit_number)}</b> <span class="pill${u.status === 'Done' ? ' done' : ''}">${esc(unitStatus(u.status))}</span>
+        <div class="meta">${esc([u.building, u.floor ? 'Floor ' + u.floor : '', u.phase].filter(Boolean).join(' · ') || 'No location details')}</div>
+        <div class="meta">Before ${reqDone(u, 'Before')}/4 · After ${reqDone(u, 'After')}/4 · Checklist ${u.progress.checklist_total - u.progress.checklist_open}/${u.progress.checklist_total}</div></div>
+        <button class="ghost" type="button" data-unit-open="${u.id}">${open && open.id === u.id ? 'Close' : 'Open'}</button></div>`).join('');
+    const addForm = done ? '' : `<form data-unit-add class="uform">
+        <div class="ugrid"><label>Unit number<input name="unit_number" required maxlength="20" placeholder="e.g. 102"></label><label>Building<input name="building" maxlength="60" placeholder="Optional"></label>
+        <label>Floor<input name="floor" maxlength="20" placeholder="Optional"></label><label>Phase<input name="phase" maxlength="40" placeholder="Optional"></label></div>
+        <label>Unit type<input name="unit_type" maxlength="60" placeholder="e.g. 2 bed / 2 bath"></label>
+        <button class="primary" type="submit">Add unit</button></form>`;
+    return `<details class="uwrap" ${units.length || open ? 'open' : ''}><summary>Units${units.length ? ' (' + units.length + ')' : ''}</summary>
+      <p class="muted">Work one unit at a time. Each unit keeps its own photos, checklist and status.</p>
+      ${list || '<p class="muted">No units yet. Add the first unit to start.</p>'}${addForm}${open ? unitWork(open, done) : ''}</details>`;
+  }
+  function wireUnits(card, id) {
+    card.querySelectorAll('[data-unit-open]').forEach(b => b.onclick = () => { const uid = Number(b.dataset.unitOpen); openUnitId = openUnitId === uid ? null : uid; render(); });
+    const addForm = card.querySelector('[data-unit-add]');
+    if (addForm) addForm.onsubmit = async ev => {
+      ev.preventDefault();
+      if (!navigator.onLine) return say('Adding a unit needs signal. Connect and try again.');
+      const btn = addForm.querySelector('button'); btn.disabled = true;
+      try { const r = await post(`/api/crew/${token}/jobs/${id}/units`, Object.fromEntries(new FormData(addForm).entries())); openUnitId = r.unit.id; say(`Unit ${r.unit.unit_number} added.`, true); await refresh(); }
+      catch (e) { say(isOffline(e) ? 'Adding a unit needs signal. Connect and try again.' : e.message); btn.disabled = false; }
+    };
+    card.querySelectorAll('[data-unit-ck]').forEach(c => c.onchange = async () => {
+      const uid = Number(c.dataset.unit);
+      if (!navigator.onLine) { c.checked = !c.checked; return say('Checklist changes need signal. Connect and try again.'); }
+      try { await post(`/api/crew/${token}/jobs/${id}/units/${uid}/checklist`, { index: Number(c.dataset.unitCk), done: c.checked }); await refresh(); }
+      catch (e) { c.checked = !c.checked; say(isOffline(e) ? 'Checklist changes need signal. Connect and try again.' : e.message); }
+    });
+    card.querySelectorAll('[data-unit-submit]').forEach(b => b.onclick = async () => {
+      if (!navigator.onLine) return say('Sending a unit needs signal. Try again when you are connected.');
+      b.disabled = true;
+      try { await post(`/api/crew/${token}/jobs/${id}/units/${b.dataset.unitSubmit}/submit`, {}); openUnitId = null; say('Unit sent to the office.', true); await refresh(); }
+      catch (e) { say(isOffline(e) ? 'Sending a unit needs signal. Try again when you are connected.' : e.message); b.disabled = false; }
+    });
+    card.querySelectorAll('[data-unit-photo]').forEach(inp => inp.onchange = async () => {
+      if (!inp.files.length) return;
+      const uid = Number(inp.dataset.unitPhoto), stage = inp.dataset.stage;
+      const area = inp.dataset.areaFrom === 'select' ? ((card.querySelector('[data-unit-during-area]') || {}).value || 'Other') : inp.dataset.area;
+      const files = [...inp.files]; let sent = 0;
+      // No signal: keep the photos on the phone, tied to the unit and area; they upload when it is back
+      const keepOffline = async list => {
+        try { await queuePhotos(list.map(f => ({ token, visitId: id, stage, unit_id: uid, area, blob: f, name: f.name, type: f.type, at: Date.now() }))); inp.value = ''; await flushPhotos(); say(`${list.length} photo(s) saved on this phone for the unit. They upload when you have signal.`, true); }
+        catch { say('This phone cannot keep photos offline. Connect to upload them.'); }
+      };
+      if (!navigator.onLine) return keepOffline(files);
+      try {
+        for (let i = 0; i < files.length; i += 6) {
+          const fd = new FormData(); fd.append('stage', stage); fd.append('unit_id', String(uid)); fd.append('area', area); files.slice(i, i + 6).forEach(f => fd.append('photos', f));
+          const r = await fetch(`/api/crew/${token}/jobs/${id}/photos`, { method: 'POST', headers: authHdr(), body: fd }).then(x => x.json().then(j => ({ ok: x.ok, j }))); if (!r.ok) throw new Error(r.j.error || 'Upload failed'); sent += r.j.ids.length;
+        }
+        inp.value = ''; say(`${sent} ${stage.toLowerCase()} photo(s) saved to the unit (${area}).`, true); await refresh();
+      } catch (e) { if (isOffline(e)) return keepOffline(files.slice(sent)); say(e.message); }
+    });
   }
 
   function wire() {
@@ -379,6 +469,7 @@
         try { await post(`/api/crew/${token}/jobs/${id}/notes`, { body }); say('Note added to the job.', true); await refresh(); }
         catch (e) { say(isOffline(e) ? 'Notes need signal. Send it when you are connected.' : e.message); noteBtn.disabled = false; }
       };
+      wireUnits(card, id);
       card.querySelectorAll('[data-ck]').forEach(c => c.onchange = async () => {
         queueChange(id, 'checklist', { index: Number(c.dataset.ck), done: c.checked });
         await flush();

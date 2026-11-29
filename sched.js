@@ -388,6 +388,8 @@ module.exports = function mountSched(app, ctx) {
     return e;
   };
   const assigned = (e, vid) => db.prepare('SELECT v.* FROM visit_crew c JOIN visits v ON v.id=c.visit_id WHERE c.employee_id=? AND v.id=?').get(e.id, Number(vid));
+  // Unit workstation: per-unit location, checklist, photos and office review (see crew-units.js). Mounted before the generic job action route.
+  const crewUnits = require('./crew-units')(app, { db, auth, logAction, who, now, J, clean, crewAuth, assigned });
   const crewGet = (req, res) => {
     const e = crewAuth(req, res); if (!e) return;
     const d = clean(req.query.date, 10) || today();
@@ -398,7 +400,7 @@ module.exports = function mountSched(app, ctx) {
         const site = v.project_id ? J((db.prepare('SELECT site_info FROM projects WHERE id=?').get(v.project_id) || {}).site_info, {}) : {};
         // Access details only for crew on today's or tomorrow's jobs; never billing or pricing.
         const near = v.date <= addDays(today(), 1);
-        return { id: v.id, dispatched: !!v.dispatched_at, review_status: v.review_status || null, review_note: v.review_note || null, on_my_way_at: v.on_my_way_at || null, ...siteTime(v, e.id), on_break: !!db.prepare('SELECT 1 FROM visit_breaks WHERE visit_id=? AND employee_id=? AND end_at IS NULL').get(v.id, e.id), notes: db.prepare('SELECT id, body, created_at FROM visit_notes WHERE visit_id=? ORDER BY id DESC LIMIT 10').all(v.id).reverse(), title: v.title, date: v.date, start_time: v.start_time, end_time: v.end_time, address: v.address, status: v.status, instructions: v.instructions || '', equipment: v.equipment || '', rooms: v.rooms || '', customer_requests: v.customer_requests || '', checklist: J(v.checklist, []),
+        return { id: v.id, dispatched: !!v.dispatched_at, review_status: v.review_status || null, review_note: v.review_note || null, on_my_way_at: v.on_my_way_at || null, ...siteTime(v, e.id), on_break: !!db.prepare('SELECT 1 FROM visit_breaks WHERE visit_id=? AND employee_id=? AND end_at IS NULL').get(v.id, e.id), notes: db.prepare('SELECT id, body, created_at FROM visit_notes WHERE visit_id=? ORDER BY id DESC LIMIT 10').all(v.id).reverse(), title: v.title, date: v.date, start_time: v.start_time, end_time: v.end_time, address: v.address, status: v.status, instructions: v.instructions || '', equipment: v.equipment || '', rooms: v.rooms || '', customer_requests: v.customer_requests || '', checklist: J(v.checklist, []), units: crewUnits.unitsForVisit(v.id),
           crew: crewOf(v.id).map(x => x.name), access: near ? (site.access || '') : 'Shown the day before the job.', site_contact: near ? (site.contact || '') : '', safety: site.safety || '', arrived_at: v.arrived_at, completed_at: v.completed_at };
       }) });
   };
@@ -526,6 +528,14 @@ module.exports = function mountSched(app, ctx) {
       return res.json({ checklist: list });
     }
     if (a === 'submit') {
+      // A job with units is ready when every unit is ready; the unit checks carry the checklist and photo rules.
+      if (crewUnits.hasUnits(v.id)) {
+        const ub = crewUnits.visitUnitsBlock(v.id, 'submit'); if (ub) return res.status(409).json({ error: ub });
+        db.prepare("UPDATE visits SET review_status='Submitted', submitted_at=?, review_note=NULL, updated_at=? WHERE id=?").run(t, t, v.id);
+        db.prepare("INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)").run(e.name, 'submitted for review', 'visit', v.id, v.title, t);
+        if (adminEmail) await notify(adminEmail, `Job ready for review: ${v.title}`, `${e.name} submitted ${v.title} (${v.date}) for review.\nOpen: https://brightclean.net/admin/#schedule`);
+        return res.json({ ok: true, review_status: 'Submitted' });
+      }
       // Sending the job to the office: every checklist item done, and the evidence on file (before and after photos)
       const list = J(v.checklist, []), left = list.filter(x => !x.done).length;
       if (left) return res.status(409).json({ error: `${left} checklist item(s) are not done yet.` });
@@ -539,8 +549,9 @@ module.exports = function mountSched(app, ctx) {
       return res.json({ ok: true, review_status: 'Submitted' });
     }
     if (a === 'complete') {
+      if (crewUnits.hasUnits(v.id)) { const ub = crewUnits.visitUnitsBlock(v.id, 'complete'); if (ub) return res.status(409).json({ error: ub }); }
       const list = J(v.checklist, []), left = list.filter(x => !x.done).length;
-      if (left) return res.status(409).json({ error: `${left} checklist item(s) are not done yet.` });
+      if (left && !crewUnits.hasUnits(v.id)) return res.status(409).json({ error: `${left} checklist item(s) are not done yet.` });
       if (v.type === 'Corrective work') { let n = 0; try { n = db.prepare("SELECT COUNT(*) n FROM documents WHERE visit_id=? AND kind='Photos' AND title LIKE 'After –%'").get(v.id).n; } catch { n = 0; } if (!n) return res.status(409).json({ error: 'Take at least one AFTER photo of the corrected area before completing this job.' }); }
       if (v.review_status !== 'Approved') return res.status(409).json({ error: v.review_status === 'Submitted' ? 'Waiting for the office to approve this job.' : 'Submit the job for review before completing it.' });
       const open = db.prepare('SELECT * FROM time_entries WHERE employee_id=? AND visit_id=? AND clock_out IS NULL').get(e.id, v.id);
@@ -648,10 +659,10 @@ module.exports = function mountSched(app, ctx) {
   // Photos taken on a job (Before / After / Issue), so the office can check them before approving
   app.get('/api/admin/visits/:id/photos', auth, (req, res) => {
     const v = getVisit(req.params.id); if (!v) return res.status(404).json({ error: 'Job not found.' });
-    let photos = []; try { photos = db.prepare("SELECT id, title, file_name, file_url, created_at, uploaded_by FROM documents WHERE visit_id=? AND kind='Photos' ORDER BY id").all(v.id); } catch { photos = []; }
+    let photos = []; try { photos = db.prepare("SELECT id, title, file_name, file_url, created_at, uploaded_by, unit_id, unit_area, unit_stage FROM documents WHERE visit_id=? AND kind='Photos' ORDER BY id").all(v.id); } catch { photos = []; }
     const notes = db.prepare('SELECT n.id, n.body, n.created_at, e.name AS by FROM visit_notes n JOIN employees e ON e.id=n.employee_id WHERE n.visit_id=? ORDER BY n.id').all(v.id);
     const arrival = v.arrived_lat != null ? { lat: v.arrived_lat, lng: v.arrived_lng, accuracy: v.arrived_accuracy, map: `https://www.google.com/maps?q=${v.arrived_lat},${v.arrived_lng}` } : null;
-    res.json({ photos, notes, track_url: trackUrl(v), client_email: (clientOf(v) || {}).email || null, time: siteTime(v, null), money: jobMoney(v), arrival });
+    res.json({ photos, units: crewUnits.unitsForVisit(v.id), notes, track_url: trackUrl(v), client_email: (clientOf(v) || {}).email || null, time: siteTime(v, null), money: jobMoney(v), arrival });
   });
   // ---------- Client job tracking: every job has a private link the client can follow, no sign-up needed ----------
   const trackToken = v => {
@@ -751,10 +762,19 @@ module.exports = function mountSched(app, ctx) {
       limits: { fileSize: 12 * 1024 * 1024, files: 6 }, fileFilter: (r, f, cb) => cb(null, /^image\//.test(f.mimetype)) });
     app.post(['/api/crew/:token/jobs/:vid/photos', '/api/crew/me/jobs/:vid/photos'], (req, res, next) => { const e = crewAuth(req, res); if (!e) return; const v = assigned(e, req.params.vid); if (!v) return res.status(404).json({ error: 'This job is not assigned to you.' }); if (['Cancelled', 'Skipped', 'Done'].includes(v.status)) return res.status(409).json({ error: `This job is ${v.status === 'Done' ? 'already complete' : v.status.toLowerCase()}, so photos can no longer be added to it.` }); req.crewEmp = e; req.crewVisit = v; next(); }, up.array('photos', 6), require('./filecheck').verifyUploads, (req, res) => {
       const files = req.files || []; if (!files.length) return res.status(400).json({ error: 'Choose at least one photo.' });
-      const stage = ['Before', 'During', 'After', 'Issue'].includes(req.body.stage) ? req.body.stage : 'After', t = now();
+      const t = now();
+      const dropFiles = () => files.forEach(f => { try { require('fs').unlink(f.path, () => {}); } catch { /* already gone */ } });
+      // Unit photos (a job with units, or a unit sent): tied to the unit and its area, and checked against the unit's state.
+      let meta = null;
+      if (crewUnits.hasUnits(req.crewVisit.id) || req.body.unit_id) {
+        const c = crewUnits.checkUnitPhoto(req.crewVisit, req.body);
+        if (c.error) { dropFiles(); return res.status(400).json({ error: c.error }); }
+        meta = crewUnits.recordUnitPhoto(c.unit, c.area, c.stage);
+      }
+      const stage = meta ? meta.unit_stage : (['Before', 'During', 'After', 'Issue'].includes(req.body.stage) ? req.body.stage : 'After');
       try { if (!db.prepare('PRAGMA table_info(documents)').all().some(c => c.name === 'visit_id')) db.exec('ALTER TABLE documents ADD COLUMN visit_id INTEGER'); } catch { /* */ }
-      const ids = files.map(f => db.prepare('INSERT INTO documents(project_id,customer_id,title,kind,file_name,file_url,size,uploaded_by,created_at,visit_id) VALUES(?,?,?,?,?,?,?,?,?,?)')
-        .run(req.crewVisit.project_id || null, req.crewVisit.customer_id || null, `${stage} – ${req.crewVisit.title} ${req.crewVisit.date}`, 'Photos', f.originalname, '/api/files/' + path.basename(f.path), f.size, 'crew: ' + req.crewEmp.name, t, req.crewVisit.id).lastInsertRowid);
+      const ids = files.map(f => db.prepare('INSERT INTO documents(project_id,customer_id,title,kind,file_name,file_url,size,uploaded_by,created_at,visit_id,unit_id,unit_area,unit_stage) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)')
+        .run(req.crewVisit.project_id || null, req.crewVisit.customer_id || null, meta ? meta.title : `${stage} – ${req.crewVisit.title} ${req.crewVisit.date}`, 'Photos', f.originalname, '/api/files/' + path.basename(f.path), f.size, 'crew: ' + req.crewEmp.name, t, req.crewVisit.id, meta ? meta.unit_id : null, meta ? meta.unit_area : null, meta ? meta.unit_stage : null).lastInsertRowid);
       res.status(201).json({ ids });
     });
     // Crew receipts (Phase 2): a photo or PDF of a purchase, sent with the job. The office approves it like any bill.
