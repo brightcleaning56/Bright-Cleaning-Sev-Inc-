@@ -83,7 +83,7 @@ const payload = {
     const work = doc.querySelector('[data-unit-work="5"]');
     assert.ok(work, 'workstation not shown after opening the unit');
     const steps = [...work.querySelectorAll('.sec')].map(s => s.textContent.trim());
-    assert.deepStrictEqual(steps.map(s => s.replace(/\s*\(.*\)$/, '')), ['1. Before photos', '2. Checklist', '3. During photos', '4. After photos', 'Notes, issues and history', '5. Send to office']);
+    assert.deepStrictEqual(steps.map(s => s.replace(/\s*\(.*\)$/, '')), ['1. Before photos', '2. Checklist', '3. During photos', '4. After photos', 'Notes and issues', '5. Send to office']);
     return steps.length + ' steps';
   });
   check('Required before areas are marked, the done one shows its count', () => {
