@@ -741,10 +741,24 @@ module.exports = function mountSched(app, ctx) {
   const minutesBetween = (a, b) => Math.max(0, Math.round((new Date(b) - new Date(a)) / 60000));
   const breakMinutes = (vid, eid) => db.prepare('SELECT start_at, end_at FROM visit_breaks WHERE visit_id=? AND (? IS NULL OR employee_id=?)').all(vid, eid == null ? null : eid, eid == null ? null : eid)
     .reduce((t, b) => t + minutesBetween(b.start_at, b.end_at || now()), 0);
+  // The job is paused only while every crew member who worked it is on a break at the same time. One person's break alone does not shorten it.
+  const pausedMinutes = vid => {
+    const who = db.prepare('SELECT DISTINCT employee_id FROM time_entries WHERE visit_id=?').all(vid).map(r => r.employee_id);
+    if (!who.length) return 0;
+    const nowMs = Date.parse(now());
+    const both = (A, B) => { const out = []; for (const [a1, a2] of A) for (const [b1, b2] of B) { const s = Math.max(a1, b1), e = Math.min(a2, b2); if (e > s) out.push([s, e]); } return out; };
+    let common = null;
+    for (const eid of who) {
+      const ivs = db.prepare('SELECT start_at, end_at FROM visit_breaks WHERE visit_id=? AND employee_id=?').all(vid, eid).map(r => [Date.parse(r.start_at), r.end_at ? Date.parse(r.end_at) : nowMs]).filter(([s, e]) => e > s);
+      common = common === null ? ivs : both(common, ivs);
+      if (!common.length) return 0;
+    }
+    return Math.round(common.reduce((t, [s, e]) => t + (e - s), 0) / 60000);
+  };
   const siteTime = (v, eid) => {
     if (!v.arrived_at) return { on_site_minutes: 0, break_minutes: 0 };
     const end = v.departed_at || v.completed_at || now();
-    const br = breakMinutes(v.id, eid);
+    const br = eid == null ? pausedMinutes(v.id) : breakMinutes(v.id, eid);
     return { on_site_minutes: Math.max(0, minutesBetween(v.arrived_at, end) - br), break_minutes: br };
   };
   // Labor cost of a job from the same time entries and hourly rates payroll uses, plus what the project has invoiced.

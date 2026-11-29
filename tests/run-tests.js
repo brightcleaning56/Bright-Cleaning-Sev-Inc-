@@ -3874,6 +3874,27 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     assert(inA.status === 200 && outA.status === 200 && overlap.status === 409 && /overlaps/.test(overlap.data.error) && inB.status === 200 && outB.status === 200 && dispC.status === 409, JSON.stringify({ inA: inA.status, outA: outA.status, overlap: overlap.status, inB: inB.status, outB: outB.status, dispC: dispC.status, dispErr: dispC.data }));
     return 'overlap refused; checkout after unassignment ok; cancelled job not dispatchable';
   });
+  await check('Crew time rules', 'Time on site is paused only when every crew member is on break at the same time', async () => {
+    const { a, b } = globalThis.__sch;
+    const jv = vid(await mkVisit('Pause job', '2027-04-05', '08:00', '12:00'));
+    await req('POST', `/api/admin/dispatch/visits/${jv}/crew`, { token: T, json: { employee_id: a.id } });
+    await req('POST', `/api/admin/dispatch/visits/${jv}/crew`, { token: T, json: { employee_id: b.id } });
+    const dbx = new Database(path.join(dataDir, 'brightclean.db'));
+    const T0 = '2027-04-05T10:00:00.000Z', T1 = '2027-04-05T11:00:00.000Z';
+    dbx.prepare('UPDATE visits SET arrived_at=?, departed_at=? WHERE id=?').run(T0, T1, jv);
+    for (const e of [a, b]) dbx.prepare("INSERT INTO time_entries(employee_id,visit_id,project_id,clock_in,clock_out,minutes,source,created_at) VALUES(?,?,NULL,?,?,60,'crew',?)").run(e.id, jv, T0, T1, T0);
+    const setBreaks = rows => { dbx.prepare('DELETE FROM visit_breaks WHERE visit_id=?').run(jv); for (const [eid, s, en] of rows) dbx.prepare('INSERT INTO visit_breaks(visit_id,employee_id,start_at,end_at) VALUES(?,?,?,?)').run(jv, eid, s, en); };
+    const onSite = async () => (await req('GET', `/api/admin/visits/${jv}/photos`, { token: T })).data.time.on_site_minutes;
+    setBreaks([[a.id, '2027-04-05T10:00:00.000Z', '2027-04-05T10:30:00.000Z'], [b.id, '2027-04-05T10:15:00.000Z', '2027-04-05T10:45:00.000Z']]);
+    const overlapping = await onSite();
+    setBreaks([[a.id, '2027-04-05T10:00:00.000Z', '2027-04-05T10:30:00.000Z'], [b.id, '2027-04-05T10:40:00.000Z', '2027-04-05T11:00:00.000Z']]);
+    const apart = await onSite();
+    setBreaks([]);
+    const none = await onSite();
+    dbx.prepare('DELETE FROM visit_breaks WHERE visit_id=?').run(jv); dbx.prepare('DELETE FROM time_entries WHERE visit_id=?').run(jv); dbx.close();
+    assert(overlapping === 45 && apart === 60 && none === 60, 'on site: overlapping breaks ' + overlapping + ' (want 45), breaks apart ' + apart + ' (want 60), no breaks ' + none + ' (want 60)');
+    return 'overlapping breaks take 15 min off; breaks apart take nothing off';
+  });
   await check('Crew offline', 'A queued check-in and check-out sent twice (same client id) are applied once; a refused repeat is answered, not repeated', async () => {
     const emp = globalThis.__sch.a;
     const vis = (await req('POST', '/api/admin/visits', { token: T, json: { title: 'Offline replay check', date: '2027-01-12', start_time: '08:00', end_time: '10:00' } })).data;

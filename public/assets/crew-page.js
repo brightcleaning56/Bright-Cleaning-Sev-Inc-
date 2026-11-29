@@ -428,7 +428,7 @@
       <ol class="stepper" aria-label="Unit steps">${['Unit Info', 'Before Photos', 'Cleaning Checklist', 'After Photos', 'Complete'].map((s, i) => `<li class="${flags[i] ? 'done' : i === active ? 'on' : ''}"><span class="dot">${flags[i] ? '&#10003;' : i + 1}</span>${s}</li>`).join('')}</ol>
       <div class="ugrid"><b>Unit ${esc(u.unit_number)}</b><span class="pill">${esc(u.display_status || unitStatus(u.status))}</span></div>
       ${(() => { const hint = !beforeOk ? 'Next: take the before photos. Tap a box below; the camera opens.' : p.checklist_open ? 'Next: finish the checklist.' : p.after_missing.length ? 'Next: take the after photos. Tap a box below.' : ro ? '' : 'Everything is in. Send the unit to the office.'; return hint ? `<p class="nexthint">${hint}</p>` : ''; })()}
-      ${missingNow ? `<label class="btn ok nextphoto">Take ${esc(stageNow.toLowerCase())} photo: ${esc(missingNow)}<input type="file" accept="image/*" capture="environment" style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden" data-unit-photo="${u.id}" data-stage="${stageNow}" data-area="${esc(missingNow)}"></label>` : ''}
+      ${missingNow ? `<div class="nextrow"><label class="btn ok nextphoto">Take ${esc(stageNow.toLowerCase())} photo: ${esc(missingNow)}<input type="file" accept="image/*" capture="environment" style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden" data-unit-photo="${u.id}" data-stage="${stageNow}" data-area="${esc(missingNow)}"></label><label class="btn ghost nextlib">Pick from phone<input type="file" accept="image/*" multiple style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden" data-unit-photo="${u.id}" data-stage="${stageNow}" data-area="${esc(missingNow)}"></label></div>` : ''}
       ${u.status === 'Correction' ? `<div class="msg err">Sent back by the office: ${esc(u.review_note || 'see the office')}. Fix it, then send again.</div>` : ''}
       ${u.status === 'Submitted' ? '<div class="msg good">Sent to the office. It stays locked until they review it.</div>' : ''}
       ${u.status === 'Done' ? '<div class="msg good">Approved by the office.</div>' : ''}
@@ -658,6 +658,11 @@
     render();
   }
 
+  // Keeps the jobs current on its own: when the phone comes back to the page, and every two minutes. Skipped while anything is being typed.
+  const typing = () => { const el = document.activeElement; if (el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return true; return [...document.querySelectorAll('textarea, input')].some(x => !['file', 'checkbox', 'search'].includes(x.type) && String(x.value || '').trim() !== ''); };
+  const quietRefresh = () => { if (!document.hidden && navigator.onLine && !typing() && !flushing) refresh().catch(() => {}); };
+  document.addEventListener('visibilitychange', quietRefresh);
+  setInterval(quietRefresh, 120000);
   window.addEventListener('online', async () => { await flush(); await refresh(); flushPhotos(); });
   setInterval(() => { if (queue().length) flush().then(banner); flushPhotos(); }, 30000);
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/crew-sw.js').catch(() => { /* the page works without it */ });
