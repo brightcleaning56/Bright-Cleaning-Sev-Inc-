@@ -240,7 +240,7 @@
     const clockedIn = d.clocked_in ? hm(d.clocked_in.since) : null;
     $('#sub').textContent = `${d.employee.role || ''}${d.employee.crew ? ' · Crew ' + d.employee.crew : ''}${clockedIn ? ' · Checked in since ' + clockedIn : ''}`;
     document.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('on', b.dataset.view === view));
-    ['jobs', 'schedule', 'units', 'photos', 'incidents', 'messages', 'profile'].forEach(v => { const el = $('#v-' + v); if (el) el.hidden = v !== view; });
+    ['jobs', 'schedule', 'units', 'checklist', 'photos', 'notes', 'team', 'incidents', 'messages', 'profile'].forEach(v => { const el = $('#v-' + v); if (el) el.hidden = v !== view; });
 
     const all = d.jobs.map(j => ({ j, ...jobState(j, ov, q) }));
     const sameDay = all.filter(x => x.j.date === today);
@@ -286,6 +286,26 @@
 
     if (view === 'units') { $('#v-units').innerHTML = unitsTabHtml(all); bindUnitsTab(); }
 
+    // Checklist, Notes and Team tabs: about the next unfinished job (read-only here; work is done on the job screen)
+    const nextJobRow = () => all.filter(x => !x.done && x.j.status !== 'Cancelled').sort((a, b) => (a.j.date + (a.j.start_time || '')).localeCompare(b.j.date + (b.j.start_time || '')))[0] || null;
+    const sectionHead = t => `<h1 style="font-size:22px;margin:4px 0 10px">${t}</h1>`;
+    if (view === 'checklist') {
+      const j = (nextJobRow() || {}).j;
+      $('#v-checklist').innerHTML = sectionHead('Checklist') + (!j ? '<div class="card"><b>No job to check.</b></div>' : `
+        <div class="card"><b>${esc(j.title)}</b><div class="meta">${esc(j.address || '')}</div></div>
+        ${(j.units || []).length
+          ? j.units.map(u => `<div class="card"><div class="jtop"><div><b>Unit ${esc(u.unit_number)}</b><div class="meta">Checklist ${u.progress.checklist_total - u.progress.checklist_open}/${u.progress.checklist_total} · Before ${reqDone(u, 'Before')}/4 · After ${reqDone(u, 'After')}/4</div></div><span class="pill">${esc(u.display_status || unitStatus(u.status))}</span></div></div>`).join('') + '<p class="muted">To work on a unit, open it from Units.</p>'
+          : ((j.checklist || []).length ? `<div class="card"><ul class="check">${j.checklist.map(c => `<li><input type="checkbox" disabled ${c.done ? 'checked' : ''}><span>${esc(c.text || c.title || '')}</span></li>`).join('')}</ul><p class="muted">Tick items under Job details on the job screen.</p></div>` : '<div class="card"><b>No checklist on this job.</b></div>')}`);
+    }
+    if (view === 'notes') {
+      const j = (nextJobRow() || {}).j;
+      $('#v-notes').innerHTML = sectionHead('Notes') + (!j ? '<div class="card"><b>No job to note.</b></div>' : `<div class="card"><b>${esc(j.title)}</b><p class="muted">Notes saved on this job for the office to read at review.</p>${(j.notes || []).length ? j.notes.slice(-10).map(n => `<div class="bubble me"><small>${esc(new Date(n.created_at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}</small>${esc(n.body)}</div>`).join('') : '<p class="muted">No notes yet.</p>'}<p class="muted">To add a note, use Job notes on the job screen.</p></div>`);
+    }
+    if (view === 'team') {
+      const j = (nextJobRow() || {}).j;
+      $('#v-team').innerHTML = sectionHead('Team') + (!j ? '<div class="card"><b>No job to show.</b></div>' : `<div class="card"><b>Crew on this job</b>${(j.crew || []).map(n => `<div class="meta">${esc(n)}</div>`).join('') || '<p class="muted">No crew listed.</p>'}</div><div class="card"><b>Site contact</b><div class="meta">${esc(j.site_contact || 'Not set')}</div><div class="links"><button class="primary" type="button" data-view-go="messages">Contact office</button></div></div>`);
+    }
+
     if (view === 'photos') {
       $('#v-photos').innerHTML = `<h1 style="font-size:22px;margin:4px 0 4px">Photos</h1><p class="muted">Add before and after photos to a job. You can add more at any time.</p>` +
         (todays.length ? todays.map(x => `<div class="card job" data-id="${x.j.id}"><h2>${esc(x.j.title)}</h2><div class="meta">${esc(x.j.address || '')}</div><p class="muted" ${(x.j.units || []).length ? '' : 'hidden'}>Unit photos are taken from the job, unit by unit.</p><div class="photos" ${(x.j.units || []).length ? 'hidden' : ''}><label class="btn ghost ph-up">Before<input type="file" accept="image/*" multiple style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden" data-ph="Before"></label><label class="btn ghost ph-up">After<input type="file" accept="image/*" multiple style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden" data-ph="After"></label></div></div>`).join('') : '<div class="card"><b>No jobs for today.</b></div>');
@@ -300,6 +320,7 @@
     if (view === 'profile') {
       $('#v-profile').innerHTML = `<h1 style="font-size:22px;margin:4px 0 10px">Profile</h1><div class="card"><b>${esc(d.employee.name)}</b><p class="muted" style="margin:4px 0 0">${esc(d.employee.role || '')}${d.employee.crew ? ' · Crew ' + esc(d.employee.crew) : ''}</p>${clockedIn ? `<p class="muted">Checked in since ${esc(clockedIn)}</p>` : '<p class="muted">Not checked in.</p>'}</div>`;
     }
+    if (view === 'profile') { $('#v-profile').insertAdjacentHTML('beforeend', '<div class="card"><b>More</b><p class="muted">Schedule and incidents are here.</p><div class="qa" style="margin-top:10px"><button type="button" class="ghost" data-view-go="schedule">Schedule</button><button type="button" class="danger" data-view-go="incidents">Incidents</button></div></div>'); }
     wire();
     banner();
   }

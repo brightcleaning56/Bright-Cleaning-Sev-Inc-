@@ -107,17 +107,16 @@
 </style></head>
 <body>
 <header>
-  <div class="brand"><small>Bright Clean Operations</small><b>Crew Portal</b><small id="ver" style="color:#9fb6cc">Version 17 · Job home</small></div>
+  <div class="brand"><small>Bright Clean Operations</small><b>Crew Portal</b><small id="ver" style="color:#9fb6cc">Version 18 · Tabs per markup</small></div>
   <div class="who"><div><b id="who">Loading…</b><small id="sub"></small></div><span id="av" class="av" aria-hidden="true"></span></div>
 </header>
 <nav class="tabs" aria-label="Crew portal">
-  <button type="button" data-view="jobs" class="on">My jobs</button>
-  <button type="button" data-view="schedule">Schedule</button>
+  <button type="button" data-view="jobs" class="on">My Job</button>
   <button type="button" data-view="units">Units</button>
+  <button type="button" data-view="checklist">Checklist</button>
   <button type="button" data-view="photos">Photos</button>
-  <button type="button" data-view="incidents">Incidents</button>
-  <button type="button" data-view="messages">Messages</button>
-  <button type="button" data-view="profile">Profile</button>
+  <button type="button" data-view="notes">Notes</button>
+  <button type="button" data-view="team">Team</button>
 </nav>
 <main>
   <div id="net" class="msg" style="background:#fff7e0;color:#7a5200" hidden></div>
@@ -125,6 +124,9 @@
   <div id="v-jobs"></div>
   <div id="v-schedule" hidden></div>
   <div id="v-units" hidden></div>
+  <div id="v-checklist" hidden></div>
+  <div id="v-notes" hidden></div>
+  <div id="v-team" hidden></div>
   <div id="v-photos" hidden></div>
   <div id="v-incidents" hidden></div>
   <div id="v-messages" hidden></div>
