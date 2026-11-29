@@ -167,6 +167,8 @@ module.exports = function mountSuite(app, ctx) {
     const cur = db.prepare('SELECT * FROM visits WHERE id=?').get(Number(req.params.id)); if (!cur) return res.status(404).json({ error: 'Not found.' });
     const { out, errs } = visitValidate({ start_time: cur.start_time, end_time: cur.end_time, ...req.body }, cur);
     if (errs.length) return res.status(400).json({ error: errs.join(' ') });
+    // A job with crew on it becomes Done only through the office approval, as the crew's Complete does; it cannot be marked Done directly.
+    if (out.status === 'Done' && cur.status !== 'Done' && cur.review_status !== 'Approved' && db.prepare('SELECT 1 FROM visit_crew WHERE visit_id=? LIMIT 1').get(cur.id)) return res.status(409).json({ error: 'Approve the job in Review first. A job with crew on it is marked Done only after approval.' });
     if (['Cancelled', 'Skipped', 'Done'].includes(out.status) && db.prepare('SELECT 1 FROM time_entries WHERE visit_id=? AND clock_out IS NULL').get(cur.id)) return res.status(409).json({ error: 'A crew member is still checked in to this job. They need to check out first.' });
     const cols = Object.keys(out);
     db.prepare(`UPDATE visits SET ${cols.map(c => c + '=?').join(',')}, updated_at=? WHERE id=?`).run(...cols.map(c => out[c]), now(), cur.id);

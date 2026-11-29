@@ -3909,7 +3909,16 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     assert(ci.status === 200 && cancelRefused.status === 409 && !!entry && closed.status === 200 && again.status === 409 && cancelOk.status === 200, JSON.stringify({ ci: ci.status, cancelRefused: cancelRefused.status, closed: closed.status, again: again.status, cancelOk: cancelOk.status }));
     return 'cancel refused while checked in; office ends the entry; cancel then allowed';
   });
-  await check('Crew history', 'A finished job stays in the crew member\'s history with their own time and breaks, and no prices', async () => {
+  await check('Crew time rules', 'The office cannot mark a job with crew on it Done without approval', async () => {
+    const emp = globalThis.__sch.a;
+    const jd = vid(await mkVisit('Direct done job', '2027-06-01', '08:00', '09:00'));
+    await req('POST', `/api/admin/dispatch/visits/${jd}/crew`, { token: T, json: { employee_id: emp.id } });
+    const direct = await req('PATCH', `/api/admin/visits/${jd}`, { token: T, json: { status: 'Done' } });
+    const still = (await req('GET', `/api/admin/visits/${jd}/photos`, { token: T })).data;
+    assert(direct.status === 409 && /Approve the job in Review/.test(direct.data.error), 'direct Done should be refused, got ' + direct.status + ' ' + JSON.stringify(direct.data));
+    return 'direct Done refused with crew on the job';
+  });
+  await check('Crew history','A finished job stays in the crew member\'s history with their own time and breaks, and no prices', async () => {
     const emp = globalThis.__sch.a, v1 = globalThis.__sch.v1;
     const tok = (await req('GET', `/api/admin/employees/${emp.id}/link`, { token: T })).data.url.split('/').pop();
     const h = await req('GET', `/api/crew/${tok}?date=2026-12-10`);
