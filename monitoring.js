@@ -82,6 +82,7 @@ module.exports = function mountMonitoring(app, ctx) {
     const totals = db.prepare("SELECT COALESCE(SUM(n),0) requests, COALESCE(SUM(CASE WHEN status>=400 AND status<500 THEN n ELSE 0 END),0) refused, COALESCE(SUM(CASE WHEN status>=500 THEN n ELSE 0 END),0) server_errors FROM usage_daily WHERE day>=?").get(from);
     res.json({ days, from, totals,
       where_people_get_stuck: db.prepare('SELECT route, status, message, SUM(n) n FROM friction WHERE day>=? GROUP BY route, status, message ORDER BY n DESC LIMIT 25').all(from),
+      worth_a_look: db.prepare('SELECT route, status, message, SUM(n) n FROM friction WHERE day>=? GROUP BY route, status, message HAVING SUM(n)>=5 ORDER BY n DESC LIMIT 10').all(from),
       busiest: db.prepare('SELECT route, kind, SUM(n) n FROM usage_daily WHERE day>=? GROUP BY route, kind ORDER BY n DESC LIMIT 25').all(from),
       slowest: db.prepare('SELECT route, kind, SUM(n) n, ROUND(SUM(ms)*1.0/SUM(n)) avg_ms FROM usage_daily WHERE day>=? AND status<400 GROUP BY route, kind HAVING SUM(n)>=3 ORDER BY avg_ms DESC LIMIT 15').all(from),
       server_errors: db.prepare('SELECT route, status, SUM(n) n FROM usage_daily WHERE day>=? AND status>=500 GROUP BY route, status ORDER BY n DESC LIMIT 15').all(from) });

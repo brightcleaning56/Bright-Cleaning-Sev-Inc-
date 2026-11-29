@@ -3919,9 +3919,9 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     return 'direct Done refused with crew on the job';
   });
   await check('Usage insights', 'Refused requests are counted with their message, and the office sees them under System health', async () => {
-    const bad = await req('GET', '/api/crew/not-a-real-token');
-    assert(bad.status === 404, 'a bad crew link should be refused, got ' + bad.status);
+    for (let i = 0; i < 5; i++) { const bad = await req('GET', '/api/crew/not-a-real-token'); assert(bad.status === 404, 'a bad crew link should be refused, got ' + bad.status); }
     const ins = await req('GET', '/api/admin/usage-insights?days=7', { token: T });
+    assert((ins.data.worth_a_look || []).some(r => r.route === 'GET /api/crew/not-a-real-token' && r.n >= 5), 'a refusal repeated five times should be worth a look');
     assert(ins.status === 200 && ins.data.totals.requests > 0, 'usage insights should answer with totals, got ' + ins.status + ' ' + JSON.stringify(ins.data).slice(0, 200));
     const stuck = (ins.data.where_people_get_stuck || []).find(r => r.route === 'GET /api/crew/not-a-real-token' && r.status === 404);
     assert(stuck && stuck.n >= 1 && stuck.message, 'the refused link should show under where people get stuck: ' + JSON.stringify(ins.data.where_people_get_stuck).slice(0, 300));

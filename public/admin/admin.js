@@ -4191,6 +4191,7 @@
     const part = (data, fn) => data.error ? '<p class="muted">' + esc(data.error) + '</p>' : fn(data);
     box.innerHTML =
       '<h3 class="secth">Server errors</h3>' + part(h, d => table(d.errors || [], [['Last seen', r => fmtWhen(r.last_at)], ['Where', r => (r.method || '') + ' ' + (r.path || '')], ['Status', r => r.status], ['Count', r => r.count], ['Message', r => String(r.message || '').slice(0, 140)]])) +
+      '<h3 class="secth">Worth a look: repeated refusals (5 or more, last 7 days)</h3>' + part(ins, d => table(d.worth_a_look || [], [['Route', r => r.route], ['Status', r => r.status], ['Message', r => r.message], ['Times', r => r.n]])) +
       '<h3 class="secth">Where people get stuck (last 7 days)</h3>' + part(ins, d => table(d.where_people_get_stuck, [['Route', r => r.route], ['Status', r => r.status], ['Message', r => r.message], ['Times', r => r.n]])) +
       '<h3 class="secth">Busiest routes</h3>' + part(ins, d => table(d.busiest, [['Route', r => r.route], ['Who', r => r.kind], ['Requests', r => r.n]])) +
       '<h3 class="secth">Slowest routes (average ms)</h3>' + part(ins, d => table(d.slowest, [['Route', r => r.route], ['Who', r => r.kind], ['Requests', r => r.n], ['Avg ms', r => r.avg_ms]])) +
