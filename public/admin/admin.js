@@ -4103,7 +4103,7 @@
   });
 
   // ---- Settings layout: tabs, status banner, business profile, receptionist mode, security shortcuts ----
-  const SETTINGS_TABS = ['general', 'phone', 'ai', 'users', 'automation', 'approvals', 'integrations', 'backups', 'security'];
+  const SETTINGS_TABS = ['general', 'phone', 'ai', 'users', 'automation', 'approvals', 'integrations', 'backups', 'health', 'security'];
   function setSettingsTab(name) {
     if (!SETTINGS_TABS.includes(name)) name = 'general';
     document.querySelectorAll('#sTabs .stab').forEach(b => { const on = b.dataset.stab === name; b.setAttribute('aria-selected', on ? 'true' : 'false'); b.tabIndex = on ? 0 : -1; });
@@ -4181,13 +4181,29 @@
     if (ph && ph.ai_receptionist && $('#aiMode')) $('#aiMode').value = ph.ai_receptionist.mode || 'off';
     updateSettingsChips(st, ph);
   }
+  // System health: server errors, where people get stuck (refusals with their messages), busiest and slowest routes.
+  async function loadHealthTab() {
+    const box = document.getElementById('healthBody'); if (!box) return;
+    let h = null, ins = null;
+    try { h = await api('/api/admin/system-health'); } catch (e) { h = { error: e.message }; }
+    try { ins = await api('/api/admin/usage-insights?days=7'); } catch (e) { ins = { error: e.message }; }
+    const table = (list, cols) => list.length ? '<div class="tablewrap"><table class="t"><thead><tr>' + cols.map(c => '<th>' + c[0] + '</th>').join('') + '</tr></thead><tbody>' + list.map(r => '<tr>' + cols.map(c => '<td>' + esc(String(c[1](r) ?? '')) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>' : '<p class="muted">Nothing recorded.</p>';
+    const part = (data, fn) => data.error ? '<p class="muted">' + esc(data.error) + '</p>' : fn(data);
+    box.innerHTML =
+      '<h3 class="secth">Server errors</h3>' + part(h, d => table(d.errors || [], [['Last seen', r => fmtWhen(r.last_at)], ['Where', r => (r.method || '') + ' ' + (r.path || '')], ['Status', r => r.status], ['Count', r => r.count], ['Message', r => String(r.message || '').slice(0, 140)]])) +
+      '<h3 class="secth">Where people get stuck (last 7 days)</h3>' + part(ins, d => table(d.where_people_get_stuck, [['Route', r => r.route], ['Status', r => r.status], ['Message', r => r.message], ['Times', r => r.n]])) +
+      '<h3 class="secth">Busiest routes</h3>' + part(ins, d => table(d.busiest, [['Route', r => r.route], ['Who', r => r.kind], ['Requests', r => r.n]])) +
+      '<h3 class="secth">Slowest routes (average ms)</h3>' + part(ins, d => table(d.slowest, [['Route', r => r.route], ['Who', r => r.kind], ['Requests', r => r.n], ['Avg ms', r => r.avg_ms]])) +
+      '<h3 class="secth">Server errors by route (last 7 days)</h3>' + part(ins, d => table(d.server_errors, [['Route', r => r.route], ['Status', r => r.status], ['Times', r => r.n]])) +
+      '<p class="muted" style="margin-top:10px">' + part(ins, d => 'Requests ' + d.totals.requests + ' · refused ' + d.totals.refused + ' · server errors ' + d.totals.server_errors + ' (last ' + d.days + ' days)') + '</p>';
+  }
   async function loadSettings() {
     addSignOutEverywhere();
     initSettingsTabs(); bindSettingsForms();
     // Only owners and managers manage company settings. Everyone else sees just their own password and name.
     const own = state.me && !['owner', 'manager'].includes(state.me.role);
     if (own) { $$('#v-settings .card').forEach(c => { if (!['pwForm', 'mfaCard'].includes(c.id)) c.hidden = true; }); document.querySelectorAll('#sTabs .stab').forEach(b => { b.hidden = b.dataset.stab !== 'security'; }); setSettingsTab('security'); return; }
-    await Promise.all([loadUsers(), loadAutomation(), loadBackups(), loadApprovalRules(), loadAISettings(), loadPhoneSettings(), loadApiKeys(), loadCallbackSettings(), loadSettingsOverview()]);
+    await Promise.all([loadUsers(), loadAutomation(), loadBackups(), loadApprovalRules(), loadAISettings(), loadPhoneSettings(), loadApiKeys(), loadCallbackSettings(), loadSettingsOverview(), loadHealthTab()]);
   }
   async function loadCallbackSettings() {
     if (!$('#callbackForm')) return;

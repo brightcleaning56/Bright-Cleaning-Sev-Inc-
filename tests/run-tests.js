@@ -3918,6 +3918,17 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     assert(direct.status === 409 && /Approve the job in Review/.test(direct.data.error), 'direct Done should be refused, got ' + direct.status + ' ' + JSON.stringify(direct.data));
     return 'direct Done refused with crew on the job';
   });
+  await check('Usage insights', 'Refused requests are counted with their message, and the office sees them under System health', async () => {
+    const bad = await req('GET', '/api/crew/not-a-real-token');
+    assert(bad.status === 404, 'a bad crew link should be refused, got ' + bad.status);
+    const ins = await req('GET', '/api/admin/usage-insights?days=7', { token: T });
+    assert(ins.status === 200 && ins.data.totals.requests > 0, 'usage insights should answer with totals, got ' + ins.status + ' ' + JSON.stringify(ins.data).slice(0, 200));
+    const stuck = (ins.data.where_people_get_stuck || []).find(r => r.route === 'GET /api/crew/not-a-real-token' && r.status === 404);
+    assert(stuck && stuck.n >= 1 && stuck.message, 'the refused link should show under where people get stuck: ' + JSON.stringify(ins.data.where_people_get_stuck).slice(0, 300));
+    const staff = await req('GET', '/api/admin/usage-insights?days=7', { token: globalThis.__st });
+    assert(staff.status === 403, 'staff should not see usage insights, got ' + staff.status);
+    return 'refused link counted with its message; staff refused';
+  });
   await check('Crew history','A finished job stays in the crew member\'s history with their own time and breaks, and no prices', async () => {
     const emp = globalThis.__sch.a, v1 = globalThis.__sch.v1;
     const tok = (await req('GET', `/api/admin/employees/${emp.id}/link`, { token: T })).data.url.split('/').pop();

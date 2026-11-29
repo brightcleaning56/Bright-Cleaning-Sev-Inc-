@@ -52,5 +52,39 @@ module.exports = function mountMonitoring(app, ctx) {
       csp: { enforced_scripts: process.env.CSP_ENFORCE_SCRIPTS === '1', reports: db.prepare('SELECT directive, blocked, page, sample, count, first_at, last_at FROM csp_reports ORDER BY last_at DESC LIMIT 50').all() } });
   });
   app.get('/api/admin/email-undeliverable', auth, (req, res) => { const em0 = String((req.user && req.user.email) || '').toLowerCase(), ow0 = String(process.env.ADMIN_EMAIL || '').toLowerCase(); const role0 = (ow0 && em0 === ow0) ? 'owner' : ((db.prepare('SELECT role FROM admin_users WHERE lower(email)=?').get(em0) || {}).role || 'staff'); if (!['owner', 'manager'].includes(role0)) return res.status(403).json({ error: 'Only owners and managers can see undeliverable addresses.' }); try { res.json({ addresses: db.prepare('SELECT address, reason, last_at, count FROM email_undeliverable ORDER BY last_at DESC LIMIT 500').all() }); } catch { res.json({ addresses: [] }); } });
+  // Usage and friction log: every API call is counted by route, who made it (crew, office or public) and the outcome.
+  // Refusals keep their message, so the owner can see where people get stuck. Kept for 90 days.
+  db.exec(`CREATE TABLE IF NOT EXISTS usage_daily(day TEXT NOT NULL, route TEXT NOT NULL, kind TEXT NOT NULL, status INTEGER NOT NULL, n INTEGER NOT NULL DEFAULT 0, ms INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(day, route, kind, status));
+    CREATE TABLE IF NOT EXISTS friction(day TEXT NOT NULL, route TEXT NOT NULL, status INTEGER NOT NULL, message TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(day, route, status, message));`);
+  const dayOf = t => new Date(t).toISOString().slice(0, 10);
+  let pruned = '';
+  const routeKey = (method, url) => method + ' ' + String(url || '').split('?')[0].replace(/\/\d+(?=\/|$)/g, '/:id').replace(/\/[A-Za-z0-9_-]{20,}(?=\/|$)/g, '/:token');
+  const kindOf = url => /^\/api\/crew\//.test(url) ? 'crew' : /^\/api\/admin\//.test(url) ? 'office' : 'public';
+  app.use('/api/', (req, res, next) => {
+    const t0 = Date.now(), url = String(req.originalUrl || '');
+    let refusal = '';
+    const json = res.json.bind(res);
+    res.json = body => { if (res.statusCode >= 400 && body && typeof body.error === 'string') refusal = body.error; return json(body); };
+    res.on('finish', () => {
+      try {
+        const day = dayOf(Date.now()), route = routeKey(req.method, url), kind = kindOf(url), status = res.statusCode, ms = Date.now() - t0;
+        db.prepare('INSERT INTO usage_daily(day,route,kind,status,n,ms) VALUES(?,?,?,?,1,?) ON CONFLICT(day,route,kind,status) DO UPDATE SET n=n+1, ms=ms+excluded.ms').run(day, route, kind, status, ms);
+        if (status >= 400 && refusal) db.prepare('INSERT INTO friction(day,route,status,message,n) VALUES(?,?,?,?,1) ON CONFLICT(day,route,status,message) DO UPDATE SET n=n+1').run(day, route, status, refusal.slice(0, 160));
+        if (pruned !== day) { pruned = day; const cut = dayOf(Date.now() - 90 * 86400e3); db.prepare('DELETE FROM usage_daily WHERE day<?').run(cut); db.prepare('DELETE FROM friction WHERE day<?').run(cut); }
+      } catch { /* the log never breaks a request */ }
+    });
+    next();
+  });
+  app.get('/api/admin/usage-insights', auth, (req, res) => {
+    if (!roleOk(req)) return res.status(403).json({ error: 'Only an owner or manager can view insights.' });
+    const days = Math.min(90, Math.max(1, Number(req.query.days) || 7));
+    const from = dayOf(Date.now() - (days - 1) * 86400e3);
+    const totals = db.prepare("SELECT COALESCE(SUM(n),0) requests, COALESCE(SUM(CASE WHEN status>=400 AND status<500 THEN n ELSE 0 END),0) refused, COALESCE(SUM(CASE WHEN status>=500 THEN n ELSE 0 END),0) server_errors FROM usage_daily WHERE day>=?").get(from);
+    res.json({ days, from, totals,
+      where_people_get_stuck: db.prepare('SELECT route, status, message, SUM(n) n FROM friction WHERE day>=? GROUP BY route, status, message ORDER BY n DESC LIMIT 25').all(from),
+      busiest: db.prepare('SELECT route, kind, SUM(n) n FROM usage_daily WHERE day>=? GROUP BY route, kind ORDER BY n DESC LIMIT 25').all(from),
+      slowest: db.prepare('SELECT route, kind, SUM(n) n, ROUND(SUM(ms)*1.0/SUM(n)) avg_ms FROM usage_daily WHERE day>=? AND status<400 GROUP BY route, kind HAVING SUM(n)>=3 ORDER BY avg_ms DESC LIMIT 15').all(from),
+      server_errors: db.prepare('SELECT route, status, SUM(n) n FROM usage_daily WHERE day>=? AND status>=500 GROUP BY route, status ORDER BY n DESC LIMIT 15').all(from) });
+  });
   ctx.errorsLastHour = () => { try { return db.prepare('SELECT COALESCE(SUM(count),0) n FROM app_errors WHERE last_at>=?').get(new Date(Date.now() - 3600e3).toISOString()).n; } catch { return null; } };
 };
