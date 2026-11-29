@@ -417,6 +417,7 @@ function createCrewReceipt(db, { employee, project_id, vendor, amount, descripti
   const cat = ['materials', 'equipment', 'travel', 'other'].includes(category) ? category : 'materials';
   const pid = project_id ? Number(project_id) : null;
   return db.transaction(() => {
+    require('./aging').ensureVendor(db, v); // the vendor goes on the vendor list, as for a bill entered in the office
     const id = db.prepare('INSERT INTO expense_bills(vendor,description,category,amount,bill_date,project_id,status,created_by,created_at,receipt_ref,receipt_file,source) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
       .run(v, String(description || '').trim().slice(0, 300) || null, cat, amt, date, pid, 'Open', 'crew: ' + name, new Date().toISOString(),
         String(file.originalname || file.filename).slice(0, 300), file.filename, 'crew').lastInsertRowid;

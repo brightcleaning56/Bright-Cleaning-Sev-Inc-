@@ -3835,6 +3835,27 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     return 'status page is public, loads its script, and the script reads /api/health';
   });
 
+  await check('Crew receipts', 'A receipt sent from a job reaches the office as an open bill with its photo; the office approves it and the job cost and vendor follow', async () => {
+    const { a, v1 } = globalThis.__sch;
+    const link = (await req('GET', `/api/admin/employees/${a.id}/link`, { token: T })).data.url;
+    const tok = link.split('/').pop();
+    const fd = new FormData();
+    fd.append('visit_id', String(v1)); fd.append('vendor', 'Test Lumber Co'); fd.append('amount', '42.50'); fd.append('category', 'materials'); fd.append('description', 'Screws'); fd.append('bill_date', '2026-12-07');
+    fd.append('receipt', new Blob([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], { type: 'image/png' }), 'receipt.png');
+    const up = await req('POST', `/api/crew/${tok}/receipts`, { body: fd });
+    assert(up.status === 201 && up.data.id, 'receipt should be accepted, got ' + up.status + ' ' + JSON.stringify(up.data));
+    const bill = (await req('GET', '/api/admin/expenses', { token: T })).data.bills.find(b => b.id === up.data.id);
+    assert(bill && bill.status === 'Open' && bill.source === 'crew' && bill.receipt_file && bill.project_id, 'the office should see an open crew bill with its photo and job');
+    const pid = bill.project_id;
+    const before = (await req('GET', '/api/admin/pm/projects/' + pid, { token: T })).data.project.actual_cost;
+    const ap = await req('POST', `/api/admin/expenses/${bill.id}/approve`, { token: T });
+    assert(ap.status === 200, 'approve should work, got ' + ap.status + ' ' + JSON.stringify(ap.data));
+    const after = (await req('GET', '/api/admin/pm/projects/' + pid, { token: T })).data.project.actual_cost;
+    assert(Math.abs(after - before - 42.5) < 0.01, 'job cost should rise by 42.50, got ' + before + ' -> ' + after);
+    const vend = (await req('GET', '/api/admin/vendors', { token: T })).data;
+    assert(JSON.stringify(vend).includes('Test Lumber Co'), 'the vendor should be on the vendor list');
+    return `receipt #${bill.id} open with its photo; approved → job cost +$42.50 on the job; vendor listed`;
+  });
   await check('Crew offline', 'A queued check-in and check-out sent twice (same client id) are applied once; a refused repeat is answered, not repeated', async () => {
     const emp = globalThis.__sch.a;
     const vis = (await req('POST', '/api/admin/visits', { token: T, json: { title: 'Offline replay check', date: '2027-01-12', start_time: '08:00', end_time: '10:00' } })).data;

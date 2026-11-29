@@ -38,6 +38,7 @@ assert.strictEqual(b.project_id, 1, 'the job is recorded');
 assert.strictEqual(b.amount, 84.5, 'the amount is recorded');
 assert.strictEqual(b.receipt_file, 'a1b2.jpg', 'the photo is linked');
 assert.strictEqual(b.receipt_ref, 'Lumber receipt.jpg', 'the original file name is kept');
+assert.ok(db.prepare("SELECT 1 FROM vendors WHERE name=? COLLATE NOCASE").get('Home Depot'), 'the vendor is on the vendor list');
 console.log('ok - a crew receipt is an open bill with its job, photo and crew member');
 
 // 2. Until the office approves it: not a job cost, not on the books, but shown as pending on the job.
