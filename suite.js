@@ -170,6 +170,7 @@ module.exports = function mountSuite(app, ctx) {
     if (['Cancelled', 'Skipped', 'Done'].includes(out.status) && db.prepare('SELECT 1 FROM time_entries WHERE visit_id=? AND clock_out IS NULL').get(cur.id)) return res.status(409).json({ error: 'A crew member is still checked in to this job. They need to check out first.' });
     const cols = Object.keys(out);
     db.prepare(`UPDATE visits SET ${cols.map(c => c + '=?').join(',')}, updated_at=? WHERE id=?`).run(...cols.map(c => out[c]), now(), cur.id);
+    if (out.status === 'Cancelled' && cur.status !== 'Cancelled' && app.locals.onVisitCancelled) Promise.resolve(app.locals.onVisitCancelled(cur.id)).catch(() => {});
     logAction(req, out.status && out.status !== cur.status ? out.status.toLowerCase() : 'updated', 'visit', cur.id, cur.title);
     res.json({ visit: db.prepare('SELECT * FROM visits WHERE id=?').get(cur.id) });
   });

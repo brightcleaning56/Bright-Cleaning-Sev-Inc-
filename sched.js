@@ -254,7 +254,12 @@ module.exports = function mountSched(app, ctx) {
   };
   const SIGNIN_URL = (process.env.PUBLIC_URL || 'https://brightclean.net') + '/crew';
   // Move / skip / dispatch
-  app.post('/api/admin/dispatch/visits/:id/move', auth, (req, res) => {
+  // Called by the office when a dispatched job is cancelled: the assigned crew are told.
+  app.locals.onVisitCancelled = async vid => {
+    const vis = getVisit(vid); if (!vis || !vis.dispatched_at) return;
+    for (const x of crewOf(vid)) { const e = getEmp(x.id); if (e) await reachCrew(e, `Cancelled: ${vis.title} ${vis.date}`, `${vis.title} on ${vis.date} ${vis.start_time || ''} has been cancelled. Please don't go unless the office tells you otherwise.`, `${vis.title} on ${vis.date} is cancelled.`).catch(() => {}); }
+  };
+  app.post('/api/admin/dispatch/visits/:id/move', auth, async (req, res) => {
     const v = getVisit(req.params.id); if (!v) return res.status(404).json({ error: 'Job not found.' });
     const b = req.body || {}, d = clean(b.date, 10) || v.date;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return res.status(400).json({ error: 'Enter a valid date.' });
@@ -262,9 +267,11 @@ module.exports = function mountSched(app, ctx) {
     const nv = { ...v, date: d, start_time: clean(b.start_time, 5) || v.start_time, end_time: clean(b.end_time, 5) || v.end_time };
     const problems = crewOf(v.id).map(x => ({ id: x.id, name: x.name, ...check(getEmp(x.id), nv) })).filter(x => x.block.length);
     if (problems.length && !b.drop_conflicting) return res.status(409).json({ error: 'Crew conflicts at the new time: ' + problems.map(p => p.block.join('; ')).join('; ') + '.', conflicts: problems });
+    const assignedBefore = crewOf(v.id);
     for (const p of problems) db.prepare('DELETE FROM visit_crew WHERE visit_id=? AND employee_id=?').run(v.id, p.id);
     db.prepare('UPDATE visits SET date=?, start_time=?, end_time=?, moved_from=COALESCE(moved_from,?), updated_at=? WHERE id=?').run(nv.date, nv.start_time, nv.end_time, `${v.date} ${v.start_time || ''}`, now(), v.id);
     logAction(req, 'rescheduled', 'visit', v.id, `${v.title}: ${v.date} ${v.start_time || ''} → ${nv.date} ${nv.start_time || ''}`);
+    if (v.dispatched_at) for (const x of assignedBefore) { const e = getEmp(x.id); if (e) await reachCrew(e, `Job moved: ${v.title}`, `${v.title} has moved to ${nv.date} ${nv.start_time || ''}–${nv.end_time || ''}.\nAddress: ${v.address || ''}\nSign in to see your jobs: ${SIGNIN_URL}`, `${v.title} moved to ${nv.date} ${nv.start_time || ''}. Sign in: ${SIGNIN_URL}`).catch(() => {}); }
     res.json({ ok: true, dropped: problems.map(p => p.name) });
   });
   app.post('/api/admin/dispatch/visits/:id/skip', auth, (req, res) => {
