@@ -172,13 +172,20 @@ const payload = {
     return 'before photo inputs present';
   });
 
+  check('An open unit shows a Working on bar and folds the unit list away', () => {
+    const bar = doc.querySelector('.workingon');
+    assert.ok(bar && /Unit 102/.test(bar.textContent), 'working on bar missing');
+    assert.ok(!doc.querySelector('details.ulist').hasAttribute('open'), 'unit list should be folded while a unit is open');
+    return 'bar shows Unit 102; list folded';
+  });
+
   // Unit search and status filter hide the rows that do not match
   const search = doc.querySelector('[data-unit-search]'), statusSel = doc.querySelector('[data-unit-filter]');
   const fire = (el, v) => { el.value = v; el.dispatchEvent(new w.Event('input')); el.dispatchEvent(new w.Event('change')); };
   check('Unit search hides units that do not match', () => {
     fire(search, '999');
     const rows = [...doc.querySelectorAll('#v-jobs .urow')];
-    assert.ok(rows.length >= 1 && rows.every(r => r.hidden), 'rows should be hidden for 999');
+    assert.ok(rows.length >= 1 && rows.every(r => r.hidden || r.dataset.uid === '5'), 'rows other than the open unit should be hidden for 999');
     fire(search, '102');
     assert.ok(rows.every(r => !r.hidden), 'rows should show for 102');
     fire(search, '');
@@ -186,7 +193,7 @@ const payload = {
   });
   check('Unit status filter hides units with another status', () => {
     fire(statusSel, 'Approved');
-    assert.ok([...doc.querySelectorAll('#v-jobs .urow')].every(r => r.hidden), 'approved filter should hide the in-progress unit');
+    assert.ok([...doc.querySelectorAll('#v-jobs .urow')].every(r => r.hidden || r.dataset.uid === '5'), 'approved filter should hide other units; the open unit stays');
     fire(statusSel, 'In progress');
     assert.ok([...doc.querySelectorAll('#v-jobs .urow')].every(r => !r.hidden), 'in-progress filter should show it');
     fire(statusSel, '');
