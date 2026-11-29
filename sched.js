@@ -647,6 +647,8 @@ module.exports = function mountSched(app, ctx) {
     const decision = (req.body || {}).decision;
     if (!['approve', 'return'].includes(decision)) return res.status(400).json({ error: 'Choose approve or return.' });
     if (v.review_status !== 'Submitted') return res.status(409).json({ error: 'This job is not waiting for review.' });
+    // A job with units is approved only once every unit is approved on its own (approve each unit first).
+    if (decision === 'approve') { const ub = crewUnits.visitUnitsBlock(v.id, 'complete'); if (ub) return res.status(409).json({ error: ub }); }
     const note = clean((req.body || {}).note, 500);
     if (decision === 'return' && !note) return res.status(400).json({ error: 'Say what needs fixing before returning the job.' });
     const t = now(), status = decision === 'approve' ? 'Approved' : 'Returned';

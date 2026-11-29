@@ -4901,6 +4901,24 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     assert(tied && tied.unit_area === 'Living room' && tied.unit_stage === 'Before' && /Unit 102/.test(tied.title), 'photo should be tied to the unit: ' + JSON.stringify(tied));
     const sub = await req('POST', '/api/crew/me/jobs/' + vid + '/submit', { headers: auth, json: {} });
     assert(sub.status === 409, 'the job should not go to the office while the unit is open, got ' + sub.status);
+    // Finish the unit: the rest of the before and all the after photos, then send it
+    const blob = () => new Blob([Buffer.from('89504e470d0a1a0a', 'hex')], { type: 'image/png' });
+    for (const stage of ['Before', 'After']) for (const area of ['Living room', 'Kitchen', 'Bathrooms', 'Bedrooms']) {
+      if (stage === 'Before' && area === 'Living room') continue;
+      const f = new FormData(); f.append('photos', blob(), 'p.png'); f.append('stage', stage); f.append('unit_id', String(uid)); f.append('area', area);
+      const pr = await req('POST', '/api/crew/me/jobs/' + vid + '/photos', { headers: auth, body: f });
+      assert(pr.status === 201, `${stage} ${area} photo should upload, got ${pr.status}`);
+    }
+    const su = await req('POST', '/api/crew/me/jobs/' + vid + '/units/' + uid + '/submit', { headers: auth, json: {} });
+    assert(su.status === 200, 'unit should send once its photos are in, got ' + su.status + ' ' + JSON.stringify(su.data));
+    const sv = await req('POST', '/api/crew/me/jobs/' + vid + '/submit', { headers: auth, json: {} });
+    assert(sv.status === 200, 'job should go to the office once its unit is with the office, got ' + sv.status + ' ' + JSON.stringify(sv.data));
+    const early = await req('POST', '/api/admin/visits/' + vid + '/review', { token: T, json: { decision: 'approve' } });
+    assert(early.status === 409 && /not approved yet/.test(early.data.error || ''), 'the job should not be approved before its unit, got ' + early.status + ' ' + JSON.stringify(early.data));
+    const ap = await req('POST', '/api/admin/visits/' + vid + '/units/' + uid + '/review', { token: T, json: { decision: 'approve' } });
+    assert(ap.status === 200, 'office should approve the unit, got ' + ap.status);
+    const okJob = await req('POST', '/api/admin/visits/' + vid + '/review', { token: T, json: { decision: 'approve' } });
+    assert(okJob.status === 200, 'job should be approved once its unit is, got ' + okJob.status + ' ' + JSON.stringify(okJob.data));
     await req('PATCH', '/api/admin/employees/' + eid, { token: T, json: { active: false } });
     return 'unit added; checklist gated by before photos; photo without a unit refused; unit photo tied to unit 102 and seen by the office; job held until the unit is ready';
   });
