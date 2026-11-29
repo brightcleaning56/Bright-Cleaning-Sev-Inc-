@@ -329,6 +329,19 @@ module.exports = function mountSched(app, ctx) {
     db.prepare('UPDATE time_entries SET clock_out=?, minutes=?, source=COALESCE(source,?) WHERE id=?').run(out, m, source, t.id);
     return m;
   }
+  // The office ends a clock-in the crew could not close (phone lost, job cancelled while checked in). The time is capped at 16 hours.
+  app.post('/api/admin/time/:id/close', auth, (req, res) => {
+    if (!require('./roles').canRunOperations(roleOf(req))) return res.status(403).json({ error: 'Only an owner, manager or supervisor can end a clock-in.' });
+    const t = db.prepare('SELECT * FROM time_entries WHERE id=?').get(Number(req.params.id));
+    if (!t) return res.status(404).json({ error: 'Entry not found.' });
+    if (t.clock_out) return res.status(409).json({ error: 'This entry is already closed.' });
+    const nowMs = Date.parse(now()), cap = Date.parse(t.clock_in) + 16 * 3600000;
+    const when = new Date(Math.min(nowMs, cap)).toISOString();
+    const m = closeEntry(t, when, 'office');
+    if (nowMs > cap) db.prepare('UPDATE time_entries SET time_flag=? WHERE id=?').run('ended by office; capped at 16 h', t.id);
+    logAction(req, 'ended clock-in', 'employee', t.employee_id, `entry ${t.id}: ${(m / 60).toFixed(2)} h`);
+    res.json({ ok: true, minutes: m });
+  });
   app.get('/api/admin/time', auth, (req, res) => {
     const from = clean(req.query.from, 10) || addDays(today(), -14), to = clean(req.query.to, 10) || today();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) return res.status(400).json({ error: 'Dates must look like 2026-11-14.' });

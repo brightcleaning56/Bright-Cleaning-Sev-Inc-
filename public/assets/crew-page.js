@@ -198,6 +198,7 @@
     const stripe = done ? 'done' : inHere ? 'live' : '';
     const uc = j.unit_counts || {}, total = uc.total || 0, pctU = uc.percent || 0;
     const detailOpen = !!featured || openJobId === j.id;
+    const elsewhere = !!(d.clocked_in && d.clocked_in.visit_id !== j.id); // checked in to a different job
     return `<div class="card job ${stripe}" data-id="${j.id}">
       <div class="hero-job"><div class="hero-img"><b>${total}</b><span>${total === 1 ? 'unit' : 'units'}</span></div><div class="hero-body">
       <div class="jtop"><h2>${esc(j.title)}</h2><span class="pill ${done ? 'done' : ''}">${esc(label)}</span></div>
@@ -211,7 +212,7 @@
       <div class="tags">${pending ? '<span class="pill">Waiting to send</span>' : ''}${j.dispatched ? '' : '<span class="pill">Upcoming · office confirms</span>'}</div>
       ${done ? '' : `${rv === 'Returned' ? `<div class="msg err">Sent back by the office: ${esc(j.review_note || 'see the office')}. Fix it, then submit again.</div>` : ''}
       <div class="actions">
-        ${inHere ? '<button class="ghost big" data-a="checkout">Check out<small>End job</small></button>' : '<button class="ok big" data-a="checkin">Check in<small>Start job</small></button>'}
+        ${inHere ? '<button class="ghost big" data-a="checkout">Check out<small>End job</small></button>' : (elsewhere ? '<button class="ghost big" disabled>Check in<small>Check out of your other job first</small></button>' : '<button class="ok big" data-a="checkin">Check in<small>Start job</small></button>')}
         ${inHere ? `<button class="ghost big" data-a="break">${j.on_break ? 'End break' : 'Start break'}<small>${j.on_break ? 'Back to work' : 'Pause the clock'}</small></button>` : ''}
         <button class="ghost big" type="button" data-contact-office>Contact office<small>Message the office</small></button>${inHere ? '' : (j.on_my_way_at || o.onmyway) ? '<button class="ghost big" disabled>On the way<small>Client told</small></button>' : '<button class="ghost big" data-a="onmyway">On my way<small>Tell the client</small></button>'}
         ${rv === 'Submitted' ? '<button class="ghost big" disabled>Waiting for approval<small>Office is reviewing</small></button>'
@@ -269,9 +270,12 @@
       const nextUp = all.filter(x => !x.done && x.j.status !== 'Cancelled').sort((a, b) => (a.j.date + (a.j.start_time || '')).localeCompare(b.j.date + (b.j.start_time || ''))); // the next unfinished job, today or earlier if it is still open
       const todayFeatured = nextUp[0] || null;
       const featured = openJobId ? (all.find(x => x.j.id === openJobId) || null) : todayFeatured;
+      const clockedRow = d.clocked_in ? (all.find(x => x.j.id === d.clocked_in.visit_id) || null) : null;
+      const showClocked = !!clockedRow && (!featured || featured.j.id !== clockedRow.j.id);
       if (openJobId && !featured) openJobId = null; // the job is no longer on the list: back to the list
-      const others = all.filter(x => !x.done && x.j.status !== 'Cancelled' && (!featured || x.j.id !== featured.j.id));
+      const others = all.filter(x => !x.done && x.j.status !== 'Cancelled' && (!featured || x.j.id !== featured.j.id) && (!clockedRow || x.j.id !== clockedRow.j.id));
       $('#v-jobs').innerHTML = `
+        ${showClocked ? `<h3 class="day">You are checked in here</h3><div class="jobscreen">${jobCard(clockedRow.j, clockedRow, true)}</div>` : ''}
         ${openJobId ? '<button type="button" class="ghost backlink" data-back-jobs>&larr; All jobs</button>' : ''}
         ${featured ? `<div class="jobscreen">${jobCard(featured.j, featured, true)}</div>` : ''}
         ${!featured && !d.jobs.length ? '<div class="card"><b>No dispatched jobs this week.</b><p class="muted">Your supervisor will send jobs here once they are dispatched.</p></div>' : ''}

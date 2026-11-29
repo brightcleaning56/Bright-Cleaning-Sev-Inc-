@@ -3895,6 +3895,20 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     assert(overlapping === 45 && apart === 60 && none === 60, 'on site: overlapping breaks ' + overlapping + ' (want 45), breaks apart ' + apart + ' (want 60), no breaks ' + none + ' (want 60)');
     return 'overlapping breaks take 15 min off; breaks apart take nothing off';
   });
+  await check('Crew time rules', 'The office can end a clock-in the crew could not close; a visit with someone clocked in cannot be cancelled until then', async () => {
+    const emp = globalThis.__sch.a;
+    const ltok = (await req('GET', `/api/admin/employees/${emp.id}/link`, { token: T })).data.url.split('/').pop();
+    const jz = vid(await mkVisit('Stuck job', '2027-05-06', '08:00', '09:00'));
+    await req('POST', `/api/admin/dispatch/visits/${jz}/crew`, { token: T, json: { employee_id: emp.id } });
+    const ci = await req('POST', `/api/crew/${ltok}/jobs/${jz}/checkin`, { json: {} });
+    const cancelRefused = await req('PATCH', `/api/admin/visits/${jz}`, { token: T, json: { status: 'Cancelled' } });
+    const entry = ((await req('GET', '/api/admin/time?from=2026-01-01&to=2030-01-01', { token: T })).data.entries || []).find(x => x.visit_id === jz && !x.clock_out);
+    const closed = entry ? await req('POST', `/api/admin/time/${entry.id}/close`, { token: T }) : { status: 0 };
+    const again = entry ? await req('POST', `/api/admin/time/${entry.id}/close`, { token: T }) : { status: 0 };
+    const cancelOk = await req('PATCH', `/api/admin/visits/${jz}`, { token: T, json: { status: 'Cancelled' } });
+    assert(ci.status === 200 && cancelRefused.status === 409 && !!entry && closed.status === 200 && again.status === 409 && cancelOk.status === 200, JSON.stringify({ ci: ci.status, cancelRefused: cancelRefused.status, closed: closed.status, again: again.status, cancelOk: cancelOk.status }));
+    return 'cancel refused while checked in; office ends the entry; cancel then allowed';
+  });
   await check('Crew offline', 'A queued check-in and check-out sent twice (same client id) are applied once; a refused repeat is answered, not repeated', async () => {
     const emp = globalThis.__sch.a;
     const vis = (await req('POST', '/api/admin/visits', { token: T, json: { title: 'Offline replay check', date: '2027-01-12', start_time: '08:00', end_time: '10:00' } })).data;
