@@ -143,6 +143,20 @@ const payload = {
     assert.ok(open && /Open/.test(open.textContent), 'Open button for 102');
   });
 
+  // Opening a job shows it full screen: back link, unit stats and a unit search
+  doc.querySelector('[data-view="jobs"]').click();
+  await wait(50);
+  doc.querySelector('[data-open-job="1"]').click();
+  await wait(50);
+  check('Open job shows the job full screen with back link, stats and unit search', () => {
+    assert.ok(doc.querySelector('[data-back-jobs]'), 'back link missing');
+    assert.ok(doc.querySelector('[data-unit-search]'), 'unit search missing');
+    assert.ok(/Total 1/.test(doc.querySelector('.ustats').textContent), 'stats missing');
+    return 'back link, stats and search';
+  });
+  doc.querySelector('[data-back-jobs]').click();
+  await wait(50);
+
   check('No script errors on the page', () => {
     assert.strictEqual(errors.length, 0, errors.join('; '));
   });
