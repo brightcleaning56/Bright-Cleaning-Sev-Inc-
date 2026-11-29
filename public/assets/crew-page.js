@@ -183,14 +183,14 @@
   }
 
   // One job: the big actions first, then photos, then the details (scope, access, checklist) tucked under "Job details".
-  function jobCard(j, st) {
+  function jobCard(j, st, featured) {
     const { o, pending, inHere, done } = st;
     const rv = j.review_status || null; // null, Submitted, Approved or Returned
     const checked = i => (o.checklist && o.checklist[i] !== undefined) ? o.checklist[i] : !!j.checklist[i].done;
     const label = done ? 'Completed' : inHere ? 'In progress' : j.status;
     const stripe = done ? 'done' : inHere ? 'live' : '';
     const uc = j.unit_counts || {}, total = uc.total || 0, pctU = uc.percent || 0;
-    const detailOpen = openJobId === j.id;
+    const detailOpen = !!featured || openJobId === j.id;
     return `<div class="card job ${stripe}" data-id="${j.id}">
       <div class="hero-job"><div class="hero-img"><b>${total}</b><span>${total === 1 ? 'unit' : 'units'}</span></div><div class="hero-body">
       <div class="jtop"><h2>${esc(j.title)}</h2><span class="pill ${done ? 'done' : ''}">${esc(label)}</span></div>
@@ -259,27 +259,18 @@
     const nextStop = nextOne ? `<div class="card job live"><small class="muted">Next stop</small><h2>${esc(nextOne.j.title)}</h2><div class="meta">${esc(fmt(nextOne.j.date))}${nextOne.j.start_time ? ' · ' + esc(nextOne.j.start_time) : ''} · ${esc(nextOne.j.address || 'Address not set yet')}</div>${nextOne.j.start_time ? `<div class="muted">The client expects the crew at ${esc(nextOne.j.start_time)}. They can follow your arrival on their tracking page.</div>` : ''}${(nextOne.j.on_my_way_at || (nextOne.o && nextOne.o.onmyway)) ? '<div class="msg good">You have told the client you are on the way.</div>' : ''}${nextOne.j.address ? `<div class="links"><a class="btn ghost" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(nextOne.j.address)}">Directions</a></div>` : ''}</div>` : '';
 
     if (view === 'jobs') {
-      const ring = 2 * Math.PI * 34;
+      // Home opens on today's job, full screen (as in the markup). Other jobs are listed below it.
+      const nextUp = all.filter(x => !x.done && x.j.status !== 'Cancelled').sort((a, b) => (a.j.date + (a.j.start_time || '')).localeCompare(b.j.date + (b.j.start_time || ''))); // the next unfinished job, today or earlier if it is still open
+      const todayFeatured = nextUp[0] || null;
+      const featured = openJobId ? (all.find(x => x.j.id === openJobId) || null) : todayFeatured;
+      const others = all.filter(x => !x.done && x.j.status !== 'Cancelled' && (!featured || x.j.id !== featured.j.id));
       $('#v-jobs').innerHTML = `
-        <section class="hero"><div><small class="muted">${greet()}</small><h1>${esc(first)}</h1><p>Here’s your work for today.</p></div><span class="datechip">${esc(new Date().toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }))}</span></section>
-        <div class="grid"><div>
-          <div class="stats">
-            <div class="stat"><small>Today’s jobs</small><b>${todays.length}</b></div>
-            <div class="stat"><small>Completed</small><b>${doneToday}</b></div>
-            <div class="stat"><small>Remaining</small><b>${remaining}</b></div>
-            <div class="stat"><small>Checked in</small><b>${inNow}</b></div>
-          </div>
-          ${openJobId ? '<button type="button" class="ghost" data-back-jobs>&larr; All jobs</button>' : nextStop}
-          <div class="subtabs">${[['today', 'Today', todays.length], ['upcoming', 'Upcoming', upcoming.length], ['completed', 'Completed', completed.length]].map(([k, l, n]) => `<button type="button" class="subtab ${sub === k ? 'on' : ''}" data-sub="${k}">${l} (${n})</button>`).join('')}</div>
-          <div id="jobs">${!d.jobs.length ? '<div class="card"><b>No dispatched jobs this week.</b><p class="muted">Your supervisor will send jobs here once they are dispatched.</p></div>' : list.length ? list.map(x => jobCard(x.j, x)).join('') : `<div class="card"><b>Nothing here.</b><p class="muted">${emptyText}</p></div>`}</div>
-        </div>
-        <aside>
-          <div class="card ring"><svg width="84" height="84" viewBox="0 0 84 84" aria-hidden="true"><circle cx="42" cy="42" r="34" fill="none" stroke="#e5ebf2" stroke-width="10"/><circle cx="42" cy="42" r="34" fill="none" stroke="#17904c" stroke-width="10" stroke-linecap="round" stroke-dasharray="${(ring * pct / 100).toFixed(1)} ${ring.toFixed(1)}" transform="rotate(-90 42 42)"/></svg><div><b>Today’s progress</b><p class="muted" style="margin:4px 0 0">${doneToday} of ${sameDay.length} job${sameDay.length === 1 ? '' : 's'} completed (${pct}%)</p></div></div>
-          <div class="card"><b>Quick actions</b><div class="qa" style="margin-top:10px"><button type="button" class="ghost" data-view-go="photos">Take photo</button><button type="button" class="danger" data-view-go="incidents">Report incident</button></div></div>
-        </aside></div>`;
-    }
-
-    if (view === 'jobs') {
+        ${openJobId ? '<button type="button" class="ghost backlink" data-back-jobs>&larr; All jobs</button>' : ''}
+        ${featured ? `<div class="jobscreen">${jobCard(featured.j, featured, true)}</div>` : ''}
+        ${!featured && !d.jobs.length ? '<div class="card"><b>No dispatched jobs this week.</b><p class="muted">Your supervisor will send jobs here once they are dispatched.</p></div>' : ''}
+        ${!featured && d.jobs.length && !openJobId ? '<div class="card"><b>No job left for today.</b><p class="muted">Jobs you open from the list below.</p></div>' : ''}
+        ${others.length ? '<h3 class="day">Other jobs</h3>' + others.map(x => `<div class="card otherjob"><div class="jtop"><div><b>${esc(x.j.title)}</b><div class="meta">${esc(fmt(x.j.date))} · ${esc(x.j.start_time || '')}${x.j.address ? ' · ' + esc(x.j.address) : ''}</div></div><span class="pill">${esc(x.j.dispatched ? x.j.status : 'Upcoming')}</span></div><div class="links"><button class="primary" type="button" data-open-job="${x.j.id}">Open job</button></div></div>`).join('') : ''}
+      `;
       $('#v-jobs').querySelectorAll('[data-open-job]').forEach(b => b.onclick = () => { openJobId = Number(b.dataset.openJob); render(); scrollTo(0, 0); });
       const back = $('#v-jobs').querySelector('[data-back-jobs]');
       if (back) back.onclick = () => { openJobId = null; render(); scrollTo(0, 0); };
@@ -421,10 +412,15 @@
   }
   function unitsSection(j, done) {
     const units = j.units || [], open = units.find(u => u.id === openUnitId) || null, uc = j.unit_counts || {};
-    const list = units.map(u => `<div class="urow${open && open.id === u.id ? ' on' : ''}"><div><b>Unit ${esc(u.unit_number)}</b> <span class="pill${u.status === 'Done' ? ' done' : ''}">${esc(u.display_status || unitStatus(u.status))}</span>
-        <div class="meta">${esc([u.building, u.floor ? 'Floor ' + u.floor : '', u.phase].filter(Boolean).join(' · ') || 'No location details')}</div>
-        <div class="meta">Before ${reqDone(u, 'Before')}/4 · After ${reqDone(u, 'After')}/4 · Checklist ${u.progress.checklist_total - u.progress.checklist_open}/${u.progress.checklist_total}</div></div>
-        <button class="ghost" type="button" data-unit-open="${u.id}">${open && open.id === u.id ? 'Close' : 'Open'}</button></div>`).join('');
+    const tile = (n, label) => `<div class="stile"><b>${n}</b><small>${label}</small></div>`;
+    const stats = units.length ? `<div class="ustats">${tile(uc.total || units.length, 'Total units')}${tile(uc.approved || 0, 'Completed')}${tile(uc.in_progress || 0, 'In progress')}${tile(uc.not_started || 0, 'Not started')}</div>` : '';
+    const tools = units.length ? `<div class="utools"><input class="usearch" type="search" placeholder="Search unit (e.g. 102)" aria-label="Search units" data-unit-search><select class="ufilter" aria-label="Filter by status" data-unit-filter><option value="">All units</option><option>In progress</option><option>With office</option><option>Sent back</option><option>Approved</option></select></div>` : '';
+    const head = units.length ? '<div class="utable-h"><span>Unit</span><span>Status</span><span>Checklist</span><span>Before / After</span><span></span></div>' : '';
+    const list = units.map(u => {
+      const st = u.display_status || unitStatus(u.status);
+      const where = [u.building, u.floor ? 'Floor ' + u.floor : '', u.phase].filter(Boolean).join(' · ') || 'No location details';
+      return `<div class="urow${open && open.id === u.id ? ' on' : ''}" data-status="${esc(st)}"><div class="ucell"><b>Unit ${esc(u.unit_number)}</b><div class="meta">${esc(where)}</div></div><div class="ucell"><span class="pill${u.status === 'Done' ? ' done' : ''}">${esc(st)}</span></div><div class="ucell">Checklist ${u.progress.checklist_total - u.progress.checklist_open}/${u.progress.checklist_total}</div><div class="ucell">Before ${reqDone(u, 'Before')}/4 · After ${reqDone(u, 'After')}/4</div><button class="ghost" type="button" data-unit-open="${u.id}">${open && open.id === u.id ? 'Close' : 'Open'}</button></div>`;
+    }).join('');
     const addForm = done ? '' : `<form data-unit-add class="uform">
         <div class="ugrid"><label>Unit number<input name="unit_number" required maxlength="20" placeholder="e.g. 102"></label><label>Building<input name="building" maxlength="60" placeholder="Optional"></label>
         <label>Floor<input name="floor" maxlength="20" placeholder="Optional"></label><label>Phase<input name="phase" maxlength="40" placeholder="Optional"></label>
@@ -433,12 +429,11 @@
         <label>Notes<input name="notes" maxlength="1000" placeholder="Optional"></label>
         <button class="primary" type="submit">Add unit</button></form>`;
     return `<details class="uwrap" open><summary>Units${units.length ? ' (' + units.length + ')' : ''}</summary>
-      ${units.length ? `<div class="ustats"><span class="chip">Total ${uc.total || units.length}</span><span class="chip">Approved ${uc.approved || 0}</span><span class="chip">In progress ${uc.in_progress || 0}</span><span class="chip">With office ${uc.with_office || 0}</span></div><input class="usearch" type="search" placeholder="Search unit (e.g. 102)" aria-label="Search units" data-unit-search>` : ''}
-      <p class="muted">Work one unit at a time. Each unit keeps its own photos, checklist and status.</p>
-      ${list || (done ? '<p class="muted">This job is complete. No units were recorded on it.</p>' : '<p class="muted">No units yet. Add the first unit to start.</p>')}${addForm}${open ? unitWork(open, done) : ''}</details>`;
+      ${stats}${tools}${head}${list || (done ? '<p class="muted">This job is complete. No units were recorded on it.</p>' : '<p class="muted">No units yet. Add the first unit to start.</p>')}${addForm}${open ? unitWork(open, done) : ''}</details>`;
   }
   function wireUnits(card, id) {
-    card.querySelectorAll('[data-unit-search]').forEach(i => i.oninput = () => { const q = i.value.trim().toLowerCase(); card.querySelectorAll('.urow').forEach(r => { r.hidden = !!q && !r.textContent.toLowerCase().includes(q); }); });
+    const applyUnitFilter = () => { const qv = (card.querySelector('[data-unit-search]') || {}).value || ''; const fv = (card.querySelector('[data-unit-filter]') || {}).value || ''; const q = qv.trim().toLowerCase(); card.querySelectorAll('.urow').forEach(r => { r.hidden = (!!q && !r.textContent.toLowerCase().includes(q)) || (!!fv && r.dataset.status !== fv); }); };
+    card.querySelectorAll('[data-unit-search], [data-unit-filter]').forEach(i => { i.oninput = applyUnitFilter; i.onchange = applyUnitFilter; });
     card.querySelectorAll('[data-unit-open]').forEach(b => b.onclick = () => { const uid = Number(b.dataset.unitOpen); openUnitId = openUnitId === uid ? null : uid; render(); });
     const addForm = card.querySelector('[data-unit-add]');
     if (addForm) addForm.onsubmit = async ev => {
