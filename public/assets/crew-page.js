@@ -273,14 +273,14 @@
       const clockedRow = d.clocked_in ? (all.find(x => x.j.id === d.clocked_in.visit_id) || null) : null;
       const showClocked = !!clockedRow && (!featured || featured.j.id !== clockedRow.j.id);
       if (openJobId && !featured) openJobId = null; // the job is no longer on the list: back to the list
-      const others = all.filter(x => !x.done && x.j.status !== 'Cancelled' && (!featured || x.j.id !== featured.j.id) && (!clockedRow || x.j.id !== clockedRow.j.id));
+      const others = all.filter(x => (!featured || x.j.id !== featured.j.id) && (!clockedRow || x.j.id !== clockedRow.j.id));
       $('#v-jobs').innerHTML = `
         ${showClocked ? `<h3 class="day">You are checked in here</h3><div class="jobscreen">${jobCard(clockedRow.j, clockedRow, true)}</div>` : ''}
         ${openJobId ? '<button type="button" class="ghost backlink" data-back-jobs>&larr; All jobs</button>' : ''}
         ${featured ? `<div class="jobscreen">${jobCard(featured.j, featured, true)}</div>` : ''}
         ${!featured && !d.jobs.length ? '<div class="card"><b>No dispatched jobs this week.</b><p class="muted">Your supervisor will send jobs here once they are dispatched.</p></div>' : ''}
         ${!featured && d.jobs.length && !openJobId ? '<div class="card"><b>No job left for today.</b><p class="muted">Jobs you open from the list below.</p></div>' : ''}
-        ${others.length ? '<h3 class="day">Other jobs</h3>' + others.map(x => `<div class="card otherjob"><div class="jtop"><div><b>${esc(x.j.title)}</b><div class="meta">${esc(fmt(x.j.date))} · ${esc(x.j.start_time || '')}${x.j.address ? ' · ' + esc(x.j.address) : ''}</div></div><span class="pill">${esc(x.j.dispatched ? x.j.status : 'Upcoming')}</span></div><div class="links"><button class="primary" type="button" data-open-job="${x.j.id}">Open job</button></div></div>`).join('') : ''}
+        ${others.length ? '<h3 class="day">All your jobs</h3>' + others.map(x => `<div class="card otherjob"><div class="jtop"><div><b>${esc(x.j.title)}</b><div class="meta">${esc(fmt(x.j.date))} · ${esc(x.j.start_time || '')}${x.j.address ? ' · ' + esc(x.j.address) : ''}</div></div><span class="pill${x.done ? ' done' : ''}">${esc(x.done ? 'Done' : x.j.status === 'Cancelled' ? 'Cancelled' : x.j.dispatched ? x.j.status : 'Upcoming')}</span></div><div class="links"><button class="primary" type="button" data-open-job="${x.j.id}">Open job</button></div></div>`).join('') : ''}
       `;
       $('#v-jobs').querySelectorAll('[data-open-job]').forEach(b => b.onclick = () => { openJobId = Number(b.dataset.openJob); render(); scrollTo(0, 0); });
       const back = $('#v-jobs').querySelector('[data-back-jobs]');

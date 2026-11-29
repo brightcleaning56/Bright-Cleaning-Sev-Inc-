@@ -10,7 +10,8 @@ const html = fs.readFileSync(path.join(root, 'public', 'crew.html'), 'utf8');
 const script = fs.readFileSync(path.join(root, 'public', 'assets', 'crew-page.js'), 'utf8');
 const cancelled = { id: 12, title: 'Cancelled clean', date: '2026-11-29', start_time: '08:00', end_time: '09:00', address: 'Old site', status: 'Cancelled', dispatched: true, review_status: null, on_site_minutes: 0, on_break: false, notes: [], instructions: '', equipment: '', rooms: '', customer_requests: '', checklist: [], crew: ['Sam'], access: '', site_contact: '', safety: '', completed_at: null, project_id: null, units: [], unit_counts: { total: 0, percent: 0 }, project_units: [] };
 const today = { id: 14, title: 'Today clean', date: '2026-11-29', start_time: '09:00', end_time: '12:00', address: 'New site', status: 'Scheduled', dispatched: true, review_status: null, on_site_minutes: 0, on_break: false, notes: [], instructions: '', equipment: '', rooms: '', customer_requests: '', checklist: [], crew: ['Sam'], access: '', site_contact: '', safety: '', completed_at: null, project_id: null, units: [], unit_counts: { total: 0, percent: 0 }, project_units: [] };
-const payload = { employee: { name: 'Sam Crew', role: 'Cleaner', crew: 'A' }, date: '2026-11-29', clocked_in: { visit_id: 12, since: '2026-11-27T02:37:00Z' }, jobs: [cancelled, today] };
+const done = { ...today, id: 9, title: 'Finished last week clean', date: '2026-11-20', status: 'Done', completed_at: '2026-11-20T18:00:00Z' };
+const payload = { employee: { name: 'Sam Crew', role: 'Cleaner', crew: 'A' }, date: '2026-11-29', clocked_in: { visit_id: 12, since: '2026-11-27T02:37:00Z' }, jobs: [cancelled, today, done] };
 
 (async () => {
   const vc = new VirtualConsole(); const errors = []; vc.on('jsdomError', e => errors.push(String(e && e.message || e)));
@@ -36,6 +37,12 @@ const payload = { employee: { name: 'Sam Crew', role: 'Cleaner', crew: 'A' }, da
     assert.ok(btn && btn.disabled, 'disabled Check in with reason missing');
     assert.ok(!doc.querySelector('#v-jobs [data-a="checkin"]'), 'an enabled Check in should not show while checked in elsewhere');
     return 'Check in is disabled with the reason';
+  });
+  check('Every job assigned to you is listed, including a finished one', () => {
+    const all = doc.querySelector('#v-jobs').textContent;
+    assert.ok(/All your jobs/.test(all) && /Finished last week clean/.test(all), 'finished job should be listed');
+    assert.ok(/Done/.test(all), 'finished job should show Done');
+    return 'finished job listed with status';
   });
   check('No script errors on the page', () => { assert.strictEqual(errors.length, 0, errors.join('; ')); });
   for (const l of lines) console.log(l);
