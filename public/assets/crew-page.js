@@ -204,9 +204,9 @@
       <div class="tags">${pending ? '<span class="pill">Waiting to send</span>' : ''}${j.dispatched ? '' : '<span class="pill">Upcoming · office confirms</span>'}</div>
       ${done ? '' : `${rv === 'Returned' ? `<div class="msg err">Sent back by the office: ${esc(j.review_note || 'see the office')}. Fix it, then submit again.</div>` : ''}
       <div class="actions">
-        ${inHere ? '<button class="ghost big" data-a="checkout">Check out<small>End job</small></button>' : '<button class="primary big" data-a="checkin">Check in<small>Start job</small></button>'}
+        ${inHere ? '<button class="ghost big" data-a="checkout">Check out<small>End job</small></button>' : '<button class="ok big" data-a="checkin">Check in<small>Start job</small></button>'}
         ${inHere ? `<button class="ghost big" data-a="break">${j.on_break ? 'End break' : 'Start break'}<small>${j.on_break ? 'Back to work' : 'Pause the clock'}</small></button>` : ''}
-        ${inHere ? '' : (j.on_my_way_at || o.onmyway) ? '<button class="ghost big" disabled>On the way<small>Client told</small></button>' : '<button class="ghost big" data-a="onmyway">On my way<small>Tell the client</small></button>'}
+        <button class="ghost big" type="button" data-contact-office>Contact office<small>Message the office</small></button>${inHere ? '' : (j.on_my_way_at || o.onmyway) ? '<button class="ghost big" disabled>On the way<small>Client told</small></button>' : '<button class="ghost big" data-a="onmyway">On my way<small>Tell the client</small></button>'}
         ${rv === 'Submitted' ? '<button class="ghost big" disabled>Waiting for approval<small>Office is reviewing</small></button>'
           : rv === 'Approved' ? '<button class="ok big" data-a="complete">Mark complete<small>Job approved</small></button>'
           : '<button class="ok big" data-a="submit">Submit for review<small>Checklist and photos</small></button>'}
@@ -221,8 +221,7 @@
       ${(j.notes || []).length ? (j.notes || []).slice(-5).map(n => `<div class="bubble me"><small>${esc(new Date(n.created_at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}</small>${esc(n.body)}</div>`).join('') : '<p class="muted">No notes yet. Say what was done here, or anything that happened.</p>'}
       <textarea rows="2" placeholder="What was done, or anything that happened here" data-note-text aria-label="Job note"></textarea>
       <div class="links"><button class="ghost" type="button" data-note-send>Add note to job</button></div>
-      <div class="links"><button class="ghost" type="button" data-contact-office>Contact office</button></div>
-      <div class="links">${j.address ? `<a class="btn ghost" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(j.address)}">Directions</a>` : ''}</div>
+            <div class="links">${j.address ? `<a class="btn ghost" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(j.address)}">Directions</a>` : ''}</div>
       <details><summary>Job details</summary>
         ${j.instructions ? `<div class="sec">Instructions</div><div>${esc(j.instructions)}</div>` : ''}${j.rooms ? `<div class="sec">Rooms and areas</div><div style="white-space:pre-wrap">${esc(j.rooms)}</div>` : ''}${j.customer_requests ? `<div class="sec">Customer requests</div><div style="white-space:pre-wrap">${esc(j.customer_requests)}</div>` : ''}${j.equipment ? `<div class="sec">Equipment &amp; supplies</div><div>${esc(j.equipment)}</div>` : ''}
         <div class="sec">Site access</div><div>${esc(j.access || '—')}${j.site_contact ? '<br>Contact: ' + esc(j.site_contact) : ''}</div>${j.safety ? `<div class="sec">Safety</div><div>${esc(j.safety)}</div>` : ''}
@@ -415,7 +414,7 @@
     const active = flags.findIndex(f => !f);
     const tiles = stage => UNIT_REQ.map(a => unitTile(u, stage, a, true, ro)).concat(UNIT_OPT.map(a => unitTile(u, stage, a, false, ro))).join('');
     return `<div class="uwork" data-unit-work="${u.id}">
-      <ol class="stepper" aria-label="Unit steps">${['Unit info', 'Before photos', 'Checklist', 'After photos', 'Send'].map((s, i) => `<li class="${flags[i] ? 'done' : i === active ? 'on' : ''}"><span class="dot">${flags[i] ? '&#10003;' : i + 1}</span>${s}</li>`).join('')}</ol>
+      <ol class="stepper" aria-label="Unit steps">${['Unit Info', 'Before Photos', 'Cleaning Checklist', 'After Photos', 'Complete'].map((s, i) => `<li class="${flags[i] ? 'done' : i === active ? 'on' : ''}"><span class="dot">${flags[i] ? '&#10003;' : i + 1}</span>${s}</li>`).join('')}</ol>
       <div class="udet"><b>Unit details</b><div class="muted">${esc([u.building, u.floor ? 'Floor ' + u.floor : '', u.phase ? 'Phase ' + u.phase : '', u.unit_type].filter(Boolean).join(' · ') || 'No details recorded')}</div></div>
       <div class="ugrid"><b>Unit ${esc(u.unit_number)}</b><span class="pill">${esc(u.display_status || unitStatus(u.status))}</span></div>
       ${u.status === 'Correction' ? `<div class="msg err">Sent back by the office: ${esc(u.review_note || 'see the office')}. Fix it, then send again.</div>` : ''}
