@@ -242,6 +242,28 @@ async function check(name, fn) {
     return 'unit 301 (Office, Tower, floor 3) started from the list';
   });
 
+  await check('Take a sent unit back to fix it; remove a duplicate photo while it is being worked', async () => {
+    const add = await call('POST', '/api/crew/me/jobs/1/units', { unit_number: '950' });
+    assert.strictEqual(add.status, 201, 'unit should be added: ' + add.status);
+    const uid = add.data.unit.id;
+    storePhoto(unitRow(uid), 'Living room', 'Before');
+    storePhoto(unitRow(uid), 'Living room', 'Before');
+    const docs = db.prepare("SELECT id FROM documents WHERE unit_id=? ORDER BY id").all(uid);
+    const del1 = await call('DELETE', `/api/crew/me/jobs/1/units/${uid}/photos/${docs[1].id}`);
+    assert.strictEqual(del1.status, 200, 'duplicate should be removed while in progress, got ' + del1.status);
+    assert.strictEqual(unitRow(uid).status, 'In progress');
+    db.prepare("UPDATE visit_units SET status='Submitted' WHERE id=?").run(uid);
+    const blocked = await call('DELETE', `/api/crew/me/jobs/1/units/${uid}/photos/${docs[0].id}`);
+    assert.strictEqual(blocked.status, 409, 'photos cannot be removed while with the office');
+    const back = await call('POST', `/api/crew/me/jobs/1/units/${uid}/withdraw`, {});
+    assert.strictEqual(back.status, 200, 'taking back should work, got ' + back.status);
+    assert.strictEqual(unitRow(uid).status, 'In progress', 'the unit is in progress again');
+    const del2 = await call('DELETE', `/api/crew/me/jobs/1/units/${uid}/photos/${docs[0].id}`);
+    assert.strictEqual(del2.status, 200, 'the other photo can be removed after taking back');
+    const again = await call('POST', `/api/crew/me/jobs/1/units/${uid}/withdraw`, {});
+    assert.strictEqual(again.status, 409, 'nothing to take back once it is in progress');
+    return 'duplicate removed; blocked with office; taken back; removed after';
+  });
   await check('A register unit with work on a job cannot be removed; an unused one can', async () => {
     const list = await call('GET', '/api/admin/pm/projects/1/units', undefined);
     const used = list.data.units.find(u => u.unit_number === '301');

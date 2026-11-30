@@ -439,7 +439,7 @@
       ${(() => { const hint = !beforeOk ? 'Next: take the before photos. Tap a box below; the camera opens.' : p.checklist_open ? 'Next: finish the checklist.' : p.after_missing.length ? 'Next: take the after photos. Tap a box below.' : ro ? '' : 'Everything is in. Send the unit to the office.'; return hint ? `<p class="nexthint">${hint}</p>` : ''; })()}
       ${missingNow ? `<div class="nextrow"><label class="btn ok nextphoto">Take ${esc(stageNow.toLowerCase())} photo: ${esc(missingNow)}<input type="file" accept="image/*" capture="environment" style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden" data-unit-photo="${u.id}" data-stage="${stageNow}" data-area="${esc(missingNow)}"></label><label class="btn ghost nextlib">Pick from phone<input type="file" accept="image/*" multiple style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden" data-unit-photo="${u.id}" data-stage="${stageNow}" data-area="${esc(missingNow)}"></label></div>` : ''}
       ${u.status === 'Correction' ? `<div class="msg err">Sent back by the office: ${esc(u.review_note || 'see the office')}. Fix it, then send again.</div>` : ''}
-      ${u.status === 'Submitted' ? '<div class="msg good">Sent to the office. It stays locked until they review it.</div>' : ''}
+      ${u.status === 'Submitted' ? '<div class="msg good">Sent to the office. It stays locked until they review it.</div><button class="ghost big" type="button" data-unit-takeback="' + u.id + '">Take it back to fix<small>The office has not reviewed it yet</small></button>' : ''}
       ${u.status === 'Done' ? '<div class="msg good">Approved by the office.</div>' : ''}
       <div class="sec">1. Before photos</div><div class="utiles">${tiles('Before')}</div>
       <div class="sec">2. Checklist${beforeOk ? '' : ' (opens when the required before photos are done)'}</div>
@@ -452,6 +452,7 @@
         <form data-unit-issue="${u.id}" class="uform"><div class="ugrid"><label>Type<select name="category"><option>Safety</option><option>Damage / incident</option><option>Equipment</option><option>Customer request</option><option>Other</option></select></label><label>Priority<select name="priority"><option>High</option><option>Normal</option><option>Urgent</option><option>Low</option></select></label></div>
         <label>What was found<input name="title" required maxlength="200" placeholder="e.g. Cracked tile in kitchen"></label><label>Details (optional)<textarea name="description" rows="2" maxlength="3000"></textarea></label><button class="danger" type="submit">Report issue to office</button></form>`}
       <details class="udetails"><summary>Unit details</summary><div class="udet"><b>Unit details</b><div class="muted">${esc([u.building, u.floor ? 'Floor ' + u.floor : '', u.phase ? 'Phase ' + u.phase : '', u.unit_type].filter(Boolean).join(' · ') || 'No details recorded')}</div></div></details>
+      <details class="uphotos"><summary>Photos on this unit (${(u.photos || []).length})</summary>${(u.photos || []).length ? u.photos.map(p => `<div class="urow"><div class="ucell">${esc(p.unit_stage || '')} · ${esc(p.unit_area || '')}<div class="meta">${esc(String(p.created_at || '').slice(0, 16).replace('T', ' '))}</div></div>${ro ? '' : `<button class="ghost" type="button" data-unit-delphoto="${u.id}:${p.id}">Remove</button>`}</div>`).join('') : '<p class="muted">No photos yet.</p>'}</details>
       <div class="sec">5. Send to office</div>
       ${ro ? '' : `<p class="muted">${ready ? 'Everything is in. Send this unit to the office.' : 'Still needed: ' + esc(why.join(', ')) + '.'}</p><button class="ok big" type="button" data-unit-submit="${u.id}" ${ready ? '' : 'disabled'}>Send unit to office<small>Office reviews it next</small></button>`}
     </div>`;
@@ -485,6 +486,20 @@
   }
   function wireUnits(card, id) {
     const applyUnitFilter = () => { const val = sel => ((card.querySelector(sel) || {}).value || ''); const q = val('[data-unit-search]').trim().toLowerCase(), fv = val('[data-unit-filter]'), pv = val('[data-unit-phase]'), av = val('[data-unit-area]'); const ou = String(((card.querySelector('[data-open-uid]') || { dataset: {} }).dataset || {}).openUid || ''); card.querySelectorAll('.urow').forEach(r => { const statusOk = !fv || (fv === 'needs' ? ['In progress', 'Sent back'].includes(r.dataset.status) : r.dataset.status === fv); r.hidden = r.dataset.uid !== ou && ((!!q && !r.textContent.toLowerCase().includes(q)) || !statusOk || (!!pv && r.dataset.phase !== pv) || (!!av && r.dataset.area !== av)); }); };
+    card.querySelectorAll('[data-unit-takeback]').forEach(b => b.onclick = async () => {
+      if (!navigator.onLine) return say('Taking a unit back needs signal. Connect and try again.');
+      b.disabled = true;
+      try { const r = await post(`/api/crew/${token}/jobs/${id}/units/${b.dataset.unitTakeback}/withdraw`, {}); openUnitId = r.unit.id; say('Unit taken back. You can fix it now.', true); await refresh(); }
+      catch (e) { say(isOffline(e) ? 'Taking a unit back needs signal. Connect and try again.' : e.message); b.disabled = false; }
+    });
+    card.querySelectorAll('[data-unit-delphoto]').forEach(b => b.onclick = async () => {
+      const [uid, pid] = b.dataset.unitDelphoto.split(':');
+      if (!confirm('Remove this photo from the unit?')) return;
+      if (!navigator.onLine) return say('Removing a photo needs signal. Connect and try again.');
+      b.disabled = true;
+      try { const r = await fetch(`/api/crew/${token}/jobs/${id}/units/${uid}/photos/${pid}`, { method: 'DELETE', headers: authHdr() }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'The photo was not removed.'); say('Photo removed.', true); await refresh(); }
+      catch (e) { say(e.message); b.disabled = false; }
+    });
     card.querySelectorAll('[data-unit-search], [data-unit-filter], [data-unit-phase], [data-unit-area]').forEach(i => { i.oninput = applyUnitFilter; i.onchange = applyUnitFilter; });
     applyUnitFilter();
     card.querySelectorAll('[data-unit-open]').forEach(b => b.onclick = () => { const uid = Number(b.dataset.unitOpen); openUnitId = openUnitId === uid ? null : uid; scrollUnitNext = !!openUnitId; render(); });

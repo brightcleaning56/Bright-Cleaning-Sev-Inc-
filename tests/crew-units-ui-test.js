@@ -103,7 +103,7 @@ const payload = {
   check('Send to office is disabled and says what is still needed', () => {
     const btn = doc.querySelector('[data-unit-submit="5"]');
     assert.ok(btn && btn.disabled, 'submit should be disabled');
-    const need = doc.querySelector('[data-unit-work="5"] p.muted').textContent;
+    const need = [...doc.querySelectorAll('[data-unit-work="5"] p.muted')].find(p => /Still needed/.test(p.textContent)).textContent;
     assert.ok(/required before photos/.test(need) && /checklist item/.test(need) && /after photos/.test(need), need);
     return need.trim();
   });

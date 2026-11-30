@@ -13,7 +13,7 @@ const OPEN_VISIT = ['Cancelled', 'Skipped', 'Done'];
 const ISSUE_CATEGORIES = ['Safety', 'Damage / incident', 'Equipment', 'Customer request', 'Other'];
 const UNIT_TYPES = ['Apartment', 'Office', 'Room', 'Area', 'Other'];
 
-module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J, clean, crewAuth, assigned, roleOf, notifyOffice }) {
+module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J, clean, crewAuth, assigned, uploadDir, roleOf, notifyOffice }) {
   db.exec(`CREATE TABLE IF NOT EXISTS visit_units(
     id INTEGER PRIMARY KEY AUTOINCREMENT, visit_id INTEGER NOT NULL, location_key TEXT NOT NULL,
     unit_number TEXT NOT NULL, building TEXT, floor TEXT, phase TEXT, unit_type TEXT, notes TEXT,
@@ -74,6 +74,7 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
       checklist: J(u.checklist, []), submitted_at: u.submitted_at || null, review_note: u.review_note || null,
       reviewed_by: u.reviewed_by || null, completed_at: u.completed_at || null, progress: p,
       history: db.prepare('SELECT at, actor, action, detail FROM visit_unit_events WHERE unit_id=? ORDER BY id DESC LIMIT 60').all(u.id),
+      photos: db.prepare("SELECT id, unit_stage, unit_area, title, created_at FROM documents WHERE unit_id=? AND kind='Photos' ORDER BY id").all(u.id),
       areas: { required: AREAS_REQUIRED, optional: AREAS_OPTIONAL } };
   }
   const unitsForVisit = vid => db.prepare('SELECT * FROM visit_units WHERE visit_id=? ORDER BY building, floor, area, room, unit_number').all(Number(vid)).map(unitView);
@@ -159,6 +160,32 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
     res.status(201).json({ unit: unitView(unitOf(v.id, u.id)) });
   });
 
+  // The crew takes a unit back from the office to fix it, while the office has not reviewed it yet.
+  app.post(crewPaths('/units/:uid/withdraw'), (req, res) => {
+    const e = crewAuth(req, res); if (!e) return;
+    const v = assigned(e, req.params.vid); if (!v) return res.status(404).json({ error: 'This job is not assigned to you.' });
+    if (OPEN_VISIT.includes(v.status)) return res.status(409).json({ error: `This job is ${v.status.toLowerCase()}, so nothing more can be changed on it.` });
+    const u = unitOf(v.id, req.params.uid); if (!u) return res.status(404).json({ error: 'That unit is not on this job.' });
+    if (u.status !== 'Submitted') return res.status(409).json({ error: u.status === 'Done' ? 'This unit is already approved, so it cannot be taken back.' : 'This unit is not with the office, so there is nothing to take back.' });
+    db.prepare("UPDATE visit_units SET status='In progress', submitted_at=NULL, updated_at=? WHERE id=?").run(now(), u.id);
+    logEvent(u.id, e.name, 'took the unit back to fix it', null);
+    res.json({ unit: unitView(unitOf(v.id, u.id)) });
+  });
+  // The crew removes a photo from a unit that is still being worked (for example a duplicate). Not while it is with the office or approved.
+  app.delete(crewPaths('/units/:uid/photos/:photoId'), (req, res) => {
+    const e = crewAuth(req, res); if (!e) return;
+    const v = assigned(e, req.params.vid); if (!v) return res.status(404).json({ error: 'This job is not assigned to you.' });
+    if (OPEN_VISIT.includes(v.status)) return res.status(409).json({ error: `This job is ${v.status.toLowerCase()}, so photos can no longer be removed.` });
+    const u = unitOf(v.id, req.params.uid); if (!u) return res.status(404).json({ error: 'That unit is not on this job.' });
+    if (u.status === 'Done') return res.status(409).json({ error: 'This unit is already approved, so its photos are locked.' });
+    if (u.status === 'Submitted') return res.status(409).json({ error: 'This unit is with the office. Take it back first to remove photos.' });
+    const doc = db.prepare("SELECT * FROM documents WHERE id=? AND unit_id=? AND kind='Photos'").get(Number(req.params.photoId), u.id);
+    if (!doc) return res.status(404).json({ error: 'That photo is not on this unit.' });
+    db.prepare('DELETE FROM documents WHERE id=?').run(doc.id);
+    try { const p = require('path').join(uploadDir || '', require('path').basename(doc.file_url || '')); if (uploadDir && require('fs').existsSync(p)) require('fs').unlinkSync(p); } catch { /* file already gone */ }
+    logEvent(u.id, e.name, 'removed photo', [doc.unit_stage, doc.unit_area].filter(Boolean).join(' · ') || null);
+    res.json({ ok: true, unit: unitView(unitOf(v.id, u.id)) });
+  });
   // An issue found in a unit (damage, safety, equipment). It goes to the office issue list, tied to the job and the unit.
   app.post(crewPaths('/units/:uid/issues'), (req, res) => {
     const e = crewAuth(req, res); if (!e) return;

@@ -411,7 +411,7 @@ module.exports = function mountSched(app, ctx) {
   };
   const assigned = (e, vid) => db.prepare('SELECT v.* FROM visit_crew c JOIN visits v ON v.id=c.visit_id WHERE c.employee_id=? AND v.id=?').get(e.id, Number(vid));
   // Unit workstation: per-unit location, checklist, photos and office review (see crew-units.js). Mounted before the generic job action route.
-  const crewUnits = require('./crew-units')(app, { db, auth, logAction, who, now, J, clean, crewAuth, assigned, roleOf, notifyOffice: (subject, body) => { if (adminEmail) notify(adminEmail, subject, body).catch(() => {}); } });
+  const crewUnits = require('./crew-units')(app, { db, auth, logAction, who, now, J, clean, crewAuth, assigned, uploadDir, roleOf, notifyOffice: (subject, body) => { if (adminEmail) notify(adminEmail, subject, body).catch(() => {}); } });
   const crewGet = (req, res) => {
     const e = crewAuth(req, res); if (!e) return;
     const d = clean(req.query.date, 10) || today();
