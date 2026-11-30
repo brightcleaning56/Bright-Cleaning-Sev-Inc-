@@ -162,9 +162,15 @@ async function check(name, fn) {
   });
 
   await check('Office approves: unit leaves the active list, job readiness follows', async () => {
+    // The owner's project progress follows the approved units (this project has no task list).
+    db.exec("CREATE TABLE IF NOT EXISTS projects(id INTEGER PRIMARY KEY, name TEXT, progress REAL, updated_at TEXT); CREATE TABLE IF NOT EXISTS project_tasks(id INTEGER PRIMARY KEY, project_id INTEGER, approved INTEGER, weight REAL, status TEXT);");
+    db.exec("INSERT OR IGNORE INTO projects(id,name,progress) VALUES(1,'Tower',0)");
+    db.prepare('UPDATE visits SET project_id=1 WHERE id=1').run();
     const early = await call('POST', '/api/admin/visits/1/units/' + uid + '/review', { decision: 'approve' });
     assert.strictEqual(early.status, 200);
     assert.strictEqual(early.data.unit.status, 'Done');
+    const prog = db.prepare("SELECT COUNT(*) n, SUM(CASE WHEN vu.status='Done' THEN 1 ELSE 0 END) d FROM visit_units vu JOIN visits x ON x.id=vu.visit_id WHERE x.project_id=1 AND x.status<>'Cancelled'").get();
+    assert.strictEqual(db.prepare('SELECT progress FROM projects WHERE id=1').get().progress, Math.round(prog.d / prog.n * 100), 'project progress = approved units / all units on its jobs');
     const bad = await call('POST', '/api/admin/visits/1/units/' + uid + '/review', { decision: 'approve' });
     assert.strictEqual(bad.status, 409, 'an approved unit cannot be approved again');
     assert.strictEqual(C.visitUnitsBlock(1, 'complete'), null);

@@ -65,6 +65,18 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
       photo_total: rows.reduce((t, r) => t + r.n, 0),
     };
   }
+  // The project's progress follows its crew work (approved units out of all units on its jobs), so the owner sees the real state.
+  // A project with its own task list keeps the task-based progress from pm.js.
+  function syncProjectFromUnits(visitId) {
+    try {
+      const v = db.prepare('SELECT project_id FROM visits WHERE id=?').get(Number(visitId));
+      if (!v || !v.project_id) return;
+      if (db.prepare('SELECT 1 FROM project_tasks WHERE project_id=? AND approved=1 LIMIT 1').get(v.project_id)) return;
+      const r = db.prepare("SELECT COUNT(*) n, SUM(CASE WHEN vu.status='Done' THEN 1 ELSE 0 END) d FROM visit_units vu JOIN visits x ON x.id=vu.visit_id WHERE x.project_id=? AND x.status<>'Cancelled'").get(v.project_id);
+      if (!r.n) return;
+      db.prepare('UPDATE projects SET progress=?, updated_at=? WHERE id=?').run(Math.round((r.d || 0) / r.n * 100), now(), v.project_id);
+    } catch (e) { if (!/no such table/.test(String(e.message))) throw e; }
+  }
   // The office and crew see one word per unit.
   const displayStatus = (u, p) => ({ Submitted: 'With office', Correction: 'Sent back', Done: 'Approved' }[u.status] || (p && !p.photo_total ? 'Not started' : 'In progress'));
   function unitView(u) {
@@ -301,6 +313,7 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
       logEvent(u.id, by, 'sent back', note);
       logAction(req, 'returned unit', 'visit', v.id, `${v.title}: unit ${u.unit_number}: ${note}`);
     } else return res.status(400).json({ error: 'Decision must be approve or return.' });
+    syncProjectFromUnits(v.id);
     res.json({ unit: unitView(unitOf(v.id, u.id)) });
   });
   // Office view across jobs: every unit in a date range, with counts by status. Filter with ?status=Sent back, Not started, etc.
