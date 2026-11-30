@@ -27,8 +27,12 @@ const EXTRA_COLUMNS = [
   ['decided_at', 'TEXT'], ['decision_ip', 'TEXT'], ['decision_agent', 'TEXT'], ['unit_condition', 'TEXT'],
   ['windows_interior_panes', 'REAL DEFAULT 0'], ['windows_interior_rate', 'REAL DEFAULT 0'],
   ['windows_exterior_panes', 'REAL DEFAULT 0'], ['windows_exterior_rate', 'REAL DEFAULT 0'], ['windows_cost', 'REAL DEFAULT 0'],
-  ['archived_at', 'TEXT'], ['archived_by', 'TEXT'], ['weekly_hours', 'REAL DEFAULT 0']
+  ['archived_at', 'TEXT'], ['archived_by', 'TEXT'], ['weekly_hours', 'REAL DEFAULT 0'],
+  // The property as it was when the bid was made: type, and how big it is.
+  ['property_type', 'TEXT'], ['dwelling_units', 'INTEGER DEFAULT 0'], ['offices', 'INTEGER DEFAULT 0'],
+  ['office_rooms', 'INTEGER DEFAULT 0'], ['rooms', 'INTEGER DEFAULT 0'], ['bathrooms', 'REAL DEFAULT 0']
 ];
+const PROPERTY_TYPES = ['Single-family home', 'Multi-family building', 'Office space', 'Other commercial'];
 
 // Unit condition charge added on top of every deep clean line (price book: Light $40, Moderate $60, Heavy $80).
 const CONDITION_CHARGE = { Light: 40, Moderate: 60, Heavy: 80 };
@@ -130,7 +134,11 @@ function extraValues(b, m) {
     unit_condition: ['Light', 'Moderate', 'Heavy'].includes(b.unit_condition) ? b.unit_condition : null,
     windows_interior_panes: num(b.windows_interior_panes), windows_interior_rate: num(b.windows_interior_rate),
     windows_exterior_panes: num(b.windows_exterior_panes), windows_exterior_rate: num(b.windows_exterior_rate),
-    windows_cost: num(b.windows_cost), weekly_hours: num(b.weekly_hours)
+    windows_cost: num(b.windows_cost), weekly_hours: num(b.weekly_hours),
+    property_type: PROPERTY_TYPES.includes(b.property_type) ? b.property_type : null,
+    dwelling_units: Math.max(0, Math.round(num(b.dwelling_units) || 0)), offices: Math.max(0, Math.round(num(b.offices) || 0)),
+    office_rooms: Math.max(0, Math.round(num(b.office_rooms) || 0)), rooms: Math.max(0, Math.round(num(b.rooms) || 0)),
+    bathrooms: Math.max(0, num(b.bathrooms) || 0)
   };
 }
 

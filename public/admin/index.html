@@ -1203,6 +1203,15 @@
           <div class="f"><label for="e6">From lead #</label><input id="e6" name="lead_id" inputmode="numeric"><span class="hint">Filled in automatically when you start from a lead.</span></div>
           <div class="f wide"><label for="e7">Scope of work *</label><textarea id="e7" name="scope" placeholder="Areas included, tasks, frequency, access, exclusions, assumptions" required></textarea></div>
         </div>
+        <div class="formsection">Property at the time of the bid</div>
+        <div class="grid">
+          <div class="f"><label for="ePropType">Property type</label><select id="ePropType" name="property_type"><option value="">Not stated</option><option>Single-family home</option><option>Multi-family building</option><option>Office space</option><option>Other commercial</option></select></div>
+          <div class="f"><label for="ePropUnits">Dwelling units (multi-family)</label><input id="ePropUnits" name="dwelling_units" type="number" min="0" step="1" value="0"></div>
+          <div class="f"><label for="ePropOffices">Offices</label><input id="ePropOffices" name="offices" type="number" min="0" step="1" value="0"></div>
+          <div class="f"><label for="ePropOfficeRooms">Office rooms (meeting, kitchen, etc.)</label><input id="ePropOfficeRooms" name="office_rooms" type="number" min="0" step="1" value="0"></div>
+          <div class="f"><label for="ePropRooms">Rooms (bedrooms, living, other)</label><input id="ePropRooms" name="rooms" type="number" min="0" step="1" value="0"></div>
+          <div class="f"><label for="ePropBaths">Bathrooms</label><input id="ePropBaths" name="bathrooms" type="number" min="0" step="0.5" value="0"><span class="hint">Half bathrooms count as 0.5.</span></div>
+        </div>
         <div class="formsection">Labor</div>
         <div class="grid">
           <div class="f"><label for="e8">Area (sq ft)</label><input id="e8" name="area_sqft" type="number" min="0" step="any" value="0"></div>
