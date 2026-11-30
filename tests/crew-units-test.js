@@ -304,6 +304,20 @@ async function check(name, fn) {
     return 'unit 301 kept; unit 302 removed from the list';
   });
 
+  await check('The office removes a unit from a job, with its photos', async () => {
+    const add = await call('POST', '/api/crew/me/jobs/1/units', { unit_number: '777' });
+    assert.strictEqual(add.status, 201, 'unit should be added: ' + add.status);
+    const uid = add.data.unit.id;
+    storePhoto(unitRow(uid), 'Living room', 'Before');
+    db.prepare("UPDATE visit_units SET status='Submitted' WHERE id=?").run(uid);
+    const gone = await call('DELETE', '/api/admin/visits/1/units/' + uid);
+    assert.strictEqual(gone.status, 200, 'office removal should work: ' + gone.status);
+    assert.strictEqual(gone.data.photos_removed, 1, 'its photo goes with it');
+    assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM visit_units WHERE id=?').get(uid).n, 0, 'unit row removed');
+    assert.strictEqual(db.prepare("SELECT COUNT(*) n FROM documents WHERE unit_id=?").get(uid).n, 0, 'photo rows removed');
+    return 'unit and its photo removed';
+  });
+
   // Fails the run on any failed check
   let failed = 0;
   for (const [status, name, note] of results) {

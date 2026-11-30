@@ -148,9 +148,19 @@ function saveExtras(db, id, b, m) {
   db.prepare(`UPDATE estimates SET ${keys.map(k => k + '=@' + k).join(',')} WHERE id=@id`).run({ ...v, id });
 }
 
+// The bid-time property details, kept on a lead too so they carry into its estimate.
+const PROPERTY_KEYS = ['property_type', 'dwelling_units', 'offices', 'office_rooms', 'rooms', 'bathrooms'];
+function propertyValues(b) {
+  const v = extraValues(b, { used_line_items: false, crew_days: 0, line_items_total: 0 });
+  return Object.fromEntries(PROPERTY_KEYS.map(k => [k, v[k]]));
+}
+
 function migrate(db) {
   const cols = db.prepare('PRAGMA table_info(estimates)').all().map(c => c.name);
   for (const [c, t] of EXTRA_COLUMNS) if (!cols.includes(c)) db.exec(`ALTER TABLE estimates ADD COLUMN ${c} ${t}`);
+  // The leads table is created by the server before this runs; a database without it (a test) skips the lead columns.
+  const lcols = db.prepare('PRAGMA table_info(leads)').all().map(c => c.name);
+  if (lcols.length) for (const [c, t] of EXTRA_COLUMNS.filter(([c]) => PROPERTY_KEYS.includes(c))) if (!lcols.includes(c)) db.exec(`ALTER TABLE leads ADD COLUMN ${c} ${t}`);
 }
 
 // Labor rate for a new estimate when none is entered: the saved productive labor cost (cost per billable hour).
@@ -175,4 +185,4 @@ function sendBlock(e) {
   return null;
 }
 
-module.exports = { estimateMath, saveExtras, migrate, lineItemsOf, num, overtimeManHours, laborDefaultRate, sendBlock };
+module.exports = { estimateMath, saveExtras, migrate, propertyValues, PROPERTY_TYPES, PROPERTY_KEYS, lineItemsOf, num, overtimeManHours, laborDefaultRate, sendBlock };

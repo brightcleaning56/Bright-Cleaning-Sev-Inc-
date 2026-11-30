@@ -316,6 +316,22 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
     syncProjectFromUnits(v.id);
     res.json({ unit: unitView(unitOf(v.id, u.id)) });
   });
+  // The office removes a unit from a job, with its photos and history (for example a unit added by mistake that already has work on it).
+  app.delete('/api/admin/visits/:id/units/:uid', auth, (req, res) => {
+    if (!require('./roles').canRunOperations(roleOf(req))) return res.status(403).json({ error: 'Only an owner, manager or supervisor can remove a unit from a job.' });
+    const v = visitOf(req.params.id); if (!v) return res.status(404).json({ error: 'Job not found.' });
+    const u = unitOf(v.id, req.params.uid); if (!u) return res.status(404).json({ error: 'Unit not found on this job.' });
+    const photos = db.prepare("SELECT * FROM documents WHERE unit_id=? AND kind='Photos'").all(u.id);
+    for (const doc of photos) {
+      db.prepare('DELETE FROM documents WHERE id=?').run(doc.id);
+      try { const p = require('path').join(uploadDir || '', require('path').basename(doc.file_url || '')); if (uploadDir && require('fs').existsSync(p)) require('fs').unlinkSync(p); } catch { /* file already gone */ }
+    }
+    db.prepare('DELETE FROM visit_unit_events WHERE unit_id=?').run(u.id);
+    db.prepare('DELETE FROM visit_units WHERE id=?').run(u.id);
+    syncProjectFromUnits(v.id);
+    logAction(req, 'removed unit', 'visit', v.id, `${v.title}: unit ${u.unit_number} (${photos.length} photo${photos.length === 1 ? '' : 's'} removed)`);
+    res.json({ ok: true, photos_removed: photos.length, counts: countsFor(v.id) });
+  });
   // Office view across jobs: every unit in a date range, with counts by status. Filter with ?status=Sent back, Not started, etc.
   // Units are ordered by building, floor, area, room and unit, so the office can group them.
   app.get('/api/admin/units', auth, (req, res) => {

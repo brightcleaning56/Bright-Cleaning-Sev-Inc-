@@ -149,8 +149,8 @@ module.exports = function mountPM(app, ctx) {
   app.get('/api/admin/pm/projects/:id', auth, (req, res) => {
     hideCosts(req, res);
     const p = get(req.params.id); if (!p) return res.status(404).json({ error: 'Project not found.' });
-    const s = summary(p), est = p.estimate_id ? db.prepare('SELECT id, project_name, scope, scope_category, proposal_total, labor_hours, total_cost, version, assumptions, exclusions, status, signer_name, signed_at FROM estimates WHERE id=?').get(p.estimate_id)
-      : (s.contract && db.prepare('SELECT id, project_name, scope, scope_category, proposal_total, labor_hours, total_cost, version, assumptions, exclusions, status, signer_name, signed_at FROM estimates WHERE id=(SELECT estimate_id FROM contracts WHERE id=?)').get(s.contract.id));
+    const s = summary(p), est = p.estimate_id ? db.prepare('SELECT id, project_name, scope, scope_category, property_type, dwelling_units, offices, office_rooms, rooms, bathrooms, proposal_total, labor_hours, total_cost, version, assumptions, exclusions, status, signer_name, signed_at FROM estimates WHERE id=?').get(p.estimate_id)
+      : (s.contract && db.prepare('SELECT id, project_name, scope, scope_category, property_type, dwelling_units, offices, office_rooms, rooms, bathrooms, proposal_total, labor_hours, total_cost, version, assumptions, exclusions, status, signer_name, signed_at FROM estimates WHERE id=(SELECT estimate_id FROM contracts WHERE id=?)').get(s.contract.id));
     const q = (sql, ...a) => { try { return db.prepare(sql).all(...a); } catch { return []; } };
     res.json({ project: s, estimate: est || null, readiness: readinessOf(p), site: J(p.site_info, {}),
       tasks: db.prepare('SELECT * FROM project_tasks WHERE project_id=? ORDER BY approved DESC, sort, id').all(p.id), costs: db.prepare('SELECT * FROM project_costs WHERE project_id=? ORDER BY cost_date DESC, id DESC').all(p.id),
