@@ -242,6 +242,15 @@ async function check(name, fn) {
     return 'unit 301 (Office, Tower, floor 3) started from the list';
   });
 
+  await check('A unit number cannot repeat on the same building and floor, whatever its type', async () => {
+    const r = await call('POST', '/api/admin/pm/projects/1/units/bulk', { text: 'Tower | 3 | 301 | Apartment | | | 1 Bed' });
+    assert.strictEqual(r.data.added, 0, 'unit 301 already exists on Tower floor 3 as an Office unit: ' + JSON.stringify(r.data));
+    const one = await call('POST', '/api/admin/pm/projects/1/units', { building: 'Tower', floor: '3', unit_number: '301', unit_type: 'Apartment' });
+    assert.strictEqual(one.status, 409, 'a repeated number should be refused, got ' + one.status);
+    const list = await call('GET', '/api/admin/pm/projects/1/units', undefined);
+    assert.strictEqual(list.data.units.filter(u => u.unit_number === '301' && u.building === 'Tower' && u.floor === '3').length, 1, 'only one unit 301 on Tower floor 3');
+    return 'repeated number refused by the list import and by add';
+  });
   await check('Take a sent unit back to fix it; remove a duplicate photo while it is being worked', async () => {
     const add = await call('POST', '/api/crew/me/jobs/1/units', { unit_number: '950' });
     assert.strictEqual(add.status, 201, 'unit should be added: ' + add.status);

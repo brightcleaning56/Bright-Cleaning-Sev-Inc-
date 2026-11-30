@@ -124,6 +124,7 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
     const pu = b.project_unit_id ? db.prepare('SELECT * FROM project_units WHERE project_id=? AND id=? AND active=1').get(v.project_id || -1, Number(b.project_unit_id)) : null;
     if (b.project_unit_id && !pu) return res.status(400).json({ error: 'That unit is not on this project\'s list.' });
     if (pu) f = fieldsOf(pView(pu)); else f = fieldsOf(b);
+    if (!pu && v.project_id && f.unit_number && db.prepare(`SELECT id FROM project_units WHERE project_id=? AND active=1 AND lower(unit_number)=lower(?) AND COALESCE(building,'')=COALESCE(?,'') AND COALESCE(floor,'')=COALESCE(?,'')`).get(v.project_id, f.unit_number, f.building || '', f.floor || '')) return res.status(409).json({ error: `Unit ${f.unit_number} is already on this project${f.building ? ' in ' + f.building : ''}${f.floor ? ', floor ' + f.floor : ''}.` + ' Pick it from the project list instead.' });
     if (!f.unit_number) return res.status(400).json({ error: 'Enter the unit number first.' });
     const number = f.unit_number, building = f.building, floor = f.floor, area = f.area, room = f.room, t = now();
     const reg = v.project_id ? registerFor(v.project_id, f) : null;
@@ -310,6 +311,7 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
   // Adds a unit to the register. Returns { row } or { error, status }.
   function addProjectUnit(pid, f) {
     if (!f.unit_number) return { error: 'Enter the unit number.', status: 400 };
+    if (db.prepare(`SELECT id FROM project_units WHERE project_id=? AND active=1 AND lower(unit_number)=lower(?) AND COALESCE(building,'')=COALESCE(?,'') AND COALESCE(floor,'')=COALESCE(?,'')`).get(pid, f.unit_number, f.building || '', f.floor || '')) return { error: `Unit ${f.unit_number} is already on this project${f.building ? ' in ' + f.building : ''}${f.floor ? ', floor ' + f.floor : ''}.`, status: 409 };
     const key = projectKey(f), t = now();
     if (db.prepare('SELECT 1 FROM project_units WHERE project_id=? AND location_key=?').get(pid, key)) return { error: `Unit ${f.unit_number} is already in this project's list.`, status: 409 };
     const id = db.prepare(`INSERT INTO project_units(project_id,location_key,unit_type,building,floor,area,room,unit_number,phase,unit_detail,notes,active,created_at,updated_at)
