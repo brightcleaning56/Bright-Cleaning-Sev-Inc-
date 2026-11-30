@@ -187,6 +187,22 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
     logEvent(u.id, e.name, 'removed photo', [doc.unit_stage, doc.unit_area].filter(Boolean).join(' · ') || null);
     res.json({ ok: true, unit: unitView(unitOf(v.id, u.id)) });
   });
+  // Removes a unit added by mistake. Only a unit with no work on it can go: no photos, no ticked checklist items, no notes.
+  // Once it is gone from the job, the office can take it off the project list.
+  app.delete(crewPaths('/units/:uid'), (req, res) => {
+    const e = crewAuth(req, res); if (!e) return;
+    const v = assigned(e, req.params.vid); if (!v) return res.status(404).json({ error: 'This job is not assigned to you.' });
+    if (OPEN_VISIT.includes(v.status)) return res.status(409).json({ error: `This job is ${v.status.toLowerCase()}, so units can no longer be removed.` });
+    const u = unitOf(v.id, req.params.uid); if (!u) return res.status(404).json({ error: 'That unit is not on this job.' });
+    const p = unitView(u).progress;
+    const hasPhotos = (p.photos || []).some(x => x.count > 0);
+    const ticked = (p.checklist_total || 0) - (p.checklist_open || 0);
+    if (u.status !== 'In progress' || hasPhotos || ticked > 0 || (u.notes || '').trim()) return res.status(409).json({ error: 'This unit has work on it (photos, checklist or notes), so it cannot be removed. Ask the office.' });
+    db.prepare('DELETE FROM visit_unit_events WHERE unit_id=?').run(u.id);
+    db.prepare('DELETE FROM visit_units WHERE id=?').run(u.id);
+    db.prepare("INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)").run(e.name, 'removed unit', 'visit', v.id, `${v.title}: unit ${u.unit_number}`, now());
+    res.json({ ok: true });
+  });
   // An issue found in a unit (damage, safety, equipment). It goes to the office issue list, tied to the job and the unit.
   app.post(crewPaths('/units/:uid/issues'), (req, res) => {
     const e = crewAuth(req, res); if (!e) return;

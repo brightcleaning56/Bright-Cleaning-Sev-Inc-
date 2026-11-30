@@ -452,6 +452,7 @@
         <form data-unit-issue="${u.id}" class="uform"><div class="ugrid"><label>Type<select name="category"><option>Safety</option><option>Damage / incident</option><option>Equipment</option><option>Customer request</option><option>Other</option></select></label><label>Priority<select name="priority"><option>High</option><option>Normal</option><option>Urgent</option><option>Low</option></select></label></div>
         <label>What was found<input name="title" required maxlength="200" placeholder="e.g. Cracked tile in kitchen"></label><label>Details (optional)<textarea name="description" rows="2" maxlength="3000"></textarea></label><button class="danger" type="submit">Report issue to office</button></form>`}
       <details class="udetails"><summary>Unit details</summary><div class="udet"><b>Unit details</b><div class="muted">${esc([u.building, u.floor ? 'Floor ' + u.floor : '', u.phase ? 'Phase ' + u.phase : '', u.unit_type].filter(Boolean).join(' · ') || 'No details recorded')}</div></div></details>
+      ${(!ro && u.status === 'In progress' && !(u.progress.photos || []).some(x => x.count > 0) && (u.progress.checklist_total - u.progress.checklist_open) === 0 && !(u.notes || '').trim()) ? `<button class="ghost" type="button" data-unit-delete="${u.id}">Remove this unit (added by mistake)</button>` : ''}
       <details class="uphotos"><summary>Photos on this unit (${(u.photos || []).length})</summary>${(u.photos || []).length ? u.photos.map(p => `<div class="urow"><div class="ucell">${esc(p.unit_stage || '')} · ${esc(p.unit_area || '')}<div class="meta">${esc(String(p.created_at || '').slice(0, 16).replace('T', ' '))}</div></div>${ro ? '' : `<button class="ghost" type="button" data-unit-delphoto="${u.id}:${p.id}">Remove</button>`}</div>`).join('') : '<p class="muted">No photos yet.</p>'}</details>
       <div class="sec">5. Send to office</div>
       ${ro ? '' : `<p class="muted">${ready ? 'Everything is in. Send this unit to the office.' : 'Still needed: ' + esc(why.join(', ')) + '.'}</p><button class="ok big" type="button" data-unit-submit="${u.id}" ${ready ? '' : 'disabled'}>Send unit to office<small>Office reviews it next</small></button>`}
@@ -491,6 +492,13 @@
       b.disabled = true;
       try { const r = await post(`/api/crew/${token}/jobs/${id}/units/${b.dataset.unitTakeback}/withdraw`, {}); openUnitId = r.unit.id; say('Unit taken back. You can fix it now.', true); await refresh(); }
       catch (e) { say(isOffline(e) ? 'Taking a unit back needs signal. Connect and try again.' : e.message); b.disabled = false; }
+    });
+    card.querySelectorAll('[data-unit-delete]').forEach(b => b.onclick = async () => {
+      if (!confirm('Remove this unit from the job? It has no work on it.')) return;
+      if (!navigator.onLine) return say('Removing a unit needs signal. Connect and try again.');
+      b.disabled = true;
+      try { const r = await fetch(`/api/crew/${token}/jobs/${id}/units/${b.dataset.unitDelete}`, { method: 'DELETE', headers: authHdr() }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'The unit was not removed.'); openUnitId = null; say('Unit removed.', true); await refresh(); }
+      catch (e) { say(e.message); b.disabled = false; }
     });
     card.querySelectorAll('[data-unit-delphoto]').forEach(b => b.onclick = async () => {
       const [uid, pid] = b.dataset.unitDelphoto.split(':');

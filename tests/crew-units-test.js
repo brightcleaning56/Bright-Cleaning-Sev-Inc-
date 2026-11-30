@@ -251,6 +251,18 @@ async function check(name, fn) {
     assert.strictEqual(list.data.units.filter(u => u.unit_number === '301' && u.building === 'Tower' && u.floor === '3').length, 1, 'only one unit 301 on Tower floor 3');
     return 'repeated number refused by the list import and by add';
   });
+  await check('A unit with no work can be removed; one with a photo cannot', async () => {
+    const empty = await call('POST', '/api/crew/me/jobs/1/units', { unit_number: '960' });
+    assert.strictEqual(empty.status, 201, 'unit should be added: ' + empty.status);
+    const gone = await call('DELETE', `/api/crew/me/jobs/1/units/${empty.data.unit.id}`);
+    assert.strictEqual(gone.status, 200, 'an empty unit should be removed, got ' + gone.status + ' ' + JSON.stringify(gone.data));
+    assert.strictEqual(unitRow(empty.data.unit.id), undefined, 'the unit is gone');
+    const busy = await call('POST', '/api/crew/me/jobs/1/units', { unit_number: '961' });
+    storePhoto(unitRow(busy.data.unit.id), 'Kitchen', 'Before');
+    const refused = await call('DELETE', `/api/crew/me/jobs/1/units/${busy.data.unit.id}`);
+    assert.strictEqual(refused.status, 409, 'a unit with a photo cannot be removed, got ' + refused.status);
+    return 'empty unit removed; unit with a photo refused';
+  });
   await check('Take a sent unit back to fix it; remove a duplicate photo while it is being worked', async () => {
     const add = await call('POST', '/api/crew/me/jobs/1/units', { unit_number: '950' });
     assert.strictEqual(add.status, 201, 'unit should be added: ' + add.status);
