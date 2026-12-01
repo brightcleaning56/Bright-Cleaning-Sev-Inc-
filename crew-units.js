@@ -427,6 +427,32 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
     try { inspections = db.prepare('SELECT id, area, date, status, passed, score FROM inspections WHERE project_id=? AND area LIKE ? ORDER BY date DESC LIMIT 50').all(u.project_id, `%${u.unit_number}%`); } catch { inspections = []; }
     res.json({ unit: u, project: proj, jobs, inspections });
   });
+  // Attach a project's loose photos to their units. The title says where a photo belongs ("Before – Unit 210 · Kitchen"):
+  // it goes to that unit on the project's latest job, with its stage and area. Photos that name no unit are listed, never guessed.
+  // Preview first (apply false); apply true writes the links.
+  app.post('/api/admin/projects/:id/photos/link', auth, (req, res) => {
+    if (!require('./roles').canRunOperations(roleOf(req))) return res.status(403).json({ error: 'Only an owner, manager or supervisor can link photos to units.' });
+    const pid = Number(req.params.id);
+    const apply = (req.body || {}).apply === true;
+    const loose = db.prepare("SELECT id, title FROM documents WHERE project_id=? AND kind='Photos' AND unit_id IS NULL ORDER BY id").all(pid);
+    const plan = [], unmatched = [];
+    for (const d of loose) {
+      const m = String(d.title || '').match(/^\s*(Before|After|During)\s*[–-]\s*Unit\s+(\S+)\s*[·•-]?\s*(.*)$/i);
+      if (!m) { unmatched.push({ id: d.id, title: d.title, reason: 'The title does not name a unit' }); continue; }
+      const stage = m[1][0].toUpperCase() + m[1].slice(1).toLowerCase(), num = m[2].trim(), area = m[3].trim() || null;
+      const pu = db.prepare('SELECT id FROM project_units WHERE project_id=? AND active=1 AND lower(unit_number)=lower(?) ORDER BY id LIMIT 1').get(pid, num);
+      if (!pu) { unmatched.push({ id: d.id, title: d.title, reason: `No unit ${num} on this project` }); continue; }
+      const vu = db.prepare('SELECT vu.id FROM visit_units vu JOIN visits v ON v.id=vu.visit_id WHERE vu.project_unit_id=? AND v.project_id=? ORDER BY v.date DESC, vu.id DESC LIMIT 1').get(pu.id, pid);
+      if (!vu) { unmatched.push({ id: d.id, title: d.title, reason: `Unit ${num} is not on a job yet` }); continue; }
+      plan.push({ document_id: d.id, visit_unit_id: vu.id, unit: num, stage, area, title: d.title });
+    }
+    if (apply && plan.length) {
+      const up = db.prepare('UPDATE documents SET unit_id=?, unit_stage=?, unit_area=? WHERE id=?');
+      db.transaction(() => { for (const x of plan) up.run(x.visit_unit_id, x.stage, x.area, x.document_id); })();
+      logAction(req, 'linked photos to units', 'project', pid, `${plan.length} photo(s) linked to units; ${unmatched.length} not matched`);
+    }
+    res.json({ applied: apply && plan.length > 0, linked: plan.length, unmatched_count: unmatched.length, plan: plan.slice(0, 500), unmatched: unmatched.slice(0, 200) });
+  });
   app.patch('/api/admin/pm/project-units/:uid', auth, (req, res) => {
     const u = db.prepare('SELECT * FROM project_units WHERE id=?').get(Number(req.params.uid));
     if (!u) return res.status(404).json({ error: 'Unit not found.' });
