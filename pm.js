@@ -380,6 +380,25 @@ module.exports = function mountPM(app, ctx) {
   // Due date: 30 days after the invoice is created, carried to the end of that month.
   const invoiceDueDate = iso => { const d = new Date(new Date(iso).getTime() + 30 * 864e5); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).toISOString().slice(0, 10); };
   app.locals.invoiceDueDate = invoiceDueDate;
+  // The proposal's breakdown, line for line, as the customer sees it on the proposal page: each priced line with its
+  // quantity and unit price, plus window cleaning when the proposal prices panes. Used to build invoice lines.
+  function proposalLinesFor(est) {
+    if (!est) return [];
+    let items = []; try { items = JSON.parse(est.line_items || '[]'); } catch { items = []; }
+    const money2 = v => '$' + (Math.round(Number(v) * 100) / 100).toFixed(2);
+    const out = (Array.isArray(items) ? items : []).filter(x => x && (x.description || x.amount)).map(x => {
+      const qty = Number(x.quantity), price = Number(x.unit_price);
+      const detail = qty && price ? `${qty} ${x.unit || 'x'} × ${money2(price)}` : (x.unit && qty ? `${qty} ${x.unit}` : '');
+      return { service: String(x.description || 'Cleaning services').slice(0, 200), amount: Number(x.amount) || 0, ...(detail ? { detail } : {}) };
+    });
+    const wa = (Number(est.windows_interior_panes) || 0) * (Number(est.windows_interior_rate) || 0);
+    const wb = (Number(est.windows_exterior_panes) || 0) * (Number(est.windows_exterior_rate) || 0);
+    if (wa + wb > 0) {
+      const parts = [Number(est.windows_interior_panes) ? `${Number(est.windows_interior_panes)} interior panes` : '', Number(est.windows_exterior_panes) ? `${Number(est.windows_exterior_panes)} exterior panes` : ''].filter(Boolean);
+      out.push({ service: 'Window cleaning' + (parts.length ? ': ' + parts.join(', ') : ''), amount: Math.round((wa + wb) * 100) / 100 });
+    }
+    return out;
+  }
   // One billing draft for the unbilled contract balance. Made once per project (when it completes, or by the owner); nothing is sent.
   function billingDraftFor(p, req) {
     if (p.billing_invoice_id && db.prepare('SELECT 1 FROM invoices WHERE id=?').get(p.billing_invoice_id)) return { existed: true, id: p.billing_invoice_id };
@@ -391,11 +410,13 @@ module.exports = function mountPM(app, ctx) {
     const y = new Date().getFullYear(), mx = db.prepare('SELECT invoice_number FROM invoices WHERE invoice_number LIKE ?').all(`BC-${y}-%`).reduce((m, r) => Math.max(m, Number(String(r.invoice_number).split('-')[2]) || 0), 0);
     const cust = p.customer_id ? db.prepare('SELECT * FROM customers WHERE id=?').get(p.customer_id) : null;
     // The services on the estimate carry onto the invoice (the office can still change them before sending).
-    const est = p.estimate_id ? db.prepare('SELECT line_items, scope, project_name, proposal_total FROM estimates WHERE id=?').get(p.estimate_id) : null;
-    let estItems = []; try { estItems = JSON.parse((est && est.line_items) || '[]'); } catch { estItems = []; }
-    let services = (Array.isArray(estItems) ? estItems : []).filter(x => x && (x.description || x.amount)).map(x => ({ service: String(x.description || 'Cleaning services').slice(0, 200), amount: Number(x.amount) || 0 }));
-    // An estimate priced as one total (no separate lines) bills as one service line, described by its scope.
+    const est = p.estimate_id ? db.prepare('SELECT * FROM estimates WHERE id=?').get(p.estimate_id) : null;
+    let services = proposalLinesFor(est);
     if (!services.length && est && Number(est.proposal_total) > 0) services = [{ service: String(est.project_name || String(est.scope || '').split('\n')[0] || 'Cleaning services').slice(0, 200), amount: Number(est.proposal_total) }];
+    // The lines must add up to what is billed. Any difference (earlier billing, tax or rounding in the proposal) is shown as its own line, never hidden.
+    const linesSum = Math.round(services.reduce((t, s) => t + (Number(s.amount) || 0), 0) * 100) / 100;
+    const gap = Math.round((due - linesSum) * 100) / 100;
+    if (services.length && Math.abs(gap) >= 0.01) services.push({ service: 'Contract adjustment (proposal lines differ from the contract balance)', amount: gap });
     const created = now();
     // The invoice is linked to the customer, and carries the customer's other billing emails (accounting, a second contact).
     const id = db.prepare("INSERT INTO invoices(invoice_number,project_id,customer_id,customer_name,company,email,amount,paid_amount,due_date,status,created_at,line_items,recipients) VALUES(?,?,?,?,?,?,?,0,?,'Draft',?,?,?)")

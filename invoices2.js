@@ -42,7 +42,7 @@ module.exports = function mountInvoices(app, ctx) {
     d.heading('Amount', 11);
     const taxRows = tax > 0 ? [['Sales tax', money(tax)]] : [];
     const creditRows = fig.credited > 0 ? [['Credit notes', '-' + money(fig.credited)]] : [];
-    d.table([{ label: 'Service', w: 70 }, { label: 'Amount', w: 30, align: 'right' }], [...parseLines(inv).map(l => [String(l.service || 'Cleaning services'), money(l.amount)]), ...taxRows, ...creditRows, ['Payments received', '-' + money(paid)]]);
+    d.table([{ label: 'Service', w: 70 }, { label: 'Amount', w: 30, align: 'right' }], [...parseLines(inv).map(l => [String(l.service || 'Cleaning services') + (l.detail ? ` (${l.detail})` : ''), money(l.amount)]), ...taxRows, ...creditRows, ['Payments received', '-' + money(paid)]]);
     d.gap(4); d.text('Balance due', { size: 13, bold: true }); d.text(money(bal), { size: 13, bold: true, align: 'right' }); d.y -= 22;
     d.heading('Payment', 11); d.para(inv.terms || 'Payment is due by the due date shown. Please reference the invoice number with your payment. Questions: office +1 (515) 303-3024.');
     d.footer(`Bright Cleaning Sev Inc. - Invoice ${inv.invoice_number}`);
