@@ -141,7 +141,7 @@ async function check(area, name, fn) {
     $('#r_email').value = 'ap@prairie.test'; $('#r_amount').value = '800'; $('#r_company').value = 'Prairie';
     $('#recSave').click(); await sleep(900);
     // A new invoice is a Draft. It becomes Sent only through the send route, so send it the same way the app does.
-    { const li = (await api('GET', '/api/admin/invoices', null, T)).invoices[0]; await api('POST', '/api/admin/invoices/' + li.id + '/send', null, T); }
+    { const li = (await api('GET', '/api/admin/invoices', null, T)).invoices[0]; await api('POST', '/api/admin/invoices/' + li.id + '/review', null, T); await api('POST', '/api/admin/invoices/' + li.id + '/send', null, T); }
     await nav('invoices'); await sleep(500);
     d.querySelector('#rows-invoices [data-pay]').click(); await sleep(900);
     $('#genForm [name=amount]').value = '800'; $('#genSave').click(); await sleep(900);

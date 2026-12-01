@@ -193,6 +193,22 @@ module.exports = function mountCRM(app, ctx) {
     logAction(req, 'updated', 'property', p.id, `${p.name} (customer #${p.customer_id}): ${cols.join(', ')}`);
     res.json({ ok: true });
   });
+  // One property in full: its projects, units, photos, inspections and unit requests. Each part is read only if its table exists.
+  app.get('/api/admin/customers/:id/properties/:pid', auth, (req, res) => {
+    const p = db.prepare('SELECT * FROM customer_properties WHERE id=? AND customer_id=?').get(Number(req.params.pid), Number(req.params.id));
+    if (!p) return res.status(404).json({ error: 'Property not found.' });
+    const has = t => !!db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(t);
+    const one = (sql, ...a) => { try { return db.prepare(sql).all(...a); } catch { return []; } };
+    const projects = one('SELECT id, name, status, progress, site_address, actual_start, actual_end FROM projects WHERE property_id=? ORDER BY id DESC', p.id);
+    const ids = projects.map(x => x.id);
+    const marks = ids.map(() => '?').join(',');
+    const inProjects = (sql, tail = '') => (ids.length ? one(`${sql} WHERE project_id IN (${marks}) ${tail}`, ...ids) : []);
+    const units = has('project_units') ? inProjects('SELECT id, project_id, unit_type, unit_number, building, floor, area, room, unit_detail FROM project_units', 'AND active=1 ORDER BY project_id, building, floor, unit_number LIMIT 500') : [];
+    const photos = has('documents') ? inProjects('SELECT id, project_id, title, file_name, file_url, created_at FROM documents', "AND kind='Photos' ORDER BY id DESC LIMIT 200") : [];
+    const inspections = has('inspections') ? inProjects('SELECT id, project_id, area, date, status, passed, score FROM inspections', 'ORDER BY date DESC LIMIT 100') : [];
+    const requests = has('unit_requests') && ids.length ? one(`SELECT id, source_project_id, request_project_id, unit_label, service, amount, status, approval_method, approved_by, approved_at FROM unit_requests WHERE source_project_id IN (${marks}) ORDER BY id DESC LIMIT 300`, ...ids) : [];
+    res.json({ property: p, projects, units, photos, inspections, unit_requests: requests });
+  });
 
   // ---------- Internal notes ----------
   app.post('/api/admin/customers/:id/notes', auth, (req, res) => {
