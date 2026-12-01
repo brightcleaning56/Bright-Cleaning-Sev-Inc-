@@ -157,7 +157,7 @@ module.exports = function mountPM(app, ctx) {
       updates: db.prepare('SELECT * FROM project_updates WHERE project_id=? ORDER BY id DESC').all(p.id), visits: q('SELECT * FROM visits WHERE project_id=? ORDER BY date, start_time', p.id),
       documents: q('SELECT id,title,kind,revision,file_name,file_url,created_at FROM documents WHERE project_id=? ORDER BY id DESC', p.id), inspections: q('SELECT id,area,date,score,passed,inspector FROM inspections WHERE project_id=? ORDER BY date DESC', p.id),
       issues: q("SELECT id,type,title,priority,status,due_date FROM customer_issues WHERE project_id=? ORDER BY id DESC", p.id), invoices: q('SELECT id,invoice_number,amount,paid_amount,status,due_date FROM invoices WHERE project_id=? ORDER BY id DESC', p.id),
-      activity: db.prepare(`SELECT * FROM audit_log WHERE (entity='project' AND entity_id=?) OR (entity IN ('project task','project cost') AND details LIKE ?) ORDER BY id DESC LIMIT 200`).all(p.id, `%${number(p)}%`),
+      activity: db.prepare(`SELECT * FROM audit_log WHERE (entity='project' AND (entity_id=? OR entity_id IN (SELECT id FROM projects WHERE merged_into_id=?))) OR (entity IN ('project task','project cost') AND details LIKE ?) ORDER BY id DESC LIMIT 200`).all(p.id, p.id, `%${number(p)}%`),
       services: Object.fromEntries(Object.entries(SERVICES).map(([k, v]) => [k, v.label])), cost_categories: COST_CATS, guard_next: guard(p, 'In Progress') });
   });
 
@@ -453,6 +453,33 @@ module.exports = function mountPM(app, ctx) {
   // ---- Milestone billing: a share of the contract is billed when its milestone is done. Billing is for owners and managers.
   db.exec('CREATE TABLE IF NOT EXISTS project_milestones(id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL, name TEXT NOT NULL, percent REAL NOT NULL, done_at TEXT, billed_invoice_id INTEGER, created_at TEXT NOT NULL)');
   const moneyRole = req => ['owner', 'manager'].includes(roleOf(req));
+  // ---- Merge a duplicate project into the project that keeps the history. Every record that belongs to the duplicate
+  // (visits, invoices, documents, issues, costs, units, and so on) moves to the target in one transaction, then the duplicate
+  // is archived and linked to the target. Its own history stays on record and shows on the target. Owner or manager only.
+  try { db.exec('ALTER TABLE projects ADD COLUMN merged_into_id INTEGER'); } catch (e) { /* already there */ }
+  const projectTables = () => db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name<>'projects'").all()
+    .map(t => t.name).filter(n => db.prepare(`PRAGMA table_info("${n}")`).all().some(c => c.name === 'project_id'));
+  app.post('/api/admin/pm/projects/:id/merge', auth, (req, res) => {
+    if (!moneyRole(req)) return res.status(403).json({ error: 'Only an owner or manager can merge projects.' });
+    const src = get(req.params.id), tgt = get((req.body || {}).target_id);
+    if (!src) return res.status(404).json({ error: 'Duplicate project not found.' });
+    if (!tgt) return res.status(404).json({ error: 'Target project not found.' });
+    if (src.id === tgt.id) return res.status(400).json({ error: 'Pick a different project to merge into.' });
+    if (src.merged_into_id) return res.status(409).json({ error: 'This project is already merged into another project.' });
+    if (tgt.merged_into_id || tgt.status === 'Archived') return res.status(409).json({ error: 'The target project is archived. Choose an active project.' });
+    const tables = projectTables();
+    const counts = tables.map(t => ({ table: t, rows: db.prepare(`SELECT COUNT(*) n FROM "${t}" WHERE project_id=?`).get(src.id).n })).filter(x => x.rows > 0);
+    const total = counts.reduce((s, x) => s + x.rows, 0);
+    if (req.body && req.body.dry_run) return res.json({ dry_run: true, source: { id: src.id, number: number(src), name: src.name, status: src.status }, target: { id: tgt.id, number: number(tgt), name: tgt.name, status: tgt.status }, moves: counts, total });
+    try {
+      db.transaction(() => {
+        for (const x of counts) db.prepare(`UPDATE "${x.table}" SET project_id=? WHERE project_id=?`).run(tgt.id, src.id);
+        db.prepare("UPDATE projects SET status='Archived', merged_into_id=?, updated_at=? WHERE id=?").run(tgt.id, now(), src.id);
+      })();
+    } catch (e) { return res.status(409).json({ error: 'The merge could not be completed and nothing was changed: ' + e.message }); }
+    logAction(req, 'merged project', 'project', tgt.id, `${number(src)} merged into ${number(tgt)}: ${total} record(s) moved (${counts.map(x => x.table + ' ' + x.rows).join(', ')})`);
+    res.json({ ok: true, moved: total, moves: counts, target_id: tgt.id });
+  });
   const milestoneAmount = (k, percent) => Math.round((k ? Number(k.value) || 0 : 0) * Number(percent)) / 100;
   app.get('/api/admin/pm/projects/:id/milestones', auth, (req, res) => {
     const p = get(req.params.id); if (!p) return res.status(404).json({ error: 'Project not found.' });

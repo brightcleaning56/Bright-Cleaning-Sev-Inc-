@@ -3901,7 +3901,9 @@
     if (!tabs || !kp || !sel) return;
     const sts = t === 'invoices' ? ['Draft', 'Sent', 'Partially Paid', 'Overdue', 'Paid', 'Void'] : ['Draft', 'Review', 'Active', 'Renewal Due', 'Closed'];
     const stOf = r => t === 'invoices' ? invoiceState(r) : r.status;
-    tabs.innerHTML = `<button data-rt="" class="${!sel.value ? 'on' : ''}">All (${R.length})</button>` + sts.map(x => `<button data-rt="${esc(x)}" class="${sel.value === x ? 'on' : ''}">${esc(x)} (${R.filter(r => stOf(r) === x).length})</button>`).join('');
+    // Contract counts leave out archived contracts, the same as the Active contracts figure on the same page.
+    const C = t === 'invoices' ? R : R.filter(r => !r.archived_at);
+    tabs.innerHTML = `<button data-rt="" class="${!sel.value ? 'on' : ''}">All (${C.length})</button>` + sts.map(x => `<button data-rt="${esc(x)}" class="${sel.value === x ? 'on' : ''}">${esc(x)} (${C.filter(r => stOf(r) === x).length})</button>`).join('');
     $$('#regTabs-' + t + ' button').forEach(b => b.onclick = () => { sel.value = b.dataset.rt; renderRegister(t); });
     if (t === 'contracts') {
       const RL = R.filter(r => !r.archived_at), act = RL.filter(r => r.status === 'Active'), sum = a => a.reduce((s, r) => s + (Number(r.value) || 0), 0), in60 = localISO(new Date(Date.now() + 60 * 864e5));
