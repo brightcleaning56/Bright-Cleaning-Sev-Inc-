@@ -1783,7 +1783,6 @@
           <div class="f"><label for="c2">Company</label><input id="c2" name="company" value="${esc(c.company)}"></div>
           <div class="f"><label for="c3">Email</label><input id="c3" name="email" type="email" value="${esc(c.email)}"></div>
           <div class="f"><label for="c4">Phone</label><input id="c4" name="phone" value="${esc(c.phone)}"></div>
-          <div class="f" style="grid-column:1/-1"><label for="cBill">Other billing emails (one per line: accounting, a second contact)</label><textarea id="cBill" name="billing_emails" rows="2">${esc(c.billing_emails || '')}</textarea><small class="muted">Copied onto every new invoice for this customer, along with the billing email.</small></div>
           <div class="f wide"><label for="c5">Address</label><input id="c5" name="address" value="${esc(c.address)}"></div>
           <div class="f wide"><label for="c6">Notes</label><textarea id="c6" name="notes" placeholder="Billing contacts, site access, preferences">${esc(c.notes)}</textarea></div>
         </form><p class="msg" id="custMsg" role="status"></p>
