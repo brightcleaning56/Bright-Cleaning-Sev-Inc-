@@ -123,7 +123,7 @@ function mountProviders(app, ctx) {
   // ----- Status (no secrets) -----
   function statusOf(p) {
     const r = row(p);
-    const out = { provider: p, label: PROVIDERS[p].label, configured: configured(p), connected: !!r && r.status === 'connected', account_external_id: r ? r.account_external_id : null,
+    const out = { provider: p, label: PROVIDERS[p].label, configured: configured(p), manager_account_set: p === 'google_ads' ? !!creds('google_ads').loginCustomer : null, connected: !!r && r.status === 'connected', account_external_id: r ? r.account_external_id : null,
       account_label: r ? r.account_label : null, token_expires_at: r ? r.token_expires_at : null, last_sync_at: r ? r.last_sync_at : null, last_error: r ? r.last_error : null,
       scopes: PROVIDERS[p].scopes, redirect_uri: redirectFor(p) };
     // With no connection, the last sign-in error (if any) is shown instead.
@@ -197,6 +197,14 @@ function mountProviders(app, ctx) {
 
   // Read-only spend sync. Re-running updates today's figures; it never creates a duplicate row.
   async function sync(p) {
+    try { return await syncInner(p); } catch (e) {
+      if (p === 'google_ads' && /PERMISSION_DENIED/.test(String(e.message || '')) && !creds('google_ads').loginCustomer) {
+        throw new Error('Google refused access. The Google Ads manager account ID is not set on the server (GOOGLE_ADS_LOGIN_CUSTOMER_ID). Set it to the manager account that owns this client account, then sync again. Google said: ' + e.message);
+      }
+      throw e;
+    }
+  }
+  async function syncInner(p) {
     const conn = row(p);
     if (!conn || conn.status !== 'connected') throw new Error(`${PROVIDERS[p].label} is not connected.`);
     if (!conn.account_external_id) throw new Error(`Choose the ${PROVIDERS[p].label} account to sync first.`);
