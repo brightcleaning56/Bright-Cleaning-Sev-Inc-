@@ -19,29 +19,6 @@ const COST_CATS = ['Labor', 'Supplies', 'Equipment', 'Subcontractor', 'Travel', 
 
 module.exports = function mountPM(app, ctx) {
   const { db, auth, logAction, clean, adminEmail } = ctx;
-  // Every project's work site becomes a property of its customer, so the customer profile lists it and its units.
-  // A site the customer already has (same address) is reused. Only projects with no property are touched, so this is safe to run each start.
-  const backfillProperties = () => {
-    if (!db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='customer_properties'").get()) return 0;
-    const hasUnits = !!db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='project_units'").get();
-    const rows = db.prepare("SELECT id, customer_id, name, site_address, estimate_id FROM projects WHERE property_id IS NULL AND customer_id IS NOT NULL AND COALESCE(TRIM(site_address),'')<>''").all();
-    let made = 0;
-    for (const p of rows) {
-      const addr = String(p.site_address).trim();
-      let prop = db.prepare('SELECT id FROM customer_properties WHERE customer_id=? AND lower(address)=lower(?)').get(p.customer_id, addr);
-      if (!prop) {
-        const est = p.estimate_id ? db.prepare('SELECT property_type FROM estimates WHERE id=?').get(p.estimate_id) : null;
-        const units = hasUnits ? (db.prepare('SELECT COUNT(*) n FROM project_units WHERE project_id=? AND active=1').get(p.id) || {}).n : 0;
-        const t = new Date().toISOString();
-        const id = db.prepare('INSERT INTO customer_properties(customer_id,name,address,property_type,units,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)')
-          .run(p.customer_id, String(p.name || addr).slice(0, 200), addr, (est && est.property_type) || null, units || null, 'Active', t, t).lastInsertRowid;
-        prop = { id }; made++;
-      }
-      db.prepare('UPDATE projects SET property_id=? WHERE id=?').run(prop.id, p.id);
-    }
-    return made;
-  };
-  setImmediate(() => { try { const n = backfillProperties(); if (n) console.log(`Properties: ${n} created from project sites`); } catch (e) { console.error('Property backfill skipped:', e.message); } });
   const cols = db.prepare('PRAGMA table_info(projects)').all().map(c => c.name);
   for (const [c, t] of [['customer_id', 'INTEGER'], ['property_id', 'INTEGER'], ['estimate_id', 'INTEGER'], ['service', 'TEXT'], ['frequency', 'TEXT'], ['budget', 'REAL DEFAULT 0'],
     ['actual_start', 'TEXT'], ['actual_end', 'TEXT'], ['readiness', "TEXT DEFAULT '{}'"], ['dispatch_approved_by', 'TEXT'], ['dispatch_approved_at', 'TEXT'], ['contract_waiver', 'TEXT'],
