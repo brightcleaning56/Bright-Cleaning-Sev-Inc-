@@ -233,8 +233,9 @@ module.exports = function mountSuite(app, ctx) {
   // ---------- Reports ----------
   function buildReport(monthsIn) {
     const months = Math.min(24, Math.max(3, Number(monthsIn) || 12));
-    const keys = []; const d = new Date(); d.setDate(1);
-    for (let i = months - 1; i >= 0; i--) { const x = new Date(d.getFullYear(), d.getMonth() - i, 1); keys.push(x.toISOString().slice(0, 7)); }
+    // Month keys use UTC, the same clock the stored timestamps use, so an evening in a US time zone is not filed under the wrong month.
+    const keys = []; const now0 = new Date();
+    for (let i = months - 1; i >= 0; i--) { const x = new Date(Date.UTC(now0.getUTCFullYear(), now0.getUTCMonth() - i, 1)); keys.push(x.toISOString().slice(0, 7)); }
     const start = keys[0] + '-01';
     const byMonth = (sql) => { const m = Object.fromEntries(db.prepare(sql).all(start).map(r => [r.m, r])); return keys.map(k => m[k] || { m: k, n: 0, v: 0 }); };
     const leads = byMonth(`SELECT substr(created_at,1,7) m, COUNT(*) n, 0 v FROM leads WHERE kind IN ('bid','inquiry') AND created_at>=? GROUP BY m`);
