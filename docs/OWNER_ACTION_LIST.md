@@ -1,7 +1,45 @@
 # Owner action list
 
 Items that need the owner before the system can move forward. Everything else is built and tested locally and listed in git history.
-Last updated: 2026-11-15.
+Last updated: 2026-12-01.
+
+## Status, 2026-12-01 (live build 00e01045b4b0, code at 230881d)
+
+**Done and live since 2026-11-25**
+- Invoices: "Waiting for review" gate before send; History per invoice (who did what, send status, copied emails, W-9); due date 30 days from creation, carried to month end; W-9 on every email; other billing emails copied on.
+- Invoice lines come from the proposal's chosen option (units, price per unit, window cleaning). Sales tax is on its own line, so amount plus tax equals the contract balance.
+- Owner or manager can override a draft (amount, tax, due date, lines) with a required reason. Review is cleared so it is checked again before sending.
+- A voided invoice no longer blocks a new draft.
+- Unit requests: pick units on a project's Units tab; price per unit from the rate card; one project per request; client approves at `/unit-approve/<token>`, or staff record phone, email or owner approval. The property page links to each project's requests.
+- Change orders: a contract price change (signed or not) takes effect only after client approval (link, or staff-recorded phone, email or owner). Sent invoices are not changed. Owner or manager only. Client page at `/change-order/<token>`.
+- Units: click a unit for who did the work, what was done, what is left, photos, history and inspections.
+- Public website: the 20 Goldfinch Lofts job photos are hidden (not deleted), on the owner's yes, 2026-12-01.
+
+**Owner decisions needed**
+1. **Invoice BC-2026-0001** (Cutler Construction, Goldfinch Lofts, $14,329.44) was sent to peter.rettig@roerscompanies.com with one line and no tax split. The proposal is $13,392.00 plus 7% tax ($937.44), which makes $14,329.44. Reply "reissue" to void it and send a corrected invoice with the breakdown, or "keep". Either way, the customer gets an email. Nothing is changed until you say so.
+2. **GROK BOT API key** sends daily batches of leads (about 8:03 and 8:08 AM), some counted as repeats. Keep or revoke it under Settings → Integrations.
+3. **Automated emails with the wrong label or recipient.** The Email Center labels mail to info@brightclean.net as "Customer". "Job approved" and "Dispatched" emails went to crew members (Daniel Sailee, Ivan Grigsby) and to a test address. Confirm the recipients are right, and say whether to fix the labels.
+4. **Test records on the live site.** Customers ("TEST…", "testcompany"), a $1,792,683.69 "house" contract under Bright Cleaning, proposal P-2026-1022 ("TEST - delete after crew receipt test"), ZZ TEST project, contracts and subscription, and a test inspection (QC-2026-1001). Reply with which to delete and which to archive. Nothing is deleted without your yes.
+5. **Other photos on the public website.** 12 photos are still shown (Des Moines and other projects). Confirm they are cleared for public use.
+6. **Rate card values** for unit requests are still placeholders (Touch-up $120, Move-in $180, Move-out $220, with unit and build surcharges). Send the real figures.
+7. **Insurance.** No company policies or subcontractor certificates are on file. Add them under Insurance.
+8. **Anthropic credit.** AI triage and reply drafts stop when the balance runs out. Add credit under Plans & Billing.
+9. **Test account ericd567@icloud.com** is Inspector on live. Confirm it should stay.
+
+**Still open (build or verify)**
+- Not yet clicked through in a browser: the unit request screens, the property "Request work" button, the change-order card, the override form, and the client approval pages. Those were checked by the server test chain and API smoke tests only.
+- Projects are not yet linked to their property when created.
+- Detail panels for jobs, inspections, complaints and crew are not built yet.
+- Numbers that disagree across screens: Command Center, Today's work, Reports, Invoices, Accounting (collected, leads, active contracts, gross profit).
+- Today's work shows "Nothing here right now" while its side card shows 13 overdue items.
+- Project data: a "(copy)" duplicate and a truncated name ("es Moines Christian High School").
+- Units page: "Floor Floor" header and inconsistent area values. Every checklist reads 0/0.
+- Cleaning scopes: near-duplicate items.
+- Intermittent 502s after some deploys. The cause is not diagnosed.
+- Owner portal live check.
+- 79 unlinked photos: not re-checked.
+- Duplicate Goldfinch inspections (QC-2026-1003 and QC-2026-1005 are both signed as passed). Decide which stays.
+- Lead page and Command Center layout: the plan is written, but the redesign is not started.
 
 ## Needs your decision or access (new, from the software plan)
 
