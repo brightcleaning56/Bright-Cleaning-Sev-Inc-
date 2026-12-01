@@ -384,11 +384,19 @@ module.exports = function mountPM(app, ctx) {
   // quantity and unit price, plus window cleaning when the proposal prices panes. Used to build invoice lines.
   function proposalLinesFor(est) {
     if (!est) return [];
-    let items = []; try { items = JSON.parse(est.line_items || '[]'); } catch { items = []; }
+    // The breakdown the customer chose: the selected proposal option's lines (units, price per unit, amount).
+    // Older estimates without options keep their line list.
+    let items = [];
+    try {
+      const PO = require('./proposal-options');
+      const chosen = est.selected_option_id ? PO.optionsFor(db, est.id).find(o => o.id === est.selected_option_id) : null;
+      if (chosen && chosen.lines.length) items = chosen.lines.map(l => ({ description: l.description, quantity: l.quantity, unit: l.unit, unit_price: l.unit_price, amount: l.amount }));
+    } catch { items = []; }
+    if (!items.length) { try { items = JSON.parse(est.line_items || '[]'); } catch { items = []; } }
     const money2 = v => '$' + (Math.round(Number(v) * 100) / 100).toFixed(2);
     const out = (Array.isArray(items) ? items : []).filter(x => x && (x.description || x.amount)).map(x => {
       const qty = Number(x.quantity), price = Number(x.unit_price);
-      const detail = qty && price ? `${qty} ${x.unit || 'x'} × ${money2(price)}` : (x.unit && qty ? `${qty} ${x.unit}` : '');
+      const detail = qty && price ? `${qty}${x.unit ? ' ' + x.unit : ''} × ${money2(price)}` : (x.unit && qty ? `${qty} ${x.unit}` : '');
       return { service: String(x.description || 'Cleaning services').slice(0, 200), amount: Number(x.amount) || 0, ...(detail ? { detail } : {}) };
     });
     const wa = (Number(est.windows_interior_panes) || 0) * (Number(est.windows_interior_rate) || 0);
@@ -401,7 +409,8 @@ module.exports = function mountPM(app, ctx) {
   }
   // One billing draft for the unbilled contract balance. Made once per project (when it completes, or by the owner); nothing is sent.
   function billingDraftFor(p, req) {
-    if (p.billing_invoice_id && db.prepare('SELECT 1 FROM invoices WHERE id=?').get(p.billing_invoice_id)) return { existed: true, id: p.billing_invoice_id };
+    // A voided invoice does not block a new draft (the office voids a wrong invoice and bills it again).
+    if (p.billing_invoice_id && db.prepare("SELECT 1 FROM invoices WHERE id=? AND status<>'Void'").get(p.billing_invoice_id)) return { existed: true, id: p.billing_invoice_id };
     const k = contractOf(p);
     // Everything billed against this contract across all its projects (drafts included), so two projects cannot each bill the full value.
     const billed = k ? db.prepare("SELECT COALESCE(SUM(i.amount),0) v FROM invoices i JOIN projects pj ON pj.id=i.project_id WHERE pj.contract_id=? AND i.status<>'Void'").get(k.id).v : db.prepare("SELECT COALESCE(SUM(amount),0) v FROM invoices WHERE project_id=? AND status<>'Void'").get(p.id).v;
@@ -414,13 +423,19 @@ module.exports = function mountPM(app, ctx) {
     let services = proposalLinesFor(est);
     if (!services.length && est && Number(est.proposal_total) > 0) services = [{ service: String(est.project_name || String(est.scope || '').split('\n')[0] || 'Cleaning services').slice(0, 200), amount: Number(est.proposal_total) }];
     // The lines must add up to what is billed. Any difference (earlier billing, tax or rounding in the proposal) is shown as its own line, never hidden.
+    // Sales tax comes off the contract balance (the proposal total includes tax). The invoice amount is before tax; amount + tax = what is owed.
     const linesSum = Math.round(services.reduce((t, s) => t + (Number(s.amount) || 0), 0) * 100) / 100;
-    const gap = Math.round((due - linesSum) * 100) / 100;
+    const taxRate = est && Number(est.tax_pct) > 0 ? Number(est.tax_pct) : 0;
+    const taxAmt = Math.round(linesSum * taxRate) / 100;
+    const amt = Math.round((due - taxAmt) * 100) / 100;
+    const gap = Math.round((amt - linesSum) * 100) / 100;
     if (services.length && Math.abs(gap) >= 0.01) services.push({ service: 'Contract adjustment (proposal lines differ from the contract balance)', amount: gap });
     const created = now();
     // The invoice is linked to the customer, and carries the customer's other billing emails (accounting, a second contact).
     const id = db.prepare("INSERT INTO invoices(invoice_number,project_id,customer_id,customer_name,company,email,amount,paid_amount,due_date,status,created_at,line_items,recipients) VALUES(?,?,?,?,?,?,?,0,?,'Draft',?,?,?)")
       .run(`BC-${y}-${String(mx + 1).padStart(4, '0')}`, p.id, p.customer_id || (cust && cust.id) || null, p.customer_name || (cust && cust.name) || (k && k.customer_name) || '', p.company || (cust && cust.company) || (k && k.company) || '', (cust && cust.email) || (k && k.email) || '', due, invoiceDueDate(created), created, JSON.stringify(services), (cust && cust.billing_emails) || '').lastInsertRowid;
+    // Amount before tax, and the tax on its own line of the invoice (so the customer sees subtotal, tax and total).
+    db.prepare('UPDATE invoices SET amount=?, tax_amount=? WHERE id=?').run(amt, taxAmt, id);
     db.prepare('UPDATE projects SET billing_invoice_id=? WHERE id=?').run(id, p.id);
     logAction(req, 'handed off to billing', 'project', p.id, `${number(p)}: draft invoice #${id} for $${due.toFixed(2)} (not sent)`);
     logAction(req, 'created draft', 'invoice', id, `${number(p)}: $${due.toFixed(2)}, waiting for review (not sent)`);

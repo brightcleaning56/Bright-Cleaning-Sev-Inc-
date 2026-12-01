@@ -65,4 +65,27 @@ async function handoff(projectId) {
   assert.strictEqual(inv.recipients, 'accounts@example.com');
   console.log('PASS invoice carries every proposal line, window cleaning, and a visible difference line');
   console.log('PASS line items add up to the invoice amount');
+
+  // Proposal with a chosen option and 7% sales tax; the contract balance is the total including tax.
+  db.exec(`ALTER TABLE estimates ADD COLUMN selected_option_id INTEGER; ALTER TABLE estimates ADD COLUMN tax_pct REAL DEFAULT 0;
+    CREATE TABLE estimate_options(id INTEGER PRIMARY KEY AUTOINCREMENT, estimate_id INTEGER, label TEXT, duration_weeks REAL, scope_kind TEXT, building TEXT, position INTEGER, cost REAL);
+    CREATE TABLE estimate_option_lines(id INTEGER PRIMARY KEY AUTOINCREMENT, option_id INTEGER, description TEXT, unit TEXT, quantity REAL, unit_price REAL, position INTEGER);`);
+  db.prepare("INSERT INTO estimates(id,line_items,scope,project_name,proposal_total,use_line_items,windows_interior_panes,windows_interior_rate,windows_exterior_panes,windows_exterior_rate,tax_pct,selected_option_id) VALUES(2,'[]','Final clean','Goldfinch Lofts',14329.44,0,0,0,0,0,7,1)").run();
+  db.prepare("INSERT INTO estimate_options(id,estimate_id,label,position) VALUES(1,2,'Final Clean Week',0)").run();
+  const optLines = [['Final Cleaning', 'units', 28, 248], ['Touch Up Cleaning', 'units', 28, 120], ['Hallways', 'units', 2, 70], ['Starsways', 'units', 2, 50], ['Retail Store', 'units', 1, 248], ['Windows Ext/Int', 'units', 260, 10]];
+  optLines.forEach(([d, u, q, p], i) => db.prepare('INSERT INTO estimate_option_lines(option_id,description,unit,quantity,unit_price,position) VALUES(1,?,?,?,?,?)').run(d, u, q, p, i));
+  db.prepare("INSERT INTO contracts(id,title,value,signature_status,status,customer_id) VALUES(2,'Goldfinch contract',14329.44,'Signed','Active',1)").run();
+  db.prepare("INSERT INTO projects(id,name,contract_id,status,customer_id,customer_name,company,estimate_id,created_at,updated_at) VALUES(2,'Goldfinch Lofts',2,'Completed',1,'Pat Lee','Lee Homes',2,'x','x')").run();
+  const r2 = await handoff(2);
+  assert.strictEqual(r2.code, 201, JSON.stringify(r2.body));
+  const inv2 = db.prepare('SELECT * FROM invoices WHERE id=?').get(r2.body.invoice_id);
+  const items2 = JSON.parse(inv2.line_items);
+  console.log('option lines:', JSON.stringify(items2));
+  assert.strictEqual(items2.length, 6, 'all six option lines carried');
+  assert.ok(items2.some(l => l.service === 'Final Cleaning' && l.amount === 6944 && /28 units × \$248\.00/.test(l.detail)), 'final cleaning line with units and price');
+  assert.strictEqual(money(inv2.amount), 13392, 'invoice amount is the subtotal before tax');
+  assert.strictEqual(money(inv2.tax_amount), 937.44, 'tax on its own line');
+  assert.strictEqual(money(inv2.amount + inv2.tax_amount), 14329.44, 'amount plus tax equals the contract balance');
+  assert.ok(!items2.some(l => /^Contract adjustment/.test(l.service)), 'no adjustment line when the lines match the balance');
+  console.log('PASS proposal option lines, subtotal, tax and total carried to the invoice');
 })().catch(e => { console.error('FAIL', e.message); process.exit(1); });
