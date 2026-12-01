@@ -158,9 +158,9 @@ module.exports = function mountUnitRequests(app, ctx) {
     const unitCond = CONDITIONS.includes(b.unit_condition) ? b.unit_condition : r.unit_condition;
     const buildCond = CONDITIONS.includes(b.build_condition) ? b.build_condition : r.build_condition;
     const rate = priceFor(r.service, unitCond, buildCond);
-    let amount = 'amount' in b ? (isAmount(b.amount) ? money(b.amount) : null) : money(rate);
+    let amount = 'amount' in b ? (isAmount(b.amount) ? money(b.amount) : null) : (r.amount_reason ? money(r.amount) : money(rate));
     if (amount === null) return res.status(400).json({ error: 'The amount must be $0 or more.' });
-    const reason = clean(b.reason, 300) || null;
+    const reason = clean(b.reason, 300) || (r.amount_reason && !('amount' in b) ? r.amount_reason : null);
     if (amount !== rate && !canRate(req)) return res.status(403).json({ error: 'Only an owner or manager can change a unit price.' });
     if (amount !== rate && !reason) return res.status(400).json({ error: 'Give a reason for a price that differs from the rate card.' });
     const t = now();

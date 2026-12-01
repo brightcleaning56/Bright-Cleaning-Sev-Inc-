@@ -23,7 +23,10 @@ module.exports = function mountChangeOrders(app, ctx) {
   const publicView = (r, c) => ({ id: r.id, contract_title: c ? (c.title || 'Contract #' + c.id) : 'Contract', customer_name: c ? c.customer_name || '' : '',
     previous_value: r.previous_value, new_value: r.new_value, delta: r.delta, reason: r.reason, status: r.status, approved_at: r.approved_at });
   // Applies an approved change: the contract takes the new value. Sent invoices are not changed.
+  const contractMoved = r => { const cur = db.prepare('SELECT value FROM contracts WHERE id=?').get(r.contract_id); return !cur || Math.round(Number(cur.value) * 100) !== Math.round(Number(r.previous_value) * 100); };
   const applyApproval = (r, actor, detail) => {
+    const cur = db.prepare('SELECT value FROM contracts WHERE id=?').get(r.contract_id);
+    if (!cur || Math.round(Number(cur.value) * 100) !== Math.round(Number(r.previous_value) * 100)) throw new Error('The contract price changed after this change order was made. Cancel it and create a new one.');
     const t = now();
     db.prepare("UPDATE change_orders SET status='Approved', approved_at=?, updated_at=? WHERE id=?").run(t, t, r.id);
     db.prepare('UPDATE contracts SET value=? WHERE id=?').run(r.new_value, r.contract_id);
@@ -62,6 +65,7 @@ module.exports = function mountChangeOrders(app, ctx) {
     const r = db.prepare('SELECT * FROM change_orders WHERE id=?').get(Number(req.params.id));
     if (!r) return res.status(404).json({ error: 'Change order not found.' });
     if (r.status !== 'Pending') return res.status(409).json({ error: 'This change order is already ' + r.status.toLowerCase() + '.' });
+    if (contractMoved(r)) return res.status(409).json({ error: 'The contract price changed after this change order was made. Cancel it and create a new one.' });
     const b = req.body || {};
     const method = String(b.method || '');
     if (!APPROVAL_METHODS.includes(method)) return res.status(400).json({ error: 'Choose how the approval was given: phone, email, or owner.' });
@@ -116,6 +120,7 @@ module.exports = function mountChangeOrders(app, ctx) {
     const r = db.prepare('SELECT * FROM change_orders WHERE token=?').get(String(req.params.token || ''));
     if (!r) return res.status(404).json({ error: 'Not found.' });
     if (r.status !== 'Pending') return res.status(409).json({ error: 'This change order is already ' + r.status.toLowerCase() + '.' });
+    if (contractMoved(r)) return res.status(409).json({ error: 'The contract price changed after this change order was made. Cancel it and create a new one.' });
     const name = clean((req.body || {}).name, 200);
     if (!name) return res.status(400).json({ error: 'Type your name to approve.' });
     db.prepare("UPDATE change_orders SET approval_method='link', approved_by=?, updated_at=? WHERE id=?").run(name, now(), r.id);

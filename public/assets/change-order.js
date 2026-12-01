@@ -6,6 +6,7 @@
   function money(v) { return '$' + Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
   function show(r) {
     var approved = r.status === 'Approved';
+    if (r.status === 'Cancelled') { box.innerHTML = '<p class="msg err">This change was cancelled. The contract keeps its current price. Please call the office at +1 (515) 303-3024 with any questions.</p>'; return; }
     var when = r.approved_at ? new Date(r.approved_at).toLocaleDateString() : '';
     var change = Number(r.delta);
     var word = change > 0 ? 'increase' : 'decrease';

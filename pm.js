@@ -474,6 +474,7 @@ module.exports = function mountPM(app, ctx) {
     try {
       db.transaction(() => {
         for (const x of counts) db.prepare(`UPDATE "${x.table}" SET project_id=? WHERE project_id=?`).run(tgt.id, src.id);
+        if (db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='unit_requests'").get()) db.prepare('UPDATE unit_requests SET request_project_id=? WHERE request_project_id=?').run(tgt.id, src.id);
         db.prepare("UPDATE projects SET status='Archived', merged_into_id=?, updated_at=? WHERE id=?").run(tgt.id, now(), src.id);
       })();
     } catch (e) { return res.status(409).json({ error: 'The merge could not be completed and nothing was changed: ' + e.message }); }
