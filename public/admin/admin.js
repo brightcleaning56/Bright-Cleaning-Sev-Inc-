@@ -4902,7 +4902,8 @@
       || (a.area || '').localeCompare(b.area || '') || (a.room || '').localeCompare(b.room || '') || String(a.unit_number).localeCompare(String(b.unit_number), undefined, { numeric: true }));
     let last = null;
     const rows = units.map(u => {
-      const grp = [u.building || 'No building', u.floor ? 'Floor ' + u.floor : 'No floor'].join(' · ');
+      const floorNo = String(u.floor || '').replace(/^floor\s*/i, '').trim(); // "Floor 2" and "2" both mean floor 2; a bare "Floor" means none
+      const grp = [u.building || 'No building', floorNo ? 'Floor ' + floorNo : 'No floor'].join(' · ');
       const head = grp !== last ? `<tr><td colspan="6" style="background:#eef3f9;font-weight:700">${esc(grp)}</td></tr>` : ''; last = grp;
       return head + `<tr data-unit-job="${u.visit_id}" style="cursor:pointer"><td><b>Unit ${esc(u.unit_number)}</b>${u.phase ? ` <small class="muted">${esc(u.phase)}</small>` : ''}</td>
         <td>${esc([u.area, u.room].filter(Boolean).join(' · ') || '—')}</td><td>${esc(u.visit_title || '')}<br><small class="muted">${esc(fmtDate(u.visit_date))}</small></td>
@@ -5529,7 +5530,21 @@
     const qs = `dept=${wq.dept}&bucket=${wq.bucket}` + (wq.owner ? `&assigned_to=${encodeURIComponent(wq.owner)}` : '') + (priority ? `&priority=${encodeURIComponent(priority)}` : '');
     const j = await api('/api/admin/work-queue?' + qs);
     const shown = wqFilterText(j.items);
-    $('#wqRows').innerHTML = shown.length ? shown.map(wqRow).join('') : '<tr><td colspan="8" class="muted">Nothing here right now.</td></tr>';
+    // Empty list: say which filter is showing, and point to other departments that have overdue work (the side card counts them).
+    const wqEmpty = () => {
+      const c = wq.counts || {};
+      const deptLabel = (WQ_DEPTS.find(([k]) => k === wq.dept) || [])[1] || wq.dept;
+      const bucketLabel = (WQ_BUCKETS[wq.dept].find(([k]) => k === wq.bucket) || [])[1] || wq.bucket;
+      const elsewhere = WQ_DEPTS.filter(([k]) => k !== wq.dept && c[k] && Number(c[k].overdue) > 0)
+        .map(([k, l]) => `<button type="button" class="btn small ghost" data-wq-jump="${k}">${esc(l)}: ${c[k].overdue} overdue</button>`).join(' ');
+      return `<tr><td colspan="8"><p class="muted" style="margin:6px 0">Nothing in ${esc(deptLabel)} · ${esc(bucketLabel)} right now.</p>${elsewhere ? `<p class="muted" style="margin:6px 0">Other departments have overdue work:</p>${elsewhere}` : ''}</td></tr>`;
+    };
+    $('#wqRows').innerHTML = shown.length ? shown.map(wqRow).join('') : wqEmpty();
+    $('#wqRows').querySelectorAll('[data-wq-jump]').forEach(b => b.onclick = () => {
+      const k = b.dataset.wqJump, opts = WQ_BUCKETS[k] || [];
+      wq.dept = k; wq.bucket = opts.some(([x]) => x === 'overdue') ? 'overdue' : (opts[0] || ['new'])[0];
+      wqRender().catch(err => toast(err.message, true));
+    });
     bindOpeners($('#wqRows')); // "Review and send" and similar buttons open their record
     $$('#wqRows .wqpick').forEach(x => x.onchange = wqBulkSync); wqBulkSync();
     $('#wqCount').textContent = `${shown.length} item${shown.length === 1 ? '' : 's'}${j.items.length === 500 ? ' (first 500 shown)' : ''}`;

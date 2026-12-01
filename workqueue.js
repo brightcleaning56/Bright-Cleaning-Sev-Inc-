@@ -352,8 +352,8 @@ module.exports = function (app, { db, auth, logAction, clean }) {
     const fuTasks = db.prepare("SELECT id, title, type, due_date, assigned_to, customer_id FROM customer_issues WHERE due_date IS NOT NULL AND due_date<>'' AND due_date<=? AND status NOT IN ('Resolved','Verified','Closed') ORDER BY due_date, id LIMIT 200").all(day);
     const follow_ups = [
       ...fuLeads.map(l => ({ kind: 'lead', id: l.id, date: l.follow_up_date, who: l.company || l.contact_name || 'Lead #' + l.id, what: l.follow_up_note || 'Lead follow-up', owner: l.assigned_to || null, overdue: l.follow_up_date < day })),
-      ...fuCalls.map(c => ({ kind: 'callback', id: c.id, date: c.follow_up_date, who: c.company || c.contact_name || c.phone || 'Caller', what: 'Callback: ' + (c.summary || '').slice(0, 80), owner: c.assigned_to || null, overdue: c.follow_up_date < day })),
-      ...fuTasks.map(k => ({ kind: 'task', id: k.id, date: k.due_date, who: k.type, what: k.title, owner: k.assigned_to || null, overdue: k.due_date < day }))
+      ...fuCalls.map(c => ({ kind: 'callback', id: c.id, date: c.follow_up_date, who: c.company || c.contact_name || c.phone || 'Caller', what: (/^callback/i.test(c.summary || '') ? '' : 'Callback: ') + (c.summary || '').slice(0, 80), owner: c.assigned_to || null, overdue: c.follow_up_date < day })),
+      ...fuTasks.map(k => ({ kind: 'task', id: k.id, date: k.due_date, who: ({ follow_up: 'Follow-up', callback: 'Callback', task: 'Task' })[k.type] || String(k.type || 'Task').replace(/_/g, ' '), what: k.title, owner: k.assigned_to || null, overdue: k.due_date < day }))
     ].sort((a, b) => String(a.date).localeCompare(String(b.date)));
     res.json({ date: day, appointments: visits, follow_ups });
   });
