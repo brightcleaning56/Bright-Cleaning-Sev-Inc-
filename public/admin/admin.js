@@ -3627,7 +3627,7 @@
       ],
       search: r => [r.invoice_number, r.customer_name, r.company, r.notes],
       row: r => {
-        const tax = Number(r.tax_amount || 0); const bal = Math.max(0, Number(r.amount || 0) + tax - Number(r.paid_amount || 0));
+        const tax = Number(r.tax_amount || 0); const bal = r.balance !== undefined ? Math.max(0, Number(r.balance)) : Math.max(0, Number(r.amount || 0) + tax - Number(r.paid_amount || 0));
         return `<td><b>${esc(r.invoice_number)}</b>${r.project_id ? `<small>Project #${esc(r.project_id)}</small>` : ''}</td><td>${custBtn(r, r.company || r.customer_name || '—')}</td><td>${fmtDate(r.due_date)}</td><td class="num">${money(Number(r.amount || 0) + tax)}${tax ? `<br><small class="muted">incl. ${money(tax)} sales tax</small>` : ''}</td><td class="num">${bal ? `<b>${money(bal)}</b>` : money(0)}</td><td>${badge(invoiceState(r) === 'Draft' ? (r.reviewed_at ? 'Reviewed, not sent' : 'Waiting for review') : invoiceState(r))}</td><td><div class="rowactions">${r.status === 'Draft' && !r.reviewed_at ? `<button class="btn small ghost" data-review="${r.id}">Mark reviewed</button>` : ''}<button class="btn small ghost" data-ihist="${r.id}">History</button>${bal && !['Void', 'Draft'].includes(r.status) ? `<button class="btn small ghost" data-pay="${r.id}">Record payment</button>` : ''}</div></td>`;
       },
       cols: 7

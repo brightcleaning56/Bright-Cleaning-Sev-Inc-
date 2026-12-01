@@ -157,7 +157,7 @@ module.exports = function mountPM(app, ctx) {
       updates: db.prepare('SELECT * FROM project_updates WHERE project_id=? ORDER BY id DESC').all(p.id), visits: q('SELECT * FROM visits WHERE project_id=? ORDER BY date, start_time', p.id),
       documents: q('SELECT id,title,kind,revision,file_name,file_url,created_at FROM documents WHERE project_id=? ORDER BY id DESC', p.id), inspections: q('SELECT id,area,date,score,passed,inspector FROM inspections WHERE project_id=? ORDER BY date DESC', p.id),
       issues: q("SELECT id,type,title,priority,status,due_date FROM customer_issues WHERE project_id=? ORDER BY id DESC", p.id), invoices: q('SELECT id,invoice_number,amount,paid_amount,status,due_date FROM invoices WHERE project_id=? ORDER BY id DESC', p.id),
-      activity: db.prepare(`SELECT * FROM audit_log WHERE (entity='project' AND (entity_id=? OR entity_id IN (SELECT id FROM projects WHERE merged_into_id=?))) OR (entity IN ('project task','project cost') AND details LIKE ?) ORDER BY id DESC LIMIT 200`).all(p.id, p.id, `%${number(p)}%`),
+      activity: (() => { const ms = db.prepare('SELECT * FROM projects WHERE merged_into_id=?').all(p.id); const ids = [p.id, ...ms.map(x => x.id)]; const nums = [p, ...ms].map(x => `%${number(x)}%`); return db.prepare(`SELECT * FROM audit_log WHERE (entity='project' AND entity_id IN (${ids.map(() => '?').join(',')})) OR (entity IN ('project task','project cost') AND (${nums.map(() => 'details LIKE ?').join(' OR ')})) ORDER BY id DESC LIMIT 200`).all(...ids, ...nums); })(),
       services: Object.fromEntries(Object.entries(SERVICES).map(([k, v]) => [k, v.label])), cost_categories: COST_CATS, guard_next: guard(p, 'In Progress') });
   });
 
