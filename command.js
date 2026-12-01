@@ -31,13 +31,13 @@ module.exports = function mountCommand(app, ctx) {
     const won = wonIn(from, nowIso), wonPrev = wonIn(prevFrom, from);
     // Collected = payments received less refunds paid out (refunds live in their own table, dated by refund_date).
     const refundsIn = (a, b) => { try { return b ? one(`SELECT COALESCE(SUM(amount),0) v FROM refunds WHERE refund_date>=? AND refund_date<?`, a, b).v : one(`SELECT COALESCE(SUM(amount),0) v FROM refunds WHERE refund_date>=?`, a).v; } catch { return 0; } };
-    const collectedMonth = Math.round((one(`SELECT COALESCE(SUM(amount),0) v FROM payments WHERE received_at>=?`, monthStart).v - refundsIn(String(monthStart).slice(0, 10))) * 100) / 100;
+    const collectedMonth = Math.round((one(`SELECT COALESCE(SUM(amount),0) v FROM payments WHERE invoice_id IN (SELECT id FROM invoices WHERE status<>'Void') AND received_at>=?`, monthStart).v - refundsIn(String(monthStart).slice(0, 10))) * 100) / 100;
     // Command Center invoice tile: money received in the last 30 days (fixed window, like the mockup's "Collected (30 days)")
     const d30 = iso(new Date(now - 30 * 864e5)).slice(0, 10);
-    const collected30 = one(`SELECT COALESCE(SUM(amount),0) v FROM payments WHERE received_at>=?`, d30).v - refundsIn(d30);
+    const collected30 = one(`SELECT COALESCE(SUM(amount),0) v FROM payments WHERE invoice_id IN (SELECT id FROM invoices WHERE status<>'Void') AND received_at>=?`, d30).v - refundsIn(d30);
     // Revenue tile: money collected in the selected period, compared with the period before it
-    const collectedPeriod = one(`SELECT COALESCE(SUM(amount),0) v FROM payments WHERE received_at>=?`, from.slice(0, 10)).v - refundsIn(from.slice(0, 10));
-    const collectedPrev = one(`SELECT COALESCE(SUM(amount),0) v FROM payments WHERE received_at>=? AND received_at<?`, prevFrom.slice(0, 10), from.slice(0, 10)).v - refundsIn(prevFrom.slice(0, 10), from.slice(0, 10));
+    const collectedPeriod = one(`SELECT COALESCE(SUM(amount),0) v FROM payments WHERE invoice_id IN (SELECT id FROM invoices WHERE status<>'Void') AND received_at>=?`, from.slice(0, 10)).v - refundsIn(from.slice(0, 10));
+    const collectedPrev = one(`SELECT COALESCE(SUM(amount),0) v FROM payments WHERE invoice_id IN (SELECT id FROM invoices WHERE status<>'Void') AND received_at>=? AND received_at<?`, prevFrom.slice(0, 10), from.slice(0, 10)).v - refundsIn(prevFrom.slice(0, 10), from.slice(0, 10));
     const followUpsToday = one(`SELECT COUNT(*) n FROM calls WHERE follow_up_date = ? AND COALESCE(follow_up_done,0)=0`, today).n;
     const activeProjects = one(`SELECT COUNT(*) n FROM projects WHERE status NOT IN ('Completed','On Hold','Cancelled','Archived')`).n;
 
@@ -156,7 +156,7 @@ module.exports = function mountCommand(app, ctx) {
     for (let i = months - 1; i >= 0; i--) {
       const start = new Date(now.getFullYear(), now.getMonth() - i, 1), end = new Date(now.getFullYear(), now.getMonth() - i + 1, 1);
       const a = iso(start), b = iso(end);
-      const revenue = one(`SELECT COALESCE(SUM(amount),0) v FROM payments WHERE received_at>=? AND received_at<?`, a, b).v;
+      const revenue = one(`SELECT COALESCE(SUM(amount),0) v FROM payments WHERE invoice_id IN (SELECT id FROM invoices WHERE status<>'Void') AND received_at>=? AND received_at<?`, a, b).v;
       const estimates = one(`SELECT COALESCE(SUM(proposal_total),0) v FROM estimates WHERE sent_at>=? AND sent_at<?`, a, b).v;
       const sent = one(`SELECT COUNT(*) n FROM estimates WHERE sent_at>=? AND sent_at<?`, a, b).n;
       const won = one(`SELECT COUNT(*) n FROM estimates WHERE sent_at>=? AND sent_at<? AND status='Approved'`, a, b).n;

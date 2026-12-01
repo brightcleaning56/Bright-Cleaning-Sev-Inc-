@@ -250,7 +250,7 @@ module.exports = function mountSuite(app, ctx) {
     const leads = byMonth(`SELECT substr(created_at,1,7) m, COUNT(*) n, 0 v FROM leads WHERE kind IN ('bid','inquiry') AND created_at>=? GROUP BY m`);
     const sent = byMonth(`SELECT substr(sent_at,1,7) m, COUNT(*) n, COALESCE(SUM(proposal_total),0) v FROM estimates WHERE sent_at>=? GROUP BY m`);
     const won = byMonth(`SELECT substr(COALESCE(decided_at,updated_at),1,7) m, COUNT(*) n, COALESCE(SUM(proposal_total),0) v FROM estimates WHERE archived_at IS NULL AND status='Approved' AND COALESCE(decided_at,updated_at)>=? GROUP BY m`);
-    const collected = byMonth(`SELECT substr(received_at,1,7) m, COUNT(*) n, COALESCE(SUM(amount),0) v FROM payments WHERE received_at>=? GROUP BY m`);
+    const collected = byMonth(`SELECT substr(received_at,1,7) m, COUNT(*) n, COALESCE(SUM(amount),0) v FROM payments WHERE invoice_id IN (SELECT id FROM invoices WHERE status<>'Void') AND received_at>=? GROUP BY m`);
     const decided = db.prepare(`SELECT SUM(status='Approved') w, SUM(status='Declined') l, COALESCE(SUM(CASE WHEN status='Approved' THEN proposal_total END),0) wv FROM estimates WHERE archived_at IS NULL AND COALESCE(decided_at,updated_at)>=? AND status IN ('Approved','Declined')`).get(start);
     const byService = db.prepare(`SELECT COALESCE(scope_category,'unspecified') k, COUNT(*) n, ROUND(AVG(proposal_total),2) avg, COALESCE(SUM(proposal_total),0) total FROM estimates WHERE archived_at IS NULL AND status='Approved' AND COALESCE(decided_at,updated_at)>=? GROUP BY k ORDER BY total DESC`).all(start);
     const pipeline = db.prepare(`SELECT status k, COUNT(*) n, COALESCE(SUM(proposal_total),0) v FROM estimates GROUP BY status`).all();
@@ -313,7 +313,7 @@ module.exports = function mountSuite(app, ctx) {
     const signed = one(`SELECT COUNT(*) n, COALESCE(SUM(value),0) v FROM contracts WHERE archived_at IS NULL AND signature_status IN ('Signed','Executed','Fully signed') AND created_at>=?`, start);
     const unsigned = one(`SELECT COUNT(*) n, COALESCE(SUM(value),0) v FROM contracts WHERE archived_at IS NULL AND COALESCE(signature_status,'Not sent') NOT IN ('Signed','Executed','Fully signed') AND status NOT IN ('Closed','Cancelled','Void','Archived','Superseded')`);
     const invoiced = one(`SELECT COUNT(*) n, COALESCE(SUM(amount),0) v FROM invoices WHERE status NOT IN ('Draft','Void') AND created_at>=?`, start);
-    const cash = one(`SELECT COUNT(*) n, COALESCE(SUM(amount),0) v FROM payments WHERE received_at>=?`, start);
+    const cash = one(`SELECT COUNT(*) n, COALESCE(SUM(amount),0) v FROM payments WHERE invoice_id IN (SELECT id FROM invoices WHERE status<>'Void') AND received_at>=?`, start);
     const executive = {
       approved_proposals: { value: approved.v, count: approved.n || 0 },
       signed_contracts: { value: signed.v, count: signed.n || 0 },
