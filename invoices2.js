@@ -119,6 +119,17 @@ module.exports = function mountInvoices(app, ctx) {
     logAction(req, 'overrode invoice', 'invoice', inv.id, `${inv.invoice_number}: ${changed.join('; ') || 'no figure changed'} — reason: ${reason}; review cleared`);
     res.json({ ok: true, invoice: db.prepare('SELECT * FROM invoices WHERE id=?').get(inv.id), changed });
   });
+  // Owner or manager: record why an invoice was voided. The void itself is the same status change the invoice list uses,
+  // so the ledger reversal is unchanged; this only records the reason on the invoice history.
+  app.post('/api/admin/invoices/:id/void-reason', auth, (req, res) => {
+    if (!['owner', 'manager'].includes(roleOf(req))) return res.status(403).json({ error: 'Only an owner or manager can void an invoice.' });
+    const inv = get(req.params.id); if (!inv) return res.status(404).json({ error: 'Invoice not found.' });
+    if (inv.status !== 'Void') return res.status(409).json({ error: 'Void the invoice first, then give the reason.' });
+    const reason = clean((req.body || {}).reason, 500);
+    if (!reason) return res.status(400).json({ error: 'Give a reason for voiding this invoice. It is kept on the invoice history.' });
+    logAction(req, 'voided invoice', 'invoice', inv.id, `${inv.invoice_number} ${money(inv.amount)} voided — reason: ${reason}`);
+    res.json({ ok: true });
+  });
   // Who did what on this invoice, newest first: created, edited, sent (or the send failed), payments and refunds, recipient changes.
   app.get('/api/admin/invoices/:id/activity', auth, (req, res) => {
     const inv = get(req.params.id); if (!inv) return res.status(404).json({ error: 'Invoice not found.' });

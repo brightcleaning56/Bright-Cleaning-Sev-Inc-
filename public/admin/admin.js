@@ -3627,8 +3627,8 @@
       ],
       search: r => [r.invoice_number, r.customer_name, r.company, r.notes],
       row: r => {
-        const bal = Math.max(0, Number(r.amount || 0) - Number(r.paid_amount || 0));
-        return `<td><b>${esc(r.invoice_number)}</b>${r.project_id ? `<small>Project #${esc(r.project_id)}</small>` : ''}</td><td>${custBtn(r, r.company || r.customer_name || '—')}</td><td>${fmtDate(r.due_date)}</td><td class="num">${money(r.amount)}</td><td class="num">${bal ? `<b>${money(bal)}</b>` : money(0)}</td><td>${badge(invoiceState(r) === 'Draft' ? (r.reviewed_at ? 'Reviewed, not sent' : 'Waiting for review') : invoiceState(r))}</td><td><div class="rowactions">${r.status === 'Draft' && !r.reviewed_at ? `<button class="btn small ghost" data-review="${r.id}">Mark reviewed</button>` : ''}<button class="btn small ghost" data-ihist="${r.id}">History</button>${bal && !['Void', 'Draft'].includes(r.status) ? `<button class="btn small ghost" data-pay="${r.id}">Record payment</button>` : ''}</div></td>`;
+        const tax = Number(r.tax_amount || 0); const bal = Math.max(0, Number(r.amount || 0) + tax - Number(r.paid_amount || 0));
+        return `<td><b>${esc(r.invoice_number)}</b>${r.project_id ? `<small>Project #${esc(r.project_id)}</small>` : ''}</td><td>${custBtn(r, r.company || r.customer_name || '—')}</td><td>${fmtDate(r.due_date)}</td><td class="num">${money(Number(r.amount || 0) + tax)}${tax ? `<br><small class="muted">incl. ${money(tax)} sales tax</small>` : ''}</td><td class="num">${bal ? `<b>${money(bal)}</b>` : money(0)}</td><td>${badge(invoiceState(r) === 'Draft' ? (r.reviewed_at ? 'Reviewed, not sent' : 'Waiting for review') : invoiceState(r))}</td><td><div class="rowactions">${r.status === 'Draft' && !r.reviewed_at ? `<button class="btn small ghost" data-review="${r.id}">Mark reviewed</button>` : ''}<button class="btn small ghost" data-ihist="${r.id}">History</button>${bal && !['Void', 'Draft'].includes(r.status) ? `<button class="btn small ghost" data-pay="${r.id}">Record payment</button>` : ''}</div></td>`;
       },
       cols: 7
     }
@@ -6939,10 +6939,23 @@
           <div class="wide"><label>Reason (required)</label><input name="reason" required maxlength="500" placeholder="Why the figures change"></div>
           <div class="wide"><button class="btn" type="submit">Save override</button></div>
         </form>` : ''}
+        ${canOverride && inv.status !== 'Void' ? `<div style="margin:10px 0"><button class="btn ghost danger" id="voidInv" type="button">Void this invoice</button> <small class="muted">Owner or manager. The reason is kept on the history.</small></div>` : ''}
         <h3 class="secth">Activity (${d.activity.length})</h3>
         ${d.activity.length ? '<ul class="tl">' + d.activity.map(a => `<li><small class="muted">${esc(fmtWhen(a.created_at))} · ${esc(a.actor || '')}</small><br><b>${esc(a.action)}</b>${a.details ? ' — ' + esc(a.details) : ''}</li>`).join('') + '</ul>' : '<p class="muted">Nothing recorded yet.</p>'}`,
       footer: '<button class="btn ghost" data-close>Close</button>',
     });
+    const vb = document.querySelector('#drawerRoot #voidInv');
+    if (vb) vb.onclick = async () => {
+      const reason = (prompt('Why is this invoice being voided? The reason is kept on the history.') || '').trim();
+      if (!reason) return toast('Give a reason to void the invoice.', true);
+      if (!confirm('Void ' + inv.number + '? Customers keep the record, but the invoice no longer counts as owed. This cannot be undone from here.')) return;
+      try {
+        await api(`/api/admin/invoices/${id}`, { method: 'PATCH', json: { status: 'void' } });
+        await api(`/api/admin/invoices/${id}/void-reason`, { method: 'POST', json: { reason } });
+        toast(inv.number + ' voided');
+        showInvoiceHistory(id);
+      } catch (e) { toast(e.message, true); }
+    };
     const ov = document.querySelector('#drawerRoot #ovForm');
     if (ov) ov.onsubmit = async ev => {
       ev.preventDefault();

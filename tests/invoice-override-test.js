@@ -55,6 +55,17 @@ const srv = app.listen(0, async () => {
     check('a manager can override', mgr.s === 200, mgr);
     const sent = await post('/api/admin/invoices/2/override', { amount: 50, reason: 'x' });
     check('a sent invoice cannot be overridden', sent.s === 409, sent);
+    // Voiding: owner or manager gives a reason; staff cannot; the reason is logged once the invoice is void.
+    const voidStaff = await post('/api/admin/invoices/1/void-reason', { reason: 'x' }, 'staff@x.test');
+    check('staff cannot record a void reason', voidStaff.s === 403, voidStaff);
+    const notVoid = await post('/api/admin/invoices/1/void-reason', { reason: 'x' });
+    check('the reason is for a void invoice', notVoid.s === 409, notVoid);
+    db.prepare("UPDATE invoices SET status='Void' WHERE id=1").run();
+    const voidNoReason = await post('/api/admin/invoices/1/void-reason', {});
+    check('a void needs a reason', voidNoReason.s === 400, voidNoReason);
+    const voided = await post('/api/admin/invoices/1/void-reason', { reason: 'Wrong price, reissued' });
+    check('the owner records the void reason', voided.s === 200, voided);
+    check('the void reason is logged with the invoice', logs.some(l => l.action === 'voided invoice' && /reason: Wrong price, reissued/.test(l.detail)), logs.slice(-1));
   } catch (e) {
     check('override flow runs', false, String(e && e.message));
   }
