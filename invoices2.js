@@ -75,6 +75,12 @@ module.exports = function mountInvoices(app, ctx) {
   const serialSend = fn => (req, res) => { const run = sendQueue.then(() => fn(req, res)); sendQueue = run.catch(() => {}); return run; };
   // Extra addresses for this invoice (accounting, the point of contact, and so on). Each is copied on the invoice email.
   const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+  // Who did what on this invoice, newest first: created, edited, sent (or the send failed), payments and refunds, recipient changes.
+  app.get('/api/admin/invoices/:id/activity', auth, (req, res) => {
+    const inv = get(req.params.id); if (!inv) return res.status(404).json({ error: 'Invoice not found.' });
+    const rows = db.prepare("SELECT actor, action, details, created_at FROM audit_log WHERE entity='invoice' AND entity_id=? ORDER BY id DESC LIMIT 200").all(inv.id);
+    res.json({ invoice: { id: inv.id, number: inv.invoice_number, status: inv.status, sent_at: inv.sent_at, sent_to: inv.sent_to, send_count: inv.send_count || 0, recipients: inv.recipients || '' }, activity: rows });
+  });
   // Stored as text, one address per line (commas and semicolons also work when typed).
   const recipientsOf = inv => String(inv.recipients || '').split(/[\s,;]+/).map(x => x.trim().toLowerCase()).filter(Boolean);
   app.post('/api/admin/invoices/:id/recipients', auth, (req, res) => {

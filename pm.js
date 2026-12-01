@@ -401,6 +401,7 @@ module.exports = function mountPM(app, ctx) {
       .run(`BC-${y}-${String(mx + 1).padStart(4, '0')}`, p.id, p.customer_name || (cust && cust.name) || (k && k.customer_name) || '', p.company || (cust && cust.company) || (k && k.company) || '', (cust && cust.email) || (k && k.email) || '', due, invoiceDueDate(created), created, JSON.stringify(services)).lastInsertRowid;
     db.prepare('UPDATE projects SET billing_invoice_id=? WHERE id=?').run(id, p.id);
     logAction(req, 'handed off to billing', 'project', p.id, `${number(p)}: draft invoice #${id} for $${due.toFixed(2)} (not sent)`);
+    logAction(req, 'created draft', 'invoice', id, `${number(p)}: $${due.toFixed(2)}, waiting for review (not sent)`);
     return { id, amount: due };
   }
   app.post('/api/admin/pm/projects/:id/billing-handoff', auth, (req, res) => {
