@@ -6554,6 +6554,36 @@
       try { const out = await api(`/api/admin/unit-requests/${b.dataset.rappr}/approve`, { method: 'POST', json: { method, by, note } }); toast(out.invoice_id ? 'Approval recorded. The invoice is updated.' : 'Approval recorded.'); openProject(p.id, 'units'); } catch (e) { toast(e.message, true); }
     });
   }
+  // Change orders: a price change on the contract. It takes effect only when approved (by the client's link, or a phone, email or owner approval recorded here).
+  // Sent invoices are not changed; invoices from then on bill the new price. Owners and managers only.
+  async function loadChangeOrders(p, B) {
+    const box = B.querySelector('#coBox'); if (!box || !p.contract) return;
+    let r; try { r = await api(`/api/admin/contracts/${p.contract.id}/change-orders`); } catch (e) { box.innerHTML = `<div class="error">${esc(e.message)}</div>`; return; }
+    const canMoneyRole = !!state.me && ['owner', 'manager'].includes(state.me.role);
+    const money2 = v => '$' + Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const rows = r.change_orders.map(x => `<tr><td>${fmtWhen(x.created_at)}<br><small class="muted">${esc(x.created_by || '')}</small></td><td class="num">${money2(x.previous_value)} → <b>${money2(x.new_value)}</b></td><td>${esc(x.reason)}</td><td><span class="badge${x.status === 'Approved' ? ' green' : ''}">${esc(x.status)}</span>${x.approval_method ? `<br><small class="muted">${esc(x.approval_method)}: ${esc(x.approved_by || '')}</small>` : ''}</td><td>${x.status === 'Pending' && canMoneyRole ? `<button class="btn small ghost" data-cocopy="${esc(x.approve_url || '')}" type="button">Copy approval link</button> <button class="btn small" data-coappr="${x.id}" type="button">Record approval</button> <button class="btn small ghost danger" data-cocancel="${x.id}" type="button">Cancel</button>` : ''}</td></tr>`).join('');
+    box.innerHTML = `<h3 class="secth">Change orders</h3>
+      <p class="muted">Changing the price after signing needs the client's approval. Until it is approved, the contract keeps its current price. Invoices already sent are not changed.</p>
+      ${r.change_orders.length ? `<div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Requested</th><th>Price</th><th>Reason</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="muted">No change orders yet.</p>'}
+      ${canMoneyRole ? `<form class="inl" id="coForm" style="margin-top:10px"><div><label>New contract price ($)</label><input name="new_value" type="number" step="0.01" min="0" required></div><div class="wide"><label>Reason (the client sees this)</label><input name="reason" required maxlength="500" placeholder="Added windows; extra floor cleaned"></div><div class="wide"><button class="btn">Create change order</button></div></form>` : ''}`;
+    const coForm = box.querySelector('#coForm');
+    if (coForm) coForm.onsubmit = async ev => { ev.preventDefault(); try { await api(`/api/admin/contracts/${p.contract.id}/change-orders`, { method: 'POST', json: formObj(coForm) }); toast('Change order created. Send the approval link to the client.'); openProject(p.id, 'contract'); } catch (e) { toast(e.message, true); } };
+    box.querySelectorAll('[data-cocopy]').forEach(b => b.onclick = async () => {
+      const url = location.origin + b.dataset.cocopy;
+      try { await navigator.clipboard.writeText(url); toast('Approval link copied.'); } catch { prompt('Copy this approval link and send it to the client:', url); }
+    });
+    box.querySelectorAll('[data-coappr]').forEach(b => b.onclick = async () => {
+      const method = (prompt('How was the approval given? Type: phone, email, or owner') || '').trim().toLowerCase();
+      if (!['phone', 'email', 'owner'].includes(method)) return toast('Choose phone, email, or owner.', true);
+      const by = (prompt(method === 'owner' ? 'Which owner approved it?' : 'Who gave the approval (name)?') || '').trim();
+      if (!by) return toast('Say who approved it.', true);
+      try { await api(`/api/admin/change-orders/${b.dataset.coappr}/approve`, { method: 'POST', json: { method, by, note: '' } }); toast('Approved. The contract price is updated.'); openProject(p.id, 'contract'); } catch (e) { toast(e.message, true); }
+    });
+    box.querySelectorAll('[data-cocancel]').forEach(b => b.onclick = async () => {
+      if (!confirm('Cancel this change order? The contract keeps its current price.')) return;
+      try { await api(`/api/admin/change-orders/${b.dataset.cocancel}/cancel`, { method: 'POST', json: {} }); toast('Change order cancelled.'); openProject(p.id, 'contract'); } catch (e) { toast(e.message, true); }
+    });
+  }
   // Milestone billing card on the project's Tasks & milestones tab. Billing is for owners and managers; the server enforces it too.
   async function loadMilestones(p, B) {
     let j; try { j = await api(`/api/admin/pm/projects/${p.id}/milestones`); } catch { return; }
@@ -6671,8 +6701,9 @@
       $('#upForm').onsubmit = async ev => { ev.preventDefault(); try { await api(`/api/admin/pm/projects/${p.id}/updates`, { method: 'POST', json: formObj(ev.target) }); toast('Logged'); reload(); } catch (e) { toast(e.message, true); } };
     } else if (t === 'contract') {
       B.innerHTML = `<div class="card"><h2>Contract</h2>${p.contract ? `<dl class="stat"><dt>Contract</dt><dd><button class="linklike" data-rec="contracts:${p.contract.id}">${esc(p.contract.title || 'Contract #' + p.contract.id)}</button></dd><dt>Value</dt><dd>${money(p.contract.value)}</dd><dt>Signature</dt><dd>${badge(p.contract.signature_status || 'Not sent')}</dd><dt>Status</dt><dd>${badge(p.contract.status)}</dd></dl>` : '<p class="muted">No contract linked.</p>'}
-        <h3 class="secth">Invoices</h3>${d.invoices.some(i => i.status === 'Draft') ? '<p class="muted">Draft invoices are not counted in billed, collected or outstanding totals until they are sent.</p>' : ''}${rowsOr(d.invoices.map(i => `<tr class="click" data-rec="invoices:${i.id}"><td>${esc(i.invoice_number || '#' + i.id)}</td><td class="num">${money(i.amount)}</td><td class="num">${money(i.paid_amount)}</td><td>${badge(i.status)}</td></tr>`), ['Invoice', 'Amount', 'Paid', 'Status'], 'No invoices yet.')}</div>`;
+        <h3 class="secth">Invoices</h3>${d.invoices.some(i => i.status === 'Draft') ? '<p class="muted">Draft invoices are not counted in billed, collected or outstanding totals until they are sent.</p>' : ''}${rowsOr(d.invoices.map(i => `<tr class="click" data-rec="invoices:${i.id}"><td>${esc(i.invoice_number || '#' + i.id)}</td><td class="num">${money(i.amount)}</td><td class="num">${money(i.paid_amount)}</td><td>${badge(i.status)}</td></tr>`), ['Invoice', 'Amount', 'Paid', 'Status'], 'No invoices yet.')}</div><div id="coBox"></div>`;
       bindOpeners(B);
+      if (p.contract) loadChangeOrders(p, B);
     } else if (t === 'activity') {
       B.innerHTML = `<div class="card"><h2>Activity history</h2><div class="activity">${renderActivity(d.activity) || '<p class="empty">No activity yet.</p>'}</div></div>`;
     }

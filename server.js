@@ -213,6 +213,7 @@ require('./complaints')(app,{db,auth,logAction,clean,adminEmail,getMailer:()=>ma
 require('./m365')(app,{db,auth,logAction,adminEmail,monitoring});require('./emailsuppress').mount(app,{db,auth,logAction,adminEmail});require('./leadclass').mount(app,{db,auth,getMailer:()=>mailer,logAction});
 require('./invoices2')(app,{db,auth,logAction,clean,adminEmail,getMailer:()=>mailer});
 require('./unit-requests')(app,{db,auth,logAction,clean,roleOf:roleFor});
+require('./change-orders')(app,{db,auth,logAction,clean,roleOf:roleFor});
 require('./subscriptions')(app,{db,auth,logAction,clean,adminEmail});
 require('./workqueue')(app,{db,auth,logAction,clean});require('./maintenance')(app,{db,auth,logAction});require('./work-engine').mount(app,{db,auth});
 // Owner or manager: record that the customer approved a proposal outside the portal (signed paper copy, email, phone).

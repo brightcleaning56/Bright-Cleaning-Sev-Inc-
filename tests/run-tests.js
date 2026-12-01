@@ -4686,7 +4686,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     const locs = [...sm.matchAll(/<loc>([^<]+)<\/loc>/g)].map(m => m[1]);
     const missing = locs.filter(u => !u.startsWith('https://brightclean.net/') || !fs.existsSync(path.join(pubDir, u.replace('https://brightclean.net/', '') || 'index.html')));
     const htmls = []; (function walk(d, rel) { for (const f of fs.readdirSync(d)) { const p = path.join(d, f), r = rel ? rel + '/' + f : f; if (fs.statSync(p).isDirectory()) { if (f !== 'admin') walk(p, r); } else if (f.endsWith('.html')) htmls.push(r); } })(pubDir, '');
-    const priv = new Set(["contract.html", "crew.html", "proposal.html", "track.html", "unit-approve.html", "404.html"]);
+    const priv = new Set(["contract.html", "crew.html", "proposal.html", "track.html", "unit-approve.html", "change-order.html", "404.html"]);
     const noSeo = [], noindex = [], badLd = [];
     for (const r of htmls) {
       const s = fs.readFileSync(path.join(pubDir, r), 'utf8');
