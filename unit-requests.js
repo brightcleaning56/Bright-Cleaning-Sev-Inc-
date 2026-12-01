@@ -134,7 +134,8 @@ module.exports = function mountUnitRequests(app, ctx) {
     const rows = pid
       ? db.prepare('SELECT * FROM unit_requests WHERE source_project_id=? ORDER BY id').all(pid)
       : db.prepare('SELECT * FROM unit_requests ORDER BY id DESC LIMIT 300').all();
-    res.json({ requests: rows.map(r => ({ ...r, token: undefined })) });
+    // Staff get the client's approval link for open requests (the link is the client's only key, so it stays behind the login).
+    res.json({ requests: rows.map(r => ({ ...r, token: undefined, approve_url: r.status === 'Quoted' && r.token ? `/unit-approve/${r.token}` : null })) });
   });
 
   // ---- Change a price or a condition before approval (a changed amount needs a reason) ----
@@ -179,6 +180,7 @@ module.exports = function mountUnitRequests(app, ctx) {
   });
 
   // ---- Client approval by the link (public, the token is the only key; the page shows only this request) ----
+  app.get('/unit-approve/:token', (req, res) => res.sendFile(require('path').join(__dirname, 'public', 'unit-approve.html')));
   app.get('/api/unit-requests/:token', (req, res) => {
     const r = db.prepare('SELECT * FROM unit_requests WHERE token=?').get(String(req.params.token || ''));
     if (!r) return res.status(404).json({ error: 'Not found.' });

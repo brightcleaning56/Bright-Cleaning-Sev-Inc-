@@ -6444,9 +6444,10 @@
   async function loadProjectUnits(p, B) {
     let r; try { r = await api(`/api/admin/pm/projects/${p.id}/units`); } catch (e) { B.innerHTML = `<div class="error">${esc(e.message)}</div>`; return; }
     const types = r.unit_types || ['Apartment', 'Office', 'Room', 'Area', 'Other'];
-    const rowsU = r.units.map(u => `<tr class="click" data-unit="${u.id}"><td><b>${esc(u.unit_type)} ${esc(u.unit_number)}</b></td><td>${esc([u.building, u.floor ? 'Floor ' + u.floor : '', u.area, u.room].filter(Boolean).join(' · ') || '—')}</td><td>${esc(u.unit_detail || '')}</td><td class="num">${u.jobs}</td><td class="num">${u.approved}</td><td>${u.active ? `<button class="btn small ghost danger" data-uoff="${u.id}" type="button">Remove</button>` : '<span class="badge">Removed</span>'}</td></tr>`).join('');
+    const rowsU = r.units.map(u => `<tr class="click" data-unit="${u.id}"><td><input type="checkbox" class="upick" value="${u.id}" aria-label="Select unit ${esc(u.unit_number)}"></td><td><b>${esc(u.unit_type)} ${esc(u.unit_number)}</b></td><td>${esc([u.building, u.floor ? 'Floor ' + u.floor : '', u.area, u.room].filter(Boolean).join(' · ') || '—')}</td><td>${esc(u.unit_detail || '')}</td><td class="num">${u.jobs}</td><td class="num">${u.approved}</td><td>${u.active ? `<button class="btn small ghost danger" data-uoff="${u.id}" type="button">Remove</button>` : '<span class="badge">Removed</span>'}</td></tr>`).join('');
     B.innerHTML = `<div class="card"><h2>Units</h2><p class="muted">Every apartment, office, room or area on this project. Crew pick units from this list on each job, so a unit stays the same unit on every visit.</p>
-      <div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Unit</th><th>Location</th><th>Detail</th><th>Jobs</th><th>Approved</th><th></th></tr></thead><tbody>${rowsU || '<tr><td colspan="6" class="muted">No units yet. Add them below or paste a list.</td></tr>'}</tbody></table></div><div id="unitDetail"></div></div>
+      <div style="overflow-x:auto"><table class="tbl"><thead><tr><th></th><th>Unit</th><th>Location</th><th>Detail</th><th>Jobs</th><th>Approved</th><th></th></tr></thead><tbody>${rowsU || '<tr><td colspan="7" class="muted">No units yet. Add them below or paste a list.</td></tr>'}</tbody></table></div><div id="unitDetail"></div></div>
+      <div class="card" id="unitReqCard"><p class="muted">Loading unit requests…</p></div>
       <div class="card"><h2>Add a unit</h2><form class="inl" id="puForm"><div><label>Type</label><select name="unit_type">${types.map(x => `<option>${esc(x)}</option>`).join('')}</select></div><div><label>Unit number *</label><input name="unit_number" required></div><div><label>Building</label><input name="building"></div><div><label>Floor</label><input name="floor"></div><div><label>Area (commercial)</label><input name="area"></div><div><label>Room (commercial)</label><input name="room"></div><div><label>Detail</label><input name="unit_detail" placeholder="2 Bed / 2 Bath"></div><div class="wide"><button class="btn">Add unit</button></div></form></div>
       <div class="card"><h2>Paste a list</h2><p class="muted">One unit per line: Building | Floor | Unit | Type | Area | Room | Detail. Example: Building A | 2 | 201 | Apartment | | | 2 Bed / 2 Bath. Units already on the list are skipped.</p><textarea id="puBulk" rows="6" style="width:100%"></textarea><p><button class="btn" id="puBulkGo" type="button">Import</button></p></div>`;
     $('#puForm').onsubmit = async ev => { ev.preventDefault(); try { await api(`/api/admin/pm/projects/${p.id}/units`, { method: 'POST', json: formObj($('#puForm')) }); toast('Unit added'); openProject(p.id, 'units'); } catch (e) { toast(e.message, true); } };
@@ -6476,7 +6477,80 @@
       box.querySelectorAll('[data-uph]').forEach(b => b.onclick = () => downloadFile({ name: b.dataset.name, url: b.dataset.url }));
       box.scrollIntoView({ behavior: 'smooth', block: 'start' });
     };
-    B.querySelectorAll('[data-unit]').forEach(r => r.onclick = e => { if (e.target.closest('button')) return; showUnit(Number(r.dataset.unit)); });
+    B.querySelectorAll('[data-unit]').forEach(r => r.onclick = e => { if (e.target.closest('button,input')) return; showUnit(Number(r.dataset.unit)); });
+    renderUnitRequests(p, B);
+  }
+  // Unit requests on a project. Tick units in the list, pick the service and conditions, check each price, then create the request.
+  // Each request becomes its own project; its approved units become that project's invoice. Prices come from the rate card.
+  async function renderUnitRequests(p, B) {
+    const box = B.querySelector('#unitReqCard'); if (!box) return;
+    let rc, rq; try { rc = await api('/api/admin/unit-rates'); rq = await api(`/api/admin/unit-requests?source_project_id=${p.id}`); } catch (e) { box.innerHTML = `<div class="error">${esc(e.message)}</div>`; return; }
+    const rate = Object.fromEntries(rc.rates.map(x => [x.service, x]));
+    const sur = (c, m, h) => (c === 'Heavy' ? h : c === 'Moderate' ? m : 0);
+    const priceFor = (svc, uc, bc) => { const x = rate[svc]; if (!x) return 0; return Math.round((x.base + sur(uc, x.unit_moderate, x.unit_heavy) + sur(bc, x.build_moderate, x.build_heavy)) * 100) / 100; };
+    const money = v => '$' + Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const canRun = !!state.me && ['owner', 'manager', 'supervisor'].includes(state.me.role);
+    const opts = list => list.map(x => `<option>${esc(x)}</option>`).join('');
+    const rowsR = rq.requests.map(x => `<tr><td><b>${esc(x.unit_label || 'Unit')}</b></td><td>${esc(x.service)}<br><small class="muted">Unit ${esc(x.unit_condition)} · Building ${esc(x.build_condition)}</small></td><td class="num">${money(x.amount)}${x.amount_reason ? `<br><small class="muted">${esc(x.amount_reason)}</small>` : ''}</td><td><span class="badge${x.status === 'Approved' ? ' green' : ''}">${x.status === 'Approved' ? 'Approved' : 'Waiting for approval'}</span>${x.approval_method ? `<br><small class="muted">${esc(x.approval_method)}: ${esc(x.approved_by || '')}</small>` : ''}</td><td>${x.request_project_id ? `<button class="btn small ghost" data-rproj="${x.request_project_id}" type="button">Open project #${x.request_project_id}</button>` : ''}</td><td>${x.status === 'Quoted' && canRun ? `<button class="btn small ghost" data-rlink="${esc(x.approve_url || '')}" type="button">Copy approval link</button> <button class="btn small ghost" data-rprice="${x.id}" data-amt="${x.amount}" type="button">Change price</button> <button class="btn small" data-rappr="${x.id}" type="button">Record approval</button>` : ''}</td></tr>`).join('');
+    box.innerHTML = `<h2>Unit requests</h2>
+      <p class="muted">Touch-up, move-in or move-out work on units from this project. Each request becomes its own project. Its approved units become its invoice.</p>
+      <div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Unit</th><th>Service</th><th>Price</th><th>Approval</th><th>Project</th><th></th></tr></thead><tbody>${rowsR || '<tr><td colspan="6" class="muted">No unit requests yet.</td></tr>'}</tbody></table></div>
+      ${canRun ? `<h3 class="secth">New request</h3>
+      <p class="muted">Tick units in the list above, then choose the work and the conditions.</p>
+      <form class="inl" id="urForm">
+        <div><label>Service</label><select name="service">${opts(rc.services)}</select></div>
+        <div><label>Unit condition</label><select name="unit_condition">${opts(rc.conditions)}</select></div>
+        <div><label>Building condition</label><select name="build_condition">${opts(rc.conditions)}</select></div>
+        <div><label>Project name (optional)</label><input name="name" placeholder="Touch-up: Building A"></div>
+        <div class="wide"><button class="btn ghost" id="urPrice" type="button">Price the selected units</button></div>
+      </form>
+      <div id="urQuote"></div>` : ''}`;
+    const picked = () => [...B.querySelectorAll('.upick:checked')].map(c => Number(c.value));
+    const unitName = id => { const row = B.querySelector(`tr[data-unit="${id}"]`); const b = row && row.querySelector('b'); return b ? b.textContent.trim() : `Unit ${id}`; };
+    const formVals = () => { const f = B.querySelector('#urForm'); return { service: f.service.value, unit_condition: f.unit_condition.value, build_condition: f.build_condition.value, name: f.name.value.trim() }; };
+    const urPrice = B.querySelector('#urPrice');
+    if (urPrice) urPrice.onclick = () => {
+      const ids = picked(); if (!ids.length) return toast('Tick at least one unit in the list first.', true);
+      const v = formVals(), rateNow = priceFor(v.service, v.unit_condition, v.build_condition);
+      B.querySelector('#urQuote').innerHTML = `<div style="overflow-x:auto;margin-top:10px"><table class="tbl"><thead><tr><th>Unit</th><th>Price per unit</th><th>Reason for a different price</th></tr></thead><tbody>${ids.map(id => `<tr data-qu="${id}"><td><b>${esc(unitName(id))}</b><br><small class="muted">Rate card ${money(rateNow)}</small></td><td><input type="number" step="0.01" min="0" class="qamt" value="${rateNow.toFixed(2)}" data-rate="${rateNow}" style="width:110px"></td><td><input class="qreason" placeholder="Needed only if the price changes" style="width:100%"></td></tr>`).join('')}</tbody></table></div>
+        <p><b>Total: <span id="urTotal">${money(rateNow * ids.length)}</span></b> for ${ids.length} unit${ids.length === 1 ? '' : 's'} · <button class="btn" id="urCreate" type="button">Create request project</button></p>`;
+      const recalc = () => { let t = 0; B.querySelectorAll('.qamt').forEach(i => t += Number(i.value) || 0); B.querySelector('#urTotal').textContent = money(t); };
+      B.querySelectorAll('.qamt').forEach(i => i.oninput = recalc);
+      B.querySelector('#urCreate').onclick = async () => {
+        const amounts = []; let bad = '';
+        B.querySelectorAll('[data-qu]').forEach(tr => {
+          const amt = Number(tr.querySelector('.qamt').value), rr = Number(tr.querySelector('.qamt').dataset.rate), reason = tr.querySelector('.qreason').value.trim();
+          if (!(amt >= 0) || !Number.isFinite(amt)) bad = bad || `Enter a price for ${unitName(Number(tr.dataset.qu))}.`;
+          else if (Math.round(amt * 100) !== Math.round(rr * 100) && !reason) bad = bad || `Give a reason for the new price of ${unitName(Number(tr.dataset.qu))}.`;
+          amounts.push({ project_unit_id: Number(tr.dataset.qu), amount: amt, reason });
+        });
+        if (bad) return toast(bad, true);
+        try {
+          const out = await api('/api/admin/unit-requests', { method: 'POST', json: { source_project_id: p.id, project_unit_ids: ids, ...v, amounts } });
+          toast(`Request created with ${ids.length} unit${ids.length === 1 ? '' : 's'}: ${money(out.total)}. Send the approval link to the client.`);
+          openProject(p.id, 'units');
+        } catch (e) { toast(e.message, true); }
+      };
+    };
+    box.querySelectorAll('[data-rproj]').forEach(b => b.onclick = () => openProject(Number(b.dataset.rproj), 'overview'));
+    box.querySelectorAll('[data-rlink]').forEach(b => b.onclick = async () => {
+      const url = location.origin + b.dataset.rlink;
+      try { await navigator.clipboard.writeText(url); toast('Approval link copied. Send it to the client.'); } catch { prompt('Copy this approval link and send it to the client:', url); }
+    });
+    box.querySelectorAll('[data-rprice]').forEach(b => b.onclick = async () => {
+      const amt = prompt('New price for this unit ($). The rate card price is kept if you leave it the same.', b.dataset.amt); if (amt === null) return;
+      const reason = Number(amt) === Number(b.dataset.amt) ? '' : (prompt('Why is the price different? The client sees this.') || '').trim();
+      if (Number(amt) !== Number(b.dataset.amt) && !reason) return toast('Give a reason for a different price.', true);
+      try { await api(`/api/admin/unit-requests/${b.dataset.rprice}`, { method: 'PATCH', json: { amount: Number(amt), reason } }); toast('Price changed'); openProject(p.id, 'units'); } catch (e) { toast(e.message, true); }
+    });
+    box.querySelectorAll('[data-rappr]').forEach(b => b.onclick = async () => {
+      const method = (prompt('How was the approval given? Type: phone, email, or owner') || '').trim().toLowerCase();
+      if (!['phone', 'email', 'owner'].includes(method)) return toast('Choose phone, email, or owner.', true);
+      const by = (prompt(method === 'owner' ? 'Which owner approved it?' : 'Who gave the approval (name)?') || '').trim();
+      if (!by) return toast('Say who approved it.', true);
+      const note = (prompt('Anything to note? (optional)') || '').trim();
+      try { const out = await api(`/api/admin/unit-requests/${b.dataset.rappr}/approve`, { method: 'POST', json: { method, by, note } }); toast(out.invoice_id ? 'Approval recorded. The invoice is updated.' : 'Approval recorded.'); openProject(p.id, 'units'); } catch (e) { toast(e.message, true); }
+    });
   }
   // Milestone billing card on the project's Tasks & milestones tab. Billing is for owners and managers; the server enforces it too.
   async function loadMilestones(p, B) {
