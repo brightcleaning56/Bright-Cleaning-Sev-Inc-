@@ -11,7 +11,7 @@ const w9Info = () => { try { const st = fs.statSync(W9_FILE); return { on_file: 
 module.exports = function mountInvoices(app, ctx) {
   const { db, auth, logAction, clean, adminEmail, getMailer } = ctx;
   const cols = db.prepare('PRAGMA table_info(invoices)').all().map(c => c.name);
-  for (const [c, t] of [['sent_at', 'TEXT'], ['sent_to', 'TEXT'], ['send_count', 'INTEGER DEFAULT 0'], ['over_contract_reason', 'TEXT'], ['terms', 'TEXT'], ['recipients', 'TEXT'], ['reviewed_by', 'TEXT'], ['reviewed_at', 'TEXT']])
+  for (const [c, t] of [['sent_at', 'TEXT'], ['sent_to', 'TEXT'], ['send_count', 'INTEGER DEFAULT 0'], ['over_contract_reason', 'TEXT'], ['terms', 'TEXT'], ['recipients', 'TEXT'], ['reviewed_by', 'TEXT'], ['reviewed_at', 'TEXT'], ['tax_amount', 'REAL DEFAULT 0']])
     if (!cols.includes(c)) db.exec(`ALTER TABLE invoices ADD COLUMN ${c} ${t}`);
   const now = () => new Date().toISOString(), today = () => require('./bizdate').today();
   const who = req => (req.user && req.user.email) || null;

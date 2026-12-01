@@ -44,6 +44,19 @@ function signature(db, estimateId) {
   return JSON.stringify(o.map(x => [x.id, x.label, x.duration_weeks, x.scope_kind, x.building, x.cost, x.lines.map(l => [l.description, l.unit, l.quantity, l.unit_price])]));
 }
 
+// An approved proposal that has exactly one option records that option as chosen. The approval covered that option, but the
+// chosen option was never saved, so the invoice could not read the breakdown. Safe to run on every start: it only fills an empty choice.
+function repairChosenOptions(db) {
+  try {
+    const rows = db.prepare("SELECT id FROM estimates WHERE status='Approved' AND selected_option_id IS NULL").all();
+    for (const r of rows) {
+      const opts = optionsFor(db, r.id);
+      if (opts.length === 1) db.prepare('UPDATE estimates SET selected_option_id=? WHERE id=?').run(opts[0].id, r.id);
+    }
+    return rows.length;
+  } catch (e) { return 0; }
+}
+
 module.exports = (app, { db, auth, logAction, clean, isAdmin = () => false }) => {
   db.exec(`CREATE TABLE IF NOT EXISTS estimate_options(
     id INTEGER PRIMARY KEY AUTOINCREMENT, estimate_id INTEGER NOT NULL, position INTEGER NOT NULL DEFAULT 0,
@@ -57,6 +70,7 @@ module.exports = (app, { db, auth, logAction, clean, isAdmin = () => false }) =>
     field TEXT NOT NULL, old_value TEXT, new_value TEXT, reason TEXT, actor TEXT, changed_at TEXT NOT NULL);`);
   try { db.exec('ALTER TABLE estimates ADD COLUMN selected_option_id INTEGER'); } catch (e) { /* column already exists */ }
   try { db.exec('ALTER TABLE estimate_options ADD COLUMN cost REAL'); } catch (e) { /* column already exists */ }
+  repairChosenOptions(db);
 
   const who = req => (req.user && req.user.email) || 'staff';
   const now = () => new Date().toISOString();
@@ -211,3 +225,4 @@ module.exports.optionsFor = optionsFor;
 module.exports.signature = signature;
 module.exports.LOCKED = LOCKED;
 module.exports.totalWithTax = totalWithTax;
+module.exports.repairChosenOptions = repairChosenOptions;
