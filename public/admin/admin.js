@@ -3626,7 +3626,7 @@
       search: r => [r.invoice_number, r.customer_name, r.company, r.notes],
       row: r => {
         const bal = Math.max(0, Number(r.amount || 0) - Number(r.paid_amount || 0));
-        return `<td><b>${esc(r.invoice_number)}</b>${r.project_id ? `<small>Project #${esc(r.project_id)}</small>` : ''}</td><td>${custBtn(r, r.company || r.customer_name || '—')}</td><td>${fmtDate(r.due_date)}</td><td class="num">${money(r.amount)}</td><td class="num">${bal ? `<b>${money(bal)}</b>` : money(0)}</td><td>${badge(invoiceState(r) === 'Draft' ? (r.reviewed_at ? 'Reviewed, not sent' : 'Waiting for review') : invoiceState(r))}</td><td><div class="rowactions">${r.status === 'Draft' && !r.reviewed_at ? `<button class="btn small ghost" data-review="${r.id}">Mark reviewed</button>` : ''}${bal && !['Void', 'Draft'].includes(r.status) ? `<button class="btn small ghost" data-pay="${r.id}">Record payment</button>` : ''}</div></td>`;
+        return `<td><b>${esc(r.invoice_number)}</b>${r.project_id ? `<small>Project #${esc(r.project_id)}</small>` : ''}</td><td>${custBtn(r, r.company || r.customer_name || '—')}</td><td>${fmtDate(r.due_date)}</td><td class="num">${money(r.amount)}</td><td class="num">${bal ? `<b>${money(bal)}</b>` : money(0)}</td><td>${badge(invoiceState(r) === 'Draft' ? (r.reviewed_at ? 'Reviewed, not sent' : 'Waiting for review') : invoiceState(r))}</td><td><div class="rowactions">${r.status === 'Draft' && !r.reviewed_at ? `<button class="btn small ghost" data-review="${r.id}">Mark reviewed</button>` : ''}<button class="btn small ghost" data-ihist="${r.id}">History</button>${bal && !['Void', 'Draft'].includes(r.status) ? `<button class="btn small ghost" data-pay="${r.id}">Record payment</button>` : ''}</div></td>`;
       },
       cols: 7
     }
@@ -3658,6 +3658,8 @@
     $$(`#rows-${t} [data-rec]`).forEach(el => el.onclick = e => {
       const pay = e.target.closest('[data-pay]');
       if (pay) return recordPayment(Number(pay.dataset.pay));
+      const hist = e.target.closest('[data-ihist]');
+      if (hist) { e.stopPropagation(); return showInvoiceHistory(Number(hist.dataset.ihist)); }
       const rev = e.target.closest('[data-review]');
       if (rev) { e.stopPropagation(); return api(`/api/admin/invoices/${rev.dataset.review}/review`, { method: 'POST' }).then(() => { toast('Invoice marked reviewed. It can be sent now.'); loadRegister('invoices'); }).catch(err => toast(err.message, true)); }
       openRecord(t, Number(el.dataset.rec.split(':')[1]));
@@ -6773,6 +6775,27 @@
 
   // ---------- Drawer ----------
   let lastFocus = null;
+  // An invoice's history: who did what, its send status, and whether the company W-9 goes with it.
+  async function showInvoiceHistory(id) {
+    let d, w9;
+    try { d = await api(`/api/admin/invoices/${id}/activity`); } catch (e) { return toast(e.message, true); }
+    try { w9 = await api('/api/admin/company/w9'); } catch { w9 = { on_file: false }; }
+    const inv = d.invoice;
+    const sent = inv.sent_at ? `Sent ${esc(fmtWhen(inv.sent_at))} to ${esc(inv.sent_to || '—')}${inv.send_count > 1 ? ` (${inv.send_count} times)` : ''}` : 'Not sent yet';
+    const review = inv.reviewed_by ? `Reviewed by ${esc(inv.reviewed_by)}${inv.reviewed_at ? ' · ' + esc(fmtWhen(inv.reviewed_at)) : ''}` : 'Not reviewed yet';
+    const others = inv.recipients ? inv.recipients.split(/\n|,/).map(x => x.trim()).filter(Boolean).map(esc).join(', ') : '';
+    openDrawer({
+      title: inv.number,
+      sub: esc(inv.status),
+      body: `<p><b>Send status:</b> ${sent}</p>
+        <p><b>Review:</b> ${review}</p>
+        <p><b>Also copied to:</b> ${others || 'No other billing emails'}</p>
+        <p><b>W-9:</b> ${w9.on_file ? 'On file. It goes out with every invoice email.' : '<span class="badge red">Not on file. Sending is blocked until it is uploaded in Settings.</span>'}</p>
+        <h3 class="secth">Activity (${d.activity.length})</h3>
+        ${d.activity.length ? '<ul class="tl">' + d.activity.map(a => `<li><small class="muted">${esc(fmtWhen(a.created_at))} · ${esc(a.actor || '')}</small><br><b>${esc(a.action)}</b>${a.details ? ' — ' + esc(a.details) : ''}</li>`).join('') + '</ul>' : '<p class="muted">Nothing recorded yet.</p>'}`,
+      footer: '<button class="btn ghost" data-close>Close</button>',
+    });
+  }
   function openDrawer({ title, sub, body, footer }) {
     lastFocus = document.activeElement;
     $('#drawerRoot').innerHTML = `<div class="scrim" data-close></div>
