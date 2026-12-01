@@ -45,6 +45,31 @@ module.exports = function mountUnitRequests(app, ctx) {
     const r = rateFor(service); if (!r) return 0;
     return money(r.base + surcharge(unitCond, r.unit_moderate, r.unit_heavy) + surcharge(buildCond, r.build_moderate, r.build_heavy));
   };
+  // Invoice for a request project: its approved units become the invoice lines. It is rebuilt as units are approved,
+  // until the invoice is sent (a sent invoice is never changed here). The customer's billing emails are copied on.
+  const dueDateFor = iso => { const d = new Date(new Date(iso).getTime() + 30 * 864e5); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).toISOString().slice(0, 10); };
+  const invoiceForRequest = (pid, actor) => {
+    const rows = db.prepare("SELECT * FROM unit_requests WHERE request_project_id=? AND status='Approved' ORDER BY id").all(pid);
+    if (!rows.length) return null;
+    const proj = db.prepare('SELECT * FROM projects WHERE id=?').get(pid);
+    if (!proj) return null;
+    const lines = rows.map(r => ({ service: `${r.service} — ${r.unit_label || 'unit'}`, amount: money(r.amount) }));
+    const total = money(lines.reduce((t, l) => t + l.amount, 0));
+    const existing = proj.billing_invoice_id ? db.prepare('SELECT * FROM invoices WHERE id=?').get(proj.billing_invoice_id) : null;
+    if (existing) {
+      if (existing.status !== 'Draft') return existing.id;
+      db.prepare('UPDATE invoices SET amount=?, line_items=? WHERE id=?').run(total, JSON.stringify(lines), existing.id);
+      return existing.id;
+    }
+    const cust = proj.customer_id ? db.prepare('SELECT * FROM customers WHERE id=?').get(proj.customer_id) : null;
+    const t = now(), y = new Date().getFullYear();
+    const mx = db.prepare('SELECT invoice_number FROM invoices WHERE invoice_number LIKE ?').all(`BC-${y}-%`).reduce((m, r) => Math.max(m, Number(String(r.invoice_number).split('-')[2]) || 0), 0);
+    const id = db.prepare("INSERT INTO invoices(invoice_number,project_id,customer_id,customer_name,company,email,amount,paid_amount,due_date,status,created_at,line_items,recipients) VALUES(?,?,?,?,?,?,?,0,?,'Draft',?,?,?)")
+      .run(`BC-${y}-${String(mx + 1).padStart(4, '0')}`, pid, proj.customer_id || null, (cust && cust.name) || proj.customer_name || '', (cust && cust.company) || proj.company || '', (cust && cust.email) || '', total, dueDateFor(t), t, JSON.stringify(lines), (cust && cust.billing_emails) || '').lastInsertRowid;
+    db.prepare('UPDATE projects SET billing_invoice_id=? WHERE id=?').run(id, pid);
+    logAction(actor, 'created invoice', 'invoice', id, `${proj.name}: ${lines.length} unit line(s), $${total.toFixed(2)}`);
+    return id;
+  };
   const publicView = r => ({ id: r.id, service: r.service, unit: r.unit_label, unit_condition: r.unit_condition, build_condition: r.build_condition, amount: r.amount, status: r.status, approved_at: r.approved_at });
 
   // ---- Rate card ----
@@ -149,7 +174,8 @@ module.exports = function mountUnitRequests(app, ctx) {
     db.prepare("UPDATE unit_requests SET status='Approved', approval_method=?, approved_by=?, approval_note=?, approved_at=?, recorded_by=?, updated_at=? WHERE id=?")
       .run(method, by, note, t, who(req), t, r.id);
     logAction(req, 'approved unit request', 'unit_request', r.id, `${r.unit_label} ${r.service} $${r.amount}: approved by ${by} (${method}), recorded by ${who(req)}${note ? ` — ${note}` : ''}`);
-    res.json({ ok: true, status: 'Approved' });
+    const invoiceId = invoiceForRequest(r.request_project_id, req);
+    res.json({ ok: true, status: 'Approved', invoice_id: invoiceId });
   });
 
   // ---- Client approval by the link (public, the token is the only key; the page shows only this request) ----
@@ -167,7 +193,8 @@ module.exports = function mountUnitRequests(app, ctx) {
     const t = now();
     db.prepare("UPDATE unit_requests SET status='Approved', approval_method='link', approved_by=?, approved_at=?, updated_at=? WHERE id=?").run(name, t, t, r.id);
     logAction({ user: { email: 'client-link' } }, 'approved unit request', 'unit_request', r.id, `${r.unit_label} ${r.service} $${r.amount}: approved through the link by ${name}`);
-    res.json({ ok: true, status: 'Approved' });
+    const invoiceId = invoiceForRequest(r.request_project_id, { user: { email: 'client-link' } });
+    res.json({ ok: true, status: 'Approved', invoice_id: invoiceId });
   });
 };
 

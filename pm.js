@@ -397,8 +397,9 @@ module.exports = function mountPM(app, ctx) {
     // An estimate priced as one total (no separate lines) bills as one service line, described by its scope.
     if (!services.length && est && Number(est.proposal_total) > 0) services = [{ service: String(est.project_name || String(est.scope || '').split('\n')[0] || 'Cleaning services').slice(0, 200), amount: Number(est.proposal_total) }];
     const created = now();
-    const id = db.prepare("INSERT INTO invoices(invoice_number,project_id,customer_name,company,email,amount,paid_amount,due_date,status,created_at,line_items) VALUES(?,?,?,?,?,?,0,?,'Draft',?,?)")
-      .run(`BC-${y}-${String(mx + 1).padStart(4, '0')}`, p.id, p.customer_name || (cust && cust.name) || (k && k.customer_name) || '', p.company || (cust && cust.company) || (k && k.company) || '', (cust && cust.email) || (k && k.email) || '', due, invoiceDueDate(created), created, JSON.stringify(services)).lastInsertRowid;
+    // The invoice is linked to the customer, and carries the customer's other billing emails (accounting, a second contact).
+    const id = db.prepare("INSERT INTO invoices(invoice_number,project_id,customer_id,customer_name,company,email,amount,paid_amount,due_date,status,created_at,line_items,recipients) VALUES(?,?,?,?,?,?,?,0,?,'Draft',?,?,?)")
+      .run(`BC-${y}-${String(mx + 1).padStart(4, '0')}`, p.id, p.customer_id || (cust && cust.id) || null, p.customer_name || (cust && cust.name) || (k && k.customer_name) || '', p.company || (cust && cust.company) || (k && k.company) || '', (cust && cust.email) || (k && k.email) || '', due, invoiceDueDate(created), created, JSON.stringify(services), (cust && cust.billing_emails) || '').lastInsertRowid;
     db.prepare('UPDATE projects SET billing_invoice_id=? WHERE id=?').run(id, p.id);
     logAction(req, 'handed off to billing', 'project', p.id, `${number(p)}: draft invoice #${id} for $${due.toFixed(2)} (not sent)`);
     logAction(req, 'created draft', 'invoice', id, `${number(p)}: $${due.toFixed(2)}, waiting for review (not sent)`);

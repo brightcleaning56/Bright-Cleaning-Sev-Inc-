@@ -9,10 +9,14 @@ const mount = require('../unit-requests');
 const db = new Database(':memory:');
 db.exec(`
   CREATE TABLE projects(id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER, customer_name TEXT, company TEXT, name TEXT, site_address TEXT,
-    status TEXT, progress REAL DEFAULT 0, property_id INTEGER, created_at TEXT, updated_at TEXT);
+    status TEXT, progress REAL DEFAULT 0, property_id INTEGER, billing_invoice_id INTEGER, created_at TEXT, updated_at TEXT);
   CREATE TABLE project_units(id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL, location_key TEXT, unit_type TEXT, unit_number TEXT,
     building TEXT, floor TEXT, area TEXT, room TEXT, phase TEXT, unit_detail TEXT, notes TEXT, active INTEGER NOT NULL DEFAULT 1, created_at TEXT, updated_at TEXT);
   CREATE TABLE audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT, action TEXT, entity TEXT, entity_id INTEGER, details TEXT, created_at TEXT NOT NULL);
+  CREATE TABLE customers(id INTEGER PRIMARY KEY, name TEXT, company TEXT, email TEXT, billing_emails TEXT);
+  CREATE TABLE invoices(id INTEGER PRIMARY KEY AUTOINCREMENT, invoice_number TEXT UNIQUE, project_id INTEGER, customer_id INTEGER, customer_name TEXT, company TEXT, email TEXT,
+    amount REAL DEFAULT 0, paid_amount REAL DEFAULT 0, due_date TEXT, status TEXT, created_at TEXT, line_items TEXT, recipients TEXT);
+  INSERT INTO customers(id,name,company,email,billing_emails) VALUES(88,'Bernie Saggau','Cutler Construction','bernie@cutler-construction.com','peter.rettig@roerscompanies.com');
   INSERT INTO projects(id,customer_id,customer_name,company,name,site_address,status,created_at,updated_at) VALUES(1,88,'Bernie Saggau','Cutler Construction','Goldfinch Lofts','3404 Ingersoll Ave','In Progress','2026-11-01','2026-11-01');
   INSERT INTO project_units(id,project_id,location_key,unit_type,unit_number,floor,created_at,updated_at) VALUES(1,1,'k1','Apartment','201','2','2026-11-01','2026-11-01'),(2,1,'k2','Apartment','202','2','2026-11-01','2026-11-01'),(3,1,'k3','Apartment','203','2','2026-11-01','2026-11-01');
 `);
@@ -94,6 +98,21 @@ const call = async (method, path, body, user = 'owner@x.test') => {
   s = await fetch(`${base}/api/unit-requests/${linkReq.token}/approve`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Bernie Saggau' }) });
   assert.strictEqual(s.status, 200); assert.strictEqual(db.prepare('SELECT approval_method FROM unit_requests WHERE id=?').get(linkReq.id).approval_method, 'link'); ok('the client approves through the link');
   assert.ok(db.prepare("SELECT 1 FROM audit_log WHERE action='approved unit request' AND details LIKE '%through the link%'").get()); ok('the link approval is in the audit log');
+
+  // Invoice: approved units become the invoice of their request project, with the customer's other billing email copied on.
+  {
+    const rp = db.prepare("SELECT request_project_id AS pid FROM unit_requests WHERE id=?").get(phoneReq).pid;
+    const inv = db.prepare('SELECT * FROM invoices WHERE project_id=?').get(rp);
+    assert.ok(inv, 'an invoice exists for the request project after approval'); ok('an approved request creates the invoice for its project');
+    const approvedSum = db.prepare("SELECT SUM(amount) s FROM unit_requests WHERE request_project_id=? AND status='Approved'").get(rp).s;
+    assert.strictEqual(inv.amount, approvedSum); ok('the invoice total is the approved units total');
+    assert.strictEqual(JSON.parse(inv.line_items).length, db.prepare("SELECT COUNT(*) n FROM unit_requests WHERE request_project_id=? AND status='Approved'").get(rp).n); ok('each approved unit is one invoice line');
+    assert.strictEqual(inv.recipients, 'peter.rettig@roerscompanies.com'); ok('the other billing email is copied onto the invoice');
+    assert.strictEqual(inv.status, 'Draft'); ok('the invoice stays a draft until it is reviewed and sent');
+    const due = new Date(inv.due_date + 'T00:00:00Z'), nextDay = new Date(due.getTime() + 864e5);
+    assert.notStrictEqual(nextDay.getUTCMonth(), due.getUTCMonth()); ok('the due date is the last day of its month');
+    assert.ok(due.getTime() - Date.now() >= 29 * 864e5 - 864e5); ok('the due date is at least 30 days out, carried to month end');
+  }
 
   // Rate card: only owners and managers change it.
   r = await call('PUT', '/api/admin/unit-rates/Touch-up', { base: 130 }, 'staff@x.test');

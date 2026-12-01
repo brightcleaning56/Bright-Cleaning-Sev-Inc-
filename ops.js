@@ -36,6 +36,9 @@ module.exports = function mountOps(app, ctx) {
     CREATE INDEX IF NOT EXISTS automation_log_ref ON automation_log(kind, ref_id, stage, status);
     CREATE TABLE IF NOT EXISTS quote_templates(key TEXT PRIMARY KEY, name TEXT NOT NULL, scope TEXT, terms TEXT, production_rate REAL, labor_rate REAL, updated_at TEXT);
   `);
+  // Other billing emails for a customer (accounting, a second contact). Copied onto each new invoice for that customer.
+  // Added after the table exists, so a fresh database starts cleanly.
+  if (!db.prepare('PRAGMA table_info(customers)').all().some(c => c.name === 'billing_emails')) db.exec('ALTER TABLE customers ADD COLUMN billing_emails TEXT');
   const invCols = db.prepare('PRAGMA table_info(invoices)').all().map(c => c.name);
   if (!invCols.includes('email')) db.exec('ALTER TABLE invoices ADD COLUMN email TEXT');
   for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) db.prepare('INSERT OR IGNORE INTO settings(key,value,updated_at) VALUES(?,?,?)').run(k, v, now());
@@ -143,9 +146,18 @@ module.exports = function mountOps(app, ctx) {
     const b = req.body || {}, id = Number(req.params.id);
     const c = db.prepare('SELECT * FROM customers WHERE id=?').get(id);
     if (!c) return res.status(404).json({ error: 'Not found' });
-    const fields = ['name', 'company', 'phone', 'address', 'notes'].filter(k => k in b);
+    const fields = ['name', 'company', 'phone', 'address', 'notes', 'billing_emails'].filter(k => k in b);
     if (!fields.length) return res.json({ ok: true });
-    db.prepare(`UPDATE customers SET ${fields.map(f => f + '=?').join(',')}, updated_at=? WHERE id=?`).run(...fields.map(f => clean(b[f], f === 'notes' ? 5000 : 500)), now(), id);
+    // Billing emails: one address per line (commas and semicolons also work); each must be a real address; up to 10.
+    let billing = null;
+    if ('billing_emails' in b) {
+      const list = [...new Set(String(b.billing_emails || '').split(/[\s,;]+/).map(x => x.trim().toLowerCase()).filter(Boolean))];
+      const bad = list.filter(x => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x));
+      if (bad.length) return res.status(400).json({ error: `These are not valid email addresses: ${bad.join(', ')}` });
+      if (list.length > 10) return res.status(400).json({ error: 'Add up to 10 billing email addresses.' });
+      billing = list.join('\n');
+    }
+    db.prepare(`UPDATE customers SET ${fields.map(f => f + '=?').join(',')}, updated_at=? WHERE id=?`).run(...fields.map(f => f === 'billing_emails' ? billing : clean(b[f], f === 'notes' ? 5000 : 500)), now(), id);
     logAction(req, 'updated', 'customer', id);
     res.json({ ok: true });
   });
