@@ -6950,8 +6950,7 @@
       if (!reason) return toast('Give a reason to void the invoice.', true);
       if (!confirm('Void ' + inv.number + '? Customers keep the record, but the invoice no longer counts as owed. This cannot be undone from here.')) return;
       try {
-        await api(`/api/admin/invoices/${id}`, { method: 'PATCH', json: { status: 'void' } });
-        await api(`/api/admin/invoices/${id}/void-reason`, { method: 'POST', json: { reason } });
+        await api(`/api/admin/invoices/${id}`, { method: 'PATCH', json: { status: 'void', void_reason: reason } });
         toast(inv.number + ' voided');
         showInvoiceHistory(id);
       } catch (e) { toast(e.message, true); }
