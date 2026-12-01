@@ -50,7 +50,8 @@ const cookieVal = r => decodeURIComponent(cookieOf(r).slice('bc_crew='.length));
 const mailsTo = (to, since = 0) => mail.slice(since).filter(m => m.to.includes(to));
 // Invoices reach Sent only through the send route (send checks, then the PDF is emailed to the SMTP mock). Fixtures are created as
 // Draft and moved to Sent here; payments are then recorded through POST /api/admin/invoices/:id/payment as before.
-const sendInvoice = (token, id, to) => req('POST', `/api/admin/invoices/${id}/send`, { token, json: to ? { to } : {} });
+const markReviewed = (id, token) => req('POST', `/api/admin/invoices/${id}/review`, { token });
+const sendInvoice = async (token, id, to) => { await markReviewed(id, token); return req('POST', `/api/admin/invoices/${id}/send`, { token, json: to ? { to } : {} }); };
 
 function startSmtp() {
   return new Promise(res => {
@@ -270,6 +271,7 @@ async function startServer(env, dataDir) {
     const w9Path = path.join(dataDir, 'company', 'w9.pdf'); const keep = fs.readFileSync(w9Path);
     fs.unlinkSync(w9Path);
     const inv = (await req('POST', '/api/admin/invoices', { token: T, json: { invoice_number: 'W9-GATE-1', customer_name: 'W9 Gate', email: 'gate@w9.test', amount: 100, due_date: '2026-12-31', status: 'Draft' } })).data;
+    await markReviewed(inv.id, T);
     const refused = await req('POST', `/api/admin/invoices/${inv.id}/send`, { token: T, json: { to: 'gate@w9.test' } });
     fs.writeFileSync(w9Path, keep);
     assert(refused.status === 409 && /W-9/.test(refused.data.error), `${refused.status} ${refused.data.error}`);
@@ -807,6 +809,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     const dup = await req('POST', '/api/admin/invoices', { token: T, json: { invoice_number: n, amount: 5 } });
     invId = r.data.id;
     // The contract on this project is worth less than the invoice, so the owner records the reason to send (send gate, contract value).
+    await markReviewed(invId, T);
     const sentR = await req('POST', `/api/admin/invoices/${invId}/send`, { token: T, json: { to: 'ap@prairie.test', over_contract_reason: 'Owner-approved change order (test fixture)' } });
     assert(r.status === 201 && bad.status === 400 && dup.status === 409 && sentR.status === 200 && /^BC-\d{4}-0001$/.test(n), `${r.status} ${bad.status} ${dup.status} ${sentR.status} ${n} ${JSON.stringify(sentR.data)}`);
     return `${n} created; bad email 400; duplicate number 409`;
@@ -3160,15 +3163,19 @@ await check('Proposals', 'Customer view carries every line item (description, qu
       const i1 = (await req('POST', '/api/admin/invoices', { token: T, json: { invoice_number: 'WFG-1', project_id: p.id, customer_name: 'Cora Lect', company: 'Collect Co', amount: 3000, due_date: addD(bdate, -2), status: 'Draft' } })).data;
       const id1 = i1.id || (i1.invoice && i1.invoice.id);
       const payDraft = await req('POST', `/api/admin/invoices/${id1}/payment`, { token: T, json: { amount: 100 } });
+      await markReviewed(id1, T);
       const unsignedSend = await req('POST', `/api/admin/invoices/${id1}/send`, { token: T, json: { to: 'ap@collect.test' } });
       await req('PATCH', '/api/admin/contracts/' + k.id, { token: T, json: { signature_status: 'Signed', signer_name: 'Cora Lect', signed_on: bdate } });
+      await markReviewed(id1, T);
       const noMail =await req('POST', `/api/admin/invoices/${id1}/send`, { token: T, json: { to: 'not-an-email' } });
+      await markReviewed(id1, T);
       const m0 = mail.length; const s1 = await req('POST', `/api/admin/invoices/${id1}/send`, { token: T, json: { to: 'ap@collect.test' } }); await sleep(300);
       const sm = mail.slice(m0).find(m => m.to.includes('ap@collect.test'));
       ok('2 Invoice sent by email with the PDF attached; bad address refused; no payment on a Draft and no send before the contract is signed', payDraft.status === 409 && unsignedSend.status === 409 && /not signed/.test(unsignedSend.data.error || '') && noMail.status === 400 && s1.status === 200 && sm && /WFG-1/.test(sm.subject) && /application\/pdf/.test(sm.raw), JSON.stringify({ bad: noMail.status, s1: [s1.status, s1.data.error] }));
       const inv1 = (await req('GET', '/api/admin/invoices', { token: T })).data.invoices.find(i => i.id === id1);
       ok('3 Sending marks it Sent (with date + recipient) — NOT paid', inv1.status === 'Sent' && inv1.paid_amount === 0 && inv1.sent_to === 'ap@collect.test' && inv1.sent_at, JSON.stringify([inv1.status, inv1.paid_amount, inv1.sent_to]));
       const mBefore = mail.length;
+      await markReviewed(id1, T);
       const [dA, dB] = await Promise.all([req('POST', `/api/admin/invoices/${id1}/send`, { token: T, json: { to: 'ap@collect.test' } }), req('POST', `/api/admin/invoices/${id1}/send`, { token: T, json: { to: 'ap@collect.test' } })]);
       await sleep(300);
       const sentNow = mail.slice(mBefore).filter(m => m.to.includes('ap@collect.test')).length;
@@ -3177,8 +3184,11 @@ await check('Proposals', 'Customer view carries every line item (description, qu
       ok('4 Invoice PDF downloads with balance due', pdf.status === 200 && pt.startsWith('%PDF') && pt.includes('WFG-1') && pt.includes('3,000.00'), pdf.status);
       const i2 = (await req('POST', '/api/admin/invoices', { token: T, json: { invoice_number: 'WFG-2', project_id: p.id, customer_name: 'Cora Lect', company: 'Collect Co', email: 'ap@collect.test', amount: 2500, due_date: addD(bdate, 30), status: 'Draft' } })).data;
       const id2 = i2.id || (i2.invoice && i2.invoice.id);
+      await markReviewed(id2, T);
       const over = await req('POST', `/api/admin/invoices/${id2}/send`, { token: T });
+      await markReviewed(id2, T);
       const staffOver = await req('POST', `/api/admin/invoices/${id2}/send`, { token: globalThis.__st, json: { over_contract_reason: 'Change order 1' } });
+      await markReviewed(id2, T);
       const ownerOver = await req('POST', `/api/admin/invoices/${id2}/send`, { token: T, json: { over_contract_reason: 'Approved change order #1: added Saturday service' } });
       ok('5 Billing above the contract value is stopped; staff cannot override; owner can with a recorded reason', over.status === 409 && /above the contract value/.test(over.data.error) && staffOver.status === 403 && ownerOver.status === 200, JSON.stringify([over.status, staffOver.status, ownerOver.status]));
       await req('PUT', '/api/admin/settings', { token: T, json: { auto_invoice_reminders: true } });
@@ -3193,6 +3203,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
       const mid = (await req('GET', '/api/admin/invoices', { token: T })).data.invoices.find(i => i.id === id1);
       const pf = await req('POST', `/api/admin/invoices/${id1}/payment`, { token: T, json: { amount: 2000 } });
       const fin = (await req('GET', '/api/admin/invoices', { token: T })).data.invoices.find(i => i.id === id1);
+      await markReviewed(id1, T);
       const resend = await req('POST', `/api/admin/invoices/${id1}/send`, { token: T });
       ok('7 Partial → Partially Paid; balance → Paid; a paid invoice cannot be re-sent', pp.status === 200 && mid.status === 'Partially Paid' && pf.status === 200 && fin.status === 'Paid' && resend.status === 409, JSON.stringify([mid.status, fin.status, resend.status]));
       const ag = (await req('GET', '/api/admin/reports/aging', { token: T })).data;
@@ -4268,6 +4279,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     const inv = await req('POST', '/api/admin/invoices', { token: T, json: { invoice_number: 'TAX-OWED-1', customer_id: cid, customer_name: 'Tax Owed Co', company: 'Tax Owed Co', email: 'tax.owed@example.test', amount: 100, due_date: '2026-12-31' } });
     const id = inv.data && (inv.data.id || (inv.data.invoice && inv.data.invoice.id));
     const tax = id ? await req('POST', '/api/admin/invoices/' + id + '/tax', { token: T, json: { tax_amount: 6 } }) : { status: 0 };
+    if (id) await markReviewed(id, T);
     const sent = id ? await req('POST', '/api/admin/invoices/' + id + '/send', { token: T }) : { status: 0 };
     const pay = id ? await req('POST', '/api/admin/invoices/' + id + '/payment', { token: T, json: { amount: 40 } }) : { status: 0 };
     const prof = cid ? await req('GET', '/api/admin/customers/' + cid + '/profile', { token: T }) : { data: {} };

@@ -11,7 +11,7 @@ const w9Info = () => { try { const st = fs.statSync(W9_FILE); return { on_file: 
 module.exports = function mountInvoices(app, ctx) {
   const { db, auth, logAction, clean, adminEmail, getMailer } = ctx;
   const cols = db.prepare('PRAGMA table_info(invoices)').all().map(c => c.name);
-  for (const [c, t] of [['sent_at', 'TEXT'], ['sent_to', 'TEXT'], ['send_count', 'INTEGER DEFAULT 0'], ['over_contract_reason', 'TEXT'], ['terms', 'TEXT'], ['recipients', 'TEXT']])
+  for (const [c, t] of [['sent_at', 'TEXT'], ['sent_to', 'TEXT'], ['send_count', 'INTEGER DEFAULT 0'], ['over_contract_reason', 'TEXT'], ['terms', 'TEXT'], ['recipients', 'TEXT'], ['reviewed_by', 'TEXT'], ['reviewed_at', 'TEXT']])
     if (!cols.includes(c)) db.exec(`ALTER TABLE invoices ADD COLUMN ${c} ${t}`);
   const now = () => new Date().toISOString(), today = () => require('./bizdate').today();
   const who = req => (req.user && req.user.email) || null;
@@ -75,6 +75,16 @@ module.exports = function mountInvoices(app, ctx) {
   const serialSend = fn => (req, res) => { const run = sendQueue.then(() => fn(req, res)); sendQueue = run.catch(() => {}); return run; };
   // Extra addresses for this invoice (accounting, the point of contact, and so on). Each is copied on the invoice email.
   const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+  // Review before sending: an owner or manager checks the invoice and marks it reviewed. Sending needs that first.
+  app.post('/api/admin/invoices/:id/review', auth, (req, res) => {
+    if (!['owner', 'manager'].includes(roleOf(req))) return res.status(403).json({ error: 'Only an owner or manager can review an invoice.' });
+    const inv = get(req.params.id); if (!inv) return res.status(404).json({ error: 'Invoice not found.' });
+    if (inv.sent_at) return res.status(409).json({ error: 'This invoice has already been sent.' });
+    if (inv.status === 'Void') return res.status(409).json({ error: 'This invoice is void.' });
+    db.prepare('UPDATE invoices SET reviewed_by=?, reviewed_at=? WHERE id=?').run(who(req), now(), inv.id);
+    logAction(req, 'reviewed invoice', 'invoice', inv.id, `${inv.invoice_number} ${money(inv.amount)} reviewed; ready to send`);
+    res.json({ ok: true, reviewed_by: who(req), reviewed_at: now() });
+  });
   // Who did what on this invoice, newest first: created, edited, sent (or the send failed), payments and refunds, recipient changes.
   app.get('/api/admin/invoices/:id/activity', auth, (req, res) => {
     const inv = get(req.params.id); if (!inv) return res.status(404).json({ error: 'Invoice not found.' });
@@ -104,6 +114,7 @@ module.exports = function mountInvoices(app, ctx) {
     if (inv.status === 'Paid') return res.status(409).json({ error: 'This invoice is already paid.' });
     if (!(Number(inv.amount) > 0)) return res.status(400).json({ error: 'The invoice amount must be greater than $0.' });
     if (!inv.due_date) return res.status(400).json({ error: 'Set a due date before sending.' });
+    if (!inv.sent_at && !inv.reviewed_at) return res.status(409).json({ error: 'Review the invoice before sending it. An owner or manager marks it reviewed first.' });
     const k0 = contractFor(inv);
     const waived = !!(inv.project_id && (db.prepare('SELECT contract_waiver FROM projects WHERE id=?').get(inv.project_id) || {}).contract_waiver);
     if (k0 && !waived && !['Signed', 'Executed', 'Fully signed'].includes(k0.signature_status)) return res.status(409).json({ error: `Contract "${k0.title || '#' + k0.id}" is not signed yet, so this invoice cannot be sent. Get the signed agreement first.` });

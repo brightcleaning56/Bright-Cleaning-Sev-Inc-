@@ -3607,7 +3607,7 @@
       search: r => [r.invoice_number, r.customer_name, r.company, r.notes],
       row: r => {
         const bal = Math.max(0, Number(r.amount || 0) - Number(r.paid_amount || 0));
-        return `<td><b>${esc(r.invoice_number)}</b>${r.project_id ? `<small>Project #${esc(r.project_id)}</small>` : ''}</td><td>${custBtn(r, r.company || r.customer_name || '—')}</td><td>${fmtDate(r.due_date)}</td><td class="num">${money(r.amount)}</td><td class="num">${bal ? `<b>${money(bal)}</b>` : money(0)}</td><td>${badge(invoiceState(r) === 'Draft' ? 'Waiting for review' : invoiceState(r))}</td><td><div class="rowactions">${bal && !['Void', 'Draft'].includes(r.status) ? `<button class="btn small ghost" data-pay="${r.id}">Record payment</button>` : ''}</div></td>`;
+        return `<td><b>${esc(r.invoice_number)}</b>${r.project_id ? `<small>Project #${esc(r.project_id)}</small>` : ''}</td><td>${custBtn(r, r.company || r.customer_name || '—')}</td><td>${fmtDate(r.due_date)}</td><td class="num">${money(r.amount)}</td><td class="num">${bal ? `<b>${money(bal)}</b>` : money(0)}</td><td>${badge(invoiceState(r) === 'Draft' ? (r.reviewed_at ? 'Reviewed, not sent' : 'Waiting for review') : invoiceState(r))}</td><td><div class="rowactions">${r.status === 'Draft' && !r.reviewed_at ? `<button class="btn small ghost" data-review="${r.id}">Mark reviewed</button>` : ''}${bal && !['Void', 'Draft'].includes(r.status) ? `<button class="btn small ghost" data-pay="${r.id}">Record payment</button>` : ''}</div></td>`;
       },
       cols: 7
     }
@@ -3639,6 +3639,8 @@
     $$(`#rows-${t} [data-rec]`).forEach(el => el.onclick = e => {
       const pay = e.target.closest('[data-pay]');
       if (pay) return recordPayment(Number(pay.dataset.pay));
+      const rev = e.target.closest('[data-review]');
+      if (rev) { e.stopPropagation(); return api(`/api/admin/invoices/${rev.dataset.review}/review`, { method: 'POST' }).then(() => { toast('Invoice marked reviewed. It can be sent now.'); loadRegister('invoices'); }).catch(err => toast(err.message, true)); }
       openRecord(t, Number(el.dataset.rec.split(':')[1]));
     });
   }

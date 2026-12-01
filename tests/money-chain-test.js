@@ -61,6 +61,7 @@ const check = (what, ok, detail = '') => { results.push(ok); console.log(`${ok ?
     check('Invoice is created on the project', !!invId, JSON.stringify(inv.d).slice(0, 120));
     const taxSet = await api('POST', `/api/admin/invoices/${invId}/tax`, { tax_amount: tax, billing_kind: 'arrears' }, T);
     check('Sales tax is set on the invoice before it is sent', taxSet.s === 200, taxSet.s + ' ' + JSON.stringify(taxSet.d).slice(0, 100));
+    await api("POST", `/api/admin/invoices/${invId}/review`, null, T);
     const sent = await api('POST', `/api/admin/invoices/${invId}/send`, null, T);
     check('Invoice is sent', sent.s === 200, sent.s + ' ' + JSON.stringify(sent.d).slice(0, 120));
     const billed = cents(amount) + cents(tax);
