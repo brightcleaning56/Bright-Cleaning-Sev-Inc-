@@ -391,9 +391,11 @@ module.exports = function mountPM(app, ctx) {
     const y = new Date().getFullYear(), mx = db.prepare('SELECT invoice_number FROM invoices WHERE invoice_number LIKE ?').all(`BC-${y}-%`).reduce((m, r) => Math.max(m, Number(String(r.invoice_number).split('-')[2]) || 0), 0);
     const cust = p.customer_id ? db.prepare('SELECT * FROM customers WHERE id=?').get(p.customer_id) : null;
     // The services on the estimate carry onto the invoice (the office can still change them before sending).
-    const est = p.estimate_id ? db.prepare('SELECT line_items FROM estimates WHERE id=?').get(p.estimate_id) : null;
+    const est = p.estimate_id ? db.prepare('SELECT line_items, scope, project_name, proposal_total FROM estimates WHERE id=?').get(p.estimate_id) : null;
     let estItems = []; try { estItems = JSON.parse((est && est.line_items) || '[]'); } catch { estItems = []; }
-    const services = (Array.isArray(estItems) ? estItems : []).filter(x => x && (x.description || x.amount)).map(x => ({ service: String(x.description || 'Cleaning services').slice(0, 200), amount: Number(x.amount) || 0 }));
+    let services = (Array.isArray(estItems) ? estItems : []).filter(x => x && (x.description || x.amount)).map(x => ({ service: String(x.description || 'Cleaning services').slice(0, 200), amount: Number(x.amount) || 0 }));
+    // An estimate priced as one total (no separate lines) bills as one service line, described by its scope.
+    if (!services.length && est && Number(est.proposal_total) > 0) services = [{ service: String(est.project_name || String(est.scope || '').split('\n')[0] || 'Cleaning services').slice(0, 200), amount: Number(est.proposal_total) }];
     const created = now();
     const id = db.prepare("INSERT INTO invoices(invoice_number,project_id,customer_name,company,email,amount,paid_amount,due_date,status,created_at,line_items) VALUES(?,?,?,?,?,?,0,?,'Draft',?,?)")
       .run(`BC-${y}-${String(mx + 1).padStart(4, '0')}`, p.id, p.customer_name || (cust && cust.name) || (k && k.customer_name) || '', p.company || (cust && cust.company) || (k && k.company) || '', (cust && cust.email) || (k && k.email) || '', due, invoiceDueDate(created), created, JSON.stringify(services)).lastInsertRowid;
