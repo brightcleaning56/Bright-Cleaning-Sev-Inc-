@@ -24,7 +24,7 @@ module.exports = function mountInvoices(app, ctx) {
   function contractCheck(inv) {
     const k = contractFor(inv); if (!k || !(k.value > 0)) return { contract: k, ok: true };
     // Only invoices that have gone out (or been paid) count against the contract. Drafts do not block each other; each send is checked against what is already sent.
-    const billed = db.prepare("SELECT COALESCE(SUM(i.amount),0) v FROM invoices i JOIN projects p ON p.id=i.project_id WHERE p.contract_id=? AND i.status NOT IN ('Void','Draft') AND i.id<>?").get(k.id, inv.id).v;
+    const billed = db.prepare("SELECT COALESCE(SUM(i.amount+COALESCE(i.tax_amount,0)),0) v FROM invoices i JOIN projects p ON p.id=i.project_id WHERE p.contract_id=? AND i.status NOT IN ('Void','Draft') AND i.id<>?").get(k.id, inv.id).v;
     const total = Math.round((billed + Number(inv.amount || 0)) * 100) / 100;
     return { contract: k, billed_other: billed, total, ok: total <= k.value + 0.005 };
   }
@@ -140,6 +140,7 @@ module.exports = function mountInvoices(app, ctx) {
   // Stored as text, one address per line (commas and semicolons also work when typed).
   const recipientsOf = inv => String(inv.recipients || '').split(/[\s,;]+/).map(x => x.trim().toLowerCase()).filter(Boolean);
   app.post('/api/admin/invoices/:id/recipients', auth, (req, res) => {
+    if (!['owner', 'manager'].includes(roleOf(req))) return res.status(403).json({ error: 'Only an owner or manager can change the billing emails on an invoice.' });
     const inv = db.prepare('SELECT * FROM invoices WHERE id=?').get(Number(req.params.id)); if (!inv) return res.status(404).json({ error: 'Invoice not found.' });
     const raw = (req.body || {}).emails;
     const list = (Array.isArray(raw) ? raw : String(raw || '').split(/[\s,;]+/)).map(x => String(x || '').trim().toLowerCase()).filter(Boolean);

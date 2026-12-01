@@ -15,7 +15,7 @@ db.exec(`
   CREATE TABLE audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT, action TEXT, entity TEXT, entity_id INTEGER, details TEXT, created_at TEXT NOT NULL);
   CREATE TABLE customers(id INTEGER PRIMARY KEY, name TEXT, company TEXT, email TEXT, billing_emails TEXT);
   CREATE TABLE invoices(id INTEGER PRIMARY KEY AUTOINCREMENT, invoice_number TEXT UNIQUE, project_id INTEGER, customer_id INTEGER, customer_name TEXT, company TEXT, email TEXT,
-    amount REAL DEFAULT 0, paid_amount REAL DEFAULT 0, due_date TEXT, status TEXT, created_at TEXT, line_items TEXT, recipients TEXT);
+    amount REAL DEFAULT 0, paid_amount REAL DEFAULT 0, due_date TEXT, status TEXT, created_at TEXT, line_items TEXT, recipients TEXT, sent_at TEXT);
   INSERT INTO customers(id,name,company,email,billing_emails) VALUES(88,'Bernie Saggau','Cutler Construction','bernie@cutler-construction.com','peter.rettig@roerscompanies.com');
   INSERT INTO projects(id,customer_id,customer_name,company,name,site_address,status,created_at,updated_at) VALUES(1,88,'Bernie Saggau','Cutler Construction','Goldfinch Lofts','3404 Ingersoll Ave','In Progress','2026-11-01','2026-11-01');
   INSERT INTO project_units(id,project_id,location_key,unit_type,unit_number,floor,created_at,updated_at) VALUES(1,1,'k1','Apartment','201','2','2026-11-01','2026-11-01'),(2,1,'k2','Apartment','202','2','2026-11-01','2026-11-01'),(3,1,'k3','Apartment','203','2','2026-11-01','2026-11-01');
@@ -112,6 +112,22 @@ const call = async (method, path, body, user = 'owner@x.test') => {
     const due = new Date(inv.due_date + 'T00:00:00Z'), nextDay = new Date(due.getTime() + 864e5);
     assert.notStrictEqual(nextDay.getUTCMonth(), due.getUTCMonth()); ok('the due date is the last day of its month');
     assert.ok(due.getTime() - Date.now() >= 29 * 864e5 - 864e5); ok('the due date is at least 30 days out, carried to month end');
+  }
+
+  // A unit approved after its first invoice was sent is billed on a new invoice; the sent one is not changed.
+  {
+    let q = await call('POST', '/api/admin/unit-requests', { source_project_id: 1, service: 'Touch-up', unit_condition: 'Light', build_condition: 'Light', project_unit_ids: [1, 2] });
+    const p2 = q.data.project_id, q1 = q.data.request_ids[0], q2 = q.data.request_ids[1];
+    await call('POST', '/api/admin/unit-requests/' + q1 + '/approve', { method: 'phone', by: 'Pat Lee' });
+    const invA = db.prepare('SELECT * FROM invoices WHERE project_id=?').get(p2);
+    db.prepare("UPDATE invoices SET status='Sent', sent_at='2026-12-02T00:00:00Z' WHERE id=?").run(invA.id);
+    q = await call('POST', '/api/admin/unit-requests/' + q2 + '/approve', { method: 'phone', by: 'Pat Lee' });
+    assert.strictEqual(q.status, 200, JSON.stringify(q.data));
+    const invB = db.prepare('SELECT * FROM invoices WHERE id=?').get(q.data.invoice_id);
+    assert.notStrictEqual(invB.id, invA.id); ok('a unit approved after the invoice was sent goes on a new invoice');
+    assert.strictEqual(JSON.parse(invB.line_items).length, 1); ok('the new invoice carries only the new unit');
+    assert.strictEqual(db.prepare('SELECT invoice_id FROM unit_requests WHERE id=?').get(q2).invoice_id, invB.id); ok('the unit records the invoice it is on');
+    assert.strictEqual(db.prepare('SELECT amount FROM invoices WHERE id=?').get(invA.id).amount, 120); ok('the sent invoice is not changed');
   }
 
   // Rate card: only owners and managers change it.

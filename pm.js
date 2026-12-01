@@ -413,7 +413,7 @@ module.exports = function mountPM(app, ctx) {
     if (p.billing_invoice_id && db.prepare("SELECT 1 FROM invoices WHERE id=? AND status<>'Void'").get(p.billing_invoice_id)) return { existed: true, id: p.billing_invoice_id };
     const k = contractOf(p);
     // Everything billed against this contract across all its projects (drafts included), so two projects cannot each bill the full value.
-    const billed = k ? db.prepare("SELECT COALESCE(SUM(i.amount),0) v FROM invoices i JOIN projects pj ON pj.id=i.project_id WHERE pj.contract_id=? AND i.status<>'Void'").get(k.id).v : db.prepare("SELECT COALESCE(SUM(amount),0) v FROM invoices WHERE project_id=? AND status<>'Void'").get(p.id).v;
+    const billed = k ? db.prepare("SELECT COALESCE(SUM(i.amount+COALESCE(i.tax_amount,0)),0) v FROM invoices i JOIN projects pj ON pj.id=i.project_id WHERE pj.contract_id=? AND i.status<>'Void'").get(k.id).v : db.prepare("SELECT COALESCE(SUM(amount),0) v FROM invoices WHERE project_id=? AND status<>'Void'").get(p.id).v;
     const due = Math.round(((k ? Number(k.value) : 0) - billed) * 100) / 100;
     if (!(due > 0)) return { none: true, reason: k ? 'The contract value is already fully invoiced.' : 'There is no contract value to bill. Create the invoice manually.' };
     const y = new Date().getFullYear(), mx = db.prepare('SELECT invoice_number FROM invoices WHERE invoice_number LIKE ?').all(`BC-${y}-%`).reduce((m, r) => Math.max(m, Number(String(r.invoice_number).split('-')[2]) || 0), 0);
@@ -421,7 +421,7 @@ module.exports = function mountPM(app, ctx) {
     // The services on the estimate carry onto the invoice (the office can still change them before sending).
     const est = p.estimate_id ? db.prepare('SELECT * FROM estimates WHERE id=?').get(p.estimate_id) : null;
     let services = proposalLinesFor(est);
-    if (!services.length && est && Number(est.proposal_total) > 0) services = [{ service: String(est.project_name || String(est.scope || '').split('\n')[0] || 'Cleaning services').slice(0, 200), amount: Number(est.proposal_total) }];
+    if (!services.length && est && Number(est.proposal_total) > 0) services = [{ service: String(est.project_name || String(est.scope || '').split('\n')[0] || 'Cleaning services').slice(0, 200), amount: Math.round(Number(est.proposal_total) / (1 + (Number(est.tax_pct) || 0) / 100) * 100) / 100 }];
     // The lines must add up to what is billed. Any difference (earlier billing, tax or rounding in the proposal) is shown as its own line, never hidden.
     // Sales tax comes off the contract balance (the proposal total includes tax). The invoice amount is before tax; amount + tax = what is owed.
     const linesSum = Math.round(services.reduce((t, s) => t + (Number(s.amount) || 0), 0) * 100) / 100;
@@ -520,7 +520,7 @@ module.exports = function mountPM(app, ctx) {
     const p = get(m.project_id), k = contractOf(p), amount = milestoneAmount(k, m.percent);
     if (!(amount > 0)) return res.status(409).json({ error: 'There is no contract value to bill. Check the contract first.' });
     // The milestone may not bill more than the contract still has left (across all its projects, drafts included).
-    if (k) { const billedSoFar = db.prepare("SELECT COALESCE(SUM(i.amount),0) v FROM invoices i JOIN projects pj ON pj.id=i.project_id WHERE pj.contract_id=? AND i.status<>'Void'").get(k.id).v; const left = Math.round((Number(k.value || 0) - billedSoFar) * 100) / 100; if (amount > left + 0.005) return res.status(409).json({ error: `This milestone is $${amount.toFixed(2)}, but the contract has only $${Math.max(0, left).toFixed(2)} left to bill. Bill an approved change order first.` }); }
+    if (k) { const billedSoFar = db.prepare("SELECT COALESCE(SUM(i.amount+COALESCE(i.tax_amount,0)),0) v FROM invoices i JOIN projects pj ON pj.id=i.project_id WHERE pj.contract_id=? AND i.status<>'Void'").get(k.id).v; const left = Math.round((Number(k.value || 0) - billedSoFar) * 100) / 100; if (amount > left + 0.005) return res.status(409).json({ error: `This milestone is $${amount.toFixed(2)}, but the contract has only $${Math.max(0, left).toFixed(2)} left to bill. Bill an approved change order first.` }); }
     const y = new Date().getFullYear(), mx = db.prepare('SELECT invoice_number FROM invoices WHERE invoice_number LIKE ?').all(`BC-${y}-%`).reduce((acc, r) => Math.max(acc, Number(String(r.invoice_number).split('-')[2]) || 0), 0);
     const cust = p.customer_id ? db.prepare('SELECT * FROM customers WHERE id=?').get(p.customer_id) : null;
     const invId = db.prepare("INSERT INTO invoices(invoice_number,project_id,customer_name,company,email,amount,paid_amount,due_date,status,created_at,terms) VALUES(?,?,?,?,?,?,0,?,'Draft',?,?)")
