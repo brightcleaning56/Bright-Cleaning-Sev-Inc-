@@ -1,7 +1,7 @@
 // Operations suite: global search, manual leads, call log, schedule, quality inspections, reports,
 // and the project drawing/document library. Everything here is internal (admin auth on every route).
 module.exports = function mountSuite(app, ctx) {
-  const { db, auth, logAction, clean, upload, path, fs, getOps, isEmail } = ctx;
+  const { db, auth, logAction, clean, upload, path, fs, getOps, isEmail, roleOf } = ctx;
   const now = () => new Date().toISOString();
   const today = () => require('./bizdate').today();
   const isDate = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
@@ -228,6 +228,15 @@ module.exports = function mountSuite(app, ctx) {
     if (cols.length) db.prepare(`UPDATE inspections SET ${cols.map(c => c + '=?').join(',')}, updated_at=? WHERE id=?`).run(...cols.map(c => out[c]), now(), cur.id);
     logAction(req, 'updated', 'inspection', cur.id, cur.area);
     res.json({ inspection: inspRow(db.prepare('SELECT * FROM inspections WHERE id=?').get(cur.id)) });
+  });
+  // An owner or manager can delete an inspection that has no recorded result (for example a test record). Recorded inspections are kept.
+  app.delete('/api/admin/inspections/:id', auth, (req, res) => {
+    if (!['owner', 'manager'].includes(roleOf ? roleOf(who(req)) : '')) return res.status(403).json({ error: 'Only an owner or manager can delete an inspection.' });
+    const cur = db.prepare('SELECT * FROM inspections WHERE id=?').get(Number(req.params.id)); if (!cur) return res.status(404).json({ error: 'Not found.' });
+    if (cur.passed != null || cur.signed_at) return res.status(409).json({ error: 'A recorded inspection is kept for the record and cannot be deleted.' });
+    db.prepare('DELETE FROM inspections WHERE id=?').run(cur.id);
+    logAction(req, 'deleted', 'inspection', cur.id, cur.area);
+    res.json({ ok: true });
   });
 
   // ---------- Reports ----------
