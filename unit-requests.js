@@ -1,0 +1,175 @@
+// Unit requests: a client picks units on a project (or a property) for a touch-up, move-in or move-out.
+// Each request becomes its own project (one request = one project). Each unit is priced from the rate card,
+// adjusted by unit condition and build condition, and can be changed with a recorded reason.
+// Approval is either a link the client opens, or staff recording the approval taken by phone, email or owner.
+const crypto = require('crypto');
+
+const SERVICES = ['Touch-up', 'Move-in', 'Move-out'];
+const CONDITIONS = ['Light', 'Moderate', 'Heavy'];
+const APPROVAL_METHODS = ['link', 'phone', 'email', 'owner'];
+// Starting rates. These are placeholders until the owner sets the real ones on the rate card.
+const DEFAULT_RATES = {
+  'Touch-up': { base: 120, unit_moderate: 40, unit_heavy: 90, build_moderate: 30, build_heavy: 60 },
+  'Move-in': { base: 180, unit_moderate: 40, unit_heavy: 90, build_moderate: 30, build_heavy: 60 },
+  'Move-out': { base: 220, unit_moderate: 40, unit_heavy: 90, build_moderate: 30, build_heavy: 60 },
+};
+
+module.exports = function mountUnitRequests(app, ctx) {
+  const { db, auth, logAction, clean, roleOf } = ctx;
+  const now = () => new Date().toISOString();
+  const who = req => (req.user && req.user.email) || 'admin';
+  const canRun = req => ['owner', 'manager', 'supervisor'].includes(roleOf(who(req)));
+  const canRate = req => ['owner', 'manager'].includes(roleOf(who(req)));
+  const money = v => Math.round(Number(v) * 100) / 100;
+  const isAmount = v => Number.isFinite(Number(v)) && Number(v) >= 0;
+
+  db.exec(`
+  CREATE TABLE IF NOT EXISTS unit_rates(service TEXT PRIMARY KEY, base REAL NOT NULL DEFAULT 0, unit_moderate REAL NOT NULL DEFAULT 0, unit_heavy REAL NOT NULL DEFAULT 0,
+    build_moderate REAL NOT NULL DEFAULT 0, build_heavy REAL NOT NULL DEFAULT 0, updated_by TEXT, updated_at TEXT);
+  CREATE TABLE IF NOT EXISTS unit_requests(id INTEGER PRIMARY KEY AUTOINCREMENT, source_project_id INTEGER NOT NULL, request_project_id INTEGER,
+    customer_id INTEGER, project_unit_id INTEGER NOT NULL, unit_label TEXT, service TEXT NOT NULL, unit_condition TEXT NOT NULL DEFAULT 'Light',
+    build_condition TEXT NOT NULL DEFAULT 'Light', rate_amount REAL NOT NULL DEFAULT 0, amount REAL NOT NULL DEFAULT 0, amount_reason TEXT,
+    status TEXT NOT NULL DEFAULT 'Quoted', token TEXT UNIQUE, approval_method TEXT, approved_by TEXT, approval_note TEXT, approved_at TEXT,
+    recorded_by TEXT, created_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS unit_requests_source ON unit_requests(source_project_id);
+  `);
+  for (const [service, r] of Object.entries(DEFAULT_RATES)) {
+    db.prepare('INSERT OR IGNORE INTO unit_rates(service,base,unit_moderate,unit_heavy,build_moderate,build_heavy,updated_at) VALUES(?,?,?,?,?,?,?)')
+      .run(service, r.base, r.unit_moderate, r.unit_heavy, r.build_moderate, r.build_heavy, now());
+  }
+
+  const rateFor = service => db.prepare('SELECT * FROM unit_rates WHERE service=?').get(service);
+  const surcharge = (c, moderate, heavy) => (c === 'Heavy' ? heavy : c === 'Moderate' ? moderate : 0);
+  // Price = base for the service + surcharge for the unit's condition + surcharge for the build's condition.
+  const priceFor = (service, unitCond, buildCond) => {
+    const r = rateFor(service); if (!r) return 0;
+    return money(r.base + surcharge(unitCond, r.unit_moderate, r.unit_heavy) + surcharge(buildCond, r.build_moderate, r.build_heavy));
+  };
+  const publicView = r => ({ id: r.id, service: r.service, unit: r.unit_label, unit_condition: r.unit_condition, build_condition: r.build_condition, amount: r.amount, status: r.status, approved_at: r.approved_at });
+
+  // ---- Rate card ----
+  app.get('/api/admin/unit-rates', auth, (req, res) => res.json({ rates: db.prepare('SELECT * FROM unit_rates ORDER BY service').all(), services: SERVICES, conditions: CONDITIONS }));
+  app.put('/api/admin/unit-rates/:service', auth, (req, res) => {
+    if (!canRate(req)) return res.status(403).json({ error: 'Only an owner or manager can change the rate card.' });
+    const service = String(req.params.service || '');
+    if (!SERVICES.includes(service)) return res.status(404).json({ error: 'Unknown service.' });
+    const b = req.body || {}, keys = ['base', 'unit_moderate', 'unit_heavy', 'build_moderate', 'build_heavy'];
+    const cur = rateFor(service);
+    for (const k of keys) if (k in b && !isAmount(b[k])) return res.status(400).json({ error: `${k} must be an amount of $0 or more.` });
+    const next = Object.fromEntries(keys.map(k => [k, k in b ? money(b[k]) : cur[k]]));
+    db.prepare('UPDATE unit_rates SET base=?,unit_moderate=?,unit_heavy=?,build_moderate=?,build_heavy=?,updated_by=?,updated_at=? WHERE service=?')
+      .run(next.base, next.unit_moderate, next.unit_heavy, next.build_moderate, next.build_heavy, who(req), now(), service);
+    logAction(req, 'changed rate card', 'unit_rate', 0, `${service}: ${keys.map(k => `${k} ${cur[k]} → ${next[k]}`).join(', ')}`);
+    res.json({ rate: rateFor(service) });
+  });
+
+  // ---- Create a request: one new project for the selected units ----
+  app.post('/api/admin/unit-requests', auth, (req, res) => {
+    if (!canRun(req)) return res.status(403).json({ error: 'Only an owner, manager or supervisor can create a unit request.' });
+    const b = req.body || {};
+    const src = db.prepare('SELECT * FROM projects WHERE id=?').get(Number(b.source_project_id));
+    if (!src) return res.status(404).json({ error: 'Project not found.' });
+    const service = String(b.service || '');
+    if (!SERVICES.includes(service)) return res.status(400).json({ error: 'Choose Touch-up, Move-in or Move-out.' });
+    const unitCond = b.unit_condition || 'Light', buildCond = b.build_condition || 'Light';
+    if (!CONDITIONS.includes(unitCond) || !CONDITIONS.includes(buildCond)) return res.status(400).json({ error: 'Conditions must be Light, Moderate or Heavy.' });
+    const ids = [...new Set((Array.isArray(b.project_unit_ids) ? b.project_unit_ids : []).map(Number).filter(Number.isFinite))];
+    if (!ids.length) return res.status(400).json({ error: 'Select at least one unit.' });
+    if (ids.length > 200) return res.status(400).json({ error: 'Select up to 200 units in one request.' });
+    const units = ids.map(id => db.prepare('SELECT * FROM project_units WHERE id=? AND project_id=? AND active=1').get(id, src.id));
+    if (units.some(u => !u)) return res.status(400).json({ error: 'Every selected unit must be an active unit on this project.' });
+    // Price overrides: a changed amount needs a reason.
+    const over = new Map((Array.isArray(b.amounts) ? b.amounts : []).map(x => [Number(x.project_unit_id), x]));
+    for (const u of units) {
+      const x = over.get(u.id); if (!x) continue;
+      if (!isAmount(x.amount)) return res.status(400).json({ error: `The amount for unit ${u.unit_number} must be $0 or more.` });
+      if (money(x.amount) !== priceFor(service, unitCond, buildCond) && !clean(x.reason, 300)) return res.status(400).json({ error: `Give a reason for changing the price of unit ${u.unit_number}.` });
+    }
+    const t = now();
+    const name = clean(b.name, 200) || `${service}: ${src.name || 'project'} (${units.length} unit${units.length === 1 ? '' : 's'})`;
+    const pid = db.prepare("INSERT INTO projects(customer_id,customer_name,company,name,site_address,status,progress,property_id,created_at,updated_at) VALUES(?,?,?,?,?,'Planning',0,?,?,?)")
+      .run(src.customer_id || null, src.customer_name || '', src.company || '', name, src.site_address || '', src.property_id || null, t, t).lastInsertRowid;
+    const rows = [];
+    for (const u of units) {
+      const rate = priceFor(service, unitCond, buildCond);
+      const x = over.get(u.id);
+      const amount = x && isAmount(x.amount) ? money(x.amount) : rate;
+      const label = [u.unit_type, u.unit_number, u.floor && `floor ${u.floor}`, u.area].filter(Boolean).join(' ');
+      const rid = db.prepare('INSERT INTO unit_requests(source_project_id,request_project_id,customer_id,project_unit_id,unit_label,service,unit_condition,build_condition,rate_amount,amount,amount_reason,status,token,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+        .run(src.id, pid, src.customer_id || null, u.id, label, service, unitCond, buildCond, rate, amount, x && amount !== rate ? clean(x.reason, 300) : null, 'Quoted', crypto.randomBytes(16).toString('hex'), who(req), t, t).lastInsertRowid;
+      rows.push(rid);
+    }
+    logAction(req, 'created unit request', 'project', pid, `${service} for ${units.length} unit(s) from project #${src.id}; unit ${unitCond}, build ${buildCond}`);
+    res.status(201).json({ project_id: pid, request_ids: rows, total: money(db.prepare(`SELECT COALESCE(SUM(amount),0) t FROM unit_requests WHERE request_project_id=?`).get(pid).t) });
+  });
+
+  // ---- List requests on a project, or all open ones ----
+  app.get('/api/admin/unit-requests', auth, (req, res) => {
+    const pid = req.query.source_project_id ? Number(req.query.source_project_id) : null;
+    const rows = pid
+      ? db.prepare('SELECT * FROM unit_requests WHERE source_project_id=? ORDER BY id').all(pid)
+      : db.prepare('SELECT * FROM unit_requests ORDER BY id DESC LIMIT 300').all();
+    res.json({ requests: rows.map(r => ({ ...r, token: undefined })) });
+  });
+
+  // ---- Change a price or a condition before approval (a changed amount needs a reason) ----
+  app.patch('/api/admin/unit-requests/:id', auth, (req, res) => {
+    if (!canRun(req)) return res.status(403).json({ error: 'Only an owner, manager or supervisor can change a unit request.' });
+    const r = db.prepare('SELECT * FROM unit_requests WHERE id=?').get(Number(req.params.id));
+    if (!r) return res.status(404).json({ error: 'Request not found.' });
+    if (r.status !== 'Quoted') return res.status(409).json({ error: 'This request is already approved, so its price is fixed.' });
+    const b = req.body || {};
+    const unitCond = CONDITIONS.includes(b.unit_condition) ? b.unit_condition : r.unit_condition;
+    const buildCond = CONDITIONS.includes(b.build_condition) ? b.build_condition : r.build_condition;
+    const rate = priceFor(r.service, unitCond, buildCond);
+    let amount = 'amount' in b ? (isAmount(b.amount) ? money(b.amount) : null) : money(rate);
+    if (amount === null) return res.status(400).json({ error: 'The amount must be $0 or more.' });
+    const reason = clean(b.reason, 300) || null;
+    if (amount !== rate && !reason) return res.status(400).json({ error: 'Give a reason for a price that differs from the rate card.' });
+    const t = now();
+    db.prepare('UPDATE unit_requests SET unit_condition=?,build_condition=?,rate_amount=?,amount=?,amount_reason=?,updated_at=? WHERE id=?')
+      .run(unitCond, buildCond, rate, amount, amount !== rate ? reason : null, t, r.id);
+    logAction(req, 'changed unit request', 'unit_request', r.id, `${r.unit_label}: ${r.amount} → ${amount}${amount !== rate ? ` (${reason})` : ''}; unit ${unitCond}, build ${buildCond}`);
+    res.json({ request: { ...db.prepare('SELECT * FROM unit_requests WHERE id=?').get(r.id), token: undefined } });
+  });
+
+  // ---- Approval recorded by staff: by phone, email, or the owner ----
+  app.post('/api/admin/unit-requests/:id/approve', auth, (req, res) => {
+    if (!canRun(req)) return res.status(403).json({ error: 'Only an owner, manager or supervisor can record an approval.' });
+    const r = db.prepare('SELECT * FROM unit_requests WHERE id=?').get(Number(req.params.id));
+    if (!r) return res.status(404).json({ error: 'Request not found.' });
+    if (r.status !== 'Quoted') return res.status(409).json({ error: 'This request is already approved.' });
+    const b = req.body || {};
+    const method = String(b.method || '');
+    if (!['phone', 'email', 'owner'].includes(method)) return res.status(400).json({ error: 'Choose how the approval was given: phone, email, or owner.' });
+    const by = clean(b.by, 200);
+    if (!by) return res.status(400).json({ error: method === 'owner' ? 'Say who approved it.' : 'Say who gave the approval on the phone or by email.' });
+    const note = clean(b.note, 500) || null;
+    const t = now();
+    db.prepare("UPDATE unit_requests SET status='Approved', approval_method=?, approved_by=?, approval_note=?, approved_at=?, recorded_by=?, updated_at=? WHERE id=?")
+      .run(method, by, note, t, who(req), t, r.id);
+    logAction(req, 'approved unit request', 'unit_request', r.id, `${r.unit_label} ${r.service} $${r.amount}: approved by ${by} (${method}), recorded by ${who(req)}${note ? ` — ${note}` : ''}`);
+    res.json({ ok: true, status: 'Approved' });
+  });
+
+  // ---- Client approval by the link (public, the token is the only key; the page shows only this request) ----
+  app.get('/api/unit-requests/:token', (req, res) => {
+    const r = db.prepare('SELECT * FROM unit_requests WHERE token=?').get(String(req.params.token || ''));
+    if (!r) return res.status(404).json({ error: 'Not found.' });
+    res.json({ request: publicView(r) });
+  });
+  app.post('/api/unit-requests/:token/approve', (req, res) => {
+    const r = db.prepare('SELECT * FROM unit_requests WHERE token=?').get(String(req.params.token || ''));
+    if (!r) return res.status(404).json({ error: 'Not found.' });
+    if (r.status !== 'Quoted') return res.status(409).json({ error: 'This request is already approved.' });
+    const name = clean((req.body || {}).name, 200);
+    if (!name) return res.status(400).json({ error: 'Type your name to approve.' });
+    const t = now();
+    db.prepare("UPDATE unit_requests SET status='Approved', approval_method='link', approved_by=?, approved_at=?, updated_at=? WHERE id=?").run(name, t, t, r.id);
+    logAction({ user: { email: 'client-link' } }, 'approved unit request', 'unit_request', r.id, `${r.unit_label} ${r.service} $${r.amount}: approved through the link by ${name}`);
+    res.json({ ok: true, status: 'Approved' });
+  });
+};
+
+module.exports.SERVICES = SERVICES;
+module.exports.CONDITIONS = CONDITIONS;
