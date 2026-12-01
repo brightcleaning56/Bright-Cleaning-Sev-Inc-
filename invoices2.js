@@ -85,11 +85,46 @@ module.exports = function mountInvoices(app, ctx) {
     logAction(req, 'reviewed invoice', 'invoice', inv.id, `${inv.invoice_number} ${money(inv.amount)} reviewed; ready to send`);
     res.json({ ok: true, reviewed_by: who(req), reviewed_at: now() });
   });
+  // Owner or manager override on a draft that has not gone out: change the amount, tax, due date or lines, with a required reason.
+  // Lines must add up to the amount. The review is cleared so the changed figures are reviewed again before sending.
+  app.post('/api/admin/invoices/:id/override', auth, (req, res) => {
+    if (!['owner', 'manager'].includes(roleOf(req))) return res.status(403).json({ error: 'Only an owner or manager can override an invoice.' });
+    const inv = get(req.params.id); if (!inv) return res.status(404).json({ error: 'Invoice not found.' });
+    if (inv.sent_at || inv.status !== 'Draft') return res.status(409).json({ error: 'Only a draft that has not been sent can be overridden. For a sent invoice, void it and create a new one.' });
+    const b = req.body || {};
+    const reason = clean(b.reason, 500);
+    if (!reason) return res.status(400).json({ error: 'Give a reason for the override. It is kept on the invoice history.' });
+    const before = { amount: money2(inv.amount), tax: money2(inv.tax_amount), due: inv.due_date || '', lines: inv.line_items || '[]' };
+    let lines = null;
+    if (Array.isArray(b.line_items)) {
+      lines = b.line_items.filter(x => x && (x.service || x.amount)).map(x => ({ service: clean(x.service, 300) || 'Service', amount: money2(x.amount), ...(x.detail ? { detail: clean(x.detail, 200) } : {}) }));
+      if (lines.some(x => !Number.isFinite(x.amount))) return res.status(400).json({ error: 'Every line needs an amount.' });
+      if (!lines.length) return res.status(400).json({ error: 'An invoice needs at least one line.' });
+    }
+    const linesTotal = lines ? money2(lines.reduce((t, x) => t + x.amount, 0)) : null;
+    const amount = b.amount !== undefined && b.amount !== '' ? money2(b.amount) : (linesTotal !== null ? linesTotal : money2(inv.amount));
+    if (!Number.isFinite(amount) || amount < 0) return res.status(400).json({ error: 'Enter an amount of zero or more.' });
+    if (linesTotal !== null && Math.abs(linesTotal - amount) >= 0.005) return res.status(400).json({ error: `The lines add up to ${money(linesTotal)} but the amount is ${money(amount)}. Make them match.` });
+    const tax = b.tax_amount !== undefined && b.tax_amount !== '' ? money2(b.tax_amount) : money2(inv.tax_amount);
+    if (!Number.isFinite(tax) || tax < 0) return res.status(400).json({ error: 'Enter a tax amount of zero or more.' });
+    const due = b.due_date !== undefined && b.due_date !== '' ? String(b.due_date) : (inv.due_date || '');
+    if (due && !/^\d{4}-\d{2}-\d{2}$/.test(due)) return res.status(400).json({ error: 'Due date must be a date like 2027-01-31.' });
+    const linesJson = lines ? JSON.stringify(lines) : inv.line_items;
+    db.prepare('UPDATE invoices SET amount=?, tax_amount=?, due_date=?, line_items=?, reviewed_by=NULL, reviewed_at=NULL WHERE id=?').run(amount, tax, due, linesJson, inv.id);
+    const changed = [];
+    if (before.amount !== amount) changed.push(`amount ${money(before.amount)} → ${money(amount)}`);
+    if (before.tax !== tax) changed.push(`tax ${money(before.tax)} → ${money(tax)}`);
+    if (before.due !== due) changed.push(`due ${before.due || '—'} → ${due || '—'}`);
+    if (lines && String(before.lines) !== linesJson) changed.push(`lines ${JSON.parse(before.lines || '[]').length} → ${lines.length}`);
+    logAction(req, 'overrode invoice', 'invoice', inv.id, `${inv.invoice_number}: ${changed.join('; ') || 'no figure changed'} — reason: ${reason}; review cleared`);
+    res.json({ ok: true, invoice: db.prepare('SELECT * FROM invoices WHERE id=?').get(inv.id), changed });
+  });
   // Who did what on this invoice, newest first: created, edited, sent (or the send failed), payments and refunds, recipient changes.
   app.get('/api/admin/invoices/:id/activity', auth, (req, res) => {
     const inv = get(req.params.id); if (!inv) return res.status(404).json({ error: 'Invoice not found.' });
     const rows = db.prepare("SELECT actor, action, details, created_at FROM audit_log WHERE entity='invoice' AND entity_id=? ORDER BY id DESC LIMIT 200").all(inv.id);
-    res.json({ invoice: { id: inv.id, number: inv.invoice_number, status: inv.status, sent_at: inv.sent_at, sent_to: inv.sent_to, send_count: inv.send_count || 0, recipients: inv.recipients || '' }, activity: rows });
+    res.json({ invoice: { id: inv.id, number: inv.invoice_number, status: inv.status, sent_at: inv.sent_at, sent_to: inv.sent_to, send_count: inv.send_count || 0, recipients: inv.recipients || '',
+      amount: money2(inv.amount), tax_amount: money2(inv.tax_amount), due_date: inv.due_date || '', lines: parseLines(inv) }, activity: rows });
   });
   // Stored as text, one address per line (commas and semicolons also work when typed).
   const recipientsOf = inv => String(inv.recipients || '').split(/[\s,;]+/).map(x => x.trim().toLowerCase()).filter(Boolean);

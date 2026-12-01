@@ -6888,6 +6888,7 @@
     try { d = await api(`/api/admin/invoices/${id}/activity`); } catch (e) { return toast(e.message, true); }
     try { w9 = await api('/api/admin/company/w9'); } catch { w9 = { on_file: false }; }
     const inv = d.invoice;
+    const canOverride = !!state.me && ['owner', 'manager'].includes(state.me.role);
     const sent = inv.sent_at ? `Sent ${esc(fmtWhen(inv.sent_at))} to ${esc(inv.sent_to || '—')}${inv.send_count > 1 ? ` (${inv.send_count} times)` : ''}` : 'Not sent yet';
     const review = inv.reviewed_by ? `Reviewed by ${esc(inv.reviewed_by)}${inv.reviewed_at ? ' · ' + esc(fmtWhen(inv.reviewed_at)) : ''}` : 'Not reviewed yet';
     const others = inv.recipients ? inv.recipients.split(/\n|,/).map(x => x.trim()).filter(Boolean).map(esc).join(', ') : '';
@@ -6898,10 +6899,32 @@
         <p><b>Review:</b> ${review}</p>
         <p><b>Also copied to:</b> ${others || 'No other billing emails'}</p>
         <p><b>W-9:</b> ${w9.on_file ? 'On file. It goes out with every invoice email.' : '<span class="badge red">Not on file. Sending is blocked until it is uploaded in Settings.</span>'}</p>
+        ${canOverride && inv.status === 'Draft' && !inv.sent_at ? `<h3 class="secth">Owner override</h3>
+        <p class="muted">Change this draft's figures. A reason is required and is kept in the history. The review is cleared, so it must be reviewed again before it is sent.</p>
+        <form id="ovForm" class="inl">
+          <div><label>Amount before tax ($)</label><input name="amount" type="number" step="0.01" min="0" value="${Number(inv.amount).toFixed(2)}"></div>
+          <div><label>Sales tax ($)</label><input name="tax_amount" type="number" step="0.01" min="0" value="${Number(inv.tax_amount).toFixed(2)}"></div>
+          <div><label>Due date</label><input name="due_date" type="date" value="${esc(inv.due_date)}"></div>
+          <div class="wide"><label>Lines (one per line: service | amount)</label><textarea name="lines" rows="5">${esc(inv.lines.map(l => `${l.service} | ${Number(l.amount).toFixed(2)}`).join('\n'))}</textarea></div>
+          <div class="wide"><label>Reason (required)</label><input name="reason" required maxlength="500" placeholder="Why the figures change"></div>
+          <div class="wide"><button class="btn" type="submit">Save override</button></div>
+        </form>` : ''}
         <h3 class="secth">Activity (${d.activity.length})</h3>
         ${d.activity.length ? '<ul class="tl">' + d.activity.map(a => `<li><small class="muted">${esc(fmtWhen(a.created_at))} · ${esc(a.actor || '')}</small><br><b>${esc(a.action)}</b>${a.details ? ' — ' + esc(a.details) : ''}</li>`).join('') + '</ul>' : '<p class="muted">Nothing recorded yet.</p>'}`,
       footer: '<button class="btn ghost" data-close>Close</button>',
     });
+    const ov = document.querySelector('#drawerRoot #ovForm');
+    if (ov) ov.onsubmit = async ev => {
+      ev.preventDefault();
+      const f = ov.elements;
+      const lines = f.lines.value.split('\n').map(x => x.trim()).filter(Boolean).map(x => { const [service, amt] = x.split('|').map(s => (s || '').trim()); return { service: service || 'Service', amount: Number(amt) }; });
+      if (lines.some(l => !Number.isFinite(l.amount))) return toast('Every line needs an amount after the | sign.', true);
+      try {
+        const out = await api(`/api/admin/invoices/${id}/override`, { method: 'POST', json: { amount: f.amount.value, tax_amount: f.tax_amount.value, due_date: f.due_date.value, line_items: lines, reason: f.reason.value.trim() } });
+        toast(out.changed && out.changed.length ? 'Override saved: ' + out.changed.join('; ') : 'Override saved');
+        showInvoiceHistory(id);
+      } catch (e) { toast(e.message, true); }
+    };
   }
   function openDrawer({ title, sub, body, footer }) {
     lastFocus = document.activeElement;
