@@ -74,6 +74,26 @@ module.exports = function mountChangeOrders(app, ctx) {
     res.json({ ok: true, status: 'Approved', contract_value: money(r.new_value) });
   });
 
+  // ---- Correct how an approved change was recorded (owner only). The price is not changed; the method, the approver and a note are.
+  // Every correction keeps the old values in the log.
+  app.post('/api/admin/change-orders/:id/correct-approval', auth, (req, res) => {
+    if (roleOf(who(req)) !== 'owner') return res.status(403).json({ error: 'Only the owner can correct how a change was approved.' });
+    const r = db.prepare('SELECT * FROM change_orders WHERE id=?').get(Number(req.params.id));
+    if (!r) return res.status(404).json({ error: 'Change order not found.' });
+    if (r.status !== 'Approved') return res.status(409).json({ error: 'Only an approved change order can be corrected.' });
+    const b = req.body || {};
+    const method = String(b.method || '');
+    if (!APPROVAL_METHODS.includes(method)) return res.status(400).json({ error: 'Choose how the approval was given: phone, email, or owner.' });
+    const by = clean(b.by, 200);
+    if (!by) return res.status(400).json({ error: 'Say who gave the approval.' });
+    const note = clean(b.note, 500) || null;
+    const before = `${r.approval_method || 'none'} by ${r.approved_by || 'nobody'}`;
+    db.prepare('UPDATE change_orders SET approval_method=?, approved_by=?, approval_note=?, recorded_by=?, updated_at=? WHERE id=?')
+      .run(method, by, note, who(req), now(), r.id);
+    logAction(req, 'corrected change order approval', 'contract', r.contract_id, `change order ${r.id}: was ${before}; now ${method} by ${by}${note ? ' (' + note + ')' : ''}. Price not changed.`);
+    res.json({ ok: true, approval_method: method, approved_by: by });
+  });
+
   // ---- Cancel a pending change (owner or manager) ----
   app.post('/api/admin/change-orders/:id/cancel', auth, (req, res) => {
     if (!canMoney(req)) return res.status(403).json({ error: 'Only an owner or manager can cancel a change order.' });

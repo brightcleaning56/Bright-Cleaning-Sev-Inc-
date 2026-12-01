@@ -88,6 +88,13 @@ const srv = app.listen(0, async () => {
     check('a cancelled change does not change the price', db.prepare('SELECT value FROM contracts WHERE id=1').get().value === 15500, null);
     const cancelAgain = await call('POST', `/api/admin/change-orders/${pend2.id}/cancel`, {});
     check('a cancelled change cannot be cancelled again', cancelAgain.s === 409, cancelAgain);
+    // Correcting how an approved change was recorded: owner only, price unchanged, old values logged.
+    const byManager = await call('POST', '/api/admin/change-orders/' + pending.id + '/correct-approval', { method: 'owner', by: 'Eric Moore' }, 'manager@x.test');
+    check('a manager cannot correct an approval', byManager.s === 403, byManager);
+    const corr = await call('POST', '/api/admin/change-orders/' + pending.id + '/correct-approval', { method: 'phone', by: 'Eric Moore', note: 'Owner approved over the phone' });
+    check('the owner can correct the recorded method and approver', corr.s === 200 && corr.j.approval_method === 'phone', corr);
+    check('correcting the record does not change the price', db.prepare('SELECT value FROM contracts WHERE id=1').get().value === 15500, null);
+    check('the correction is logged with the old values', logs.some(l => l.action === 'corrected change order approval' && /was phone approval|was .* by/.test(l.detail)), logs.slice(-1));
     void c2;
   } catch (e) {
     check('change order flow runs', false, String(e && e.message));
