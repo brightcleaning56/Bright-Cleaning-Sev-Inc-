@@ -204,7 +204,8 @@ module.exports = function mountCRM(app, ctx) {
     const marks = ids.map(() => '?').join(',');
     const inProjects = (sql, tail = '') => (ids.length ? one(`${sql} WHERE project_id IN (${marks}) ${tail}`, ...ids) : []);
     const units = has('project_units') ? inProjects('SELECT id, project_id, unit_type, unit_number, building, floor, area, room, unit_detail FROM project_units', 'AND active=1 ORDER BY project_id, building, floor, unit_number LIMIT 500') : [];
-    const photos = has('documents') ? inProjects('SELECT id, project_id, title, file_name, file_url, created_at FROM documents', "AND kind='Photos' ORDER BY id DESC LIMIT 200") : [];
+    // Each photo shows its title, and its unit (with stage and area) when it is linked to one.
+    const photos = has('documents') && ids.length ? one(`SELECT d.id, d.project_id, d.title, d.file_name, d.file_url, d.created_at, d.unit_stage, d.unit_area, vu.unit_number, vu.floor FROM documents d LEFT JOIN visit_units vu ON vu.id=d.unit_id WHERE d.project_id IN (${marks}) AND d.kind='Photos' ORDER BY vu.unit_number IS NULL, vu.unit_number, d.id DESC LIMIT 300`, ...ids) : [];
     const inspections = has('inspections') ? inProjects('SELECT id, project_id, area, date, status, passed, score FROM inspections', 'ORDER BY date DESC LIMIT 100') : [];
     const requests = has('unit_requests') && ids.length ? one(`SELECT id, source_project_id, request_project_id, unit_label, service, amount, status, approval_method, approved_by, approved_at FROM unit_requests WHERE source_project_id IN (${marks}) ORDER BY id DESC LIMIT 300`, ...ids) : [];
     res.json({ property: p, projects, units, photos, inspections, unit_requests: requests });
