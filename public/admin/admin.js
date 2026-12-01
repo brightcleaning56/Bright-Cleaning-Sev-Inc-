@@ -1699,8 +1699,10 @@
           <h3 class="secth">Photos (${pd.photos.length})</h3>${pd.photos.length ? pd.photos.map(x => `<div style="font-size:13px;margin:3px 0"><button class="linklike" data-pph="${x.id}">${esc(x.title || x.file_name || 'Photo')}</button> <small class="muted">${x.unit_number ? `Unit ${esc(x.unit_number)}${x.unit_stage ? ' · ' + esc(x.unit_stage) : ''}${x.unit_area ? ' · ' + esc(x.unit_area) : ''}` : 'Not linked to a unit'}${x.created_at ? ' · ' + esc(fmtDate(x.created_at)) : ''}</small></div>`).join('') : '<p class="muted">No photos yet.</p>'}
           <h3 class="secth">Inspections (${pd.inspections.length})</h3>${rowsOr(pd.inspections.map(x => `<tr><td>${fmtDate(x.date)}</td><td>${esc(x.area)}</td><td>${x.passed == null ? 'Not recorded' : x.passed ? 'Passed' : 'Failed'}</td></tr>`), ['Date', 'Area', 'Result'], 'No inspections yet.')}
           <h3 class="secth">Unit requests (${pd.unit_requests.length})</h3>${rowsOr(pd.unit_requests.map(x => `<tr><td>${esc(x.unit_label || '')}</td><td>${esc(x.service)}</td><td>${money(x.amount)}</td><td>${esc(x.status)}${x.approval_method ? ' · ' + esc(x.approval_method) : ''}</td></tr>`), ['Unit', 'Service', 'Amount', 'Status'], 'No unit requests yet.')}
+          ${pd.projects.length ? `<p class="muted" style="margin-top:8px">A request is built from the units on one project. Open the project, tick its units, then price and create the request there.</p>${pd.projects.map(x => `<button class="btn small ghost" data-reqproj="${x.id}" type="button">Request work on ${esc(x.name)}</button>`).join(' ')}` : ''}
         </div>`;
         box.querySelectorAll('[data-openproj]').forEach(r => r.onclick = () => openProject(Number(r.dataset.openproj)));
+        box.querySelectorAll('[data-reqproj]').forEach(b => b.onclick = () => openProject(Number(b.dataset.reqproj), 'units'));
         box.querySelectorAll('[data-pph]').forEach(b => b.onclick = () => { const x = pd.photos.find(y => y.id === Number(b.dataset.pph)); if (x) downloadFile({ name: x.file_name || x.title, url: x.file_url }); });
         box.scrollIntoView({ behavior: 'smooth', block: 'start' });
       };
