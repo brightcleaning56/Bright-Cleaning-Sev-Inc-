@@ -3597,11 +3597,11 @@
         ['invoice_number', 'Invoice number *', 'text', { required: true }], ['project_id', 'Project #', 'number'],
         ['customer_name', 'Customer contact'], ['company', 'Company'],
         ['email', 'Billing email', 'email', { wide: true, hint: 'Needed for automatic payment reminders.' }],
+        ['recipients', 'Other billing emails (one per line: accounting, point of contact)', 'textarea', { wide: true, hint: 'Each address gets the invoice email along with the billing email. Up to 10.' }],
         ['issue_date', 'Invoice date', 'date'], ['due_date', 'Due date', 'date'],
         ['amount', 'Amount ($) *', 'number', { required: true }], ['paid_amount', 'Paid to date ($)', 'number'],
         ['status', 'Status', 'select', { list: STATUS.invoices }],
         ['line_items', 'Services billed (one per line: service | amount)', 'textarea', { wide: true, hint: 'Example: Windows, interior and exterior | 1800 (new line) Hallways | 650 (new line) Flooring | 1200. The invoice total is the sum of these lines.' }],
-        ['recipients', 'Also email copies to (one address per line: accounting, point of contact)', 'textarea', { wide: true, hint: 'Each address gets the invoice email along with the billing email. Up to 10.' }],
         ['notes', 'Description / notes (shown on the printed invoice)', 'textarea', { wide: true }]
       ],
       search: r => [r.invoice_number, r.customer_name, r.company, r.notes],
