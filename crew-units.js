@@ -405,6 +405,28 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
     res.json(out);
   });
   // Edit a register unit, or take it off the list (active = false). A unit with work on a job cannot be removed.
+  // Everything about one unit in one place: its details, every job it was on (who worked it, what was done, what is left),
+  // its photos, its history, and any inspection that names it. Photos carry their file so they can be opened.
+  app.get('/api/admin/pm/project-units/:uid/detail', auth, (req, res) => {
+    const u = db.prepare('SELECT * FROM project_units WHERE id=?').get(Number(req.params.uid));
+    if (!u) return res.status(404).json({ error: 'Unit not found.' });
+    const proj = db.prepare('SELECT id, name, status, site_address FROM projects WHERE id=?').get(u.project_id) || null;
+    const fileOf = id => { try { return db.prepare('SELECT file_url, file_name FROM documents WHERE id=?').get(id) || {}; } catch { return {}; } };
+    const jobs = db.prepare(`SELECT vu.id, vu.visit_id, v.title AS job_title, v.date AS job_date, v.status AS job_status, v.review_status AS job_review
+      FROM visit_units vu JOIN visits v ON v.id=vu.visit_id WHERE vu.project_unit_id=? ORDER BY v.date DESC, vu.id DESC LIMIT 100`).all(u.id)
+      .map(row => {
+        const vu = db.prepare('SELECT * FROM visit_units WHERE id=?').get(row.id);
+        const view = unitView(vu);
+        const crew = db.prepare('SELECT e.name FROM visit_crew vc JOIN employees e ON e.id=vc.employee_id WHERE vc.visit_id=?').all(row.visit_id).map(r => r.name);
+        return { ...view, photos: view.photos.map(ph => ({ ...ph, ...fileOf(ph.id) })),
+          job: { id: row.visit_id, title: row.job_title, date: row.job_date, status: row.job_status, review_status: row.job_review }, crew,
+          left_to_do: [...view.progress.before_missing.map(a => `Before photo: ${a}`), ...view.progress.after_missing.map(a => `After photo: ${a}`),
+            ...view.checklist.filter(x => !x.done).map(x => `Checklist: ${x.text || x.title || ''}`), ...(view.review_note ? [`Office note: ${view.review_note}`] : [])] };
+      });
+    let inspections = [];
+    try { inspections = db.prepare('SELECT id, area, date, status, passed, score FROM inspections WHERE project_id=? AND area LIKE ? ORDER BY date DESC LIMIT 50').all(u.project_id, `%${u.unit_number}%`); } catch { inspections = []; }
+    res.json({ unit: u, project: proj, jobs, inspections });
+  });
   app.patch('/api/admin/pm/project-units/:uid', auth, (req, res) => {
     const u = db.prepare('SELECT * FROM project_units WHERE id=?').get(Number(req.params.uid));
     if (!u) return res.status(404).json({ error: 'Unit not found.' });
