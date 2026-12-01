@@ -3601,12 +3601,13 @@
         ['amount', 'Amount ($) *', 'number', { required: true }], ['paid_amount', 'Paid to date ($)', 'number'],
         ['status', 'Status', 'select', { list: STATUS.invoices }],
         ['line_items', 'Services billed (one per line: service | amount)', 'textarea', { wide: true, hint: 'Example: Windows, interior and exterior | 1800 (new line) Hallways | 650 (new line) Flooring | 1200. The invoice total is the sum of these lines.' }],
+        ['recipients', 'Also email copies to (one address per line: accounting, point of contact)', 'textarea', { wide: true, hint: 'Each address gets the invoice email along with the billing email. Up to 10.' }],
         ['notes', 'Description / notes (shown on the printed invoice)', 'textarea', { wide: true }]
       ],
       search: r => [r.invoice_number, r.customer_name, r.company, r.notes],
       row: r => {
         const bal = Math.max(0, Number(r.amount || 0) - Number(r.paid_amount || 0));
-        return `<td><b>${esc(r.invoice_number)}</b>${r.project_id ? `<small>Project #${esc(r.project_id)}</small>` : ''}</td><td>${custBtn(r, r.company || r.customer_name || '—')}</td><td>${fmtDate(r.due_date)}</td><td class="num">${money(r.amount)}</td><td class="num">${bal ? `<b>${money(bal)}</b>` : money(0)}</td><td>${badge(invoiceState(r))}</td><td><div class="rowactions">${bal && !['Void', 'Draft'].includes(r.status) ? `<button class="btn small ghost" data-pay="${r.id}">Record payment</button>` : ''}</div></td>`;
+        return `<td><b>${esc(r.invoice_number)}</b>${r.project_id ? `<small>Project #${esc(r.project_id)}</small>` : ''}</td><td>${custBtn(r, r.company || r.customer_name || '—')}</td><td>${fmtDate(r.due_date)}</td><td class="num">${money(r.amount)}</td><td class="num">${bal ? `<b>${money(bal)}</b>` : money(0)}</td><td>${badge(invoiceState(r) === 'Draft' ? 'Waiting for review' : invoiceState(r))}</td><td><div class="rowactions">${bal && !['Void', 'Draft'].includes(r.status) ? `<button class="btn small ghost" data-pay="${r.id}">Record payment</button>` : ''}</div></td>`;
       },
       cols: 7
     }

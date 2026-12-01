@@ -11,7 +11,7 @@ const w9Info = () => { try { const st = fs.statSync(W9_FILE); return { on_file: 
 module.exports = function mountInvoices(app, ctx) {
   const { db, auth, logAction, clean, adminEmail, getMailer } = ctx;
   const cols = db.prepare('PRAGMA table_info(invoices)').all().map(c => c.name);
-  for (const [c, t] of [['sent_at', 'TEXT'], ['sent_to', 'TEXT'], ['send_count', 'INTEGER DEFAULT 0'], ['over_contract_reason', 'TEXT'], ['terms', 'TEXT']])
+  for (const [c, t] of [['sent_at', 'TEXT'], ['sent_to', 'TEXT'], ['send_count', 'INTEGER DEFAULT 0'], ['over_contract_reason', 'TEXT'], ['terms', 'TEXT'], ['recipients', 'TEXT']])
     if (!cols.includes(c)) db.exec(`ALTER TABLE invoices ADD COLUMN ${c} ${t}`);
   const now = () => new Date().toISOString(), today = () => require('./bizdate').today();
   const who = req => (req.user && req.user.email) || null;
@@ -73,6 +73,22 @@ module.exports = function mountInvoices(app, ctx) {
   // Sends run one at a time, so two invoices on one contract cannot both pass the cap before either one is marked sent.
   let sendQueue = Promise.resolve();
   const serialSend = fn => (req, res) => { const run = sendQueue.then(() => fn(req, res)); sendQueue = run.catch(() => {}); return run; };
+  // Extra addresses for this invoice (accounting, the point of contact, and so on). Each is copied on the invoice email.
+  const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+  // Stored as text, one address per line (commas and semicolons also work when typed).
+  const recipientsOf = inv => String(inv.recipients || '').split(/[\s,;]+/).map(x => x.trim().toLowerCase()).filter(Boolean);
+  app.post('/api/admin/invoices/:id/recipients', auth, (req, res) => {
+    const inv = db.prepare('SELECT * FROM invoices WHERE id=?').get(Number(req.params.id)); if (!inv) return res.status(404).json({ error: 'Invoice not found.' });
+    const raw = (req.body || {}).emails;
+    const list = (Array.isArray(raw) ? raw : String(raw || '').split(/[\s,;]+/)).map(x => String(x || '').trim().toLowerCase()).filter(Boolean);
+    const bad = list.filter(x => !EMAIL_RE.test(x));
+    if (bad.length) return res.status(400).json({ error: `These are not valid email addresses: ${bad.join(', ')}` });
+    const unique = [...new Set(list)];
+    if (unique.length > 10) return res.status(400).json({ error: 'Add up to 10 email addresses.' });
+    db.prepare('UPDATE invoices SET recipients=? WHERE id=?').run(unique.join('\n'), inv.id);
+    logAction(req, 'updated', 'invoice', inv.id, `${inv.invoice_number}: recipients ${unique.join(', ') || 'none'}`);
+    res.json({ ok: true, recipients: unique });
+  });
   app.post('/api/admin/invoices/:id/send', auth, serialSend(async (req, res) => {
     const inv = get(req.params.id); if (!inv) return res.status(404).json({ error: 'Invoice not found.' });
     if (sendingNow.has(inv.id)) return res.status(409).json({ error: 'This invoice is already being sent. Wait a moment, then check the invoice before sending again.' });
@@ -87,6 +103,8 @@ module.exports = function mountInvoices(app, ctx) {
     if (k0 && !waived && !['Signed', 'Executed', 'Fully signed'].includes(k0.signature_status)) return res.status(409).json({ error: `Contract "${k0.title || '#' + k0.id}" is not signed yet, so this invoice cannot be sent. Get the signed agreement first.` });
     const to = clean(b.to, 254) || inv.email || (inv.customer_id && (db.prepare('SELECT email FROM customers WHERE id=?').get(inv.customer_id) || {}).email) || '';
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)) return res.status(400).json({ error: 'Add the customer’s billing email before sending.' });
+    // Every extra address on the invoice gets a copy of the same email.
+    const extraTo = [...new Set(recipientsOf(inv).filter(x => EMAIL_RE.test(x) && x.toLowerCase() !== to.toLowerCase()))];
     const chk = contractCheck(inv);
     let overReason = null; // saved only after the email has gone out
     if (!chk.ok) {
@@ -98,7 +116,7 @@ module.exports = function mountInvoices(app, ctx) {
     const w9 = w9Bytes(); if (!w9) return res.status(409).json({ error: 'Upload the company W-9 under Settings before sending invoices. It goes out with every invoice.' });
     const m = getMailer && getMailer(); if (!m) return res.status(503).json({ error: 'Email is not set up, so the invoice was not sent.' });
     try {
-      await m.sendMail({ from: process.env.FROM_EMAIL || process.env.SMTP_USER || adminEmail, to, subject: `Invoice ${inv.invoice_number} from Bright Cleaning Sev Inc. — ${money(Math.max(0, owedOf(inv).owed))} due ${inv.due_date}`,
+      await m.sendMail({ from: process.env.FROM_EMAIL || process.env.SMTP_USER || adminEmail, to, cc: extraTo.length ? extraTo.join(', ') : undefined, subject: `Invoice ${inv.invoice_number} from Bright Cleaning Sev Inc. — ${money(Math.max(0, owedOf(inv).owed))} due ${inv.due_date}`,
         text: `Hello${inv.customer_name ? ' ' + inv.customer_name : ''},\n\nPlease find invoice ${inv.invoice_number} attached.\nAmount: ${money(owedOf(inv).billed)}\nBalance due: ${money(Math.max(0, owedOf(inv).owed))}\nDue date: ${inv.due_date}\n\nThank you for your business.\nBright Cleaning Sev Inc.\nOffice +1 (515) 303-3024 · Eric Moore (Owner) 469-267-8472`,
         attachments: [{ filename: `${inv.invoice_number || 'invoice'}.pdf`, content: pdf(inv), contentType: 'application/pdf' }, { filename: 'Bright Cleaning Sev Inc W-9.pdf', content: w9, contentType: 'application/pdf' }] });
     } catch (e) {

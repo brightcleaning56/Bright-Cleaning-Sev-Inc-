@@ -377,6 +377,9 @@ module.exports = function mountPM(app, ctx) {
     syncStatus(get(p.id));
     res.json({ ok: true });
   });
+  // Due date: 30 days after the invoice is created, carried to the end of that month.
+  const invoiceDueDate = iso => { const d = new Date(new Date(iso).getTime() + 30 * 864e5); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).toISOString().slice(0, 10); };
+  app.locals.invoiceDueDate = invoiceDueDate;
   // One billing draft for the unbilled contract balance. Made once per project (when it completes, or by the owner); nothing is sent.
   function billingDraftFor(p, req) {
     if (p.billing_invoice_id && db.prepare('SELECT 1 FROM invoices WHERE id=?').get(p.billing_invoice_id)) return { existed: true, id: p.billing_invoice_id };
@@ -387,8 +390,13 @@ module.exports = function mountPM(app, ctx) {
     if (!(due > 0)) return { none: true, reason: k ? 'The contract value is already fully invoiced.' : 'There is no contract value to bill. Create the invoice manually.' };
     const y = new Date().getFullYear(), mx = db.prepare('SELECT invoice_number FROM invoices WHERE invoice_number LIKE ?').all(`BC-${y}-%`).reduce((m, r) => Math.max(m, Number(String(r.invoice_number).split('-')[2]) || 0), 0);
     const cust = p.customer_id ? db.prepare('SELECT * FROM customers WHERE id=?').get(p.customer_id) : null;
-    const id = db.prepare("INSERT INTO invoices(invoice_number,project_id,customer_name,company,email,amount,paid_amount,due_date,status,created_at) VALUES(?,?,?,?,?,?,0,?,'Draft',?)")
-      .run(`BC-${y}-${String(mx + 1).padStart(4, '0')}`, p.id, p.customer_name || (cust && cust.name) || (k && k.customer_name) || '', p.company || (cust && cust.company) || (k && k.company) || '', (cust && cust.email) || (k && k.email) || '', due, new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10), now()).lastInsertRowid;
+    // The services on the estimate carry onto the invoice (the office can still change them before sending).
+    const est = p.estimate_id ? db.prepare('SELECT line_items FROM estimates WHERE id=?').get(p.estimate_id) : null;
+    let estItems = []; try { estItems = JSON.parse((est && est.line_items) || '[]'); } catch { estItems = []; }
+    const services = (Array.isArray(estItems) ? estItems : []).filter(x => x && (x.description || x.amount)).map(x => ({ service: String(x.description || 'Cleaning services').slice(0, 200), amount: Number(x.amount) || 0 }));
+    const created = now();
+    const id = db.prepare("INSERT INTO invoices(invoice_number,project_id,customer_name,company,email,amount,paid_amount,due_date,status,created_at,line_items) VALUES(?,?,?,?,?,?,0,?,'Draft',?,?)")
+      .run(`BC-${y}-${String(mx + 1).padStart(4, '0')}`, p.id, p.customer_name || (cust && cust.name) || (k && k.customer_name) || '', p.company || (cust && cust.company) || (k && k.company) || '', (cust && cust.email) || (k && k.email) || '', due, invoiceDueDate(created), created, JSON.stringify(services)).lastInsertRowid;
     db.prepare('UPDATE projects SET billing_invoice_id=? WHERE id=?').run(id, p.id);
     logAction(req, 'handed off to billing', 'project', p.id, `${number(p)}: draft invoice #${id} for $${due.toFixed(2)} (not sent)`);
     return { id, amount: due };
