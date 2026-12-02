@@ -22,7 +22,8 @@ module.exports = function mountPM(app, ctx) {
   const cols = db.prepare('PRAGMA table_info(projects)').all().map(c => c.name);
   for (const [c, t] of [['customer_id', 'INTEGER'], ['property_id', 'INTEGER'], ['estimate_id', 'INTEGER'], ['service', 'TEXT'], ['frequency', 'TEXT'], ['budget', 'REAL DEFAULT 0'],
     ['actual_start', 'TEXT'], ['actual_end', 'TEXT'], ['readiness', "TEXT DEFAULT '{}'"], ['dispatch_approved_by', 'TEXT'], ['dispatch_approved_at', 'TEXT'], ['contract_waiver', 'TEXT'],
-    ['site_info', "TEXT DEFAULT '{}'"], ['hold_reason', 'TEXT'], ['signoff_name', 'TEXT'], ['signoff_title', 'TEXT'], ['signoff_at', 'TEXT'], ['signoff_waiver', 'TEXT'], ['billing_invoice_id', 'INTEGER'], ['updated_at', 'TEXT']])
+    ['site_info', "TEXT DEFAULT '{}'"], ['hold_reason', 'TEXT'], ['signoff_name', 'TEXT'], ['signoff_title', 'TEXT'], ['signoff_at', 'TEXT'], ['signoff_waiver', 'TEXT'], ['billing_invoice_id', 'INTEGER'], ['updated_at', 'TEXT'],
+    ['next_action_date', 'TEXT'], ['next_action_type', 'TEXT'], ['next_action_note', 'TEXT'], ['next_action_owner', 'TEXT'], ['next_action_set_by', 'TEXT'], ['next_action_set_at', 'TEXT']])
     if (!cols.includes(c)) db.exec(`ALTER TABLE projects ADD COLUMN ${c} ${t}`);
   db.exec(`CREATE TABLE IF NOT EXISTS project_tasks(id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL, title TEXT NOT NULL, phase TEXT, weight REAL NOT NULL DEFAULT 1,
       status TEXT NOT NULL DEFAULT 'Open', assigned_to TEXT, due_date TEXT, done_at TEXT, done_by TEXT, verified_at TEXT, verified_by TEXT, source TEXT DEFAULT 'manual', approved INTEGER NOT NULL DEFAULT 1, sort INTEGER DEFAULT 0, created_at TEXT NOT NULL);
@@ -459,6 +460,38 @@ module.exports = function mountPM(app, ctx) {
   try { db.exec('ALTER TABLE projects ADD COLUMN merged_into_id INTEGER'); } catch (e) { /* already there */ }
   const projectTables = () => db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name<>'projects'").all()
     .map(t => t.name).filter(n => db.prepare(`PRAGMA table_info("${n}")`).all().some(c => c.name === 'project_id'));
+  // Next action on a project: one date, one type, an owner and a note. Set, cleared or completed by hand; each change is logged.
+  const NEXT_ACTION_TYPES = ['Call', 'Email', 'Visit', 'Site walk', 'Send proposal', 'Other'];
+  const clearNextAction = (id, t) => db.prepare('UPDATE projects SET next_action_date=NULL, next_action_type=NULL, next_action_note=NULL, next_action_owner=NULL, updated_at=? WHERE id=?').run(t, id);
+  app.post('/api/admin/pm/projects/:id/next-action', auth, (req, res) => {
+    const p = get(req.params.id); if (!p) return res.status(404).json({ error: 'Project not found.' });
+    const b = req.body || {};
+    const date = String(b.date || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date))) return res.status(400).json({ error: 'Choose a date for the next action.' });
+    const type = NEXT_ACTION_TYPES.includes(b.type) ? b.type : 'Other';
+    const note = clean(b.note, 300) || null;
+    const owner = clean(b.owner, 200) || null;
+    const by = (req.user && req.user.email) || 'admin';
+    const t = now();
+    db.prepare('UPDATE projects SET next_action_date=?, next_action_type=?, next_action_note=?, next_action_owner=?, next_action_set_by=?, next_action_set_at=?, updated_at=? WHERE id=?')
+      .run(date, type, note, owner, by, t, t, p.id);
+    logAction(req, 'set next action', 'project', p.id, `${date} · ${type}${owner ? ' · ' + owner : ''}${note ? ': ' + note : ''}`);
+    res.json({ ok: true, project: summary(get(p.id)) });
+  });
+  app.delete('/api/admin/pm/projects/:id/next-action', auth, (req, res) => {
+    const p = get(req.params.id); if (!p) return res.status(404).json({ error: 'Project not found.' });
+    clearNextAction(p.id, now());
+    logAction(req, 'cleared next action', 'project', p.id, number(p));
+    res.json({ ok: true });
+  });
+  app.post('/api/admin/pm/projects/:id/next-action/complete', auth, (req, res) => {
+    const p = get(req.params.id); if (!p) return res.status(404).json({ error: 'Project not found.' });
+    if (!p.next_action_date) return res.status(409).json({ error: 'There is no next action to complete.' });
+    const result = clean((req.body || {}).note, 300) || null;
+    clearNextAction(p.id, now());
+    logAction(req, 'completed next action', 'project', p.id, `${p.next_action_type || 'Next action'} (${p.next_action_date})${result ? ': ' + result : ''}`);
+    res.json({ ok: true, project: summary(get(p.id)) });
+  });
   app.post('/api/admin/pm/projects/:id/merge', auth, (req, res) => {
     if (!moneyRole(req)) return res.status(403).json({ error: 'Only an owner or manager can merge projects.' });
     const src = get(req.params.id), tgt = get((req.body || {}).target_id);

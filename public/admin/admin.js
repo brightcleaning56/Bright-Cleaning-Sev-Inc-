@@ -6638,8 +6638,29 @@
         <div class="cpbtns">${custBtn(p, 'Customer profile', 'btn ghost')}<button class="btn" id="pjStatus">Status &amp; next steps</button><button class="btn ghost" id="pjEdit">Edit project</button>${['owner', 'manager'].includes(state.me && state.me.role) && !p.merged_into_id ? '<button class="btn ghost" id="pjMerge">Merge a duplicate here</button>' : ''}</div></div>
       <div class="fin2">${kt('check', 'blue', 'Progress', (p.progress || 0) + '%', 'from verified tasks')}${kt('contracts', 'purple', 'Contract value', money(p.contract_value), p.contract ? p.contract.signature_status || 'Not sent' : 'No contract')}${kt('reports', 'navy', 'Budget', money(p.budget), '')}${kt('money', 'teal', 'Actual cost', money(p.actual_cost), 'recorded')}${kt('check', 'green', 'Gross profit', p.actual_cost ? money(p.contract_value - p.actual_cost) : '—', p.actual_cost ? 'contract less costs, before billing' : 'no costs yet')}${kt('cal', 'amber', 'Open tasks', p.tasks_open, p.tasks_review ? `${p.tasks_review} to review` : '')}${kt('issues', 'red', 'Open issues', d.issues.filter(i => !['Resolved', 'Verified', 'Closed'].includes(i.status)).length, '')}</div>
       ${p.customer_id ? '' : `<div class="card" style="border-left:4px solid #d1382f"><b>No customer record is linked to this project yet.</b> Issues, inspections and documents attach to the customer record. <button class="btn small" id="pjLinkCust">Link customer</button></div>`}
+      <div class="card" id="pjNextCard" style="margin:12px 0"><h2>Next action</h2>
+        ${p.next_action_date ? `<p style="margin:4px 0"><b>Due ${esc(fmtDate(p.next_action_date))}</b> · ${esc(p.next_action_type || 'Other')}${p.next_action_owner ? ' · ' + esc(p.next_action_owner) : ' · nobody assigned'}${p.next_action_note ? '<br><span class="muted">' + esc(p.next_action_note) + '</span>' : ''}</p>
+          <p style="margin:6px 0 0"><button class="btn small" id="pjNaDone" type="button">Complete</button> <button class="btn small ghost" id="pjNaClear" type="button">Clear</button></p>` : '<p class="muted" style="margin:0 0 8px">Nothing is set. Set a date and what to do, so the project is picked up.</p>'}
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px"><input type="date" id="pjNaDate" value="${esc(p.next_action_date || '')}" aria-label="Next action date"><select id="pjNaType" aria-label="Next action type">${['Call', 'Email', 'Visit', 'Site walk', 'Send proposal', 'Other'].map(t => `<option${(p.next_action_type || 'Other') === t ? ' selected' : ''}>${t}</option>`).join('')}</select><input id="pjNaOwner" value="${esc(p.next_action_owner || '')}" placeholder="Who (name or email)" aria-label="Next action owner" list="pjNaOwners"><datalist id="pjNaOwners"></datalist><input id="pjNaNote" value="${esc(p.next_action_note || '')}" placeholder="What to do" aria-label="Next action note" style="flex:1;min-width:180px"><button class="btn" id="pjNaSave" type="button">Save next action</button></div>
+      </div>
       <div class="ctabs2 ctabs" role="tablist">${WTABS.map(([k, l, i]) => `<button role="tab" data-wt="${k}" class="${pj.wtab === k ? 'on' : ''}">${ic(i)}<span>${l}</span></button>`).join('')}</div><div id="pjBody"></div>`;
     $('#pjBack').onclick = () => { $('#pjWork').hidden = true; $('#pjList').hidden = false; loadProjects(); };
+    // Next action: one date, one type, an owner and a note. Completing it asks what was done and keeps that in the log.
+    api('/api/admin/users').then(j => { const dl = $('#pjNaOwners'); if (dl) dl.innerHTML = (j.users || []).map(u => `<option value="${esc(u.email)}"></option>`).join(''); }).catch(() => {});
+    if ($('#pjNaSave')) $('#pjNaSave').onclick = async () => {
+      const date = $('#pjNaDate').value;
+      if (!date) return toast('Choose a date for the next action.', true);
+      try { await api(`/api/admin/pm/projects/${p.id}/next-action`, { method: 'POST', json: { date, type: $('#pjNaType').value, owner: $('#pjNaOwner').value.trim(), note: $('#pjNaNote').value.trim() } }); toast('Next action saved'); openProject(p.id, pj.wtab); }
+      catch (e) { toast(e.message, true); }
+    };
+    if ($('#pjNaDone')) $('#pjNaDone').onclick = () => openForm({ title: 'Complete this next action', sub: 'The note is kept in the project log.', defs: [{ name: 'note', label: 'What was done', type: 'textarea', wide: true }],
+      submit: f => api(`/api/admin/pm/projects/${p.id}/next-action/complete`, { method: 'POST', json: { note: f.note } }),
+      after: () => { toast('Next action completed'); openProject(p.id, pj.wtab); } });
+    if ($('#pjNaClear')) $('#pjNaClear').onclick = async () => {
+      if (!confirm('Clear the next action?')) return;
+      try { await api(`/api/admin/pm/projects/${p.id}/next-action`, { method: 'DELETE' }); toast('Next action cleared'); openProject(p.id, pj.wtab); }
+      catch (e) { toast(e.message, true); }
+    };
     // Links the project to a customer record, created once from the project's own details. A link only, after the owner clicks.
     if ($('#pjLinkCust')) $('#pjLinkCust').onclick = () => openForm({ title: 'Link a customer to this project', sub: 'Creates the customer record once, from this project. After that, its issues, inspections and documents attach to the customer.',
       defs: [{ name: 'name', label: 'Contact name' }, { name: 'company', label: 'Company' }, { name: 'email', label: 'Email' }, { name: 'phone', label: 'Phone' }, { name: 'address', label: 'Address', wide: true }],
