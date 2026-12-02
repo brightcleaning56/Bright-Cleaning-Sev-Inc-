@@ -1465,6 +1465,7 @@
           <div class="lwprimary">${l.phone ? `<a class="btn ghost" href="tel:${esc(l.phone)}">Call</a>` : ''}${l.email ? `<a class="btn ghost" href="mailto:${esc(l.email)}">Email</a>` : ''}<button class="btn" id="lLog" type="button">Log activity</button><button class="btn" id="lSave" type="button">Save</button></div>
         </div>
         <div class="card" style="margin-bottom:10px"><div class="lwstep">${[["New", "New"], ["Contacting", "Attempting contact"], ["Qualified", "Qualified"], ["Estimate", "Estimate"], ["Proposal", "Proposal Sent"], ["Won / Lost", "Won"]].map(([lbl, key], i) => { const cur = ({ "New": 0, "Attempting contact": 1, "Contacting": 1, "Qualified": 2, "Estimate": 3, "Estimate Sent": 3, "Proposal Sent": 4, "Proposal in Progress": 4, "Won": 5, "Lost": 5 })[l.status] ?? 0; return "<span class=\"" + (i === cur ? "on" : i < cur ? "done" : "") + "\">" + lbl + "</span>"; }).join("")}</div></div>
+        <div class="lwbody"><div class="lwleft">
         ${flagBox}
         <div class="card" style="margin-bottom:10px"><h3 class="secth" style="margin-top:0">Snapshot</h3>
           <dl class="facts">${facts.filter(([k]) => !['Email', 'Phone', 'Contact', 'Company', 'Received'].includes(k)).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${raw.has(k) ? v : esc(v)}</dd>`).join('')}<dt>Received</dt><dd>${esc(fmtWhen(l.created_at))}</dd><dt>Owner</dt><dd>${esc(l.assigned_to || 'Nobody yet')}</dd><dt>Status</dt><dd>${esc(l.status || 'New')}</dd><dt>Next follow-up</dt><dd>${l.follow_up_date ? esc(fmtDate(l.follow_up_date)) : 'Not set'}</dd></dl>
@@ -1477,10 +1478,12 @@
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px"><label for="lOwner">Responsible</label><input id="lOwner" list="lOwnerList" value="${esc(l.assigned_to || '')}" placeholder="Unassigned" aria-label="Responsible employee"><datalist id="lOwnerList"></datalist><button type="button" class="btn ghost" id="lOwnerSave">Assign</button></div>
         </div>
         <div class="card" style="margin-bottom:10px"><h3 class="secth" style="margin-top:0">Activity timeline</h3><p class="muted" id="leadCommsSum"></p><div id="leadComms"></div><div id="leadHist"></div>${l.email ? '<div class="formsection">Conversation</div><div id="leadConv"><p class="muted">Loading…</p></div>' : ''}</div>
+        </div><div class="lwright">
         <div id="leadAI" style="margin-bottom:10px"></div>
         <div class="card" id="leadRelated" style="margin-bottom:10px"><h3 class="secth" style="margin-top:0">Related records</h3><p class="muted">Loading…</p></div>
         <div class="card" style="margin-bottom:10px"><h3 class="secth" style="margin-top:0">Internal notes</h3><p class="muted" style="margin:0 0 6px">Private to the Bright Clean team.</p><textarea id="ln" placeholder="Calls, site walk notes, next steps. Only visible here." style="width:100%;min-height:90px">${esc(l.notes || '')}</textarea>
           <label class="chk" style="margin-top:8px"><input type="checkbox" id="lCb" ${l.callback_requested ? 'checked' : ''}> Call back requested (automatic calls only go to leads marked this way)</label><div id="lEmails" style="margin-top:8px"></div></div>
+        </div></div>
         ${l.details ? `<div class="formsection">Details</div><div class="pre">${esc(l.details)}</div>` : ''}
         ${files.length ? `<div class="formsection">Attachments</div><div class="related"><ul>${files.map((f, i) => `<li><button class="linklike" data-file="${i}">${esc(f.name)}</button></li>`).join('')}</ul></div>` : ''}
         `,
