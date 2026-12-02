@@ -3997,17 +3997,18 @@
       }
     }
     const bal = t === 'invoices' ? Math.max(0, Number(rec.amount || 0) - Number(rec.paid_amount || 0)) : 0;
+    // Invoice workstation: a summary strip on top; Send and Record payment stay visible; the less-used actions sit under More actions.
+    const invTiles = t === 'invoices' && id ? `<div class="snaptiles">${[['Amount', money(rec.amount)], ['Paid', money(rec.paid_amount || 0)], ['Balance', money(bal)], ['Due', fmtDate(rec.due_date) || '—'], ['Status', esc(rec.status || 'Draft')]].map(([k, v]) => `<div class="snaptile"><small>${k}</small><b>${v}</b></div>`).join('')}</div>` : '';
+    const invMore = t === 'invoices' && id ? `<details class="lwmore"><summary class="btn ghost">More actions</summary><div class="lwmorelist">${custBtn(rec, 'Customer profile', 'btn ghost')}${Number(rec.paid_amount) > 0 ? '<button class="btn ghost" id="recRefund">Refund</button>' : ''}<button class="btn ghost" id="recPdf">PDF</button><button class="btn ghost" id="recPrint">Print</button><button class="btn danger" id="recDel">Delete</button></div></details>` : '';
     openDrawer({
       title: id ? (rec.title || rec.name || rec.invoice_number || `${cfg.label} #${id}`) : `New ${cfg.label}`,
       sub: id ? `${cfg.label[0].toUpperCase() + cfg.label.slice(1)} #${id} · created ${fmtDate(rec.created_at)}` : '',
-      body: `<form id="recForm" class="grid" novalidate>${cfg.fields.map(f => fieldHTML(f[0] === 'status' && cfg.label === 'invoice' && rec.status !== 'Sent' ? [f[0], f[1], f[2], { ...f[3], list: f[3].list.filter(s => s !== 'Sent') }] : f, f[0] === 'line_items' ? linesText(rec.line_items) : rec[f[0]])).join('')}</form><p class="msg" id="recMsg" role="status"></p>`,
+      body: `${invTiles}<form id="recForm" class="grid" novalidate>${cfg.fields.map(f => fieldHTML(f[0] === 'status' && cfg.label === 'invoice' && rec.status !== 'Sent' ? [f[0], f[1], f[2], { ...f[3], list: f[3].list.filter(s => s !== 'Sent') }] : f, f[0] === 'line_items' ? linesText(rec.line_items) : rec[f[0]])).join('')}</form><p class="msg" id="recMsg" role="status"></p>`,
       footer: `<button class="btn" id="recSave">${id ? 'Save changes' : 'Create ' + cfg.label}</button>
-        ${t === 'invoices' && id ? custBtn(rec, 'Customer profile', 'btn ghost') : ''}
         ${t === 'invoices' && id && bal && rec.status !== 'Void' ? '<button class="btn ghost" id="recPay">Record payment</button>' : ''}
-        ${t === 'invoices' && id && Number(rec.paid_amount) > 0 ? '<button class="btn ghost" id="recRefund">Refund</button>' : ''}
         ${t === 'invoices' && id && !['Void', 'Paid'].includes(rec.status) ? `<button class="btn" id="recSend">${rec.sent_at ? 'Resend invoice' : 'Send invoice'}</button>` : ''}
-        ${t === 'invoices' && id ? '<button class="btn ghost" id="recPdf">PDF</button><button class="btn ghost" id="recPrint">Print</button>' : ''}
-        <span class="grow"></span>${id ? '<button class="btn danger" id="recDel">Delete</button>' : ''}`
+        ${invMore}
+        <span class="grow"></span>${id && t !== 'invoices' ? '<button class="btn danger" id="recDel">Delete</button>' : ''}`
     });
     const form = $('#recForm');
     if (t === 'invoices' && form) {
