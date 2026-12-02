@@ -330,7 +330,13 @@
       // A unit's photos are added in its workstation on the job screen
       $('#v-photos').querySelectorAll('[data-photo-unit]').forEach(b => b.onclick = () => { const [jid, uid] = b.dataset.photoUnit.split(':').map(Number); openJobId = jid; openUnitId = uid; view = 'jobs'; scrollUnitNext = true; render(); scrollTo(0, 0); });
     }
-    if (view === 'photos') { $('#v-photos').insertAdjacentHTML('beforeend', receiptCardHtml(todays.filter(x => x.j.project_id))); wireReceipt(); }
+    if (view === 'photos') {
+      // Receipts go on any job assigned to this crew member from the last 30 days, not only today's: a purchase is often made after the job.
+      const cutoff = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10), rj = new Map();
+      for (const j of [...d.jobs, ...(d.history || [])]) if (j.project_id && !['Cancelled', 'Skipped'].includes(j.status) && String(j.date || '') >= cutoff) rj.set(j.id, { j });
+      const rjobs = [...rj.values()].sort((x, y) => String(y.j.date).localeCompare(String(x.j.date)));
+      $('#v-photos').insertAdjacentHTML('beforeend', receiptCardHtml(rjobs)); wireReceipt();
+    }
     if (view === 'incidents') {
       $('#v-incidents').innerHTML = `<h1 style="font-size:22px;margin:4px 0 4px">Report an incident</h1><p class="muted">Use this for damage, access problems, missing supplies, complaints or safety issues. Reporting needs signal.</p>` +
         (todays.length ? todays.map(x => `<div class="card job" data-id="${x.j.id}"><h2>${esc(x.j.title)}</h2><div class="meta">${esc(x.j.address || '')}</div><div class="actions" style="grid-template-columns:1fr"><button class="danger big" data-a="incident">Report an incident for this job</button></div></div>`).join('') : '<div class="card"><b>No jobs for today.</b><p class="muted">Pick the job from My jobs when you have one.</p></div>');
@@ -349,8 +355,8 @@
   // Crew receipt (Phase 2): a photo or PDF of a purchase, sent with the job. The office reviews it before it posts.
   function receiptCardHtml(list) {
     // A receipt goes on a job. With no job assigned today there is nothing to attach it to, so the form is not shown.
-    if (!list.length) return `<div class="card" id="rc-card" style="margin-top:12px"><b>Add a receipt</b><p class="muted" style="margin:4px 0 0">Receipts go on the job you are working on. You have no job assigned right now.</p></div>`;
-    const opts = list.map(x => `<option value="${x.j.id}">${esc(x.j.title)}</option>`).join('');
+    if (!list.length) return `<div class="card" id="rc-card" style="margin-top:12px"><b>Add a receipt</b><p class="muted" style="margin:4px 0 0">No job from the last 30 days is assigned to you, so there is nothing to attach a receipt to.</p></div>`;
+    const opts = list.map(x => `<option value="${x.j.id}">${esc(x.j.title)} · ${esc(x.j.date)}</option>`).join('');
     return `<div class="card" id="rc-card" style="margin-top:12px"><b>Add a receipt</b><p class="muted" style="margin:4px 0 10px">A photo or PDF of a purchase for the job you are working on. The office reviews it before it is posted.</p>
       <form id="rc-form" style="display:grid;gap:10px"><style>#rc-form label{display:grid;gap:4px;min-width:0}#rc-form input,#rc-form select{width:100%;box-sizing:border-box;min-width:0}</style>
         <label>Job<select name="visit_id" required>${opts}</select></label>
