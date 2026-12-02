@@ -1353,8 +1353,16 @@
     let h; try { h = await api('/api/admin/comms?' + new URLSearchParams(q).toString()); } catch (err) { box.innerHTML = '<p class="err">' + esc(err.message) + '</p>'; return; }
     const CH = { call: 'Call', sms: 'Text', email: 'Email sent', email_in: 'Email received', note: 'Note', activity: 'Activity', followup: 'Follow-up', proposal: 'Proposal' };
     if (sumId && $('#' + sumId)) $('#' + sumId).textContent = h.counts.calls + ' calls · ' + h.counts.texts + ' texts · ' + h.counts.emails + ' emails · ' + h.counts.notes + ' notes · ' + h.counts.followups + ' follow-ups · ' + h.counts.proposals + ' proposal events';
+    const ICON = { call: '📞', sms: '💬', email: '✉', email_in: '📥', note: '📝', activity: '●', followup: '⏰', proposal: '📄' };
     box.innerHTML = h.entries.length
-      ? '<ul class="plain">' + h.entries.map(e => '<li style="margin:8px 0;padding-bottom:8px;border-bottom:1px solid #eef2f7"><b>' + esc(CH[e.channel] || e.channel) + '</b> · ' + esc(e.title) + (e.detail ? '<div class="muted" style="white-space:pre-wrap">' + esc(e.detail) + '</div>' : '') + '<div class="muted">' + esc(fmtWhen(e.at)) + (e.actor ? ' · ' + esc(e.actor) : '') + '</div></li>').join('') + '</ul>'
+      ? '<div class="tl">' + h.entries.map(e => {
+          const label = e.kind && LEAD_KIND_UI[e.kind] ? LEAD_KIND_UI[e.kind] : (CH[e.channel] || e.channel);
+          return '<div class="tl-row"><span class="tl-icon tl-' + esc(e.channel) + '" aria-hidden="true">' + (ICON[e.channel] || '•') + '</span>'
+            + '<div class="tl-body"><div><b>' + esc(label) + '</b>' + (e.title ? ' · ' + esc(e.title) : '') + '</div>'
+            + (e.detail ? '<div class="muted tl-detail">' + esc(e.detail) + '</div>' : '')
+            + (e.actor ? '<div class="muted tl-meta">' + esc(e.actor) + '</div>' : '') + '</div>'
+            + '<time class="tl-when">' + esc(fmtWhen(e.at)) + '</time></div>';
+        }).join('') + '</div>'
       : '<p class="empty">Nothing recorded yet.</p>';
   }
 

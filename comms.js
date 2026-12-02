@@ -54,7 +54,7 @@ module.exports = function (app, { db, auth }) {
     // Notes and lead activity (calls attempted, conversations, voicemails, notes, meetings).
     if (lid) {
       const acts = db.prepare('SELECT * FROM lead_activity WHERE lead_id=? ORDER BY id DESC LIMIT 500').all(lid);
-      for (const a of acts) out.push({ at: a.created_at, channel: a.kind === 'note' ? 'note' : 'activity', title: a.summary, detail: a.detail || '', actor: a.actor || '', ref: 'lead-activity:' + a.id });
+      for (const a of acts) out.push({ at: a.created_at, channel: a.kind === 'note' ? 'note' : 'activity', kind: a.kind, title: a.summary, detail: a.detail || '', actor: a.actor || '', ref: 'lead-activity:' + a.id });
     }
     if (cid) {
       try {
