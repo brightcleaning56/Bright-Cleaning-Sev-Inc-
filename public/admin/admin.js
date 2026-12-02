@@ -1395,10 +1395,10 @@
       : `<span class="badge ${L.days_since_contact > 7 ? 'red' : 'green'}">Last worked ${esc(fmtWhen(L.last_activity_at))} by ${esc(L.last_worked_by || 'someone')} (${L.days_since_contact} day${L.days_since_contact === 1 ? '' : 's'} ago)</span>`;
     const overdue = L.follow_up_overdue ? `<p style="color:#a46a00;margin:6px 0">⚠ Follow-up was due ${esc(fmtDate(L.follow_up_date))} and is overdue.</p>` : (L.follow_up_date ? `<p class="muted" style="margin:6px 0">Next follow-up: ${esc(fmtDate(L.follow_up_date))}</p>` : '');
     box.innerHTML = `
-      <div class="formsection">Lead history</div>
+      <div class="formsection">Log activity</div>
       <p style="margin:4px 0">${worked} <span class="muted">Assigned to: ${esc(L.assigned_to || 'nobody')}</span></p>
       ${overdue}
-      <ul class="plain" style="margin:8px 0;max-height:260px;overflow:auto">${h.entries.map(e => `<li style="margin:6px 0"><b>${esc(LEAD_KIND_UI[e.kind] || e.kind)}</b> · ${esc(e.summary)}${e.detail ? `<div class="muted" style="white-space:pre-wrap">${esc(e.detail)}</div>` : ''}<div class="muted">${esc(fmtWhen(e.created_at))} · ${esc(e.actor || '')}</div></li>`).join('') || '<li class="muted">Nothing recorded yet.</li>'}</ul>
+      <p class="muted" style="margin:6px 0 0;font-size:12px">Entries appear in the activity timeline above.</p>
       <div class="f"><label for="lhKind">What did you do?</label><select id="lhKind"><option value="call_attempt">Call attempt, no answer</option><option value="voicemail">Voicemail left</option><option value="conversation">Conversation, spoke with the customer</option><option value="email">Email sent</option><option value="meeting">Meeting</option><option value="note">Note</option></select></div>
       <div class="f"><label for="lhSummary">What happened</label><input id="lhSummary" placeholder="For example: Left a voicemail; sent walkthrough times"></div>
       <div class="f"><label for="lhNext">Next follow-up (optional)</label><input id="lhNext" type="date"></div>
@@ -1408,7 +1408,7 @@
     lhSave.onclick = async () => {
       const summary = $('#lhSummary').value.trim();
       if (summary.length < 3) return toast('Describe what happened.', true);
-      try { await api('/api/admin/leads/' + id + '/activity', { method: 'POST', json: { kind: $('#lhKind').value, summary, follow_up_date: $('#lhNext').value || undefined } }); toast('Saved to lead history'); loadLeadHistory(id); loadLeads(); }
+      try { await api('/api/admin/leads/' + id + '/activity', { method: 'POST', json: { kind: $('#lhKind').value, summary, follow_up_date: $('#lhNext').value || undefined } }); toast('Saved to lead history'); loadLeadHistory(id); loadComms({ lead_id: id }, 'leadComms', 'leadCommsSum'); loadLeads(); }
       catch (err) { toast(err.message, true); }
     };
   }
