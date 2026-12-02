@@ -1458,7 +1458,7 @@
       title: l.contact_name || 'Lead #' + l.id,
       sub: `${KIND_LABEL[l.kind] || 'Lead'} #${l.id}${l.company ? ' · ' + l.company : ''}`,
       body: `
-        <div class="card" style="margin-bottom:10px"><div class="lwstep">${[["New", "New"], ["Contacting", "Attempting contact"], ["Qualified", "Qualified"], ["Estimate", "Estimate"], ["Proposal", "Proposal Sent"], ["Won / Lost", "Won"]].map(([lbl, key], i) => { const cur = ({ "New": 0, "Attempting contact": 1, "Contacting": 1, "Qualified": 2, "Estimate": 3, "Estimate Sent": 3, "Proposal Sent": 4, "Proposal in Progress": 4, "Won": 5, "Lost": 5 })[l.status] ?? 0; return "<span class=\"" + (i === cur ? "on" : i < cur ? "done" : "") + "\">" + lbl + "</span>"; }).join("")}</div></div>
+        <div class="card" style="margin-bottom:10px;width:100%;box-sizing:border-box"><div class="lwstep">${[["New", "New"], ["Contacting", "Attempting contact"], ["Qualified", "Qualified"], ["Estimate", "Estimate"], ["Proposal", "Proposal Sent"], ["Won / Lost", "Won"]].map(([lbl, key], i) => { const cur = ({ "New": 0, "Attempting contact": 1, "Contacting": 1, "Qualified": 2, "Estimate": 3, "Estimate Sent": 3, "Proposal Sent": 4, "Proposal in Progress": 4, "Won": 5, "Lost": 5 })[l.status] ?? 0; return "<span class=\"" + (i === cur ? "on" : i < cur ? "done" : "") + "\">" + lbl + "</span>"; }).join("")}</div></div>
         <div class="lwbody"><div class="lwleft">
         ${flagBox}
         <div class="card" style="margin-bottom:10px"><h3 class="secth" style="margin-top:0">Snapshot</h3>
