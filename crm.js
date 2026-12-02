@@ -8,7 +8,8 @@ module.exports = function mountCRM(app, ctx) {
   // Addresses typed in one box, separated by commas, semicolons or spaces.
   const splitAddrs = v => String(v || '').split(/[,;\s]+/).map(x => x.trim()).filter(Boolean);
   const cols =db.prepare('PRAGMA table_info(customers)').all().map(c => c.name);
-  for (const [c, t] of [['status', "TEXT NOT NULL DEFAULT 'Active'"], ['account_owner', 'TEXT'], ['customer_type', 'TEXT'], ['industry', 'TEXT'], ['tax_id', 'TEXT']])
+  for (const [c, t] of [['status', "TEXT NOT NULL DEFAULT 'Active'"], ['account_owner', 'TEXT'], ['customer_type', 'TEXT'], ['industry', 'TEXT'], ['tax_id', 'TEXT'],
+    ['next_action_date', 'TEXT'], ['next_action_type', 'TEXT'], ['next_action_note', 'TEXT'], ['next_action_owner', 'TEXT']])
     if (!cols.includes(c)) db.exec(`ALTER TABLE customers ADD COLUMN ${c} ${t}`);
   db.exec(`
   CREATE TABLE IF NOT EXISTS customer_contacts(id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NOT NULL, name TEXT NOT NULL, title TEXT, email TEXT, phone TEXT,
@@ -212,6 +213,35 @@ module.exports = function mountCRM(app, ctx) {
   });
 
   // ---------- Internal notes ----------
+  // Next action on a customer: one date, one type, an owner and a note. Set, cleared or completed by hand; each change is logged.
+  const CUSTOMER_ACTION_TYPES = ['Call', 'Email', 'Visit', 'Send proposal', 'Follow up', 'Other'];
+  const clearCustomerAction = (id, t) => db.prepare('UPDATE customers SET next_action_date=NULL, next_action_type=NULL, next_action_note=NULL, next_action_owner=NULL, updated_at=? WHERE id=?').run(t, id);
+  app.post('/api/admin/customers/:id/next-action', auth, (req, res) => {
+    const c = getCust(req.params.id); if (!c) return res.status(404).json({ error: 'Customer not found.' });
+    const b = req.body || {};
+    const date = String(b.date || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date))) return res.status(400).json({ error: 'Choose a date for the next action.' });
+    const type = CUSTOMER_ACTION_TYPES.includes(b.type) ? b.type : 'Other';
+    const note = clean(b.note, 300) || null, owner = clean(b.owner, 200) || null;
+    db.prepare('UPDATE customers SET next_action_date=?, next_action_type=?, next_action_note=?, next_action_owner=?, updated_at=? WHERE id=?')
+      .run(date, type, note, owner, now(), c.id);
+    logAction(req, 'set next action', 'customer', c.id, `${date} · ${type}${owner ? ' · ' + owner : ''}${note ? ': ' + note : ''}`);
+    res.json({ ok: true });
+  });
+  app.delete('/api/admin/customers/:id/next-action', auth, (req, res) => {
+    const c = getCust(req.params.id); if (!c) return res.status(404).json({ error: 'Customer not found.' });
+    clearCustomerAction(c.id, now());
+    logAction(req, 'cleared next action', 'customer', c.id, '');
+    res.json({ ok: true });
+  });
+  app.post('/api/admin/customers/:id/next-action/complete', auth, (req, res) => {
+    const c = getCust(req.params.id); if (!c) return res.status(404).json({ error: 'Customer not found.' });
+    if (!c.next_action_date) return res.status(409).json({ error: 'There is no next action to complete.' });
+    const result = clean((req.body || {}).note, 300) || null;
+    clearCustomerAction(c.id, now());
+    logAction(req, 'completed next action', 'customer', c.id, `${c.next_action_type || 'Next action'} (${c.next_action_date})${result ? ': ' + result : ''}`);
+    res.json({ ok: true });
+  });
   app.post('/api/admin/customers/:id/notes', auth, (req, res) => {
     const c = getCust(req.params.id); if (!c) return res.status(404).json({ error: 'Customer not found.' });
     const body = clean((req.body || {}).body, 5000); if (!body) return res.status(400).json({ error: 'Write the note first.' });

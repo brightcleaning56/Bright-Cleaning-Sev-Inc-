@@ -1669,8 +1669,13 @@
     const recLink = (type, id, label) => `<button class="linklike" data-rec="${type}:${id}">${esc(label)}</button>`;
     if (t === 'overview') {
       const openIss = d.issues.filter(i => !['Resolved', 'Closed'].includes(i.status));
+      // Next action: one date, one type, an owner and a note. Completing it asks what was done and keeps that in the log.
+      const cNa = c.next_action_date ? `<p style="margin:4px 0"><b>Due ${esc(fmtDate(c.next_action_date))}</b> · ${esc(c.next_action_type || 'Other')}${c.next_action_owner ? ' · ' + esc(c.next_action_owner) : ' · nobody assigned'}${c.next_action_note ? '<br><span class="muted">' + esc(c.next_action_note) + '</span>' : ''}</p><p style="margin:6px 0 0"><button class="btn small" id="cuNaDone" type="button">Complete</button> <button class="btn small ghost" id="cuNaClear" type="button">Clear</button></p>`
+        : '<p class="muted" style="margin:0 0 8px">Nothing is set. Set a date and what to do, so the customer is picked up.</p>';
+      const naCard = `<div class="card"><h2>${ic('calls')} Next action</h2>${cNa}<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px"><input type="date" id="cuNaDate" value="${esc(c.next_action_date || '')}" aria-label="Next action date"><select id="cuNaType" aria-label="Next action type">${['Call', 'Email', 'Visit', 'Send proposal', 'Follow up', 'Other'].map(t => `<option${(c.next_action_type || 'Other') === t ? ' selected' : ''}>${t}</option>`).join('')}</select><input id="cuNaOwner" value="${esc(c.next_action_owner || '')}" placeholder="Who (name or email)" aria-label="Next action owner" list="cuNaOwners"><datalist id="cuNaOwners"></datalist><input id="cuNaNote" value="${esc(c.next_action_note || '')}" placeholder="What to do" aria-label="Next action note" style="flex:1;min-width:180px"><button class="btn" id="cuNaSave" type="button">Save next action</button></div></div>`;
       const ACT = { call: ['calls', 'blue'], email: ['emails', 'teal'], note: ['note', 'amber'] };
       B.innerHTML = `<div class="ov3"><div>
+          ${naCard}
           <div class="card"><h2>${ic('user')} Customer details</h2><dl class="stat">${[['Company', c.company], ['Customer type', c.customer_type], ['Status', c.status], ['Industry', c.industry], ['Account owner', c.account_owner], ['Source', c.source], ['Tax ID / EIN', c.tax_id]].map(([k, v]) => `<dt>${k}</dt><dd>${k === 'Status' ? badge(v || 'Active') : esc(v == null || v === '' ? '—' : v)}</dd>`).join('')}</dl></div>
           <div class="card"><h2>${ic('pin')} Service areas / properties (${d.properties.length}) <button class="linklike more" data-gotab="properties">+ Add property</button></h2>${d.properties.length ? '<ul class="prop">' + d.properties.slice(0, 4).map(p => `<li><span class="chip navy">${ic('customers')}</span><span style="min-width:0;flex:1"><b>${esc(p.name)}</b><small class="muted" style="display:block">${esc(p.address || '')}</small></span>${badge(p.status)}</li>`).join('') + '</ul>' : '<p class="empty">No properties yet.</p>'}</div></div>
         <div><div class="card"><h2>${ic('activity')} Recent activity <button class="linklike more" data-gotab="activity">View all</button></h2>${d.communications.length || d.activity.length ? '<div class="tl">' + [...d.communications.slice(0, 4).map(x => ({ i: (ACT[x.type] || ['activity', 'navy']), t: x.title, s: x.text, at: x.at })), ...d.activity.slice(0, 2).map(a => ({ i: ['check', 'green'], t: `${a.action} ${a.entity}`, s: a.details || '', at: a.created_at }))].sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 5).map(x => `<div class="tl-row"><span class="tl-icon">${ic(x.i[0])}</span><div class="tl-body"><div><b>${esc(x.t)}</b></div><div class="muted tl-detail">${esc(String(x.s).slice(0, 110))}</div></div><time class="tl-when">${esc(fmtWhen(x.at))}</time></div>`).join('') + '</div>' : '<p class="empty">No activity yet.</p>'}</div>
@@ -1682,6 +1687,21 @@
       $$('#cpBody [data-gotab]').forEach(b => b.onclick = () => { cp.tab = b.dataset.gotab; renderCustomerPage(); });
       $$('#cpBody [data-a]').forEach(b => b.onclick = () => custAction(b.dataset.a));
       bindOpeners(B);
+      api('/api/admin/users').then(j => { const dl = $('#cuNaOwners'); if (dl) dl.innerHTML = (j.users || []).map(u => `<option value="${esc(u.email)}"></option>`).join(''); }).catch(() => {});
+      if ($('#cuNaSave')) $('#cuNaSave').onclick = async () => {
+        const date = $('#cuNaDate').value;
+        if (!date) return toast('Choose a date for the next action.', true);
+        try { await api(`/api/admin/customers/${c.id}/next-action`, { method: 'POST', json: { date, type: $('#cuNaType').value, owner: $('#cuNaOwner').value.trim(), note: $('#cuNaNote').value.trim() } }); toast('Next action saved'); loadCustomerPage(); }
+        catch (e) { toast(e.message, true); }
+      };
+      if ($('#cuNaDone')) $('#cuNaDone').onclick = () => openForm({ title: 'Complete this next action', sub: 'The note is kept in the customer log.', defs: [{ name: 'note', label: 'What was done', type: 'textarea', wide: true }],
+        submit: f => api(`/api/admin/customers/${c.id}/next-action/complete`, { method: 'POST', json: { note: f.note } }),
+        after: () => { toast('Next action completed'); loadCustomerPage(); } });
+      if ($('#cuNaClear')) $('#cuNaClear').onclick = async () => {
+        if (!confirm('Clear the next action?')) return;
+        try { await api(`/api/admin/customers/${c.id}/next-action`, { method: 'DELETE' }); toast('Next action cleared'); loadCustomerPage(); }
+        catch (e) { toast(e.message, true); }
+      };
     } else if (t === 'contacts') {
       B.innerHTML = `<div class="card"><h2>Contacts</h2><form class="inl" id="ctForm"><div><label>Name *</label><input name="name" required></div><div><label>Title</label><input name="title"></div><div><label>Email</label><input name="email" type="email"></div><div><label>Phone</label><input name="phone"></div><div><label class="chk"><input type="checkbox" name="is_primary"> Primary contact</label></div><div><label class="chk"><input type="checkbox" name="can_sign"> Can sign contracts</label></div><div class="wide"><button class="btn">Save contact</button></div></form>
         ${rowsOr(d.contacts.map(k => `<tr><td><b>${esc(k.name)}</b>${k.is_primary ? ' <span class="badge green">Primary</span>' : ''}${k.can_sign ? ' <span class="badge blue">Signer</span>' : ''}<small>${esc(k.title || '')}</small></td><td>${esc(k.email || '—')}</td><td>${esc(k.phone || '—')}</td><td><button class="btn small ghost" data-ctedit="${k.id}">Edit</button> ${k.is_primary ? '' : `<button class="btn small ghost" data-prim="${k.id}">Make primary</button> <button class="btn small danger" data-rmct="${k.id}">Remove</button>`}</td></tr>`), ['Name', 'Email', 'Phone', ''], 'No contacts yet.')}</div>`;
