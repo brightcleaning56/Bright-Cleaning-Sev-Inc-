@@ -1422,8 +1422,7 @@
     const tbar = $('#leadSearch') && $('#leadSearch').closest('.toolbar'); if (tbar) tbar.hidden = true;
     const ws = $('#leadWorkspace'); ws.hidden = false;
     ws.innerHTML = `<div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:flex-start">
-        <div style="min-width:0"><p class="muted" style="margin:0 0 4px"><button type="button" class="linklike" id="lwBack">Leads</button> › ${esc(title)}</p><h1 style="margin:6px 0 2px;font-size:22px;overflow-wrap:anywhere">${esc(title)}</h1><p class="muted" style="margin:0">${esc(sub)}</p></div></div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0">${footer}</div>
+        <div style="min-width:0"><p class="muted" style="margin:0 0 4px"><button type="button" class="linklike" id="lwBack">Leads</button> › ${esc(title)}</p><h1 style="margin:6px 0 2px;font-size:22px;overflow-wrap:anywhere">${esc(title)}</h1><p class="muted" style="margin:0">${esc(sub)}</p></div><div class="lwhead-actions">${footer}</div></div>
       <div class="lwbody">${body}</div>`;
     $('#lwBack').onclick = () => closeLeadWorkspace();
     window.scrollTo(0, 0);
@@ -1459,35 +1458,32 @@
       title: l.contact_name || 'Lead #' + l.id,
       sub: `${KIND_LABEL[l.kind] || 'Lead'} #${l.id}${l.company ? ' · ' + l.company : ''}`,
       body: `
-        <div class="card lwtop" style="margin-bottom:10px">
-          <div class="lwid"><b class="lwname">${esc(l.contact_name || l.company || 'Lead #' + l.id)}</b> <small class="muted">${esc(KIND_LABEL[l.kind] || 'Lead')} #${l.id}${l.company ? ' · ' + esc(l.company) : ''}</small>
-            <div class="lwcontact">${l.email ? `<span>${esc(l.email)}</span>` : '<span class="muted">No email on file</span>'}${l.phone ? `<span>${esc(l.phone)}</span>` : '<span class="muted">No phone on file</span>'}</div></div>
-          <div class="lwprimary">${l.phone ? `<a class="btn ghost" href="tel:${esc(l.phone)}">Call</a>` : ''}${l.email ? `<a class="btn ghost" href="mailto:${esc(l.email)}">Email</a>` : ''}<button class="btn" id="lLog" type="button">Log activity</button><button class="btn" id="lSave" type="button">Save</button></div>
-        </div>
         <div class="card" style="margin-bottom:10px"><div class="lwstep">${[["New", "New"], ["Contacting", "Attempting contact"], ["Qualified", "Qualified"], ["Estimate", "Estimate"], ["Proposal", "Proposal Sent"], ["Won / Lost", "Won"]].map(([lbl, key], i) => { const cur = ({ "New": 0, "Attempting contact": 1, "Contacting": 1, "Qualified": 2, "Estimate": 3, "Estimate Sent": 3, "Proposal Sent": 4, "Proposal in Progress": 4, "Won": 5, "Lost": 5 })[l.status] ?? 0; return "<span class=\"" + (i === cur ? "on" : i < cur ? "done" : "") + "\">" + lbl + "</span>"; }).join("")}</div></div>
         <div class="lwbody"><div class="lwleft">
         ${flagBox}
         <div class="card" style="margin-bottom:10px"><h3 class="secth" style="margin-top:0">Snapshot</h3>
-          <dl class="facts">${facts.filter(([k]) => !['Email', 'Phone', 'Contact', 'Company', 'Received'].includes(k)).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${raw.has(k) ? v : esc(v)}</dd>`).join('')}<dt>Received</dt><dd>${esc(fmtWhen(l.created_at))}</dd><dt>Owner</dt><dd>${esc(l.assigned_to || 'Nobody yet')}</dd><dt>Status</dt><dd>${esc(l.status || 'New')}</dd><dt>Next follow-up</dt><dd>${l.follow_up_date ? esc(fmtDate(l.follow_up_date)) : 'Not set'}</dd></dl>
+          <div class="snaptiles">${[['Email', l.email ? `<a href="mailto:${esc(l.email)}">${esc(l.email)}</a>` : '<span class="muted">None on file</span>'], ['Phone', l.phone ? `<a href="tel:${esc(l.phone)}">${esc(l.phone)}</a>` : '<span class="muted">None on file</span>'], ['Source', esc(KIND_LABEL[l.kind] || 'Lead')], ['Received', esc(fmtWhen(l.created_at))], ['Owner', esc(l.assigned_to || 'Unassigned')], ['Status', esc(l.status || 'New')], ['Next follow-up', l.follow_up_date ? esc(fmtDate(l.follow_up_date)) : 'Not set']].map(([k, v]) => `<div class="snaptile"><small>${esc(k)}</small><b>${v}</b></div>`).join('')}</div>
+          <dl class="facts">${facts.filter(([k]) => !['Email', 'Phone', 'Contact', 'Company', 'Received', 'Type'].includes(k)).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${raw.has(k) ? v : esc(v)}</dd>`).join('')}</dl>
           <div class="grid" style="margin-top:8px"><div class="f"><label for="ls">Status</label><select id="ls">${options(STATUS.leads, l.status)}</select></div>
           <div class="f"><label for="lOrigin">Came from</label><select id="lOrigin">${[['website', 'Filled in our website form'], ['inbound_call', 'Called us'], ['portal', 'Client portal request'], ['manual', 'Added by our team (we are reaching out)'], ['import', 'Bulk list for staff to call'], ['api', 'Partner or API']].map(([v, t]) => `<option value="${v}"${(l.origin || 'website') === v ? ' selected' : ''}>${t}</option>`).join('')}</select><span class="hint">Decides how the AI writes to them: a thank-you for people who reached out, an introduction for people we added.</span></div></div>
         </div>
         <div class="card" style="margin-bottom:10px"><h3 class="secth" style="margin-top:0">Next action</h3>
           <p class="muted" style="margin:0 0 8px">${l.follow_up_date ? 'Due ' + esc(fmtDate(l.follow_up_date)) + '. The lead stays out of the open list until then, and a task is kept in Issues &amp; tasks.' : 'No follow-up set yet. Set a date and what to do, so the lead is picked up and a task is kept.'}</p>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><input type="date" id="lFu" value="${esc(l.follow_up_date || '')}" aria-label="Follow-up date"><input id="lFuNote" placeholder="What to do next" value="${esc(l.follow_up_note || '')}" aria-label="Follow-up note" style="flex:1;min-width:200px"><button type="button" class="btn" id="lFuSave">Save follow-up</button>${l.follow_up_date ? '<button type="button" class="btn ghost" id="lFuClear">Clear</button>' : ''}${l.follow_up_date ? '<button type="button" class="btn ghost" id="lFuDone">Complete next step</button>' : ''}</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><input type="date" id="lFu" value="${esc(l.follow_up_date || '')}" aria-label="Follow-up date"><select id="lFuAct" aria-label="Action">${['Call', 'Email', 'Visit', 'Text', 'Send proposal', 'Other'].map(a => `<option>${a}</option>`).join('')}</select><input id="lFuNote" placeholder="What to do next" value="${esc(l.follow_up_note || '')}" aria-label="Follow-up note" style="flex:1;min-width:200px"><button type="button" class="btn" id="lFuSave">Save follow-up</button>${l.follow_up_date ? '<button type="button" class="btn ghost" id="lFuClear">Clear</button>' : ''}${l.follow_up_date ? '<button type="button" class="btn ghost" id="lFuDone">Complete next step</button>' : ''}</div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px"><label for="lOwner">Responsible</label><input id="lOwner" list="lOwnerList" value="${esc(l.assigned_to || '')}" placeholder="Unassigned" aria-label="Responsible employee"><datalist id="lOwnerList"></datalist><button type="button" class="btn ghost" id="lOwnerSave">Assign</button></div>
         </div>
-        <div class="card" style="margin-bottom:10px"><h3 class="secth" style="margin-top:0">Activity timeline</h3><p class="muted" id="leadCommsSum"></p><div id="leadComms"></div><div id="leadHist"></div>${l.email ? '<div class="formsection">Conversation</div><div id="leadConv"><p class="muted">Loading…</p></div>' : ''}</div>
+        <div class="card" style="margin-bottom:10px"><h3 class="secth" style="margin-top:0">Activity timeline</h3><p class="muted" id="leadCommsSum"></p><div id="leadComms"></div>${l.email ? '<div class="formsection">Conversation</div><div id="leadConv"><p class="muted">Loading…</p></div>' : ''}</div>
+        <div id="leadHist" style="margin-bottom:10px"></div>
         </div><div class="lwright">
         <div id="leadAI" style="margin-bottom:10px"></div>
         <div class="card" id="leadRelated" style="margin-bottom:10px"><h3 class="secth" style="margin-top:0">Related records</h3><p class="muted">Loading…</p></div>
         <div class="card" style="margin-bottom:10px"><h3 class="secth" style="margin-top:0">Internal notes</h3><p class="muted" style="margin:0 0 6px">Private to the Bright Clean team.</p><textarea id="ln" placeholder="Calls, site walk notes, next steps. Only visible here." style="width:100%;min-height:90px">${esc(l.notes || '')}</textarea>
-          <label class="chk" style="margin-top:8px"><input type="checkbox" id="lCb" ${l.callback_requested ? 'checked' : ''}> Call back requested (automatic calls only go to leads marked this way)</label><div id="lEmails" style="margin-top:8px"></div></div>
+          <label class="chk" style="margin-top:8px"><input type="checkbox" id="lCb" ${l.callback_requested ? 'checked' : ''}> Call back requested (automatic calls only go to leads marked this way)</label><div id="lEmails" style="margin-top:8px"></div><button class="btn" id="lSave" type="button" style="margin-top:8px">Save note</button></div>
         </div></div>
         ${l.details ? `<div class="formsection">Details</div><div class="pre">${esc(l.details)}</div>` : ''}
         ${files.length ? `<div class="formsection">Attachments</div><div class="related"><ul>${files.map((f, i) => `<li><button class="linklike" data-file="${i}">${esc(f.name)}</button></li>`).join('')}</ul></div>` : ''}
         `,
-      footer: `<span class="grow"></span><details class="lwmore"><summary class="btn ghost">More actions</summary><div class="lwmorelist"><button class="btn ghost" id="lEdit" type="button">Edit details</button>${l.kind !== 'career' ? '<button class="btn ghost" id="lQuote" type="button">Build estimate</button>' : ''}${l.customer_id ? '<button class="btn ghost" id="lOpenCust" type="button">Open customer</button>' : '<button class="btn ghost" id="lConvert" type="button">Convert to customer</button>'}<button class="btn danger" id="lDel" type="button">Delete lead</button></div></details>`
+      footer: `<button class="btn" id="lLog" type="button">Log activity</button><button class="btn ghost" id="lEdit" type="button">Edit lead</button>${l.email ? `<a class="btn ghost" href="mailto:${esc(l.email)}">Email</a>` : ''}${l.kind !== 'career' ? '<button class="btn ghost" id="lQuote" type="button">Build estimate</button>' : ''}<details class="lwmore"><summary class="btn ghost">More actions</summary><div class="lwmorelist">${l.customer_id ? '<button class="btn ghost" id="lOpenCust" type="button">Open customer</button>' : '<button class="btn ghost" id="lConvert" type="button">Convert to customer</button>'}<button class="btn danger" id="lDel" type="button">Delete lead</button></div></details>`
     });
     $$('[data-file]').forEach(b => b.onclick = () => downloadFile(files[b.dataset.file]));
     renderLeadAI(l);
@@ -1505,7 +1501,7 @@
     $('#lSave').onclick = async () => {
       try {
         await api('/api/admin/leads/' + l.id, { method: 'PATCH', json: { status: $('#ls').value, notes: $('#ln').value, origin: $('#lOrigin').value } });
-        toast('Lead saved'); closeDrawer(); load(state.view);
+        toast('Lead saved'); openLead(l.id);
       } catch (err) { toast(err.message, true); }
     };
     if ($('#lQuote')) $('#lQuote').onclick = () => { closeDrawer(); openEstimator(null, l); };
@@ -1520,7 +1516,8 @@
     $('#lFuSave').onclick = async () => {
       const d = $('#lFu').value;
       if (!d) { toast('Choose a follow-up date', true); return; }
-      try { await api(`/api/admin/leads/${l.id}/follow-up`, { method: 'POST', json: { date: d, note: $('#lFuNote').value } }); toast('Follow-up saved'); closeDrawer(); load(state.view); }
+      const act = $('#lFuAct').value, extra = $('#lFuNote').value.trim();
+      try { await api(`/api/admin/leads/${l.id}/follow-up`, { method: 'POST', json: { date: d, note: extra ? act + ': ' + extra : act } }); toast('Follow-up saved'); openLead(l.id); }
       catch (err) { toast(err.message, true); }
     };
     if ($('#lFuDone')) $('#lFuDone').onclick = () => openForm({ title: 'Complete this next step', sub: 'The note is kept with the lead and in its history.', defs: [{ name: 'note', label: 'Completion note (what was done)', type: 'textarea', wide: true }],
