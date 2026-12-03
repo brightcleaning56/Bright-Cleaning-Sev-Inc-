@@ -18,7 +18,7 @@ Status: draft for the owner to send to counsel. Nothing here has been reviewed b
 - A Google Ads conversion (Submit lead form, `generate_lead`) imports from GA4.
 
 ## Wording that may not match the setup
-1. Privacy page: "We have turned off Google advertising features for this property." The Ads link has auto-tagging and conversion import turned on. Counsel should decide whether this sentence needs to change, for example to "We do not use Google advertising features to show ads or build advertising profiles on this property."
+1. Privacy page: the sentence "We have turned off Google advertising features" was inaccurate (auto-tagging and conversion import into Google Ads are on). It has been replaced with an accurate interim sentence about ad personalization and Google signals being off and conversion measurement through Google Ads. Counsel should confirm or edit that wording.
 2. Privacy page lists Google Analytics as the only analytics provider. Confirm that is complete.
 3. Confirm the opt-out text and the link to the GA opt-out add-on.
 4. Confirm the "We do not use other advertising trackers" claim against the live site.
