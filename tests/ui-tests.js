@@ -356,8 +356,14 @@ async function check(area, name, fn) {
     const tiles = d.querySelectorAll('#ccKpis .kpi').length, stages = d.querySelectorAll('#ccPipe .st').length, qa = d.querySelectorAll('#ccQuick button').length;
     const portals = [...d.querySelectorAll('#ccPortals a')].map(a => a.getAttribute('href'));
     const mods = txt('#ccMods'); const h1 = txt('#v-overview h1');
-    const cc = await api('GET', '/api/admin/command-center?days=30', null, T);
-    const leadTile = txt('#ccKpis .kpi:first-child b');
+    // The tile and the API read are two separate reads; give the page a few seconds to show the same figure.
+    let cc = null, leadTile = '';
+    for (let i = 0; i < 15; i++) {
+      cc = await api('GET', '/api/admin/command-center?days=30', null, T);
+      leadTile = txt('#ccKpis .kpi:first-child b');
+      if (leadTile === String(cc.kpis.new_leads.value)) break;
+      await sleep(300);
+    }
     assert(h1 === 'Command Center' && tiles === 6 && stages === 4 && qa === 9 && portals.length === 5 && /Call Center/.test(mods) && /Setup needed/.test(mods) && leadTile === String(cc.kpis.new_leads.value) && txt('#nav [data-view="overview"]') === 'Command Center', `${h1} ${tiles} ${stages} ${qa} ${mods}`);
     return `tiles ${tiles}, stages ${stages}, quick actions ${qa}, portals ${portals.length}; new-leads tile ${leadTile} = API`;
   });
