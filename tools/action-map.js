@@ -16,7 +16,7 @@ function balanced(src, i) { // i at an opening ( { or [ ; returns index after th
     if (q) { if (c === '\\') { k++; continue; } if (c === q) q = null; else if (q === '`' && c === '$' && src[k + 1] === '{') { const e = balanced(src, k + 1); k = e - 1; } continue; }
     if (c === '"' || c === "'" || c === '`') { q = c; continue; }
     if (c === '/' && src[k + 1] === '/') { k = src.indexOf('\n', k); if (k < 0) return src.length; continue; }
-    if (c === '/' && src[k + 1] === '*') { k = src.indexOf('*/', k) + 1; continue; }
+    if (c === '/' && src[k + 1] === '*') { const e = src.indexOf('*/', k); k = e < 0 ? src.length : e + 1; continue; }
     if (c === '/') { // regex literal (after an operator/opening token) — skip it so quotes inside do not start a string
       let p = k - 1; while (p >= 0 && /\s/.test(src[p])) p--;
       if (p < 0 || '(,=:[!&|?{};+-*%<>~^'.includes(src[p]) || /\b(return|typeof|case|in|of)$/.test(src.slice(Math.max(0, p - 6), p + 1))) {
