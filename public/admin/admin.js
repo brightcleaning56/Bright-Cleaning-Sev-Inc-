@@ -2026,10 +2026,14 @@
     try { e = (await api('/api/admin/estimates/' + id)).estimate; } catch (err) { return toast(err.message, true); }
     const url = location.origin + '/proposal/' + e.public_token;
     const items = e.line_items || [];
+    // Proposal workstation: a summary strip on top; Email to customer stays visible; the less-used actions sit under More actions.
+    const pTiles = [[e.option_count && !e.option_chosen ? 'From' : 'Total', money(e.proposal_total)], ['Status', esc(e.status || 'Draft')], ['Sent', e.sent_at ? esc(fmtDate(e.sent_at)) : 'Not yet'], ['Viewed', e.viewed_at ? esc(String(e.view_count || 1)) + ' view(s)' : 'Not yet'], ['Valid through', esc(fmtDate(e.expires_on) || '—')]];
+    const pMore = `<details class="lwmore"><summary class="btn ghost">More actions</summary><div class="lwmorelist"><a class="btn ghost" href="${esc(url)}?preview=1" target="_blank" rel="noopener">Preview customer view</a><button class="btn ghost" id="eCopy">Copy link</button><button class="btn ghost" id="eEdit"${e.status === 'Approved' ? ' disabled title="Approved proposals are locked. Duplicate to change."' : ''}>Edit</button><button class="btn ghost" id="eDup">Duplicate</button><button class="btn ghost" id="eArch">${e.archived_at ? 'Restore' : 'Archive'}</button><button class="btn danger" id="eDel"${e.status === 'Approved' ? ' disabled title="Approved proposals are kept for your records."' : ''}>Delete</button></div></details>`;
     openDrawer({
       title: e.project_name || 'Proposal #' + e.id,
       sub: `${e.customer_name}${e.company ? ' · ' + e.company : ''} · created ${fmtDate(e.created_at)}`,
       body: `
+        <div class="snaptiles">${pTiles.map(([k, v]) => `<div class="snaptile"><small>${k}</small><b>${v}</b></div>`).join('')}</div>
         ${e.flags && e.flags.length ? `<ul class="flagl">${e.flags.map(f => `<li class="${f.level}">${esc(f.text)}</li>`).join('')}</ul>` : ''}
         <dl class="facts">
           <dt>Customer</dt><dd>${e.customer_id ? `<button class="linklike" id="eCust">Open customer profile →</button>` : `<span class="muted">No customer record matches this company or email yet</span>`}</dd>
@@ -2065,13 +2069,8 @@
         <div class="f"><input readonly value="${esc(url)}" id="eUrl" aria-label="Customer proposal link"></div>`,
       footer: `
         <button class="btn" id="eSend"${e.email ? '' : ' disabled title="Add a customer email first"'}>Email to customer</button>
-        <a class="btn ghost" href="${esc(url)}?preview=1" target="_blank" rel="noopener">Preview customer view</a>
-        <button class="btn ghost" id="eCopy">Copy link</button>
-        <button class="btn ghost" id="eEdit"${e.status === 'Approved' ? ' disabled title="Approved proposals are locked. Duplicate to change."' : ''}>Edit</button>
-        <button class="btn ghost" id="eDup">Duplicate</button>
-        <button class="btn ghost" id="eArch">${e.archived_at ? 'Restore' : 'Archive'}</button>
-        <span class="grow"></span>
-        <button class="btn danger" id="eDel"${e.status === 'Approved' ? ' disabled title="Approved proposals are kept for your records."' : ''}>Delete</button>`
+        ${pMore}
+        <span class="grow"></span>`
     });
     const ec = $('#eCust'); if (ec) ec.onclick = () => { closeDrawer(); go('customers'); setTimeout(() => openCustomerPage(e.customer_id), 350); };
     const mc = $('#eMakeContract'); if (mc) mc.onclick = async () => { mc.disabled = true; try { const r = await api(`/api/admin/estimates/${e.id}/create-contract`, { method: 'POST' }); toast('Contract #' + r.contract_id + ' created'); closeDrawer(); go('contracts'); setTimeout(() => openContract(r.contract_id), 350); } catch (err) { mc.disabled = false; toast(err.message, true); } };
