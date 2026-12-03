@@ -111,6 +111,7 @@
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || 'Something went wrong. Please call +1 (515) 303-3024.');
       store.clear();
+      if (window.bcTrack) window.bcTrack('generate_lead', { form_name: '/api/quotes' });
       $('qStep3').hidden = true; $('qDone').hidden = false; if ($('qDone').scrollIntoView) $('qDone').scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (err) {
       $('qStatus').textContent = err.message; $('qStatus').className = 'form-status error'; $('qSend').disabled = false;

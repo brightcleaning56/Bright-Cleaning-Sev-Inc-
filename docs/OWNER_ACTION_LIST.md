@@ -3,6 +3,14 @@
 Items that need the owner before the system can move forward. Everything else is built and tested locally and listed in git history.
 Last updated: 2026-12-01.
 
+## Google marketing, 2026-12-03 (owner-only steps)
+
+1. **Google Business Profile.** Create or claim the Bright Clean profile in your Google account, with the Des Moines address and service area, and add the site link. Only you can sign in to it.
+2. **Google Ads conversion.** In Google Analytics, open the property (G-Q8R1MGBZ1P), mark the `generate_lead` event as a key event, then link the Google Ads account. The site sends `generate_lead` when a quote, contact, bid or career form succeeds (form name only, no field values). Import it in Ads as the conversion goal.
+3. **Google Ads Standard access.** Not submitted. Apply only when you decide to; it is a separate application.
+4. **Support email on the consent screen.** Still your Gmail address. Switch to info@brightclean.net only after Google Workspace (a Google Group) is set up.
+5. **Privacy wording.** Counsel review of the Google Analytics disclosure in the privacy notice (see "Counsel review" under "Needs your decision or access").
+
 ## Status, 2026-12-01 (live build 00e01045b4b0, code at 230881d)
 
 **Done and live since 2026-11-25**
