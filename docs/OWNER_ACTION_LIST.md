@@ -3,6 +3,14 @@
 Items that need the owner before the system can move forward. Everything else is built and tested locally and listed in git history.
 Last updated: 2026-12-01.
 
+## Decided 2026-12-03 (owner said: take care of these)
+
+- **Proposal visibility: restricted (kept).** Proposals on the work queue are owner and manager only, like invoices. Live since 2026-11-22.
+- **TEST - Waco Place proposal: removed.** It was hard-deleted from live on 2026-11-22 (id 17). The older "keep or remove" line is closed.
+- **Overdue leads, calls and sent emails: left alone.** Nothing closed, per owner. Someone else is handling them.
+- **Render ANTHROPIC_API_KEY: still needs the owner.** The current key is rejected. Paste a new key in the Render dashboard (Environment tab of the brightclean service). AI stays off until then.
+- **BACKUP_KEY for the restore test: still needs the owner.** It must be the same key the backups were encrypted with, so it cannot be generated here.
+
 ## Google marketing, 2026-12-03 (owner-only steps)
 
 1. **Google Business Profile.** Create or claim the Bright Clean profile in your Google account, with the Des Moines address and service area, and add the site link. Only you can sign in to it.
