@@ -32,6 +32,8 @@ Never invent prices, rates, availability, insurance, licenses, certifications or
       // Out of credit is an account problem, not a fault in the app: say what to do.
       const raw = (j.error && j.error.message) || 'unknown error';
       if (/credit balance is too low|credit/i.test(raw)) { const e = new Error('AI is paused: the Anthropic account has no credit left. The owner adds credit under Plans & Billing in Anthropic, then AI works again.'); e.code = 'AI_CREDIT'; throw e; }
+      // A rejected key is a setup problem: the owner replaces ANTHROPIC_API_KEY in Render.
+      if (r.status === 401 || /invalid x-api-key/i.test(raw)) { const e = new Error('AI is off: the ANTHROPIC_API_KEY set in Render was rejected by Anthropic. The owner replaces it with a valid key in Render, then AI works again.'); e.code = 'AI_KEY'; throw e; }
       throw new Error(`AI request failed (${r.status}): ${raw}`);
     }
     const text = (j.content || []).filter(c => c.type === 'text').map(c => c.text).join('\n');

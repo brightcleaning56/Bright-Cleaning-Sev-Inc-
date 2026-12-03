@@ -2720,12 +2720,12 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     const pj = (await req('POST', '/api/admin/projects', { token: T, json: { name: 'ReleaseCo job', contract_id: kid, status: 'Planning', service: 'janitorial' } })).data;
     const pid = pj.id || (pj.project && pj.project.id);
     const vis = await req('POST', '/api/admin/visits', { token: T, json: { title: 'ReleaseCo walkthrough', date: new Date(Date.now() + 86400000).toISOString().slice(0, 10), project_id: pid } });
-    const before = (await req('GET', '/api/admin/visits', { token: T })).data.visits.find(v => v.id === (vis.data.id || (vis.data.visit && vis.data.visit.id)));
+    const before = (await req('GET', '/api/admin/visits?from=2000-01-01', { token: T })).data.visits.find(v => v.id === (vis.data.id || (vis.data.visit && vis.data.visit.id)));
     const s1 = await req('POST', `/api/admin/contracts2/${kid}/send`, { token: T });
     const tok = s1.data.link.split('/').pop();
     await req('POST', `/api/contract/${tok}/sign`, { json: { name: 'Rel Owner', title: 'Owner', agree: true } });
     const cs = await req('POST', `/api/admin/contracts2/${kid}/countersign`, { token: T, json: { name: 'Eric Moore' } });
-    const after = (await req('GET', '/api/admin/visits', { token: T })).data.visits.find(v => v.project_id === pid);
+    const after = (await req('GET', '/api/admin/visits?from=2000-01-01', { token: T })).data.visits.find(v => v.project_id === pid);
     const completed = await req('POST', '/api/admin/projects', { token: T, json: { name: 'Done at birth', status: 'Completed' } });
     const ok = vis.status === 201 && before && before.status === 'Tentative' && cs.status === 200 && after && after.status === 'Scheduled' && completed.status === 409;
     assert(ok, JSON.stringify({ visit: vis.status, before: before && before.status, cs: cs.status, after: after && after.status, completed: completed.status }));
@@ -3124,7 +3124,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
       const um = mail.slice(m1).find(m => m.to.includes('carl@complaint.test'));
       ok('6 Customer emailed an acknowledgment; recorded; internal note NOT included', upd.status === 200 && um && /re-clean the lobby glass/.test(um.raw) && !/INTERNAL|skipped floor/.test(um.raw) && upd.data.issue.customer_comms === 'Customer informed', JSON.stringify({ st: upd.status, sent: !!um }));
       const vis = await req('POST', `/api/admin/issues/${it.id}/schedule-visit`, { token: T, json: { date: new Date(Date.now() + 86400000).toISOString().slice(0, 10), start_time: '07:00', end_time: '09:00' } });
-      const board = (await req('GET', '/api/admin/visits?from=2026-12-01&to=2026-12-03', { token: T })).data;
+      const board = (await req('GET', '/api/admin/visits?from=2000-01-01', { token: T })).data;
       const v = (board.visits || []).find(x => x.id === vis.data.visit_id);
       ok('7 Corrective visit scheduled from the issue (on the schedule, linked to customer); issue In progress', vis.status === 201 && v && v.customer_id === cu && vis.data.issue.status === 'In progress', JSON.stringify({ st: vis.status, v: v && [v.title, v.type] }));
       await req('PATCH', '/api/admin/visits/' + vis.data.visit_id, { token: T, json: { status: 'Completed' } });

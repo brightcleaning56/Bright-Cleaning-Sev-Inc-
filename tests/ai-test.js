@@ -10,6 +10,7 @@ async function check(name, fn) { try { const ev = await fn(); results.push({ nam
     const j = JSON.parse(b || '{}');
     if (req.url === '/email') { mails.push(j); res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ ErrorCode: 0, MessageID: 'x' })); }
     seen.push({ url: req.url, key: req.headers['x-api-key'], ver: req.headers['anthropic-version'], body: j });
+    if (/REJECTKEY/.test(b)) { res.writeHead(401, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } })); }
     if (failNext) { failNext = false; res.writeHead(529, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: { message: 'Overloaded' } })); }
     if (Array.isArray(j.tools) && /virtual phone receptionist/.test(j.system || '')) {
       const last = j.messages[j.messages.length - 1], said = typeof last.content === 'string' ? last.content.toLowerCase() : '';
@@ -86,6 +87,11 @@ async function check(name, fn) { try { const ev = await fn(); results.push({ nam
     const logged = (await api('GET', '/api/admin/emails', null, T)).data.emails.some(e => e.subject === 'Your final cleaning request' && e.to_addr === 'dana@ridge.test');
     assert(m0 >= 0 && bad.status === 400 && /prices/.test(bad.data.error) && ok.status === 200 && sent.length === 1 && sent[0].To === 'dana@ridge.test' && lead.status === 'In Review' && logged, JSON.stringify([bad.data, ok.data, sent.length]));
     return 'price in reply 400; approved reply sent to dana@ridge.test, lead moved to In Review, reply appears in Email Center';
+  });
+  await check('A rejected Anthropic key says so in plain words (the owner fixes it in Render)', async () => {
+    const r = await api('POST', '/api/admin/ai/calls/extract', { notes: 'REJECTKEY call notes' }, T);
+    assert(r.status === 502 && /ANTHROPIC_API_KEY/.test(r.data.error) && /rejected/.test(r.data.error), JSON.stringify(r.data));
+    return r.data.error;
   });
   await check('Call notes -> structured fields', async () => {
     const r = await api('POST', '/api/admin/ai/calls/extract', { notes: 'Dana from Ridge called, 80k sf office final clean, Dec walkthrough, 515-555-0100' }, T);

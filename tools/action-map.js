@@ -71,7 +71,7 @@ function analyse(body, depth = 0, at = Infinity) {
     for (;;) {
       while (/\s/.test(body[i])) i++;
       const q = body[i];
-      if (q === "'" || q === '`') { const e = balanced(body.replace(/./g, (c, k) => k === i ? '(' : c), i); let j = i + 1; while (j < body.length && body[j] !== q) { if (body[j] === '\\') j++; else if (q === '`' && body[j] === '$' && body[j + 1] === '{') { j = balanced(body, j + 1) - 1; } j++; } out += body.slice(i + 1, j); i = j + 1; }
+      if (q === "'" || q === '`') { let j = i + 1; while (j < body.length && body[j] !== q) { if (body[j] === '\\') j++; else if (q === '`' && body[j] === '$' && body[j + 1] === '{') { j = balanced(body, j + 1) - 1; } j++; } out += body.slice(i + 1, j); i = j + 1; }
       else { let d = 0, j = i; for (; j < body.length; j++) { const c = body[j]; if ('([{'.includes(c)) d++; else if (')]}'.includes(c)) { if (!d) break; d--; } else if (!d && (c === ',' || c === '+')) break; } out += '${x}'; i = j; }
       while (/\s/.test(body[i])) i++;
       if (body[i] === '+') { i++; continue; } break;
