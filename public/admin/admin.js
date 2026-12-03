@@ -3817,13 +3817,15 @@
       <div class="cwhead"><div><h1>${esc(k.number)} · ${esc(k.title || 'Contract')}</h1><p class="muted">${esc(k.kind || 'Contract')} · ${custBtn(k, k.company || k.customer_name || '—')}</p></div>
         <div class="cwbadges">${badge(k.status)} ${badge(sig)}</div></div>
       <div class="cwactions">
-        ${custBtn(k, 'Customer profile', 'btn ghost')}
         ${!signed ? '<button type="button" class="btn ghost" id="kSave">Save</button>' : ''}
         ${!signed && k.status !== 'Superseded' ? `<button type="button" class="btn" id="kSend">${k.link ? 'Re-send link' : 'Send for signature'}</button>` : ''}
         ${(k.signature_status === 'Customer signed' || k.proposal_status === 'Approved') && !k.countersigned_at ? '<button type="button" class="btn" id="kCs">Countersign</button>' : ''}
-        <button type="button" class="btn ghost" id="kPdf">Download PDF</button>
-        ${exec ? '<button type="button" class="btn ghost" id="kAmend">Amend</button><button type="button" class="btn ghost" id="kRenew">Renew</button>' : ''}
-        <button type="button" class="btn ghost" id="kArch">${k.archived_at ? 'Restore' : 'Archive'}</button>
+        <details class="lwmore"><summary class="btn ghost">More actions</summary><div class="lwmorelist">
+          ${custBtn(k, 'Customer profile', 'btn ghost')}
+          <button type="button" class="btn ghost" id="kPdf">Download PDF</button>
+          ${exec ? '<button type="button" class="btn ghost" id="kAmend">Amend</button><button type="button" class="btn ghost" id="kRenew">Renew</button>' : ''}
+          <button type="button" class="btn ghost" id="kArch">${k.archived_at ? 'Restore' : 'Archive'}</button>
+        </div></details>
       </div>
       ${k.signature_status === 'Declined' ? `<p class="err" style="display:block">Customer declined: ${esc(k.decline_reason || '')}. Edit the contract and send it again.</p>` : ''}
       ${signed ? '<p class="muted cwlock">This contract is signed and locked. Changes need a formal amendment; the signed version is kept.</p>' : ''}
