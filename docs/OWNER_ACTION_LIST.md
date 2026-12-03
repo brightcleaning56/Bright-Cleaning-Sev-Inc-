@@ -6,7 +6,7 @@ Last updated: 2026-12-01.
 ## Google marketing, 2026-12-03 (owner-only steps)
 
 1. **Google Business Profile.** Create or claim the Bright Clean profile in your Google account, with the Des Moines address and service area, and add the site link. Only you can sign in to it.
-2. **Google Ads conversion.** In Google Analytics, open the property (G-Q8R1MGBZ1P), mark the `generate_lead` event as a key event, then link the Google Ads account. The site sends `generate_lead` when a quote, contact, bid or career form succeeds (form name only, no field values). Import it in Ads as the conversion goal.
+2. **Google Ads conversion.** In Google Analytics, open the property (G-KXN0JFWZ8G), mark the `generate_lead` event as a key event, then link the Google Ads account. The site sends `generate_lead` when a quote, contact, bid or career form succeeds (form name only, no field values). Import it in Ads as the conversion goal.
 3. **Google Ads Standard access.** Not submitted. Apply only when you decide to; it is a separate application.
 4. **Support email on the consent screen.** Still your Gmail address. Switch to info@brightclean.net only after Google Workspace (a Google Group) is set up.
 5. **Privacy wording.** Counsel review of the Google Analytics disclosure in the privacy notice (see "Counsel review" under "Needs your decision or access").

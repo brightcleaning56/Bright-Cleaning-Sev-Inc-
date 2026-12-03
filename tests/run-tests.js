@@ -2537,7 +2537,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     const { cu } = globalThis.__qc;
     const tpl = (await req('GET', '/api/admin/qc/templates', { token: T })).data.templates.find(x => x.name === 'Commercial janitorial');
     const pr = (await req('POST', '/api/admin/projects', { token: T, json: { name: 'QC project', status: 'Planning' } })).data.id;
-    const mk = async (fail) => { const i = (await req('POST', '/api/admin/qc/inspections', { token: T, json: { template_id: tpl.id, area: 'HQ', date: '2026-12-02', customer_id: cu, project_id: pr, itype: 'Customer walkthrough', crew: 'B' } })).data.inspection;
+    const mk = async (fail) => { const i = (await req('POST', '/api/admin/qc/inspections', { token: T, json: { template_id: tpl.id, area: 'HQ', date: new Date(Date.now() + 86400000).toISOString().slice(0, 10), customer_id: cu, project_id: pr, itype: 'Customer walkthrough', crew: 'B' } })).data.inspection;
       await req('PATCH', '/api/admin/qc/inspections/' + i.id, { token: T, json: { items: i.items.map((x, n) => ({ ...x, result: fail && n === 0 ? 'Fail' : 'Pass', note: fail && n === 0 ? 'Trash left in office 3' : '' })) } });
       await req('POST', `/api/admin/qc/inspections/${i.id}/sign`, { token: T, json: { name: 'Eric Moore' } }); return i.id; };
     const w1 = await mk(true), w2 = await mk(true), w3 = await mk(false);
@@ -2719,7 +2719,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     await req('PATCH', `/api/admin/contracts2/${kid}`, { token: T, json: { email: 'owner@release.test', value: 900, scope: 'Weekly cleaning', start_date: '2026-12-01', end_date: '2027-11-30' } });
     const pj = (await req('POST', '/api/admin/projects', { token: T, json: { name: 'ReleaseCo job', contract_id: kid, status: 'Planning', service: 'janitorial' } })).data;
     const pid = pj.id || (pj.project && pj.project.id);
-    const vis = await req('POST', '/api/admin/visits', { token: T, json: { title: 'ReleaseCo walkthrough', date: '2026-12-02', project_id: pid } });
+    const vis = await req('POST', '/api/admin/visits', { token: T, json: { title: 'ReleaseCo walkthrough', date: new Date(Date.now() + 86400000).toISOString().slice(0, 10), project_id: pid } });
     const before = (await req('GET', '/api/admin/visits', { token: T })).data.visits.find(v => v.id === (vis.data.id || (vis.data.visit && vis.data.visit.id)));
     const s1 = await req('POST', `/api/admin/contracts2/${kid}/send`, { token: T });
     const tok = s1.data.link.split('/').pop();
@@ -3123,13 +3123,13 @@ await check('Proposals', 'Customer view carries every line item (description, qu
       const upd = await req('POST', `/api/admin/issues/${it.id}/customer-update`, { token: T, json: { message: 'Thank you for letting us know. We are sending a crew tomorrow at 7 AM to re-clean the lobby glass and service the 3rd floor.' } }); await sleep(300);
       const um = mail.slice(m1).find(m => m.to.includes('carl@complaint.test'));
       ok('6 Customer emailed an acknowledgment; recorded; internal note NOT included', upd.status === 200 && um && /re-clean the lobby glass/.test(um.raw) && !/INTERNAL|skipped floor/.test(um.raw) && upd.data.issue.customer_comms === 'Customer informed', JSON.stringify({ st: upd.status, sent: !!um }));
-      const vis = await req('POST', `/api/admin/issues/${it.id}/schedule-visit`, { token: T, json: { date: '2026-12-02', start_time: '07:00', end_time: '09:00' } });
+      const vis = await req('POST', `/api/admin/issues/${it.id}/schedule-visit`, { token: T, json: { date: new Date(Date.now() + 86400000).toISOString().slice(0, 10), start_time: '07:00', end_time: '09:00' } });
       const board = (await req('GET', '/api/admin/visits?from=2026-12-01&to=2026-12-03', { token: T })).data;
       const v = (board.visits || []).find(x => x.id === vis.data.visit_id);
       ok('7 Corrective visit scheduled from the issue (on the schedule, linked to customer); issue In progress', vis.status === 201 && v && v.customer_id === cu && vis.data.issue.status === 'In progress', JSON.stringify({ st: vis.status, v: v && [v.title, v.type] }));
       await req('PATCH', '/api/admin/visits/' + vis.data.visit_id, { token: T, json: { status: 'Completed' } });
       const tpl = (await req('GET', '/api/admin/qc/templates', { token: T })).data.templates[0];
-      const ins = (await req('POST', '/api/admin/qc/inspections', { token: T, json: { template_id: tpl.id, area: 'Lobby + 3rd floor', date: '2026-12-02', customer_id: cu, crew: 'B' } })).data.inspection;
+      const ins = (await req('POST', '/api/admin/qc/inspections', { token: T, json: { template_id: tpl.id, area: 'Lobby + 3rd floor', date: new Date(Date.now() + 86400000).toISOString().slice(0, 10), customer_id: cu, crew: 'B' } })).data.inspection;
       await req('PATCH', `/api/admin/qc/inspections/${ins.id}`, { token: T, json: { items: ins.items.map(i => ({ ...i, result: 'Pass' })) } });
       const isg = await req('POST', `/api/admin/qc/inspections/${ins.id}/sign`, { token: T, json: { name: 'Eric Moore' } });
       ok('8 Follow-up inspection after the corrective work passes and is signed', isg.status === 200, isg.data.error || 'signed');
