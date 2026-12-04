@@ -670,10 +670,12 @@
   #leadPipe button { position: relative; }
   #leadPipe button:not(:last-child)::after { content: "›"; position: absolute; right: -11px; top: 50%; transform: translateY(-50%); color: #7a8aa0; font-size: 20px; line-height: 1; }
   .lppane[data-pane="overview"] { container-type: inline-size; }
-  .lpmock { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; align-items: start; }
+  .lpmock { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start; }
   .lpmock > * { min-width: 0; margin: 0; }
-  .lpmock > .lpprog { grid-column: 1 / -1; }
-  @container (min-width: 600px) { .lpmock { grid-template-columns: repeat(3, minmax(0, 1fr)); } .lpmock > .lpact { grid-column: span 2; } }
+  .lpmock > .lpprog, .lpmock > .lpact { grid-column: 1 / -1; }
+  /* Two columns once the lead panel has room; three only when each card can hold its text on one line or two. */
+  @container (min-width: 480px) { .lpmock { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @container (min-width: 780px) { .lpmock { grid-template-columns: repeat(3, minmax(0, 1fr)); } .lpmock > .lpact { grid-column: span 2; } }
   #invAging .st small, #wqKpis .st small { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
   #wqKpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
   #wqKpis .st:nth-child(1) { --tone: #1f6fd1; } #wqKpis .st:nth-child(2) { --tone: #d1382f; } #wqKpis .st:nth-child(3) { --tone: #7a4bd8; } #wqKpis .st:nth-child(4) { --tone: #17904c; } #wqKpis .st:nth-child(5) { --tone: #128a85; } #wqKpis .st:nth-child(6) { --tone: #d98a00; }
@@ -1075,9 +1077,14 @@
         .lptab{border-radius:999px;border-bottom:0}
         .lptab.active{background:#1f6fd1;color:#fff}
         .lpnext{background:#f1edff}
-        .lpnext .lpfu{display:grid;grid-template-columns:1fr 1fr}
-        .lpnext .lpfu #lFuNote,.lpnext .lpfu #lFuSave{grid-column:1/-1}
+        .lpnext .lpfu{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+        .lpnext .lpfu input,.lpnext .lpfu select{width:100%;box-sizing:border-box;min-width:0;font-size:13px}
+        .lpnext .lpfu #lFuAct,.lpnext .lpfu #lFuNote,.lpnext .lpfu #lFuSave{grid-column:1/-1}
         .lpnext #lFuSave{width:100%}
+        .lpsumm dl.facts{grid-template-columns:88px minmax(0,1fr);gap:8px 10px;font-size:13px;margin-bottom:8px}
+        .lpsumm dl.facts dd{overflow-wrap:anywhere;word-break:normal}
+        .lpai .lpcheck li{font-size:13px}
+        .lpmock .lpcard .secth{font-size:15px}
         .lwstep span.done::before{content:'✓ '}
         #ls{background:#1f6fd1;color:#fff;border:0;border-radius:999px;padding:8px 14px;font:inherit;font-weight:600}
         .lpbread{font-size:13px;margin:0 0 6px}
