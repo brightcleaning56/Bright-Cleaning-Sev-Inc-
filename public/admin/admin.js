@@ -5048,6 +5048,15 @@
     let entries = [];
     try { entries = ((await api(`/api/admin/time?from=${from}&to=${to}`)).entries || []).filter(t => t.employee_id === e.id); } catch (err) { toast(err.message, true); }
     const mins = entries.reduce((s, t) => s + (t.minutes || 0), 0), cost = entries.reduce((s, t) => s + (t.cost || 0), 0);
+    // Upcoming jobs: this week and next, from the dispatch board, where this person is on the crew.
+    const today0 = todayISO(), in7 = (() => { const d = new Date(); d.setDate(d.getDate() + 7); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
+    const jobs = []; const seen = new Set();
+    try {
+      const [a, b] = await Promise.all([api('/api/admin/dispatch/board?date=' + today0), api('/api/admin/dispatch/board?date=' + in7)]);
+      for (const v of [...(a.week || []), ...(b.week || [])]) if (v.date >= today0 && (v.crew || []).some(c => c.id === e.id) && !seen.has(v.id)) { seen.add(v.id); jobs.push(v); }
+      jobs.sort((x, y) => (x.date + (x.start_time || '')).localeCompare(y.date + (y.start_time || '')));
+    } catch { /* the board is optional here */ }
+    const jobsHtml = jobs.length ? `<ul class="plain">${jobs.slice(0, 20).map(v => `<li>${esc(fmtDate(v.date))}${v.start_time ? ' ' + esc(v.start_time) : ''} · <b>${esc(v.title || 'Job')}</b> <small class="muted">${esc(v.customer_company || v.customer_name || v.project_name || '')}</small></li>`).join('')}</ul>` : '<p class="muted">No jobs on the schedule in the next two weeks.</p>';
     const status = !e.active ? 'Inactive' : e.off ? 'Off: ' + e.off : e.available ? 'Available' : 'Busy';
     const tiles = [['Status', esc(status)], ['Role', esc(e.role || '—')], ['Crew', esc(e.crew || '—')],
       ['Phone', e.phone ? `<a href="tel:${esc(e.phone)}">${esc(e.phone)}</a>` : '<span class="muted">None on file</span>'],
@@ -5055,6 +5064,7 @@
       ['Hours this month', (mins / 60).toFixed(1)], ['Labor cost this month', money(cost)]];
     openDrawer({ title: e.name, sub: `${e.role || 'Crew'}${e.crew ? ' · Crew ' + e.crew : ''}`,
       body: `<div class="snaptiles">${tiles.map(([k, v]) => `<div class="snaptile"><small>${esc(k)}</small><b>${v}</b></div>`).join('')}</div>
+        <h3 class="secth">Upcoming jobs</h3>${jobsHtml}
         <h3 class="secth">Time this month</h3>${entries.length ? `<div class="tablewrap" style="padding:0"><table class="t"><thead><tr><th>Date</th><th>Job</th><th class="num">Hours</th></tr></thead><tbody>${entries.slice(0, 50).map(t => `<tr><td>${esc(fmtDate(String(t.clock_in).slice(0, 10)))}</td><td>${esc(t.visit_title || t.project_name || '—')}</td><td class="num">${((t.minutes || 0) / 60).toFixed(2)}</td></tr>`).join('')}</tbody></table></div>${entries.length > 50 ? `<p class="muted">Showing the latest 50 of ${entries.length}.</p>` : ''}` : '<p class="muted">No time recorded this month.</p>'}`,
       footer: '<button class="btn ghost" data-close>Close</button><button class="btn ghost" id="cmemMsg" type="button">Message</button><button class="btn" id="cmemEdit" type="button">Edit</button>' });
     $('#cmemMsg').onclick = () => { closeDrawer(); openCrewMessages(e.id).catch(err => toast(err.message, true)); };
