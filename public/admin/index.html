@@ -1036,6 +1036,11 @@
         #leadTabs button b{margin-left:4px}
         #leadTabs button.active{font-weight:600}
         #leadPipe small{display:block;font-size:11px;opacity:.85}
+        .leadcard{text-align:left;cursor:pointer;font:inherit;color:inherit;width:100%;display:flex;flex-direction:column;gap:8px}
+        .leadcard .leadcard-proj{color:#4a5b6e}
+        #leadGrid[hidden]{display:none}
+        .leadcard b{display:block}
+        .leadcard small{display:block}
         .lpcard .lwstep{flex-wrap:wrap;gap:4px}
         .lpcard .lwstep span{flex:1 1 84px;font-size:12px;padding:8px 12px}
       </style>
@@ -1056,8 +1061,10 @@
         <input type="search" id="leadSearch" placeholder="Search name, company, email, project…" aria-label="Search leads">
         <select id="leadStatusFilter" aria-label="Filter by status"></select>
       </div>
+      <div id="leadViewBar" style="display:flex;justify-content:flex-end;gap:6px;margin:6px 2px"></div>
       <p class="muted" id="leadCount" style="margin:6px 2px"></p>
       <div class="tablewrap card" style="padding:0"><table class="t isst"><thead id="leadHead"></thead><tbody id="leadRows"></tbody></table></div>
+      <div id="leadGrid" class="lpgrid" hidden style="margin-top:8px"></div>
       <div id="leadPager" class="muted" style="margin:8px 2px;display:flex;gap:8px;align-items:center;flex-wrap:wrap"></div>
       </div>
     </section>
