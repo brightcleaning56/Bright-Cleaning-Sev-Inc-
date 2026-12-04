@@ -22,7 +22,7 @@ function init(db) {
 
 // Outreach moves a brand-new lead out of "New": once we have reached out (a call, text, email, meeting,
 // voicemail or conversation), it shows as "In Review" (the Contacting step), so it is not left looking untouched.
-const OUTREACH = ['call', 'call_attempt', 'conversation', 'voicemail', 'text_out', 'email', 'meeting'];
+const OUTREACH = ['call', 'call_attempt', 'conversation', 'voicemail', 'text_out', 'email', 'email_out', 'meeting'];
 function advanceOnOutreach(db, leadId) {
   if (!Number(leadId)) return;
   db.prepare("UPDATE leads SET status='In Review' WHERE id=? AND status='New'").run(Number(leadId));
@@ -40,8 +40,9 @@ function record(db, leadId, kind, summary, actor, detail, at) {
 // The full history of a lead, oldest first, with the summary fields the screen needs.
 function timeline(db, lead, today) {
   init(db);
+  // Email sent from the lead's own compose box is stored as 'email_out'; it shows as an email like the rest.
   const recorded = db.prepare('SELECT id, kind, summary, detail, actor, created_at FROM lead_activity WHERE lead_id=? ORDER BY created_at, id').all(lead.id)
-    .map(r => ({ ...r, source: 'history' }));
+    .map(r => ({ ...r, kind: r.kind === 'email_out' ? 'email' : r.kind, source: 'history' }));
   const calls = db.prepare("SELECT id, direction, outcome, summary, contact_name, created_at FROM calls WHERE lead_id=?").all(lead.id)
     .map(c => ({ id: 'call-' + c.id, kind: 'call', summary: `${c.direction || ''} call: ${c.outcome || 'logged'}`.trim(), detail: c.summary || null, actor: 'Call log', created_at: c.created_at, source: 'call', outcome: c.outcome || null }));
   const estimates = db.prepare('SELECT id, version, status, proposal_total, created_at FROM estimates WHERE lead_id=?').all(lead.id)
@@ -49,10 +50,23 @@ function timeline(db, lead, today) {
   // Emails are matched by address, because the mail log does not record which lead an email was about.
   // Mail sent before the sender was recorded shows "Email Center" as the sender.
   const address = String(lead.email || '').trim().toLowerCase();
-  let sent = [], received = [];
-  if (address) {
-    try { sent = db.prepare("SELECT id, subject, status, created_at, sent_by FROM email_log WHERE lower(to_addr)=? AND status='sent' ORDER BY created_at").all(address); } catch { sent = []; }
+  // Every address on the lead (main and extra), so mail to a second address also shows. A send to several
+  // recipients is stored as one comma-separated list, so the match looks inside that list too.
+  let addrs = address ? [address] : [];
+  try { addrs = addrs.concat(db.prepare('SELECT email FROM lead_emails WHERE lead_id=?').all(lead.id).map(x => String(x.email || '').trim().toLowerCase())); } catch { /* no extra addresses table yet */ }
+  addrs = [...new Set(addrs.filter(Boolean))];
+  const sentById = new Map();
+  for (const a of addrs) {
+    try {
+      for (const m of db.prepare("SELECT id, subject, status, created_at, sent_by FROM email_log WHERE status='sent' AND (lower(to_addr)=? OR lower(to_addr) LIKE ?) ORDER BY created_at").all(a, '%' + a + '%'))
+        sentById.set(m.id, m);
+    } catch { /* mail log unavailable */ }
   }
+  let sent = [...sentById.values()].sort((x, y) => String(x.created_at).localeCompare(String(y.created_at)));
+  // The lead's own send is already in history as an email; do not list the same send twice.
+  const loggedHere = recorded.filter(e => e.kind === 'email');
+  sent = sent.filter(m => !loggedHere.some(e => String(e.summary).includes(m.subject || '') && Math.abs(Date.parse(e.created_at) - Date.parse(m.created_at)) < 300000));
+  let received = [];
   try { received = db.prepare('SELECT id, subject, received_at AS created_at FROM inbox_messages WHERE lead_id=? OR (? <> \'\' AND lower(from_addr)=?) ORDER BY received_at').all(lead.id, address, address); } catch { received = []; }
   const emails = [
     ...sent.map(m => ({ id: 'email-out-' + m.id, kind: 'email', summary: 'Email sent: ' + (m.subject || '(no subject)'), detail: null, actor: m.sent_by || 'Email Center', created_at: m.created_at, source: 'email' })),
