@@ -543,6 +543,47 @@
   // The Accounting page's current tab (set from the sidebar drop-down or the tab bar on the page).
   let accTab = 'overview';
   const VIEWS = ['website','overview', 'workqueue', 'leads', 'customers', 'issues', 'calls', 'emails', 'proposals', 'estimator', 'contracts', 'projects', 'invoices', 'subscriptions', 'clientmsgs', 'schedule', 'units', 'quality', 'documents', 'takeoffs', 'reports', 'accounting', 'scopes', 'activity', 'settings', 'insurance'];
+  // ---------- Collapsible cards ----------
+  // A tall card on a page gets a header that opens and closes it. Closing only hides the card's contents (they stay in the
+  // page, so forms and charts keep their values). A card that is taller than about 420px starts closed unless the user has
+  // opened or closed it, and that choice is remembered per card title.
+  const CS_TALL = 420;
+  const csKey = (view, title) => 'bc_cs:' + view + ':' + title;
+  const csGet = k => { try { return localStorage.getItem(k); } catch { return null; } };
+  const csSet = (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode: state just is not remembered */ } };
+  function csSetOpen(card, open, key) {
+    card.classList.toggle('cs-closed', !open);
+    const head = card.firstElementChild; if (head) head.setAttribute('aria-expanded', String(open));
+    if (key) csSet(key, open ? '1' : '0');
+  }
+  function csApply(view) {
+    const el = view && document.getElementById('v-' + view); if (!el) return;
+    el.querySelectorAll('.card').forEach(card => {
+      if (card.closest('#leadWorkspace, .lppane, .tablewrap, dialog, [role="dialog"], .drawer, #drawer, .lpcard')) return;
+      const head = card.firstElementChild;
+      if (!head || card.children.length < 2) return;
+      if (!(head.tagName === 'H2' || head.tagName === 'H3' || head.classList.contains('secth'))) return;
+      if (head.closest('.pagehead') || head.querySelector('button, input, select, textarea, a')) return;
+      const title = (head.textContent || '').trim().slice(0, 60);
+      if (!title) return;
+      const key = csKey(view, title);
+      if (!card.classList.contains('cs-head-able')) {
+        card.classList.add('cs-head-able'); head.classList.add('cs-head'); head.tabIndex = 0; head.setAttribute('role', 'button');
+        const toggle = () => csSetOpen(card, card.classList.contains('cs-closed'), key);
+        head.addEventListener('click', toggle);
+        head.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
+      }
+      const saved = csGet(key);
+      if (saved !== null) { csSetOpen(card, saved === '1'); return; }
+      // No saved choice: remember the last open height so a closed card keeps its size and does not flip back and forth.
+      if (!card.classList.contains('cs-closed')) card.dataset.csH = String(Math.round(card.getBoundingClientRect().height));
+      csSetOpen(card, Number(card.dataset.csH || 0) <= CS_TALL);
+    });
+  }
+  let csTimer = null;
+  // Cards on a page fill in after data loads, so re-check after each render burst (class changes do not trigger it).
+  new MutationObserver(() => { clearTimeout(csTimer); csTimer = setTimeout(() => csApply(state.view), 250); })
+    .observe(document.body, { childList: true, subtree: true });
   function go(view, replace) {
     view = String(view || '').split('/')[0];
     if (view === 'customer') view = 'customers';
