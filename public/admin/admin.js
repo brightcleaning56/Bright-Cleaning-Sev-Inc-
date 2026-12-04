@@ -552,7 +552,7 @@
     state.view = view;
     $$('.view').forEach(v => v.classList.toggle('active', v.id === 'v-' + view));
     const navView = view === 'estimator' ? 'proposals' : view === 'customer' ? 'customers' : view;
-    $$('#nav button[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === navView && (!b.dataset.accTab || b.dataset.accTab === accTab)));
+    $$('#nav button[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === navView && !b.dataset.schTab && (!b.dataset.accTab || b.dataset.accTab === accTab)));
     if (view === 'accounting') setAccExpanded(true);
     const cur = location.hash || '';
     const hash = view === 'contracts' && cur.startsWith('#contracts/') ? cur : '#' + view;
@@ -568,7 +568,7 @@
     if (cwDirty && cwData && cwData.contract.id !== toId && !leaveContract()) { history.pushState(null, '', '#contracts/' + cwData.contract.id); return; }
     go((location.hash || '#overview').slice(1));
   });
-  $$('#nav button[data-view]').forEach(b => b.addEventListener('click', () => { if (b.dataset.view === 'contracts') { if (!leaveContract()) return; history.replaceState(null, '', '#contracts'); } if (b.dataset.accTab) accTab = b.dataset.accTab; if (b.dataset.leadTab) { state.leadTab = b.dataset.leadTab; state.leadKind = b.dataset.leadPipe ? 'bid' : 'all'; leadStatusSel.value = b.dataset.leadPipe ? 'open' : ''; state.leadPage = 1; } go(b.dataset.view); }));
+  $$('#nav button[data-view]').forEach(b => b.addEventListener('click', () => { if (b.dataset.view === 'contracts') { if (!leaveContract()) return; history.replaceState(null, '', '#contracts'); } if (b.dataset.accTab) accTab = b.dataset.accTab; if (b.dataset.leadTab) { state.leadTab = b.dataset.leadTab; state.leadKind = b.dataset.leadPipe ? 'bid' : 'all'; leadStatusSel.value = b.dataset.leadPipe ? 'open' : ''; state.leadPage = 1; } go(b.dataset.view); if (b.dataset.schTab) setTimeout(() => { const t = $('#schTabs [data-sp="' + b.dataset.schTab + '"]'); if (t) t.click(); }, 0); }));
   document.addEventListener('click', e => {
     const link = e.target.closest('[data-view-link]');
     if (link) go(link.dataset.viewLink);
