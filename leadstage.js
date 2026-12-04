@@ -67,6 +67,8 @@ module.exports = function (app, { db, auth, logAction, clean, roleOf, ops }) {
     // A lead's follow-up lives in the lead and its next step on the work queue. It is not copied into Issues & tasks.
     if (lead.follow_up_issue_id) db.prepare("UPDATE customer_issues SET status='Closed', resolved_at=?, updated_at=? WHERE id=?").run(t, t, lead.follow_up_issue_id);
     db.prepare('UPDATE leads SET follow_up_date=?, follow_up_note=?, follow_up_issue_id=NULL, updated_at=? WHERE id=?').run(date, note, t, lead.id);
+    // Scheduling the next step means the last step was done: a New lead moves to In Review. It comes back on the due date.
+    require('./leadlog').advanceOnOutreach(db, lead.id);
     recompute(lead.id);
     return null;
   };
