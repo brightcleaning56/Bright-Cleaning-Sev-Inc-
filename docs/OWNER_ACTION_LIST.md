@@ -50,7 +50,7 @@ Last updated: 2026-12-01.
 **Still open (build or verify)**
 - Not yet clicked through in a browser: the unit request screens, the property "Request work" button, the change-order card, the override form, and the client approval pages. Those were checked by the server test chain and API smoke tests only.
 - Projects are not yet linked to their property when created.
-- Detail panels for jobs, inspections, complaints and crew are not built yet.
+- Detail panels: jobs, inspections, complaints and leads already have them; a crew member panel was added 2026-12-03 (status, contact, hours and cost this month, upcoming jobs; Message and Edit). Not yet clicked through in a browser.
 - Numbers that disagree across screens: Command Center, Today's work, Reports, Invoices, Accounting (collected, leads, active contracts, gross profit).
 - Today's work shows "Nothing here right now" while its side card shows 13 overdue items.
 - Project data: a "(copy)" duplicate and a truncated name ("es Moines Christian High School").
@@ -60,7 +60,7 @@ Last updated: 2026-12-01.
 - Owner portal live check.
 - 79 unlinked photos: not re-checked.
 - Duplicate Goldfinch inspections (QC-2026-1003 and QC-2026-1005 are both signed as passed). Decide which stays.
-- Lead page and Command Center layout: the plan is written, but the redesign is not started.
+- Lead page: already in the workstation layout (step bar, snapshot, related records, More actions). Needs a browser click-through. Command Center layout: not yet reviewed.
 
 ## Needs your decision or access (new, from the software plan)
 
