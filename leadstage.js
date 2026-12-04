@@ -97,6 +97,8 @@ module.exports = function (app, { db, auth, logAction, clean, roleOf, ops }) {
     const n = Number(id); if (!n) return;
     const t = new Date().toISOString();
     db.prepare("UPDATE leads SET stage = CASE WHEN stage = 'new' THEN 'worked' ELSE stage END, updated_at=? WHERE id=? AND status NOT IN ('Won','Lost','Archived')").run(t, n);
+    // A call, reply or callback is outreach: a New lead shows as In Review, the same as a logged call attempt.
+    require('./leadlog').advanceOnOutreach(db, n);
     const lead = db.prepare('SELECT * FROM leads WHERE id=?').get(n);
     if (lead && validDate(followUp) && lead.follow_up_date !== followUp) scheduleFollowUp(lead, followUp, clean(note, 300) || 'Follow up after a call', who);
     else recompute(n);
