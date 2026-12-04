@@ -667,6 +667,8 @@
   #leadPipe button span, #invAging .st span, #wqKpis .st span { font-size: 13px; font-weight: 600; color: var(--muted); display: block; }
   #leadPipe button b, #invAging .st b, #wqKpis .st b { font-size: 22px; font-weight: 800; color: #10263e; display: block; margin-top: 4px; }
   #leadPipe button.on { outline: 2px solid var(--tone, #1f6fd1); outline-offset: 1px; }
+  #leadPipe button { position: relative; }
+  #leadPipe button:not(:last-child)::after { content: "›"; position: absolute; right: -11px; top: 50%; transform: translateY(-50%); color: #7a8aa0; font-size: 20px; line-height: 1; }
   #invAging .st small, #wqKpis .st small { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
   #wqKpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
   #wqKpis .st:nth-child(1) { --tone: #1f6fd1; } #wqKpis .st:nth-child(2) { --tone: #d1382f; } #wqKpis .st:nth-child(3) { --tone: #7a4bd8; } #wqKpis .st:nth-child(4) { --tone: #17904c; } #wqKpis .st:nth-child(5) { --tone: #128a85; } #wqKpis .st:nth-child(6) { --tone: #d98a00; }
@@ -920,7 +922,7 @@
           <button type="button" data-view="issues">Tasks</button>
         </div>
       </div>
-      <button data-view="customers">Customers</button>
+      <button data-view="customers">Customers &amp; Properties</button>
       <button data-view="issues">Issues &amp; tasks <span class="count" id="navIssues" hidden></span></button>
       <button data-view="calls">Calls <span class="count" id="navCalls" hidden></span></button>
       <button data-view="emails">Email Center <span class="count" id="navEmails" hidden></span></button>
@@ -931,12 +933,12 @@
       <button data-view="projects">Projects</button>
       <button data-view="invoices">Invoices</button>
       <button data-view="subscriptions">Subscriptions</button>
-      <button data-view="schedule">Schedule</button>
-      <button data-view="quality">Quality &amp; inspections</button>
+      <button data-view="schedule">Scheduling &amp; Dispatch</button>
+      <button data-view="quality">Quality &amp; Inspections</button>
       <button data-view="documents">Drawings &amp; documents</button>
       <button data-view="takeoffs">Takeoffs</button>
       <div class="sep"></div>
-      <button data-view="reports">Reports</button>
+      <button data-view="reports">Reports &amp; Analytics</button>
       <div class="navgroup" id="navAccGroup" hidden>
         <button type="button" class="navparent" id="navAccToggle" aria-expanded="false" aria-controls="navAccSub">Accounting <span class="caret" aria-hidden="true">▾</span></button>
         <div class="navsub" id="navAccSub" hidden>
@@ -954,7 +956,7 @@
       <button data-view="activity">Activity log</button>
       <button data-view="insurance">Insurance</button>
       <button type="button" id="navMarketing" hidden>Marketing &amp; growth</button>
-      <button data-view="settings">Settings</button>
+      <button data-view="settings">System Settings</button>
     </nav>
     <div class="who"><span id="whoEmail"></span><button id="logout">Sign out</button></div>
   </aside>
@@ -1085,7 +1087,7 @@
       </style>
       <div id="leadsMain">
       <div class="kpis6" id="leadKpis"></div>
-      <div class="card pipe" id="leadPipe"></div>
+      <div class="pipeblock"><h2 class="secth" style="margin:0 0 8px">Sales Pipeline</h2><div class="card pipe" id="leadPipe"></div></div>
       <div class="subtabs" id="leadTabs" aria-label="Lead lists"></div>
       <style>.lwbody{display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap}.lwleft{flex:1 1 520px;min-width:0}.lwright{flex:0 0 330px;min-width:0}.lwstep{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 12px}.lwstep span{padding:6px 12px;border-radius:999px;background:#eef2f7;font-size:13px;color:#4a5b6e}.lwstep span.on{background:#1f6fd1;color:#fff}.lwstep span.done{background:#dff3e8;color:#17653a}@media (max-width:900px){.lwright{flex:1 1 100%}}.lwtop{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.lwid{min-width:0;overflow-wrap:anywhere}.lwname{font-size:18px;margin-right:6px}.lwcontact{display:flex;gap:16px;flex-wrap:wrap;margin-top:4px;font-size:13px}.lwprimary{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.lwhead-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:flex-end;margin-left:auto}.lwhead-actions .lwmorelist{position:absolute;z-index:20;background:#fff;border:1px solid #e3e8ef;border-radius:8px;box-shadow:0 8px 24px rgba(15,30,50,.12);padding:6px;display:flex;flex-direction:column;gap:4px;min-width:200px}.lwhead-actions .lwmore{position:relative}.lwhead-actions .lwmore>summary{list-style:none;cursor:pointer}.snaptiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:6px 0 12px}.tl{display:flex;flex-direction:column}.tl-row{display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:10px;align-items:start;padding:10px 0;border-bottom:1px solid #eef2f7}.tl-row:last-child{border-bottom:0}.tl-icon{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:#eef2f7;font-size:14px}.tl-activity,.tl-note,.tl-followup{background:#eaf2fd}.tl-email,.tl-email_in{background:#e6f6ef}.tl-proposal{background:#fff4e0}.tl-when{color:#6b7a8c;font-size:12px;white-space:nowrap;padding-top:8px}.tl-body{min-width:0;overflow-wrap:anywhere}.tl-detail{white-space:pre-wrap;margin-top:2px}.tl-meta{font-size:12px;margin-top:2px}@media (max-width:600px){.tl-row{grid-template-columns:34px minmax(0,1fr)}.tl-when{grid-column:2;padding-top:0}}
 .snaptile{border:1px solid #e3e8ef;border-radius:8px;padding:8px 10px;background:#fff;min-width:0;overflow-wrap:anywhere}.snaptile small{display:block;color:#6b7a8c;font-size:12px}.snaptile b{font-weight:600}.lwstep{gap:4px;flex-wrap:nowrap;width:100%}.lwstep span{flex:1 1 0;min-width:0;text-align:center;border-radius:0;padding:10px 16px;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;clip-path:polygon(0 0,calc(100% - 14px) 0,100% 50%,calc(100% - 14px) 100%,0 100%,14px 50%)}@media (max-width:900px){.lwstep{flex-wrap:wrap}}</style>
