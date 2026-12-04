@@ -4616,7 +4616,8 @@
     if ($('#autoDraft')) $('#autoDraft').onclick = async () => { try { const r = await api(`/api/admin/leads/${l.id}/draft-estimate`, { method: 'POST' }); toast(`Draft estimate #${r.estimate_id} ready${r.total ? ' – ' + money(r.total) : ''}`); closeDrawer(); go('proposals'); openEstimate(r.estimate_id); } catch (e) { toast(e.message, true); } };
     api(`/api/admin/leads/${l.id}/classification`).then(c => {
       const who = { person: 'a person', company_inbox: 'a company inbox (confirm the right person)', job_inbox: 'a job inbox', missing: 'no usable address' }[c.recipient.type] || c.recipient.type;
-      const d = `<div id="leadClass" class="autobox"><b>Lead type:</b> ${esc(c.segment_label)} · ${esc(c.intent_label)}<br><small class="muted">Contact: ${esc(c.recipient.address || 'none')} (${esc(who)})</small><br><small><b>Permitted:</b> ${esc(c.action_why)}</small>${c.draft ? `<details style="margin-top:6px"><summary>Suggested draft (not sent)</summary><pre style="white-space:pre-wrap">${esc(c.draft.subject)}\n\n${esc(c.draft.body)}</pre></details>` : ''}</div>`;
+      // One summary line; contact, permission and the draft open on click so the AI column stays short.
+      const d = `<details id="leadClass" class="autobox lpdet"><summary><b>Lead type:</b> ${esc(c.segment_label)} · ${esc(c.intent_label)}</summary><small class="muted">Contact: ${esc(c.recipient.address || 'none')} (${esc(who)})</small><br><small><b>Permitted:</b> ${esc(c.action_why)}</small>${c.draft ? `<details style="margin-top:6px"><summary>Suggested draft (not sent)</summary><pre style="white-space:pre-wrap">${esc(c.draft.subject)}\n\n${esc(c.draft.body)}</pre></details>` : ''}</details>`;
       if ($('#leadClass')) $('#leadClass').remove();
       if ($('#leadAuto')) $('#leadAuto').insertAdjacentHTML('beforeend', d);
     }).catch(() => {});
