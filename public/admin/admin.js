@@ -1294,7 +1294,7 @@
       const proposals = LB.filter(l => l.status === 'Proposal Sent').length;
       const pipeline = LB.filter(leadIsOpenStatus).reduce((s, l) => s + valOf(l), 0);
       if ($('#leadKpis')) {
-        $('#leadKpis').innerHTML = [kt('leads', 'blue', 'Total leads', LB.length, `${wk} this week`), kt('check', 'green', 'Qualified', qualified, 'past first contact'), kt('overview', 'navy', 'Estimates', estCount, 'built for a lead'), kt('reports', 'teal', 'Proposals', proposals, 'proposal sent'), kt('check', 'green', 'Won', won, ''), kt('emails', 'amber', 'Pipeline value', leadMoney(pipeline), 'open leads with an estimate')].join('');
+        $('#leadKpis').innerHTML = [kt('leads', 'blue', 'Total leads', state.leads.length, `${LB.length} bid requests · ${wk} this week`), kt('check', 'green', 'Qualified', qualified, 'past first contact'), kt('overview', 'navy', 'Estimates', estCount, 'built for a lead'), kt('reports', 'teal', 'Proposals', proposals, 'proposal sent'), kt('check', 'green', 'Won', won, ''), kt('emails', 'amber', 'Pipeline value', leadMoney(pipeline), 'open leads with an estimate')].join('');
         arrangeKpis('#leadKpis', 'bc_leadkpi_order');
       }
       wireTiles('#leadKpis', { 'Total leads': () => leadView('bid', ''), 'Qualified': () => leadView('bid', 'open'), 'Estimates': () => leadView('bid', 'open'), 'Proposals': () => leadView('bid', 'Proposal Sent'), 'Won': () => leadView('bid', 'Won'), 'Pipeline value': () => leadView('bid', 'open') });
