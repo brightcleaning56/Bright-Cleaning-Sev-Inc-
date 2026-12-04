@@ -545,9 +545,9 @@
   const VIEWS = ['website','overview', 'workqueue', 'leads', 'customers', 'issues', 'calls', 'emails', 'proposals', 'estimator', 'contracts', 'projects', 'invoices', 'subscriptions', 'clientmsgs', 'schedule', 'units', 'quality', 'documents', 'takeoffs', 'reports', 'accounting', 'scopes', 'activity', 'settings', 'insurance'];
   // ---------- Collapsible cards ----------
   // A tall card on a page gets a header that opens and closes it. Closing only hides the card's contents (they stay in the
-  // page, so forms and charts keep their values). A card that is taller than about 420px starts closed unless the user has
+  // page, so forms and charts keep their values). A card that is taller than about 300px starts closed unless the user has
   // opened or closed it, and that choice is remembered per card title.
-  const CS_TALL = 420;
+  const CS_TALL = 300;
   const csKey = (view, title) => 'bc_cs:' + view + ':' + title;
   const csGet = k => { try { return localStorage.getItem(k); } catch { return null; } };
   const csSet = (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode: state just is not remembered */ } };
