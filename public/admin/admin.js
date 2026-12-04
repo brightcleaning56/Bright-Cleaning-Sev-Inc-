@@ -1256,6 +1256,14 @@
   const inKind = (l, k) => k === 'all' ? (l.kind || 'bid') !== 'career' : (l.kind || 'bid') === k;
   // Opens the Leads page on the matching tab and filter (used by the Command Center cards and Live operations lines).
   const openLeadList = (kind, st) => { state.leadKind = kind; leadStatusSel.value = st; go('leads'); };
+  // The lead list in view, in order. "Next lead" moves through it, so staff do not go back to the list between leads.
+  let leadQueue = [];
+  function leadNextId(id) {
+    const open = x => { const l = state.leads.find(z => z.id === x); return !!l && !['Won', 'Lost', 'Archived'].includes(l.status) && l.stage !== 'converted' && (!l.follow_up_date || l.follow_up_date <= todayISO()); };
+    const i = leadQueue.indexOf(id);
+    const after = i >= 0 ? leadQueue.slice(i + 1) : leadQueue;
+    return after.find(x => x !== id && open(x)) || null;
+  }
   function renderLeads() {
     { const L = state.leads.filter(l => (l.kind || 'bid') === 'bid'), now = Date.now(), wk = L.filter(l => now - Date.parse(l.created_at) < 7 * 864e5).length, mo = L.filter(l => String(l.created_at).slice(0, 7) === todayISO().slice(0, 7)).length;
       const won = L.filter(l => l.status === 'Won').length, lost = L.filter(l => l.status === 'Lost').length, open = L.filter(l => !['Won', 'Lost', 'Archived'].includes(l.status)).length;
@@ -1287,6 +1295,7 @@
     }[k];
     $('#leadHead').innerHTML = '<tr><th><input type="checkbox" id="leadPickAll" aria-label="Select all leads on this list"></th>' + heads.map(h => `<th>${h}</th>`).join('') + '</tr>';
     const snippet = (t, n = 90) => esc(String(t || '').replace(/\s+/g, ' ').slice(0, n)) + (String(t || '').length > n ? '…' : '');
+    leadQueue = rows.map(l => l.id);
     $('#leadRows').innerHTML = rows.length ? rows.map(l => {
       if (k === 'all') return `<tr class="click" data-lead="${l.id}"><td class="pick"><input type="checkbox" class="leadPick" value="${l.id}" aria-label="Select this lead"></td><td>${fmtDate(l.created_at)}<small>${esc(ago(l.created_at))}</small></td><td><b>${esc(l.contact_name || l.company || '—')}</b><small>${esc(l.company || l.email || '')}</small></td><td>${(l.kind || 'bid') === 'bid' ? 'Bid request' : 'Message'}</td><td>${esc(l.project_name || '—')}<small>${snippet(l.details || l.service, 70)}</small></td><td>${badge(l.status)}${reviewTag(l)}</td></tr>`;
       if (k === 'bid') return `<tr class="click" data-lead="${l.id}"><td class="pick"><input type="checkbox" class="leadPick" value="${l.id}" aria-label="Select this lead"></td><td>${fmtDate(l.created_at)}<small>${esc(ago(l.created_at))}</small></td><td><b>${esc(l.contact_name)}</b><small>${esc(l.company)}</small></td><td>${esc(l.project_name || '—')}<small>${esc(l.address || '')}</small></td><td>${snippet(l.service, 60) || '—'}</td><td>${fmtDate(l.bid_due_date)}</td><td>${badge(l.status)}${reviewTag(l)}</td></tr>`;
@@ -1494,12 +1503,13 @@
         ${l.details ? `<div class="formsection">Details</div><div class="pre">${esc(l.details)}</div>` : ''}
         ${files.length ? `<div class="formsection">Attachments</div><div class="related"><ul>${files.map((f, i) => `<li><button class="linklike" data-file="${i}">${esc(f.name)}</button></li>`).join('')}</ul></div>` : ''}
         `,
-      footer: `<button class="btn" id="lLog" type="button">Log activity</button><button class="btn ghost" id="lEdit" type="button">Edit lead</button>${l.email ? `<a class="btn ghost" href="mailto:${esc(l.email)}">Email</a>` : ''}${l.kind !== 'career' ? '<button class="btn ghost" id="lQuote" type="button">Build estimate</button>' : ''}<details class="lwmore"><summary class="btn ghost">More actions</summary><div class="lwmorelist">${l.customer_id ? '<button class="btn ghost" id="lOpenCust" type="button">Open customer</button>' : '<button class="btn ghost" id="lConvert" type="button">Convert to customer</button>'}<button class="btn danger" id="lDel" type="button">Delete lead</button></div></details>`
+      footer: `${leadNextId(l.id) ? '<button class="btn" id="lNext" type="button">Next lead →</button>' : ''}<button class="btn" id="lLog" type="button">Log activity</button><button class="btn ghost" id="lEdit" type="button">Edit lead</button>${l.email ? `<a class="btn ghost" href="mailto:${esc(l.email)}">Email</a>` : ''}${l.kind !== 'career' ? '<button class="btn ghost" id="lQuote" type="button">Build estimate</button>' : ''}<details class="lwmore"><summary class="btn ghost">More actions</summary><div class="lwmorelist">${l.customer_id ? '<button class="btn ghost" id="lOpenCust" type="button">Open customer</button>' : '<button class="btn ghost" id="lConvert" type="button">Convert to customer</button>'}<button class="btn danger" id="lDel" type="button">Delete lead</button></div></details>`
     });
     $$('[data-file]').forEach(b => b.onclick = () => downloadFile(files[b.dataset.file]));
     renderLeadAI(l);
     api('/api/admin/users').then(j => { const dl = $('#lOwnerList'); if (dl) dl.innerHTML = (j.users || []).map(u => `<option value="${esc(u.email)}"></option>`).join(''); }).catch(() => {});
     if ($('#lOwnerSave')) $('#lOwnerSave').onclick = async () => { try { await api(`/api/admin/leads/${l.id}/assign`, { method: 'POST', json: { assigned_to: $('#lOwner').value.trim() } }); toast('Responsible person saved'); openLead(l.id); } catch (e) { toast(e.message, true); } };
+    if ($('#lNext')) $('#lNext').onclick = () => { const nx = leadNextId(l.id); if (nx) openLead(nx); else toast('That is the last lead in this list.'); };
     if ($('#lLog')) $('#lLog').onclick = () => { const f = $('#lhSummary'); if (f) { f.scrollIntoView({ block: 'center' }); f.focus(); } };
     if ($('#lEdit')) $('#lEdit').onclick = () => openForm({ title: 'Edit lead details', sub: `${KIND_LABEL[l.kind] || 'Lead'} #${l.id}`,
       defs: [{ name: 'contact_name', label: 'Contact name' }, { name: 'company', label: 'Company' }, { name: 'email', label: 'Email', type: 'email' }, { name: 'phone', label: 'Phone' },
@@ -1528,7 +1538,7 @@
       const d = $('#lFu').value;
       if (!d) { toast('Choose a follow-up date', true); return; }
       const act = $('#lFuAct').value, extra = $('#lFuNote').value.trim();
-      try { await api(`/api/admin/leads/${l.id}/follow-up`, { method: 'POST', json: { date: d, note: extra ? act + ': ' + extra : act } }); toast('Follow-up saved'); openLead(l.id); }
+      try { await api(`/api/admin/leads/${l.id}/follow-up`, { method: 'POST', json: { date: d, note: extra ? act + ': ' + extra : act } }); const nx = leadNextId(l.id); toast(nx ? 'Follow-up saved. Next lead.' : 'Follow-up saved.'); openLead(nx || l.id); }
       catch (err) { toast(err.message, true); }
     };
     if ($('#lFuDone')) $('#lFuDone').onclick = () => openForm({ title: 'Complete this next step', sub: 'The note is kept with the lead and in its history.', defs: [{ name: 'note', label: 'Completion note (what was done)', type: 'textarea', wide: true }],
