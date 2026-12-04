@@ -1272,7 +1272,7 @@
     const before = i > 0 ? leadQueue.slice(0, i).reverse() : [];
     return before.find(x => leadOpenNow(x)) || null;
   }
-  const LEAD_TABS = [['all', 'All leads'], ['mine', 'My leads'], ['overdue', 'Overdue'], ['follow', 'Follow-ups']];
+  const LEAD_TABS = [['all', 'All Leads'], ['mine', 'My Leads'], ['overdue', 'Overdue'], ['follow', 'Follow-Ups']];
   const LEAD_PAGE = 25;
   const leadInitials = s => String(s || '?').trim().split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase() || '?';
   const leadMoney = n => n ? '$' + Math.round(n).toLocaleString('en-US') : '—';
@@ -1299,10 +1299,10 @@
       const proposals = KB.filter(l => l.status === 'Proposal Sent').length;
       const pipeline = KB.filter(leadIsOpenStatus).reduce((s, l) => s + valOf(l), 0);
       if ($('#leadKpis')) {
-        $('#leadKpis').innerHTML = [kt('leads', 'blue', 'Total leads', state.leads.filter(inWin).length, `${KB.length} bid requests · ${periodTxt}`), kt('check', 'green', 'Qualified', qualified, 'past first contact'), kt('overview', 'navy', 'Estimates', estCount, 'built for a lead'), kt('reports', 'teal', 'Proposals', proposals, 'proposal sent'), kt('check', 'green', 'Won', won, periodTxt), kt('emails', 'amber', 'Pipeline value', leadMoney(pipeline), 'open leads with an estimate')].join('');
+        $('#leadKpis').innerHTML = [kt('leads', 'blue', 'Total Leads', state.leads.filter(inWin).length, `${KB.length} bid requests · ${periodTxt}`), kt('check', 'green', 'Qualified', qualified, 'past first contact'), kt('overview', 'navy', 'Estimates', estCount, 'built for a lead'), kt('reports', 'teal', 'Proposals', proposals, 'proposal sent'), kt('check', 'green', 'Won', won, periodTxt), kt('emails', 'amber', 'Pipeline Value', leadMoney(pipeline), 'open leads with an estimate')].join('');
         arrangeKpis('#leadKpis', 'bc_leadkpi_order');
       }
-      wireTiles('#leadKpis', { 'Total leads': () => leadView('bid', ''), 'Qualified': () => leadView('bid', 'open'), 'Estimates': () => leadView('bid', 'open'), 'Proposals': () => leadView('bid', 'Proposal Sent'), 'Won': () => leadView('bid', 'Won'), 'Pipeline value': () => leadView('bid', 'open') });
+      wireTiles('#leadKpis', { 'Total Leads': () => leadView('bid', ''), 'Qualified': () => leadView('bid', 'open'), 'Estimates': () => leadView('bid', 'open'), 'Proposals': () => leadView('bid', 'Proposal Sent'), 'Won': () => leadView('bid', 'Won'), 'Pipeline Value': () => leadView('bid', 'open') });
     }
     {
       const stages = ['New', 'In Review', 'Site Walkthrough', 'Proposal in Progress', 'Proposal Sent', 'Won', 'Lost'];
@@ -1555,19 +1555,19 @@
     const estVal = (state.leadEsts || []).filter(e => e.lead_id === l.id).reduce((m, e) => Math.max(m, Number(e.proposal_total) || 0), 0);
     const ORIGIN = { website: 'Website form', inbound_call: 'Called us', portal: 'Client portal', manual: 'Added by our team', import: 'Bulk list', api: 'Partner or API' };
     const summary = [
-      ['Lead source', ORIGIN[l.origin || 'website'] || 'Website form'],
-      ['Service interest', l.service],
-      ['Project / property', [l.project_name, l.project_type].filter(Boolean).join(' · ')],
+      ['Lead Source', ORIGIN[l.origin || 'website'] || 'Website form'],
+      ['Service Interest', l.service],
+      ['Project / Property', [l.project_name, l.project_type].filter(Boolean).join(' · ')],
       ['Site address', l.address],
-      ['Estimated value', leadMoney(estVal)],
-      ['Assigned to', l.assigned_to || 'Unassigned'],
+      ['Estimated Value', leadMoney(estVal)],
+      ['Assigned To', l.assigned_to || 'Unassigned'],
       ['Received', fmtWhen(l.created_at)],
       ['Bid due', l.bid_due_date && fmtDate(l.bid_due_date)],
       ['Start date', l.start_date && fmtDate(l.start_date)],
       ['Frequency', l.frequency],
       ['Square footage', l.square_footage],
       ['Walkthrough', l.walkthrough]
-    ].filter(([k, v]) => v || k === 'Estimated value' || k === 'Assigned to');
+    ].filter(([k, v]) => v || k === 'Estimated Value' || k === 'Assigned To');
     const curIdx = ({ "New": 0, "In Review": 1, "Attempting contact": 1, "Contacting": 1, "Qualified": 2, "Estimate": 3, "Estimate Sent": 3, "Proposal Sent": 4, "Proposal in Progress": 4, "Won": 5, "Lost": 5 })[l.status] ?? 0;
     const stepsHtml = ['New', 'Contacting', 'Qualified', 'Estimate', 'Proposal', 'Won / Lost'].map((lbl, i) => `<span class="${i === curIdx ? 'on' : i < curIdx ? 'done' : ''}">${lbl}</span>`).join('');
     const dialAttrs = `data-dial="${esc(l.phone || '')}" data-lead="${l.id}" data-name="${esc(l.company || l.contact_name || '')}"`;
@@ -1595,7 +1595,7 @@
         ${l.email ? `<a class="btn ghost" href="mailto:${esc(l.email)}">✉ Email</a>` : '<button type="button" class="btn ghost" disabled>✉ Email</button>'}
         <button type="button" class="btn ghost" id="lText">💬 Text</button>
         <button type="button" class="btn ghost" id="lSched">📅 Schedule</button>
-        ${l.kind !== 'career' ? '<button class="btn ghost" id="lQuote" type="button">🧾 Build estimate</button>' : ''}
+        ${l.kind !== 'career' ? '<button class="btn ghost" id="lQuote" type="button">🧾 Build Estimate</button>' : ''}
         <details class="lwmore"><summary class="btn ghost">More ▾</summary><div class="lwmorelist"><button class="btn ghost" id="lEdit" type="button">Edit lead</button>${l.customer_id ? '<button class="btn ghost" id="lOpenCust" type="button">Open customer</button>' : '<button class="btn ghost" id="lConvert" type="button">Convert to customer</button>'}<button class="btn danger" id="lDel" type="button">Delete lead</button></div></details>
       </div>`;
     const tabsHtml = `<nav class="lptabs" aria-label="Lead sections">${TABS.map(([key, t]) => `<button type="button" class="lptab" data-ltab="${key}">${t}</button>`).join('')}</nav>`;
@@ -1615,8 +1615,8 @@
             ${flagBox}
           </div>
           <div>
-            <div class="card lpcard"><div class="lpheadrow"><h3 class="secth" style="margin:0">Recent activity</h3><button type="button" class="btn small" id="lLog">+ Log activity</button></div><p class="muted" id="leadCommsSum"></p><div id="leadComms"></div><p style="margin:8px 0 0"><a href="#" data-goto-activity>Open the full history</a></p></div>
-            <div class="card lpcard"><h3 class="secth" style="margin-top:0">Recommended actions</h3><ul class="lpcheck">${checks.map(([ok, t]) => `<li><span aria-hidden="true">${ok ? '✔' : '○'}</span><span>${esc(t)}</span></li>`).join('')}</ul><button type="button" class="btn ghost" disabled title="The AI assistant is switched off on this system">Run AI follow-up (AI is off)</button></div>
+            <div class="card lpcard"><div class="lpheadrow"><h3 class="secth" style="margin:0">Recent activity</h3><button type="button" class="btn small" id="lLog">+ Log Activity</button></div><p class="muted" id="leadCommsSum"></p><div id="leadComms"></div><p style="margin:8px 0 0"><a href="#" data-goto-activity>Open the full history</a></p></div>
+            <div class="card lpcard" id="leadAssistant"><h3 class="secth" style="margin-top:0">AI CRM Assistant</h3><h4 class="secth" style="margin:6px 0 4px;font-size:13px">Recommended Actions</h4><ul class="lpcheck">${checks.map(([ok, t]) => `<li><span aria-hidden="true">${ok ? '✔' : '○'}</span><span>${esc(t)}</span></li>`).join('')}</ul><button type="button" class="btn ghost" disabled title="The AI assistant is switched off on this system">Run AI Follow-Up (AI is off)</button></div>
             <div id="leadAI" class="lpcard"></div>
             <div class="card lpcard" id="leadRelated"><h3 class="secth" style="margin-top:0">Related records</h3><p class="muted">Loading…</p></div>
             <div class="card lpcard"><h3 class="secth" style="margin-top:0">Internal notes</h3><p class="muted" style="margin:0 0 6px">Private to the Bright Clean team.</p><textarea id="ln" placeholder="Calls, site walk notes, next steps. Only visible here." style="width:100%;min-height:90px">${esc(l.notes || '')}</textarea><button class="btn" id="lSave" type="button" style="margin-top:8px">Save note</button></div>
