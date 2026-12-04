@@ -568,7 +568,7 @@
     if (cwDirty && cwData && cwData.contract.id !== toId && !leaveContract()) { history.pushState(null, '', '#contracts/' + cwData.contract.id); return; }
     go((location.hash || '#overview').slice(1));
   });
-  $$('#nav button[data-view]').forEach(b => b.addEventListener('click', () => { if (b.dataset.view === 'contracts') { if (!leaveContract()) return; history.replaceState(null, '', '#contracts'); } if (b.dataset.accTab) accTab = b.dataset.accTab; go(b.dataset.view); }));
+  $$('#nav button[data-view]').forEach(b => b.addEventListener('click', () => { if (b.dataset.view === 'contracts') { if (!leaveContract()) return; history.replaceState(null, '', '#contracts'); } if (b.dataset.accTab) accTab = b.dataset.accTab; if (b.dataset.leadTab) { state.leadTab = b.dataset.leadTab; state.leadKind = b.dataset.leadPipe ? 'bid' : 'all'; leadStatusSel.value = b.dataset.leadPipe ? 'open' : ''; state.leadPage = 1; } go(b.dataset.view); }));
   document.addEventListener('click', e => {
     const link = e.target.closest('[data-view-link]');
     if (link) go(link.dataset.viewLink);
@@ -1286,18 +1286,25 @@
     const vals = leadValues(), valOf = l => vals.get(l.id) || 0;
     const tab = state.leadTab || 'all';
     const LB = state.leads.filter(l => (l.kind || 'bid') === 'bid');
-    { const now = Date.now(), wk = LB.filter(l => now - Date.parse(l.created_at) < 7 * 864e5).length;
-      const won = LB.filter(l => l.status === 'Won').length;
-      const qualified = LB.filter(l => ['Site Walkthrough', 'Proposal in Progress', 'Proposal Sent', 'Won'].includes(l.status)).length;
-      const ids = new Set(LB.map(l => l.id));
+    // The figures cover the period picked above the cards (last 7 days, last 30 days, or all time).
+    const days = state.leadPeriod === 'all' ? null : Number(state.leadPeriod || 30);
+    const inWin = l => !days || (Date.now() - Date.parse(l.created_at)) <= days * 864e5;
+    { const ps = $('#leadPeriod'); if (ps) { ps.value = state.leadPeriod || '30'; ps.onchange = () => { state.leadPeriod = ps.value; renderLeads(); }; } }
+    { const KB = LB.filter(inWin);
+      const periodTxt = days ? (days === 7 ? 'last 7 days' : 'last 30 days') : 'all time';
+      const won = KB.filter(l => l.status === 'Won').length;
+      const qualified = KB.filter(l => ['Site Walkthrough', 'Proposal in Progress', 'Proposal Sent', 'Won'].includes(l.status)).length;
+      const ids = new Set(KB.map(l => l.id));
       const estCount = (state.leadEsts || []).filter(e => ids.has(e.lead_id)).length;
-      const proposals = LB.filter(l => l.status === 'Proposal Sent').length;
-      const pipeline = LB.filter(leadIsOpenStatus).reduce((s, l) => s + valOf(l), 0);
+      const proposals = KB.filter(l => l.status === 'Proposal Sent').length;
+      const pipeline = KB.filter(leadIsOpenStatus).reduce((s, l) => s + valOf(l), 0);
       if ($('#leadKpis')) {
-        $('#leadKpis').innerHTML = [kt('leads', 'blue', 'Total leads', state.leads.length, `${LB.length} bid requests · ${wk} this week`), kt('check', 'green', 'Qualified', qualified, 'past first contact'), kt('overview', 'navy', 'Estimates', estCount, 'built for a lead'), kt('reports', 'teal', 'Proposals', proposals, 'proposal sent'), kt('check', 'green', 'Won', won, ''), kt('emails', 'amber', 'Pipeline value', leadMoney(pipeline), 'open leads with an estimate')].join('');
+        $('#leadKpis').innerHTML = [kt('leads', 'blue', 'Total leads', state.leads.filter(inWin).length, `${KB.length} bid requests · ${periodTxt}`), kt('check', 'green', 'Qualified', qualified, 'past first contact'), kt('overview', 'navy', 'Estimates', estCount, 'built for a lead'), kt('reports', 'teal', 'Proposals', proposals, 'proposal sent'), kt('check', 'green', 'Won', won, periodTxt), kt('emails', 'amber', 'Pipeline value', leadMoney(pipeline), 'open leads with an estimate')].join('');
         arrangeKpis('#leadKpis', 'bc_leadkpi_order');
       }
       wireTiles('#leadKpis', { 'Total leads': () => leadView('bid', ''), 'Qualified': () => leadView('bid', 'open'), 'Estimates': () => leadView('bid', 'open'), 'Proposals': () => leadView('bid', 'Proposal Sent'), 'Won': () => leadView('bid', 'Won'), 'Pipeline value': () => leadView('bid', 'open') });
+    }
+    {
       const stages = ['New', 'In Review', 'Site Walkthrough', 'Proposal in Progress', 'Proposal Sent', 'Won', 'Lost'];
       const STAGE_LABEL = { 'In Review': 'Contacting' };
       if ($('#leadPipe')) {
@@ -1321,6 +1328,8 @@
     const rows = state.leads.filter(l => inKind(l, k))
       .filter(l => st === 'open' ? (leadIsOpenStatus(l) && (!l.follow_up_date || l.follow_up_date <= todayISO())) : st === 'review' ? (l.review || 'unreviewed') === 'unreviewed' : st.startsWith('stage:') ? l.stage === st.slice(6) : !st || l.status === st)
       .filter(l => tab === 'all' ? true : tab === 'mine' ? !!state.me && l.assigned_to === state.me.email : tab === 'overdue' ? (leadIsOpenStatus(l) && !!l.follow_up_date && l.follow_up_date < todayISO()) : l.stage === 'followup')
+      .filter(l => !state.leadOrigin || (l.origin || 'website') === state.leadOrigin)
+      .filter(l => !state.leadOwner || (state.leadOwner === 'mine' ? (!!state.me && l.assigned_to === state.me.email) : !l.assigned_to))
       .filter(l => !q || [l.contact_name, l.company, l.email, l.phone, l.project_name, l.address, l.service, l.details].join(' ').toLowerCase().includes(q));
     const pkey = [k, st, tab, q].join('|');
     if (state.leadPageKey !== pkey) { state.leadPageKey = pkey; state.leadPage = 1; }
@@ -1328,32 +1337,37 @@
     state.leadPage = Math.min(Math.max(1, state.leadPage || 1), pages);
     const from = (state.leadPage - 1) * LEAD_PAGE, shown = rows.slice(from, from + LEAD_PAGE);
     const heads = {
-      bid: ['Lead', 'Company / project', 'Value', 'Stage', 'Next follow-up'],
+      bid: ['Lead', 'Company / project', 'Value', 'Stage', 'Next follow-up', ''],
       inquiry: ['Received', 'Name', 'Email / phone', 'Message', 'Status'],
       career: ['Received', 'Name', 'Email / phone', 'Role / message', 'Status'],
-      all: ['Lead', 'Company / project', 'Value', 'Stage', 'Next follow-up']
+      all: ['Lead', 'Company / project', 'Value', 'Stage', 'Next follow-up', '']
     }[k];
     $('#leadHead').innerHTML = '<tr><th><input type="checkbox" id="leadPickAll" aria-label="Select all leads on this list"></th>' + heads.map(h => `<th>${h}</th>`).join('') + '</tr>';
     const snippet = (t, n = 90) => esc(String(t || '').replace(/\s+/g, ' ').slice(0, n)) + (String(t || '').length > n ? '…' : '');
     leadQueue = rows.map(l => l.id);
     const rowHtml = l => {
       const pick = `<td class="pick"><input type="checkbox" class="leadPick" value="${l.id}" aria-label="Select this lead"></td>`;
-      if (k === 'bid' || k === 'all') return `<tr class="click" data-lead="${l.id}">${pick}<td><div class="lpcell"><span class="lpav sm" aria-hidden="true">${esc(leadInitials(l.contact_name || l.company))}</span><div><b>${esc(l.contact_name || '—')}</b><small>${esc(l.email || '')}</small><small>${esc(ago(l.created_at))}</small></div></div></td><td>${esc(l.company || '—')}<small>${esc(l.project_name || '')}</small></td><td>${leadMoney(valOf(l))}</td><td>${badge(l.status)}${reviewTag(l)}</td><td>${l.follow_up_date ? fmtDate(l.follow_up_date) : '<span class="muted">Not set</span>'}</td></tr>`;
+      if (k === 'bid' || k === 'all') return `<tr class="click" data-lead="${l.id}">${pick}<td><div class="lpcell"><span class="lpav sm" aria-hidden="true">${esc(leadInitials(l.contact_name || l.company))}</span><div><b>${esc(l.contact_name || '—')}</b><small>${esc(l.email || '')}</small><small>${esc(ago(l.created_at))}</small></div></div></td><td>${esc(l.company || '—')}<small>${esc(l.project_name || '')}</small></td><td>${leadMoney(valOf(l))}</td><td>${badge(l.status)}${reviewTag(l)}</td><td>${l.follow_up_date ? fmtDate(l.follow_up_date) : '<span class="muted">Not set</span>'}</td><td><button type="button" class="rowmore" aria-label="Open this lead">⋯</button></td></tr>`;
       return `<tr class="click" data-lead="${l.id}">${pick}<td>${fmtDate(l.created_at)}<small>${esc(ago(l.created_at))}</small></td><td><b>${esc(l.contact_name)}</b></td><td>${esc(l.email)}<small>${esc(l.phone || '')}</small></td><td>${snippet(l.details)}</td><td>${badge(l.status)}${reviewTag(l)}</td></tr>`;
     };
     $('#leadRows').innerHTML = shown.length ? shown.map(rowHtml).join('') : `<tr><td class="emptyrow" colspan="${heads.length + 1}">${q || tab !== 'all' || (st && st !== 'open') ? 'No leads match your search or tab.' : 'Nothing here yet. New website submissions will show up automatically.'}</td></tr>`;
     { const el = $('#leadCount'); if (el) { const all = state.leads.filter(l => inKind(l, k)).length; el.textContent = `Showing ${shown.length ? from + 1 : 0}–${from + shown.length} of ${rows.length} in this list (${all} for this kind). Leads received in the Command Center count every bid request and contact message in the period, including archived ones; use Everything (incl. archived) to see them all.`; } }
     { const p = $('#leadPager'); if (p) {
-      p.innerHTML = pages > 1 ? `<button type="button" class="btn small ghost" data-lpage="prev" ${state.leadPage <= 1 ? 'disabled' : ''}>‹ Prev</button> <span>Page ${state.leadPage} of ${pages}</span> <button type="button" class="btn small ghost" data-lpage="next" ${state.leadPage >= pages ? 'disabled' : ''}>Next ›</button>` : '';
+      const cur = state.leadPage;
+      const win = []; for (let i = Math.max(1, cur - 2); i <= Math.min(pages, cur + 2); i++) win.push(i);
+      p.innerHTML = pages > 1 ? `<button type="button" class="btn small ghost" data-lpage="prev" aria-label="Previous page" ${cur <= 1 ? 'disabled' : ''}>‹ Prev</button> ${win.map(i => `<button type="button" class="btn small ${i === cur ? '' : 'ghost'} pgnum" data-lpage-n="${i}" ${i === cur ? 'aria-current="page"' : ''}>${i}</button>`).join(' ')} <button type="button" class="btn small ghost" data-lpage="next" aria-label="Next page" ${cur >= pages ? 'disabled' : ''}>Next ›</button>` : '';
       p.querySelectorAll('[data-lpage]').forEach(b => b.onclick = () => { state.leadPage += b.dataset.lpage === 'next' ? 1 : -1; renderLeads(); });
+      p.querySelectorAll('[data-lpage-n]').forEach(b => b.onclick = () => { state.leadPage = Number(b.dataset.lpageN); renderLeads(); });
     } }
     // List or cards: the same rows, shown as a table or as cards that open the lead.
     { const grid = state.leadView === 'grid';
       const tw = $('#leadRows') && $('#leadRows').closest('.tablewrap'); if (tw) tw.hidden = grid;
       const g = $('#leadGrid');
       if (g) { g.hidden = !grid; g.innerHTML = grid ? (shown.length ? shown.map(l => `<button type="button" class="card lpcard leadcard" data-lead="${l.id}"><span class="lpcell"><span class="lpav sm" aria-hidden="true">${esc(leadInitials(l.contact_name || l.company))}</span><span style="min-width:0"><b>${esc(l.contact_name || '—')}</b><small>${esc(l.company || '')}</small></span></span><span class="leadcard-proj">${esc(l.project_name || '—')}</span><span class="lpheadrow">${badge(l.status)}<b>${leadMoney(valOf(l))}</b></span><small class="muted">${l.follow_up_date ? 'Follow-up ' + esc(fmtDate(l.follow_up_date)) : 'No follow-up set'}</small></button>`).join('') : '<p class="muted">No leads match your search or tab.</p>') : ''; }
-      const vb = $('#leadViewBar'); if (vb) vb.innerHTML = `<button type="button" class="btn small ${grid ? 'ghost' : ''}" data-lview="list">List</button> <button type="button" class="btn small ${grid ? '' : 'ghost'}" data-lview="grid">Cards</button>`;
+      const vb = $('#leadViewBar'); if (vb) vb.innerHTML = `<button type="button" class="btn small ghost" data-lview-filter aria-label="Show filters" title="Filters" aria-expanded="${state.leadFiltersOpen ? 'true' : 'false'}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18l-7 8v6l-4-2v-4z"/></svg> Filters</button> <button type="button" class="btn small ${grid ? 'ghost' : ''}" data-lview="list" aria-label="List view" title="List view">☰</button> <button type="button" class="btn small ${grid ? '' : 'ghost'}" data-lview="grid" aria-label="Card view" title="Card view">▦</button>`;
       $$('#leadViewBar [data-lview]').forEach(b => b.onclick = () => { state.leadView = b.dataset.lview; renderLeads(); });
+      { const fb = $('#leadViewBar [data-lview-filter]'); if (fb) fb.onclick = () => { state.leadFiltersOpen = !state.leadFiltersOpen; renderLeads(); }; }
+      { const fp = $('#leadFilters'); if (fp) { fp.hidden = !state.leadFiltersOpen; const o = $('#leadOwnerFilter'), g = $('#leadOriginFilter'); if (o) { o.value = state.leadOwner || ''; o.onchange = () => { state.leadOwner = o.value; state.leadPage = 1; renderLeads(); }; } if (g) { g.value = state.leadOrigin || ''; g.onchange = () => { state.leadOrigin = g.value; state.leadPage = 1; renderLeads(); }; } } }
       if (g) bindOpeners(g);
     }
     wireLeadBulk();
@@ -1529,9 +1543,12 @@
     setTimeout(() => { if (l.email) loadConversation('leadConv', [l.email]); }, 0);
     setTimeout(() => loadLeadHistory(l.id), 0);
     setTimeout(() => loadComms({ lead_id: l.id }, 'leadComms', 'leadCommsSum'), 0);
-    setTimeout(async () => { const box = $('#leadRelated'); let ests = []; try { ests = ((await api('/api/admin/estimates')).estimates || []).filter(e => e.lead_id === l.id); } catch { ests = []; } const sent = ests.filter(e => ['Sent', 'Viewed', 'Approved', 'Declined'].includes(e.status)); const estRow = e => `<li>Estimate #${e.id} · ${esc(e.status || 'draft')} · <b>$${Number(e.proposal_total || 0).toFixed(2)}</b></li>`; if (box) box.innerHTML = '<h3 class="secth" style="margin-top:0">Related records</h3><ul class="plain"><li>Estimates: <b>' + ests.length + '</b></li><li>Proposals sent: <b>' + sent.length + '</b></li><li>Follow-up: <b>' + (l.follow_up_date ? fmtDate(l.follow_up_date) : 'not set') + '</b></li><li>Customer: <b>' + (l.customer_id ? 'linked' : 'not yet') + '</b></li></ul>'; const tt = $('#leadTasksTab'); if (tt) { let items = []; try { items = ((await api('/api/admin/work-items')).items || []).filter(x => x.ref_type === 'lead' && Number(x.ref_id) === l.id); } catch { items = []; } tt.innerHTML = items.length ? '<ul class="plain">' + items.map(x => `<li><b>${esc(x.title)}</b> · ${esc(x.kind)}${x.due_date ? ' · due ' + esc(fmtDate(x.due_date)) : ''}${x.overdue ? ' <span class="badge red">Overdue</span>' : ''}<br><small class="muted">${esc(x.status)}${x.assigned_to ? ' · ' + esc(x.assigned_to) : ''}</small></li>`).join('') + '</ul>' : '<p class="muted">No open tasks for this lead.</p>'; }
+    setTimeout(async () => { const box = $('#leadRelated'); let ests = []; try { ests = ((await api('/api/admin/estimates')).estimates || []).filter(e => e.lead_id === l.id); } catch { ests = []; } const sent = ests.filter(e => ['Sent', 'Viewed', 'Approved', 'Declined'].includes(e.status)); const estRow = e => `<li>Estimate #${e.id} · ${esc(e.status || 'draft')} · <b>$${Number(e.proposal_total || 0).toFixed(2)}</b></li>`; if (box) box.innerHTML = '<h3 class="secth" style="margin-top:0">Related records</h3><ul class="plain"><li>Estimates: <b>' + ests.length + '</b></li><li>Proposals sent: <b>' + sent.length + '</b></li><li>Follow-up: <b>' + (l.follow_up_date ? fmtDate(l.follow_up_date) : 'not set') + '</b></li><li>Customer: <b>' + (l.customer_id ? 'linked' : 'not yet') + '</b></li><li>Contracts: <b>' + (l.customer_id ? 'see customer' : 'after conversion') + '</b></li><li>Projects: <b>' + (l.customer_id ? 'see customer' : 'after conversion') + '</b></li></ul>'; const tt = $('#leadTasksTab'); if (tt) { let items = []; try { items = ((await api('/api/admin/work-items')).items || []).filter(x => x.ref_type === 'lead' && Number(x.ref_id) === l.id); } catch { items = []; } tt.innerHTML = items.length ? '<ul class="plain">' + items.map(x => `<li><b>${esc(x.title)}</b> · ${esc(x.kind)}${x.due_date ? ' · due ' + esc(fmtDate(x.due_date)) : ''}${x.overdue ? ' <span class="badge red">Overdue</span>' : ''}<br><small class="muted">${esc(x.status)}${x.assigned_to ? ' · ' + esc(x.assigned_to) : ''}</small></li>`).join('') + '</ul>' : '<p class="muted">No open tasks for this lead.</p>'; }
     const et = $('#leadEstTab'); if (et) et.innerHTML = ests.length ? '<ul class="plain">' + ests.map(estRow).join('') + '</ul>' : '<p class="muted">No estimate built for this lead yet. Use Build estimate.</p>'; const pt = $('#leadPropTab'); if (pt) pt.innerHTML = sent.length ? '<ul class="plain">' + sent.map(estRow).join('') + '</ul>' : '<p class="muted">No proposal sent yet.</p>'; }, 0);
     const title = l.contact_name || 'Lead #' + l.id;
+    // Recommended actions: the open steps for this lead, checked off as they are done (read from the record).
+    const flagsOpen = !!intake && !!intake.flags && intake.flags.length > 0;
+    const checks = [[!!l.follow_up_date, 'Set a follow-up date'], [!!l.assigned_to, 'Assign a responsible person'], [(state.leadEsts || []).some(e => e.lead_id === l.id), 'Build an estimate'], [!!intake && !flagsOpen, 'Answer the pricing questions']];
     const sub = `${KIND_LABEL[l.kind] || 'Lead'} #${l.id}${l.company ? ' · ' + l.company : ''}`;
     const initials = leadInitials(l.contact_name || l.company);
     const estVal = (state.leadEsts || []).filter(e => e.lead_id === l.id).reduce((m, e) => Math.max(m, Number(e.proposal_total) || 0), 0);
@@ -1553,7 +1570,7 @@
     const curIdx = ({ "New": 0, "In Review": 1, "Attempting contact": 1, "Contacting": 1, "Qualified": 2, "Estimate": 3, "Estimate Sent": 3, "Proposal Sent": 4, "Proposal in Progress": 4, "Won": 5, "Lost": 5 })[l.status] ?? 0;
     const stepsHtml = ['New', 'Contacting', 'Qualified', 'Estimate', 'Proposal', 'Won / Lost'].map((lbl, i) => `<span class="${i === curIdx ? 'on' : i < curIdx ? 'done' : ''}">${lbl}</span>`).join('');
     const dialAttrs = `data-dial="${esc(l.phone || '')}" data-lead="${l.id}" data-name="${esc(l.company || l.contact_name || '')}"`;
-    const head = `<div class="lphead">
+    const head = `<p class="lpbread"><a href="#leads" data-crm-back>Leads &amp; CRM</a> › Lead details</p><div class="lphead">
         <span class="lpav" aria-hidden="true">${esc(initials)}</span>
         <div class="lpid">
           <h1 class="lpname">${esc(title)}</h1>
@@ -1584,7 +1601,7 @@
     const origins = [['website', 'Filled in our website form'], ['inbound_call', 'Called us'], ['portal', 'Client portal request'], ['manual', 'Added by our team (we are reaching out)'], ['import', 'Bulk list for staff to call'], ['api', 'Partner or API']];
     const body = `${actions}${tabsHtml}
       <section class="lppane" data-pane="overview">
-        <div class="card lpcard"><h3 class="secth" style="margin-top:0">Next action</h3>
+        <div class="card lpcard lpnext"><h3 class="secth" style="margin-top:0">Next action</h3>
           <p class="muted" style="margin:0 0 8px">${l.follow_up_date ? 'Due ' + esc(fmtDate(l.follow_up_date)) + '. The lead stays out of the open list until then, and a task is kept in Issues &amp; tasks.' : 'No follow-up set yet. Set a date and what to do, so the lead is picked up and a task is kept.'}</p>
           <div class="lpfu"><input type="date" id="lFu" value="${esc(l.follow_up_date || '')}" aria-label="Follow-up date"><input type="time" id="lFuTime" aria-label="Follow-up time"><select id="lFuAct" aria-label="Action">${['Call', 'Email', 'Visit', 'Text', 'Send proposal', 'Other'].map(a => `<option>${a}</option>`).join('')}</select><input id="lFuNote" placeholder="What to do next" value="${esc(l.follow_up_note || '')}" aria-label="Follow-up note" style="flex:1 1 220px"><button type="button" class="btn" id="lFuSave">Save follow-up</button></div>
           ${l.follow_up_date ? '<div class="lpfu2"><button type="button" class="btn ghost" id="lFuClear">Clear</button><button type="button" class="btn ghost" id="lFuDone">Complete next step</button></div>' : ''}
@@ -1598,6 +1615,7 @@
           </div>
           <div>
             <div class="card lpcard"><div class="lpheadrow"><h3 class="secth" style="margin:0">Recent activity</h3><button type="button" class="btn small" id="lLog">+ Log activity</button></div><p class="muted" id="leadCommsSum"></p><div id="leadComms"></div><p style="margin:8px 0 0"><a href="#" data-goto-activity>Open the full history</a></p></div>
+            <div class="card lpcard"><h3 class="secth" style="margin-top:0">Recommended actions</h3><ul class="lpcheck">${checks.map(([ok, t]) => `<li><span aria-hidden="true">${ok ? '✔' : '○'}</span><span>${esc(t)}</span></li>`).join('')}</ul><button type="button" class="btn ghost" disabled title="The AI assistant is switched off on this system">Run AI follow-up (AI is off)</button></div>
             <div id="leadAI" class="lpcard"></div>
             <div class="card lpcard" id="leadRelated"><h3 class="secth" style="margin-top:0">Related records</h3><p class="muted">Loading…</p></div>
             <div class="card lpcard"><h3 class="secth" style="margin-top:0">Internal notes</h3><p class="muted" style="margin:0 0 6px">Private to the Bright Clean team.</p><textarea id="ln" placeholder="Calls, site walk notes, next steps. Only visible here." style="width:100%;min-height:90px">${esc(l.notes || '')}</textarea><button class="btn" id="lSave" type="button" style="margin-top:8px">Save note</button></div>
@@ -1622,6 +1640,7 @@
     $$('#leadWorkspace .lptab').forEach(b => b.onclick = () => showTab(b.dataset.ltab));
     $$('#leadWorkspace [data-goto-activity]').forEach(a => a.onclick = ev => { ev.preventDefault(); showTab('activity'); });
     showTab(state.leadPane || 'overview');
+    $$('#leadWorkspace [data-crm-back]').forEach(a => a.onclick = ev => { ev.preventDefault(); closeLeadWorkspace(); go('leads'); });
     $('#ls').onchange = async () => { try { await api(`/api/admin/leads/${l.id}`, { method: 'PATCH', json: { status: $('#ls').value } }); toast('Status saved'); loadLeads().catch(() => { }); openLead(l.id); } catch (err) { toast(err.message, true); } };
     $('#lPrev').onclick = () => { const pv = leadPrevId(l.id); if (pv) openLead(pv); else toast('That is the first lead in this list.'); };
     $('#lText').onclick = () => { state.leadKindPref = 'text_out'; showTab('activity'); const kSel = $('#lhKind'); if (kSel) kSel.value = 'text_out'; const f = $('#lhSummary'); if (f) f.focus(); };
@@ -4677,6 +4696,22 @@
   // Accounting in the sidebar is a drop-down: the parent opens the list of accounting pages.
   function setAccExpanded(open) { const t = $('#navAccToggle'), s = $('#navAccSub'); if (!t || !s) return; s.hidden = !open; t.setAttribute('aria-expanded', open ? 'true' : 'false'); }
   $('#navAccToggle') && $('#navAccToggle').addEventListener('click', () => setAccExpanded($('#navAccSub').hidden));
+  $('#navLeadToggle') && $('#navLeadToggle').addEventListener('click', () => { const s = $('#navLeadSub'), t = $('#navLeadToggle'); s.hidden = !s.hidden; t.setAttribute('aria-expanded', s.hidden ? 'false' : 'true'); });
+  // Quick Add: the usual "new" actions, from any page.
+  (() => {
+    const btn = $('#quickAddBtn'), menu = $('#quickMenu'); if (!btn || !menu) return;
+    const close = () => { menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); };
+    btn.onclick = e => { e.stopPropagation(); const open = menu.hidden; menu.hidden = !open; btn.setAttribute('aria-expanded', String(open)); };
+    document.addEventListener('click', e => { if (!menu.contains(e.target)) close(); });
+    menu.querySelectorAll('[data-qa]').forEach(b => b.onclick = () => {
+      close(); const k = b.dataset.qa;
+      if (k === 'lead') openForm({ title: 'New lead', sub: 'Someone we are reaching out to, or a call you took.', defs: [{ name: 'contact_name', label: 'Contact name' }, { name: 'company', label: 'Company' }, { name: 'email', label: 'Email', type: 'email' }, { name: 'phone', label: 'Phone' }, { name: 'project_name', label: 'Project name' }, { name: 'address', label: 'Address', wide: true }, { name: 'details', label: 'Details', type: 'textarea', wide: true }],
+        submit: f => api('/api/admin/leads', { method: 'POST', json: { ...f, origin: 'manual', kind: 'bid' } }), after: () => { toast('Lead added'); go('leads'); } });
+      else if (k === 'customer') { go('customers'); setTimeout(() => { const c = $('#custAdd'); if (c) c.click(); }, 350); }
+      else if (k === 'estimate') openEstimator(null);
+      else if (k === 'task') go('issues');
+    });
+  })();
   $$('.tbicons [data-go]').forEach(b => b.onclick = () => go(b.dataset.go));
   const kt = (icon, tone, label, value, sub) => `<div class="ktile"><span class="chip ${tone}">${ic(icon)}</span><div style="min-width:0"><span>${esc(label)}</span><b>${esc(value)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</div></div>`;
   // Makes KPI cards clickable. Each card's label (the text before its big number) picks what it opens.
