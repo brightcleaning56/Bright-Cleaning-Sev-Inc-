@@ -553,7 +553,8 @@
   const csSet = (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode: state just is not remembered */ } };
   function csSetOpen(card, open, key) {
     card.classList.toggle('cs-closed', !open);
-    const head = card.firstElementChild; if (head) head.setAttribute('aria-expanded', String(open));
+    const tog = card.querySelector('.cs-toggle');
+    if (tog) { tog.setAttribute('aria-expanded', String(open)); tog.textContent = open ? '▾' : '▸'; }
     if (key) csSet(key, open ? '1' : '0');
   }
   function csApply(view) {
@@ -563,15 +564,18 @@
       const head = card.firstElementChild;
       if (!head || card.children.length < 2) return;
       if (!(head.tagName === 'H2' || head.tagName === 'H3' || head.classList.contains('secth'))) return;
-      if (head.closest('.pagehead') || head.querySelector('button, input, select, textarea, a')) return;
-      const title = (head.textContent || '').trim().slice(0, 60);
+      if (head.closest('.pagehead') || head.querySelector('input, select, textarea')) return;
+      // The title is read without the toggle's arrow, so the saved key stays the same on every pass.
+      const title = [...head.childNodes].filter(n => !(n.nodeType === 1 && n.classList.contains('cs-toggle'))).map(n => n.textContent).join(' ').replace(/\s+/g, ' ').trim().slice(0, 60);
       if (!title) return;
       const key = csKey(view, title);
       if (!card.classList.contains('cs-head-able')) {
-        card.classList.add('cs-head-able'); head.classList.add('cs-head'); head.tabIndex = 0; head.setAttribute('role', 'button');
-        const toggle = () => csSetOpen(card, card.classList.contains('cs-closed'), key);
-        head.addEventListener('click', toggle);
-        head.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
+        card.classList.add('cs-head-able'); head.classList.add('cs-head');
+        // A dedicated button, so links and buttons inside the header keep working.
+        const tog = document.createElement('button');
+        tog.type = 'button'; tog.className = 'cs-toggle'; tog.setAttribute('aria-label', 'Open or close ' + title);
+        tog.addEventListener('click', () => csSetOpen(card, card.classList.contains('cs-closed'), key));
+        head.appendChild(tog);
       }
       const saved = csGet(key);
       if (saved !== null) { csSetOpen(card, saved === '1'); return; }
