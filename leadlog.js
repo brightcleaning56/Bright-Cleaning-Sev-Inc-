@@ -134,7 +134,7 @@ function mount(app, { db, auth, roleOf, touchLead, logAction }) {
     const lead = db.prepare('SELECT * FROM leads WHERE id=?').get(Number(req.params.id));
     if (!lead) return res.status(404).json({ error: 'Lead not found.' });
     const b = req.body || {};
-    const kind = ['note', 'email', 'meeting', 'call_attempt', 'conversation', 'voicemail'].includes(b.kind) ? b.kind : null;
+    const kind = ['note', 'email', 'meeting', 'call_attempt', 'conversation', 'voicemail', 'text_out'].includes(b.kind) ? b.kind : null;
     const summary = String(b.summary || '').trim();
     if (!kind) return res.status(400).json({ error: 'Choose what happened: a note, email, meeting, call attempt, voicemail or conversation.' });
     if (summary.length < 3) return res.status(400).json({ error: 'Describe what happened (a few words).' });

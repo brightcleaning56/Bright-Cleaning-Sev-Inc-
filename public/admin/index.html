@@ -998,14 +998,53 @@
       <div id="wqBulk" class="card" hidden style="padding:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0"><span id="wqBulkCount"></span><input list="wqOwners" id="wqBulkOwner" placeholder="Assign to" aria-label="Assign selected tasks to"><input type="date" id="wqBulkDate" aria-label="Due date for selected tasks"><button class="btn small" type="button" id="wqBulkApply">Apply to selected tasks</button></div>
       <div class="tablewrap"><table class="t"><thead><tr><th style="width:32px"><span class="muted">Pick</span></th><th>Item</th><th>Type</th><th>Related to</th><th>Priority</th><th>Due</th><th>Owner</th><th>Actions</th></tr></thead><tbody id="wqRows"></tbody></table></div></div><aside class="wqside" style="flex:0 0 320px;min-width:0"><div class="card" id="wqGlance" aria-label="Today at a glance"></div><div class="card" id="wqSchedule" aria-label="My schedule"></div><div class="card" id="wqAssist" aria-label="AI work assistant"></div></aside></div>
     </section>
-    <section class="view" id="v-leads">
+    <section class="view leadsView" id="v-leads">
       <div class="pagehead"><div><h1>Leads</h1><p>Everything that comes in from the website. Click a row to see details, add notes or start a quote.</p></div>
         <button class="btn ghost" id="exportCsv">Export CSV</button></div>
+      <section id="leadWorkspace" class="card" style="padding:16px" hidden aria-label="Lead record"></section>
+      <style>
+        .leadsView.split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.12fr);gap:16px;align-items:start}
+        .leadsView.split>.pagehead{grid-column:1/-1}
+        .leadsView.split>#leadsMain{grid-column:1;grid-row:2;min-width:0}
+        .leadsView.split>#leadWorkspace{grid-column:2;grid-row:2;position:sticky;top:12px;max-height:calc(100vh - 24px);overflow:auto;min-width:0;align-self:start;padding:14px}
+        @media (max-width:1099px){.leadsView.split{display:block}}
+        .lphead{display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap}
+        .lpav{width:48px;height:48px;border-radius:50%;background:#1f6fd1;color:#fff;display:inline-grid;place-items:center;font-weight:700;flex:0 0 auto}
+        .lpav.sm{width:36px;height:36px;font-size:13px;background:#e8eefb;color:#1f4f9a}
+        .lpid{flex:1 1 240px;min-width:0}
+        .lpname{margin:0;font-size:22px;overflow-wrap:anywhere}
+        .lpsub{margin:2px 0 0}
+        .lpcontact{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:6px;font-size:13px;overflow-wrap:anywhere}
+        .lpcontrols{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-left:auto}
+        .lpactions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:12px 0}
+        .lpactions .lwmore{position:relative}
+        .lpactions .lwmore>summary{list-style:none;cursor:pointer}
+        .lpactions .lwmorelist{position:absolute;z-index:20;right:0;top:100%;margin-top:4px;background:#fff;border:1px solid #e3e8ef;border-radius:8px;box-shadow:0 8px 24px rgba(15,30,50,.12);padding:6px;display:flex;flex-direction:column;gap:4px;min-width:200px}
+        .lptabs{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid #e3e8ef;margin-bottom:12px}
+        .lptab{background:none;border:0;border-bottom:2px solid transparent;padding:8px 10px;cursor:pointer;color:#4a5b6e;font:inherit}
+        .lptab.active{color:#1f6fd1;border-bottom-color:#1f6fd1;font-weight:600}
+        .lpgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:12px;align-items:start}
+        .lpcard{margin-bottom:12px}
+        .lpbody{display:block;min-width:0}
+        .lpfu{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+        .lpfu input,.lpfu select{min-width:0}
+        .lpfu2{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+        .lpowner{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}
+        .lpheadrow{display:flex;justify-content:space-between;align-items:center;gap:8px}
+        .lpcell{display:flex;gap:10px;align-items:center;min-width:0}
+        .lpcell small{display:block}
+        #leadTabs button b{margin-left:4px}
+        #leadTabs button.active{font-weight:600}
+        #leadPipe small{display:block;font-size:11px;opacity:.85}
+        .lpcard .lwstep{flex-wrap:wrap;gap:4px}
+        .lpcard .lwstep span{flex:1 1 84px;font-size:12px;padding:8px 12px}
+      </style>
+      <div id="leadsMain">
       <div class="kpis6" id="leadKpis"></div>
       <div class="card pipe" id="leadPipe"></div>
+      <div class="subtabs" id="leadTabs" aria-label="Lead lists"></div>
       <style>.lwbody{display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap}.lwleft{flex:1 1 520px;min-width:0}.lwright{flex:0 0 330px;min-width:0}.lwstep{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 12px}.lwstep span{padding:6px 12px;border-radius:999px;background:#eef2f7;font-size:13px;color:#4a5b6e}.lwstep span.on{background:#1f6fd1;color:#fff}.lwstep span.done{background:#dff3e8;color:#17653a}@media (max-width:900px){.lwright{flex:1 1 100%}}.lwtop{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.lwid{min-width:0;overflow-wrap:anywhere}.lwname{font-size:18px;margin-right:6px}.lwcontact{display:flex;gap:16px;flex-wrap:wrap;margin-top:4px;font-size:13px}.lwprimary{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.lwhead-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:flex-end;margin-left:auto}.lwhead-actions .lwmorelist{position:absolute;z-index:20;background:#fff;border:1px solid #e3e8ef;border-radius:8px;box-shadow:0 8px 24px rgba(15,30,50,.12);padding:6px;display:flex;flex-direction:column;gap:4px;min-width:200px}.lwhead-actions .lwmore{position:relative}.lwhead-actions .lwmore>summary{list-style:none;cursor:pointer}.snaptiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:6px 0 12px}.tl{display:flex;flex-direction:column}.tl-row{display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:10px;align-items:start;padding:10px 0;border-bottom:1px solid #eef2f7}.tl-row:last-child{border-bottom:0}.tl-icon{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:#eef2f7;font-size:14px}.tl-activity,.tl-note,.tl-followup{background:#eaf2fd}.tl-email,.tl-email_in{background:#e6f6ef}.tl-proposal{background:#fff4e0}.tl-when{color:#6b7a8c;font-size:12px;white-space:nowrap;padding-top:8px}.tl-body{min-width:0;overflow-wrap:anywhere}.tl-detail{white-space:pre-wrap;margin-top:2px}.tl-meta{font-size:12px;margin-top:2px}@media (max-width:600px){.tl-row{grid-template-columns:34px minmax(0,1fr)}.tl-when{grid-column:2;padding-top:0}}
 .snaptile{border:1px solid #e3e8ef;border-radius:8px;padding:8px 10px;background:#fff;min-width:0;overflow-wrap:anywhere}.snaptile small{display:block;color:#6b7a8c;font-size:12px}.snaptile b{font-weight:600}.lwstep{gap:4px;flex-wrap:nowrap;width:100%}.lwstep span{flex:1 1 0;min-width:0;text-align:center;border-radius:0;padding:10px 16px;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;clip-path:polygon(0 0,calc(100% - 14px) 0,100% 50%,calc(100% - 14px) 100%,0 100%,14px 50%)}@media (max-width:900px){.lwstep{flex-wrap:wrap}}</style>
-      <section id="leadWorkspace" class="card" style="padding:16px" hidden aria-label="Lead record"></section>
       <div class="card" id="dupReviews" hidden aria-label="Repeat bids to review"></div>
       <div class="subtabs" id="leadKinds">
         <button data-kind="all">All leads</button>
@@ -1019,6 +1058,8 @@
       </div>
       <p class="muted" id="leadCount" style="margin:6px 2px"></p>
       <div class="tablewrap card" style="padding:0"><table class="t isst"><thead id="leadHead"></thead><tbody id="leadRows"></tbody></table></div>
+      <div id="leadPager" class="muted" style="margin:8px 2px;display:flex;gap:8px;align-items:center;flex-wrap:wrap"></div>
+      </div>
     </section>
 
     <section class="view" id="v-customers">

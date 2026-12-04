@@ -1228,6 +1228,7 @@
   async function loadLeads() {
     loadDupReviews();
     state.leads = (await api('/api/admin/leads')).leads || [];
+    try { state.leadEsts = (await api('/api/admin/estimates')).estimates || []; } catch { state.leadEsts = []; }
     renderLeads();
   }
 
@@ -1258,23 +1259,56 @@
   const openLeadList = (kind, st) => { state.leadKind = kind; leadStatusSel.value = st; go('leads'); };
   // The lead list in view, in order. "Next lead" moves through it, so staff do not go back to the list between leads.
   let leadQueue = [];
+  // Still open for work: not won, lost, archived or converted, and not waiting on a later follow-up.
+  const leadIsOpenStatus = l => !['Won', 'Lost', 'Archived'].includes(l.status) && l.stage !== 'converted';
+  const leadOpenNow = x => { const l = state.leads.find(z => z.id === x); return !!l && leadIsOpenStatus(l) && (!l.follow_up_date || l.follow_up_date <= todayISO()); };
   function leadNextId(id) {
-    const open = x => { const l = state.leads.find(z => z.id === x); return !!l && !['Won', 'Lost', 'Archived'].includes(l.status) && l.stage !== 'converted' && (!l.follow_up_date || l.follow_up_date <= todayISO()); };
     const i = leadQueue.indexOf(id);
     const after = i >= 0 ? leadQueue.slice(i + 1) : leadQueue;
-    return after.find(x => x !== id && open(x)) || null;
+    return after.find(x => x !== id && leadOpenNow(x)) || null;
+  }
+  function leadPrevId(id) {
+    const i = leadQueue.indexOf(id);
+    const before = i > 0 ? leadQueue.slice(0, i).reverse() : [];
+    return before.find(x => leadOpenNow(x)) || null;
+  }
+  const LEAD_TABS = [['all', 'All leads'], ['mine', 'My leads'], ['overdue', 'Overdue'], ['follow', 'Follow-ups']];
+  const LEAD_PAGE = 25;
+  const leadInitials = s => String(s || '?').trim().split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase() || '?';
+  const leadMoney = n => n ? '$' + Math.round(n).toLocaleString('en-US') : '—';
+  // The largest estimate total for each lead, from the estimates loaded with the list.
+  function leadValues() {
+    const m = new Map();
+    (state.leadEsts || []).forEach(e => { if (e.lead_id) m.set(e.lead_id, Math.max(m.get(e.lead_id) || 0, Number(e.proposal_total) || 0)); });
+    return m;
   }
   function renderLeads() {
-    { const L = state.leads.filter(l => (l.kind || 'bid') === 'bid'), now = Date.now(), wk = L.filter(l => now - Date.parse(l.created_at) < 7 * 864e5).length, mo = L.filter(l => String(l.created_at).slice(0, 7) === todayISO().slice(0, 7)).length;
-      const won = L.filter(l => l.status === 'Won').length, lost = L.filter(l => l.status === 'Lost').length, open = L.filter(l => !['Won', 'Lost', 'Archived'].includes(l.status)).length;
-      const inq = state.leads.filter(l => l.kind === 'inquiry' && l.status === 'New').length, jobs = state.leads.filter(l => l.kind === 'career' && l.status === 'New').length;
-      if ($('#leadKpis')) $('#leadKpis').innerHTML = [kt('leads', 'blue', 'New bid requests', L.filter(l => l.status === 'New').length, `${wk} this week`), kt('overview', 'navy', 'Open pipeline', open, `${mo} received this month`), kt('check', 'green', 'Won', won, ''), kt('issues', 'red', 'Lost', lost, ''),
-        kt('reports', 'teal', 'Win rate', won + lost ? Math.round(won / (won + lost) * 100) + '%' : '—', won + lost ? `${won} of ${won + lost} decided` : 'no decisions yet'), kt('emails', 'amber', 'Messages & applicants', inq + jobs, `${inq} messages · ${jobs} applicants`)].join('');
-      if ($('#leadKpis')) arrangeKpis('#leadKpis', 'bc_leadkpi_order');
-      wireTiles('#leadKpis', { 'New bid requests': () => leadView('bid', 'New'), 'Open pipeline': () => leadView('bid', 'open'), 'Won': () => leadView('bid', 'Won'), 'Lost': () => leadView('bid', 'Lost'), 'Win rate': () => leadView('bid', 'Won'), 'Messages & applicants': () => leadView('inquiry', 'open') });
+    const vals = leadValues(), valOf = l => vals.get(l.id) || 0;
+    const tab = state.leadTab || 'all';
+    const LB = state.leads.filter(l => (l.kind || 'bid') === 'bid');
+    { const now = Date.now(), wk = LB.filter(l => now - Date.parse(l.created_at) < 7 * 864e5).length;
+      const won = LB.filter(l => l.status === 'Won').length;
+      const qualified = LB.filter(l => ['Site Walkthrough', 'Proposal in Progress', 'Proposal Sent', 'Won'].includes(l.status)).length;
+      const ids = new Set(LB.map(l => l.id));
+      const estCount = (state.leadEsts || []).filter(e => ids.has(e.lead_id)).length;
+      const proposals = LB.filter(l => l.status === 'Proposal Sent').length;
+      const pipeline = LB.filter(leadIsOpenStatus).reduce((s, l) => s + valOf(l), 0);
+      if ($('#leadKpis')) {
+        $('#leadKpis').innerHTML = [kt('leads', 'blue', 'Total leads', LB.length, `${wk} this week`), kt('check', 'green', 'Qualified', qualified, 'past first contact'), kt('overview', 'navy', 'Estimates', estCount, 'built for a lead'), kt('reports', 'teal', 'Proposals', proposals, 'proposal sent'), kt('check', 'green', 'Won', won, ''), kt('emails', 'amber', 'Pipeline value', leadMoney(pipeline), 'open leads with an estimate')].join('');
+        arrangeKpis('#leadKpis', 'bc_leadkpi_order');
+      }
+      wireTiles('#leadKpis', { 'Total leads': () => leadView('bid', ''), 'Qualified': () => leadView('bid', 'open'), 'Estimates': () => leadView('bid', 'open'), 'Proposals': () => leadView('bid', 'Proposal Sent'), 'Won': () => leadView('bid', 'Won'), 'Pipeline value': () => leadView('bid', 'open') });
       const stages = ['New', 'In Review', 'Site Walkthrough', 'Proposal in Progress', 'Proposal Sent', 'Won', 'Lost'];
-      if ($('#leadPipe')) { $('#leadPipe').innerHTML = stages.map(st => `<button type="button" data-pipe="${esc(st)}" class="pt-${TONE[st] || 'blue'} ${leadStatusSel.value === st && state.leadKind === 'bid' ? 'on' : ''}"><span>${esc(st)}</span><b>${L.filter(l => l.status === st).length}</b></button>`).join('');
-        $$('#leadPipe [data-pipe]').forEach(b => b.onclick = () => { state.leadKind = 'bid'; leadStatusSel.value = leadStatusSel.value === b.dataset.pipe ? 'open' : b.dataset.pipe; renderLeads(); }); } }
+      const STAGE_LABEL = { 'In Review': 'Contacting' };
+      if ($('#leadPipe')) {
+        $('#leadPipe').innerHTML = stages.map(st => { const xs = LB.filter(l => l.status === st), v = xs.reduce((s, l) => s + valOf(l), 0); return `<button type="button" data-pipe="${esc(st)}" class="pt-${TONE[st] || 'blue'} ${leadStatusSel.value === st && state.leadKind === 'bid' ? 'on' : ''}"><span>${esc(STAGE_LABEL[st] || st)}</span><b>${xs.length}</b>${v ? `<small>${leadMoney(v)}</small>` : ''}</button>`; }).join('');
+        $$('#leadPipe [data-pipe]').forEach(b => b.onclick = () => { state.leadKind = 'bid'; leadStatusSel.value = leadStatusSel.value === b.dataset.pipe ? 'open' : b.dataset.pipe; renderLeads(); });
+      } }
+    { const counts = { all: state.leads.length, mine: state.me ? state.leads.filter(l => l.assigned_to === state.me.email).length : 0, overdue: state.leads.filter(l => leadIsOpenStatus(l) && l.follow_up_date && l.follow_up_date < todayISO()).length, follow: state.leads.filter(l => l.stage === 'followup').length };
+      if ($('#leadTabs')) {
+        $('#leadTabs').innerHTML = LEAD_TABS.map(([k, t]) => `<button type="button" data-ltab-list="${k}" class="${tab === k ? 'active' : ''}">${t} <b>${counts[k]}</b></button>`).join('');
+        $$('#leadTabs [data-ltab-list]').forEach(b => b.onclick = () => { state.leadTab = b.dataset.ltabList; state.leadPage = 1; renderLeads(); });
+      } }
     { const fo = leadStatusSel.querySelector('option[value="stage:followup"]'); if (fo) fo.textContent = `Follow-ups scheduled (${state.leads.filter(l => l.stage === 'followup').length})`; }
     $$('#leadKinds button').forEach(b => {
       const n = state.leads.filter(l => (l.kind || 'bid') === b.dataset.kind && l.status === 'New').length;
@@ -1285,23 +1319,34 @@
     const q = $('#leadSearch').value.trim().toLowerCase();
     const st = leadStatusSel.value;
     const rows = state.leads.filter(l => inKind(l, k))
-      .filter(l => st === 'open' ? (!['Won', 'Lost', 'Archived'].includes(l.status) && l.stage !== 'converted' && (!l.follow_up_date || l.follow_up_date <= todayISO())) : st === 'review' ? (l.review || 'unreviewed') === 'unreviewed' : st.startsWith('stage:') ? l.stage === st.slice(6) : !st || l.status === st)
+      .filter(l => st === 'open' ? (leadIsOpenStatus(l) && (!l.follow_up_date || l.follow_up_date <= todayISO())) : st === 'review' ? (l.review || 'unreviewed') === 'unreviewed' : st.startsWith('stage:') ? l.stage === st.slice(6) : !st || l.status === st)
+      .filter(l => tab === 'all' ? true : tab === 'mine' ? !!state.me && l.assigned_to === state.me.email : tab === 'overdue' ? (leadIsOpenStatus(l) && !!l.follow_up_date && l.follow_up_date < todayISO()) : l.stage === 'followup')
       .filter(l => !q || [l.contact_name, l.company, l.email, l.phone, l.project_name, l.address, l.service, l.details].join(' ').toLowerCase().includes(q));
+    const pkey = [k, st, tab, q].join('|');
+    if (state.leadPageKey !== pkey) { state.leadPageKey = pkey; state.leadPage = 1; }
+    const pages = Math.max(1, Math.ceil(rows.length / LEAD_PAGE));
+    state.leadPage = Math.min(Math.max(1, state.leadPage || 1), pages);
+    const from = (state.leadPage - 1) * LEAD_PAGE, shown = rows.slice(from, from + LEAD_PAGE);
     const heads = {
-      bid: ['Received', 'Contact / company', 'Project', 'Services', 'Bid due', 'Status'],
+      bid: ['Lead', 'Company / project', 'Value', 'Stage', 'Next follow-up'],
       inquiry: ['Received', 'Name', 'Email / phone', 'Message', 'Status'],
       career: ['Received', 'Name', 'Email / phone', 'Role / message', 'Status'],
-      all: ['Received', 'Contact / company', 'Type', 'Project / message', 'Status']
+      all: ['Lead', 'Company / project', 'Value', 'Stage', 'Next follow-up']
     }[k];
     $('#leadHead').innerHTML = '<tr><th><input type="checkbox" id="leadPickAll" aria-label="Select all leads on this list"></th>' + heads.map(h => `<th>${h}</th>`).join('') + '</tr>';
     const snippet = (t, n = 90) => esc(String(t || '').replace(/\s+/g, ' ').slice(0, n)) + (String(t || '').length > n ? '…' : '');
     leadQueue = rows.map(l => l.id);
-    $('#leadRows').innerHTML = rows.length ? rows.map(l => {
-      if (k === 'all') return `<tr class="click" data-lead="${l.id}"><td class="pick"><input type="checkbox" class="leadPick" value="${l.id}" aria-label="Select this lead"></td><td>${fmtDate(l.created_at)}<small>${esc(ago(l.created_at))}</small></td><td><b>${esc(l.contact_name || l.company || '—')}</b><small>${esc(l.company || l.email || '')}</small></td><td>${(l.kind || 'bid') === 'bid' ? 'Bid request' : 'Message'}</td><td>${esc(l.project_name || '—')}<small>${snippet(l.details || l.service, 70)}</small></td><td>${badge(l.status)}${reviewTag(l)}</td></tr>`;
-      if (k === 'bid') return `<tr class="click" data-lead="${l.id}"><td class="pick"><input type="checkbox" class="leadPick" value="${l.id}" aria-label="Select this lead"></td><td>${fmtDate(l.created_at)}<small>${esc(ago(l.created_at))}</small></td><td><b>${esc(l.contact_name)}</b><small>${esc(l.company)}</small></td><td>${esc(l.project_name || '—')}<small>${esc(l.address || '')}</small></td><td>${snippet(l.service, 60) || '—'}</td><td>${fmtDate(l.bid_due_date)}</td><td>${badge(l.status)}${reviewTag(l)}</td></tr>`;
-      return `<tr class="click" data-lead="${l.id}"><td class="pick"><input type="checkbox" class="leadPick" value="${l.id}" aria-label="Select this lead"></td><td>${fmtDate(l.created_at)}<small>${esc(ago(l.created_at))}</small></td><td><b>${esc(l.contact_name)}</b></td><td>${esc(l.email)}<small>${esc(l.phone || '')}</small></td><td>${snippet(l.details)}</td><td>${badge(l.status)}${reviewTag(l)}</td></tr>`;
-    }).join('') : `<tr><td class="emptyrow" colspan="${heads.length + 1}">${q || (st && st !== 'open') ? 'No leads match your search.' : 'Nothing here yet. New website submissions will show up automatically.'}</td></tr>`;
-    { const el = $('#leadCount'); if (el) { const all = state.leads.filter(l => inKind(l, k)).length; el.textContent = `Showing ${rows.length} of ${all} in this list. Leads received in the Command Center count every bid request and contact message in the period, including archived ones; use Everything (incl. archived) to see them all.`; } }
+    const rowHtml = l => {
+      const pick = `<td class="pick"><input type="checkbox" class="leadPick" value="${l.id}" aria-label="Select this lead"></td>`;
+      if (k === 'bid' || k === 'all') return `<tr class="click" data-lead="${l.id}">${pick}<td><div class="lpcell"><span class="lpav sm" aria-hidden="true">${esc(leadInitials(l.contact_name || l.company))}</span><div><b>${esc(l.contact_name || '—')}</b><small>${esc(l.email || '')}</small><small>${esc(ago(l.created_at))}</small></div></div></td><td>${esc(l.company || '—')}<small>${esc(l.project_name || '')}</small></td><td>${leadMoney(valOf(l))}</td><td>${badge(l.status)}${reviewTag(l)}</td><td>${l.follow_up_date ? fmtDate(l.follow_up_date) : '<span class="muted">Not set</span>'}</td></tr>`;
+      return `<tr class="click" data-lead="${l.id}">${pick}<td>${fmtDate(l.created_at)}<small>${esc(ago(l.created_at))}</small></td><td><b>${esc(l.contact_name)}</b></td><td>${esc(l.email)}<small>${esc(l.phone || '')}</small></td><td>${snippet(l.details)}</td><td>${badge(l.status)}${reviewTag(l)}</td></tr>`;
+    };
+    $('#leadRows').innerHTML = shown.length ? shown.map(rowHtml).join('') : `<tr><td class="emptyrow" colspan="${heads.length + 1}">${q || tab !== 'all' || (st && st !== 'open') ? 'No leads match your search or tab.' : 'Nothing here yet. New website submissions will show up automatically.'}</td></tr>`;
+    { const el = $('#leadCount'); if (el) { const all = state.leads.filter(l => inKind(l, k)).length; el.textContent = `Showing ${shown.length ? from + 1 : 0}–${from + shown.length} of ${rows.length} in this list (${all} for this kind). Leads received in the Command Center count every bid request and contact message in the period, including archived ones; use Everything (incl. archived) to see them all.`; } }
+    { const p = $('#leadPager'); if (p) {
+      p.innerHTML = pages > 1 ? `<button type="button" class="btn small ghost" data-lpage="prev" ${state.leadPage <= 1 ? 'disabled' : ''}>‹ Prev</button> <span>Page ${state.leadPage} of ${pages}</span> <button type="button" class="btn small ghost" data-lpage="next" ${state.leadPage >= pages ? 'disabled' : ''}>Next ›</button>` : '';
+      p.querySelectorAll('[data-lpage]').forEach(b => b.onclick = () => { state.leadPage += b.dataset.lpage === 'next' ? 1 : -1; renderLeads(); });
+    } }
     wireLeadBulk();
     bindOpeners($('#leadRows'));
   }
@@ -1419,10 +1464,12 @@
       <p style="margin:4px 0">${worked} <span class="muted">Assigned to: ${esc(L.assigned_to || 'nobody')}</span></p>
       ${overdue}
       <p class="muted" style="margin:6px 0 0;font-size:12px">Entries appear in the activity timeline above.</p>
-      <div class="f"><label for="lhKind">What did you do?</label><select id="lhKind"><option value="call_attempt">Call attempt, no answer</option><option value="voicemail">Voicemail left</option><option value="conversation">Conversation, spoke with the customer</option><option value="email">Email sent</option><option value="meeting">Meeting</option><option value="note">Note</option></select></div>
+      <div class="f"><label for="lhKind">What did you do?</label><select id="lhKind"><option value="call_attempt">Call attempt, no answer</option><option value="voicemail">Voicemail left</option><option value="conversation">Conversation, spoke with the customer</option><option value="email">Email sent</option><option value="meeting">Meeting</option><option value="text_out">Text sent</option><option value="note">Note</option></select></div>
       <div class="f"><label for="lhSummary">What happened</label><input id="lhSummary" placeholder="For example: Left a voicemail; sent walkthrough times"></div>
       <div class="f"><label for="lhNext">Next follow-up (optional)</label><input id="lhNext" type="date"></div>
       <button class="btn small" id="lhSave">Save to lead history</button> <span class="muted">Opening a lead does not count as work. Each entry is saved with your name and the time.</span>`;
+    // A Text button press pre-selects "Text sent" once the form exists.
+    if (state.leadKindPref && $('#lhKind')) { $('#lhKind').value = state.leadKindPref; state.leadKindPref = null; }
     // The lead drawer may have closed while the history loaded; then there is nothing to wire.
     const lhSave = $('#lhSave'); if (!lhSave) return;
     lhSave.onclick = async () => {
@@ -1433,27 +1480,27 @@
     };
   }
 
-  // Full-page lead record. Opening a lead replaces the list with the whole record: details, briefing, history, actions.
+  // The lead record sits beside the list on wide screens; on narrow screens it takes the full width, as before.
   let leadWsOpen = false;
-  function openLeadWorkspace({ title, sub, body, footer }) {
+  const leadWideScreen = () => window.matchMedia('(min-width: 1100px)').matches;
+  function openLeadWorkspace({ title, sub, head, body }) {
     leadWsOpen = true;
-    ['leadKpis', 'leadPipe', 'leadKinds', 'leadCount'].forEach(id => { const el = $('#' + id); if (el) el.hidden = true; });
-    const tb = $('#leadRows') && $('#leadRows').closest('.tablewrap'); if (tb) tb.hidden = true;
-    const tbar = $('#leadSearch') && $('#leadSearch').closest('.toolbar'); if (tbar) tbar.hidden = true;
+    const split = leadWideScreen();
+    const main = $('#leadsMain'), view = $('#v-leads');
+    if (main) main.hidden = !split;
+    if (view) view.classList.toggle('split', split);
     const ws = $('#leadWorkspace'); ws.hidden = false;
-    ws.innerHTML = `<div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:flex-start">
-        <div style="min-width:0"><p class="muted" style="margin:0 0 4px"><button type="button" class="linklike" id="lwBack">Leads</button> › ${esc(title)}</p><h1 style="margin:6px 0 2px;font-size:22px;overflow-wrap:anywhere">${esc(title)}</h1><p class="muted" style="margin:0">${esc(sub)}</p></div><div class="lwhead-actions">${footer}</div></div>
-      <div class="lwbody">${body}</div>`;
-    $('#lwBack').onclick = () => closeLeadWorkspace();
-    window.scrollTo(0, 0);
+    const fallbackHead = `<div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:flex-start"><div style="min-width:0"><h1 style="margin:6px 0 2px;font-size:22px;overflow-wrap:anywhere">${esc(title)}</h1><p class="muted" style="margin:0">${esc(sub)}</p></div><button type="button" class="btn ghost" id="lwBack">Close</button></div>`;
+    ws.innerHTML = (head || fallbackHead) + `<div class="lpbody">${body}</div>`;
+    const back = $('#lwBack'); if (back) back.onclick = () => closeLeadWorkspace();
+    if (split) ws.scrollTop = 0; else window.scrollTo(0, 0);
   }
   function closeLeadWorkspace() {
     if (!leadWsOpen) return;
     leadWsOpen = false;
     const ws = $('#leadWorkspace'); if (ws) { ws.hidden = true; ws.innerHTML = ''; }
-    ['leadKpis', 'leadPipe', 'leadKinds', 'leadCount'].forEach(id => { const el = $('#' + id); if (el) el.hidden = false; });
-    const tb = $('#leadRows') && $('#leadRows').closest('.tablewrap'); if (tb) tb.hidden = false;
-    const tbar = $('#leadSearch') && $('#leadSearch').closest('.toolbar'); if (tbar) tbar.hidden = false;
+    const main = $('#leadsMain'); if (main) main.hidden = false;
+    const view = $('#v-leads'); if (view) view.classList.remove('split');
     loadLeads().catch(() => { /* list refreshes on next visit */ });
   }
   async function openLead(id) {
@@ -1473,44 +1520,109 @@
     setTimeout(() => { if (l.email) loadConversation('leadConv', [l.email]); }, 0);
     setTimeout(() => loadLeadHistory(l.id), 0);
     setTimeout(() => loadComms({ lead_id: l.id }, 'leadComms', 'leadCommsSum'), 0);
-    setTimeout(async () => { const box = $('#leadRelated'); if (!box) return; let ests = []; try { ests = ((await api('/api/admin/estimates')).estimates || []).filter(e => e.lead_id === l.id); } catch { ests = []; } const props = ests.filter(e => ['Sent', 'Viewed', 'Approved', 'Declined'].includes(e.status)).length; box.innerHTML = '<h3 class="secth" style="margin-top:0">Related records</h3><ul class="plain"><li>Estimates: <b>' + ests.length + '</b></li><li>Proposals sent: <b>' + props + '</b></li><li>Follow-up: <b>' + (l.follow_up_date ? fmtDate(l.follow_up_date) : 'not set') + '</b></li><li>Customer: <b>' + (l.customer_id ? 'linked' : 'not yet') + '</b></li></ul>'; }, 0);
-    openLeadWorkspace({
-      title: l.contact_name || 'Lead #' + l.id,
-      sub: `${KIND_LABEL[l.kind] || 'Lead'} #${l.id}${l.company ? ' · ' + l.company : ''}`,
-      body: `
-        <div class="card" style="margin-bottom:10px;width:100%;box-sizing:border-box"><div class="lwstep">${[["New", "New"], ["Contacting", "Attempting contact"], ["Qualified", "Qualified"], ["Estimate", "Estimate"], ["Proposal", "Proposal Sent"], ["Won / Lost", "Won"]].map(([lbl, key], i) => { const cur = ({ "New": 0, "In Review": 1, "Attempting contact": 1, "Contacting": 1, "Qualified": 2, "Estimate": 3, "Estimate Sent": 3, "Proposal Sent": 4, "Proposal in Progress": 4, "Won": 5, "Lost": 5 })[l.status] ?? 0; return "<span class=\"" + (i === cur ? "on" : i < cur ? "done" : "") + "\">" + lbl + "</span>"; }).join("")}</div></div>
-        <div class="lwbody"><div class="lwleft">
-        ${flagBox}
-        <div class="card" style="margin-bottom:10px"><h3 class="secth" style="margin-top:0">Snapshot</h3>
-          <div class="snaptiles">${[['Email', l.email ? `<a href="mailto:${esc(l.email)}">${esc(l.email)}</a>` : '<span class="muted">None on file</span>'], ['Phone', l.phone ? `<span>${esc(l.phone)}</span> <button type="button" class="btn small ghost" data-dial="${esc(l.phone)}" data-lead="${l.id}" data-name="${esc(l.company || l.contact_name || '')}">📞 Call</button>` : '<span class="muted">None on file</span>'], ['Source', esc(KIND_LABEL[l.kind] || 'Lead')], ['Received', esc(fmtWhen(l.created_at))], ['Owner', esc(l.assigned_to || 'Unassigned')], ['Status', esc(l.status || 'New')], ['Next follow-up', l.follow_up_date ? esc(fmtDate(l.follow_up_date)) : 'Not set']].map(([k, v]) => `<div class="snaptile"><small>${esc(k)}</small><b>${v}</b></div>`).join('')}</div>
-          <dl class="facts">${facts.filter(([k]) => !['Email', 'Phone', 'Contact', 'Company', 'Received', 'Type'].includes(k)).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${raw.has(k) ? v : esc(v)}</dd>`).join('')}</dl>
-          <div class="grid" style="margin-top:8px"><div class="f"><label for="ls">Status</label><select id="ls">${options(STATUS.leads, l.status)}</select></div>
-          <div class="f"><label for="lOrigin">Came from</label><select id="lOrigin">${[['website', 'Filled in our website form'], ['inbound_call', 'Called us'], ['portal', 'Client portal request'], ['manual', 'Added by our team (we are reaching out)'], ['import', 'Bulk list for staff to call'], ['api', 'Partner or API']].map(([v, t]) => `<option value="${v}"${(l.origin || 'website') === v ? ' selected' : ''}>${t}</option>`).join('')}</select><span class="hint">Decides how the AI writes to them: a thank-you for people who reached out, an introduction for people we added.</span></div></div>
+    setTimeout(async () => { const box = $('#leadRelated'); let ests = []; try { ests = ((await api('/api/admin/estimates')).estimates || []).filter(e => e.lead_id === l.id); } catch { ests = []; } const sent = ests.filter(e => ['Sent', 'Viewed', 'Approved', 'Declined'].includes(e.status)); const estRow = e => `<li>Estimate #${e.id} · ${esc(e.status || 'draft')} · <b>$${Number(e.proposal_total || 0).toFixed(2)}</b></li>`; if (box) box.innerHTML = '<h3 class="secth" style="margin-top:0">Related records</h3><ul class="plain"><li>Estimates: <b>' + ests.length + '</b></li><li>Proposals sent: <b>' + sent.length + '</b></li><li>Follow-up: <b>' + (l.follow_up_date ? fmtDate(l.follow_up_date) : 'not set') + '</b></li><li>Customer: <b>' + (l.customer_id ? 'linked' : 'not yet') + '</b></li></ul>'; const et = $('#leadEstTab'); if (et) et.innerHTML = ests.length ? '<ul class="plain">' + ests.map(estRow).join('') + '</ul>' : '<p class="muted">No estimate built for this lead yet. Use Build estimate.</p>'; const pt = $('#leadPropTab'); if (pt) pt.innerHTML = sent.length ? '<ul class="plain">' + sent.map(estRow).join('') + '</ul>' : '<p class="muted">No proposal sent yet.</p>'; }, 0);
+    const title = l.contact_name || 'Lead #' + l.id;
+    const sub = `${KIND_LABEL[l.kind] || 'Lead'} #${l.id}${l.company ? ' · ' + l.company : ''}`;
+    const initials = leadInitials(l.contact_name || l.company);
+    const estVal = (state.leadEsts || []).filter(e => e.lead_id === l.id).reduce((m, e) => Math.max(m, Number(e.proposal_total) || 0), 0);
+    const ORIGIN = { website: 'Website form', inbound_call: 'Called us', portal: 'Client portal', manual: 'Added by our team', import: 'Bulk list', api: 'Partner or API' };
+    const summary = [
+      ['Lead source', ORIGIN[l.origin || 'website'] || 'Website form'],
+      ['Service interest', l.service],
+      ['Project / property', [l.project_name, l.project_type].filter(Boolean).join(' · ')],
+      ['Site address', l.address],
+      ['Estimated value', leadMoney(estVal)],
+      ['Assigned to', l.assigned_to || 'Unassigned'],
+      ['Received', fmtWhen(l.created_at)],
+      ['Bid due', l.bid_due_date && fmtDate(l.bid_due_date)],
+      ['Start date', l.start_date && fmtDate(l.start_date)],
+      ['Frequency', l.frequency],
+      ['Square footage', l.square_footage],
+      ['Walkthrough', l.walkthrough]
+    ].filter(([k, v]) => v || k === 'Estimated value' || k === 'Assigned to');
+    const curIdx = ({ "New": 0, "In Review": 1, "Attempting contact": 1, "Contacting": 1, "Qualified": 2, "Estimate": 3, "Estimate Sent": 3, "Proposal Sent": 4, "Proposal in Progress": 4, "Won": 5, "Lost": 5 })[l.status] ?? 0;
+    const stepsHtml = ['New', 'Contacting', 'Qualified', 'Estimate', 'Proposal', 'Won / Lost'].map((lbl, i) => `<span class="${i === curIdx ? 'on' : i < curIdx ? 'done' : ''}">${lbl}</span>`).join('');
+    const dialAttrs = `data-dial="${esc(l.phone || '')}" data-lead="${l.id}" data-name="${esc(l.company || l.contact_name || '')}"`;
+    const head = `<div class="lphead">
+        <span class="lpav" aria-hidden="true">${esc(initials)}</span>
+        <div class="lpid">
+          <h1 class="lpname">${esc(title)}</h1>
+          <p class="muted lpsub">${esc(sub)}</p>
+          <div class="lpcontact">
+            ${l.phone ? `<span>${esc(l.phone)}</span> <button type="button" class="btn small ghost" ${dialAttrs}>📞 Call</button>` : '<span class="muted">No phone on file</span>'}
+            ${l.email ? `<a href="mailto:${esc(l.email)}">${esc(l.email)}</a> <span data-bounce="${esc(String(l.email).toLowerCase())}"></span>` : '<span class="muted">No email on file</span>'}
+            ${l.address ? `<span>${esc(l.address)}</span>` : ''}
+          </div>
         </div>
-        <div class="card" style="margin-bottom:10px"><h3 class="secth" style="margin-top:0">Next action</h3>
+        <div class="lpcontrols">
+          <select id="ls" aria-label="Lead status">${options(STATUS.leads, l.status)}</select>
+          <button type="button" class="btn ghost" id="lPrev" aria-label="Previous lead" ${leadPrevId(l.id) ? '' : 'disabled'}>‹</button>
+          <button type="button" class="btn ghost" id="lNext" aria-label="Next lead" ${leadNextId(l.id) ? '' : 'disabled'}>›</button>
+          <button type="button" class="btn ghost" id="lwBack">Close</button>
+        </div>
+      </div>`;
+    const TABS = [['overview', 'Overview'], ['activity', 'Activity'], ['tasks', 'Tasks'], ['files', 'Files'], ['estimates', 'Estimates'], ['proposals', 'Proposals'], ['automations', 'Automations']];
+    const actions = `<div class="lpactions">
+        ${l.phone ? `<button type="button" class="btn" ${dialAttrs}>📞 Call</button>` : '<button type="button" class="btn" disabled>📞 Call</button>'}
+        ${l.email ? `<a class="btn ghost" href="mailto:${esc(l.email)}">✉ Email</a>` : '<button type="button" class="btn ghost" disabled>✉ Email</button>'}
+        <button type="button" class="btn ghost" id="lText">💬 Text</button>
+        <button type="button" class="btn ghost" id="lSched">📅 Schedule</button>
+        ${l.kind !== 'career' ? '<button class="btn ghost" id="lQuote" type="button">🧾 Build estimate</button>' : ''}
+        <details class="lwmore"><summary class="btn ghost">More ▾</summary><div class="lwmorelist"><button class="btn ghost" id="lEdit" type="button">Edit lead</button>${l.customer_id ? '<button class="btn ghost" id="lOpenCust" type="button">Open customer</button>' : '<button class="btn ghost" id="lConvert" type="button">Convert to customer</button>'}<button class="btn danger" id="lDel" type="button">Delete lead</button></div></details>
+      </div>`;
+    const tabsHtml = `<nav class="lptabs" aria-label="Lead sections">${TABS.map(([key, t]) => `<button type="button" class="lptab" data-ltab="${key}">${t}</button>`).join('')}</nav>`;
+    const origins = [['website', 'Filled in our website form'], ['inbound_call', 'Called us'], ['portal', 'Client portal request'], ['manual', 'Added by our team (we are reaching out)'], ['import', 'Bulk list for staff to call'], ['api', 'Partner or API']];
+    const body = `${actions}${tabsHtml}
+      <section class="lppane" data-pane="overview">
+        <div class="card lpcard"><h3 class="secth" style="margin-top:0">Next action</h3>
           <p class="muted" style="margin:0 0 8px">${l.follow_up_date ? 'Due ' + esc(fmtDate(l.follow_up_date)) + '. The lead stays out of the open list until then, and a task is kept in Issues &amp; tasks.' : 'No follow-up set yet. Set a date and what to do, so the lead is picked up and a task is kept.'}</p>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><input type="date" id="lFu" value="${esc(l.follow_up_date || '')}" aria-label="Follow-up date"><select id="lFuAct" aria-label="Action">${['Call', 'Email', 'Visit', 'Text', 'Send proposal', 'Other'].map(a => `<option>${a}</option>`).join('')}</select><input id="lFuNote" placeholder="What to do next" value="${esc(l.follow_up_note || '')}" aria-label="Follow-up note" style="flex:1;min-width:200px"><button type="button" class="btn" id="lFuSave">Save follow-up</button>${l.follow_up_date ? '<button type="button" class="btn ghost" id="lFuClear">Clear</button>' : ''}${l.follow_up_date ? '<button type="button" class="btn ghost" id="lFuDone">Complete next step</button>' : ''}</div>
-          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px"><label for="lOwner">Responsible</label><input id="lOwner" list="lOwnerList" value="${esc(l.assigned_to || '')}" placeholder="Unassigned" aria-label="Responsible employee"><datalist id="lOwnerList"></datalist><button type="button" class="btn ghost" id="lOwnerSave">Assign</button></div>
+          <div class="lpfu"><input type="date" id="lFu" value="${esc(l.follow_up_date || '')}" aria-label="Follow-up date"><input type="time" id="lFuTime" aria-label="Follow-up time"><select id="lFuAct" aria-label="Action">${['Call', 'Email', 'Visit', 'Text', 'Send proposal', 'Other'].map(a => `<option>${a}</option>`).join('')}</select><input id="lFuNote" placeholder="What to do next" value="${esc(l.follow_up_note || '')}" aria-label="Follow-up note" style="flex:1 1 220px"><button type="button" class="btn" id="lFuSave">Save follow-up</button></div>
+          ${l.follow_up_date ? '<div class="lpfu2"><button type="button" class="btn ghost" id="lFuClear">Clear</button><button type="button" class="btn ghost" id="lFuDone">Complete next step</button></div>' : ''}
+          <div class="lpowner"><label for="lOwner">Responsible</label><input id="lOwner" list="lOwnerList" value="${esc(l.assigned_to || '')}" placeholder="Unassigned" aria-label="Responsible employee"><datalist id="lOwnerList"></datalist><button type="button" class="btn ghost" id="lOwnerSave">Assign</button></div>
         </div>
-        <div class="card" style="margin-bottom:10px"><h3 class="secth" style="margin-top:0">Activity timeline</h3><p class="muted" id="leadCommsSum"></p><div id="leadComms"></div>${l.email ? '<div class="formsection">Conversation</div><div id="leadConv"><p class="muted">Loading…</p></div>' : ''}</div>
-        <div id="leadHist" style="margin-bottom:10px"></div>
-        </div><div class="lwright">
-        <div id="leadAI" style="margin-bottom:10px"></div>
-        <div class="card" id="leadRelated" style="margin-bottom:10px"><h3 class="secth" style="margin-top:0">Related records</h3><p class="muted">Loading…</p></div>
-        <div class="card" style="margin-bottom:10px"><h3 class="secth" style="margin-top:0">Internal notes</h3><p class="muted" style="margin:0 0 6px">Private to the Bright Clean team.</p><textarea id="ln" placeholder="Calls, site walk notes, next steps. Only visible here." style="width:100%;min-height:90px">${esc(l.notes || '')}</textarea>
-          <label class="chk" style="margin-top:8px"><input type="checkbox" id="lCb" ${l.callback_requested ? 'checked' : ''}> Call back requested (automatic calls only go to leads marked this way)</label><div id="lEmails" style="margin-top:8px"></div><button class="btn" id="lSave" type="button" style="margin-top:8px">Save note</button></div>
-        </div></div>
-        ${l.details ? `<div class="formsection">Details</div><div class="pre">${esc(l.details)}</div>` : ''}
-        ${files.length ? `<div class="formsection">Attachments</div><div class="related"><ul>${files.map((f, i) => `<li><button class="linklike" data-file="${i}">${esc(f.name)}</button></li>`).join('')}</ul></div>` : ''}
-        `,
-      footer: `${leadNextId(l.id) ? '<button class="btn" id="lNext" type="button">Next lead →</button>' : ''}<button class="btn" id="lLog" type="button">Log activity</button><button class="btn ghost" id="lEdit" type="button">Edit lead</button>${l.email ? `<a class="btn ghost" href="mailto:${esc(l.email)}">Email</a>` : ''}${l.kind !== 'career' ? '<button class="btn ghost" id="lQuote" type="button">Build estimate</button>' : ''}<details class="lwmore"><summary class="btn ghost">More actions</summary><div class="lwmorelist">${l.customer_id ? '<button class="btn ghost" id="lOpenCust" type="button">Open customer</button>' : '<button class="btn ghost" id="lConvert" type="button">Convert to customer</button>'}<button class="btn danger" id="lDel" type="button">Delete lead</button></div></details>`
-    });
+        <div class="card lpcard"><h3 class="secth" style="margin-top:0">Pipeline progress</h3><div class="lwstep">${stepsHtml}</div></div>
+        <div class="lpgrid">
+          <div>
+            <div class="card lpcard"><h3 class="secth" style="margin-top:0">Lead summary</h3><dl class="facts">${summary.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl></div>
+            ${flagBox}
+          </div>
+          <div>
+            <div class="card lpcard"><div class="lpheadrow"><h3 class="secth" style="margin:0">Recent activity</h3><button type="button" class="btn small" id="lLog">+ Log activity</button></div><p class="muted" id="leadCommsSum"></p><div id="leadComms"></div><p style="margin:8px 0 0"><a href="#" data-goto-activity>Open the full history</a></p></div>
+            <div id="leadAI" class="lpcard"></div>
+            <div class="card lpcard" id="leadRelated"><h3 class="secth" style="margin-top:0">Related records</h3><p class="muted">Loading…</p></div>
+            <div class="card lpcard"><h3 class="secth" style="margin-top:0">Internal notes</h3><p class="muted" style="margin:0 0 6px">Private to the Bright Clean team.</p><textarea id="ln" placeholder="Calls, site walk notes, next steps. Only visible here." style="width:100%;min-height:90px">${esc(l.notes || '')}</textarea><button class="btn" id="lSave" type="button" style="margin-top:8px">Save note</button></div>
+          </div>
+        </div>
+      </section>
+      <section class="lppane" data-pane="activity" hidden>
+        <div id="leadHist" class="lpcard"></div>
+        ${l.email ? '<div class="card lpcard"><h3 class="secth" style="margin-top:0">Conversation</h3><div id="leadConv"><p class="muted">Loading…</p></div></div>' : ''}
+        <div class="card lpcard"><h3 class="secth" style="margin-top:0">Email addresses</h3><div id="lEmails"></div></div>
+      </section>
+      <section class="lppane" data-pane="tasks" hidden><div class="card lpcard"><h3 class="secth" style="margin-top:0">Next step</h3>${l.follow_up_date ? `<p style="margin:0 0 6px"><b>${esc(fmtDate(l.follow_up_date))}</b> · ${esc(l.follow_up_note || 'No note')}</p>` : '<p class="muted">No follow-up set yet. Set one under Next action on the Overview tab.</p>'}<p class="muted">Follow-up tasks are also kept in Issues &amp; tasks.</p><button type="button" class="btn ghost" id="lGoIssues">Open Issues &amp; tasks</button></div></section>
+      <section class="lppane" data-pane="files" hidden><div class="card lpcard"><h3 class="secth" style="margin-top:0">Files</h3>${files.length ? `<ul class="plain">${files.map((f, i) => `<li><button class="linklike" data-file="${i}">${esc(f.name)}</button></li>`).join('')}</ul>` : '<p class="muted">No files on this lead.</p>'}</div></section>
+      <section class="lppane" data-pane="estimates" hidden><div class="card lpcard" id="leadEstTab"><p class="muted">Loading…</p></div></section>
+      <section class="lppane" data-pane="proposals" hidden><div class="card lpcard" id="leadPropTab"><p class="muted">Loading…</p></div></section>
+      <section class="lppane" data-pane="automations" hidden><div class="card lpcard"><h3 class="secth" style="margin-top:0">Automations</h3>
+        <div class="f"><label for="lOrigin">Came from</label><select id="lOrigin">${origins.map(([v, t]) => `<option value="${v}"${(l.origin || 'website') === v ? ' selected' : ''}>${t}</option>`).join('')}</select><span class="hint">Decides how the AI writes to them: a thank-you for people who reached out, an introduction for people we added.</span></div>
+        <label class="chk" style="margin-top:8px"><input type="checkbox" id="lCb" ${l.callback_requested ? 'checked' : ''}> Call back requested (automatic calls only go to leads marked this way)</label>
+      </div></section>`;
+    openLeadWorkspace({ title: l.contact_name || 'Lead #' + l.id, sub: `${KIND_LABEL[l.kind] || 'Lead'} #${l.id}${l.company ? ' · ' + l.company : ''}`, head, body });
+    const showTab = name => { state.leadPane = name; $$('#leadWorkspace .lppane').forEach(p => { p.hidden = p.dataset.pane !== name; }); $$('#leadWorkspace .lptab').forEach(b => b.classList.toggle('active', b.dataset.ltab === name)); };
+    $$('#leadWorkspace .lptab').forEach(b => b.onclick = () => showTab(b.dataset.ltab));
+    $$('#leadWorkspace [data-goto-activity]').forEach(a => a.onclick = ev => { ev.preventDefault(); showTab('activity'); });
+    showTab(state.leadPane || 'overview');
+    $('#ls').onchange = async () => { try { await api(`/api/admin/leads/${l.id}`, { method: 'PATCH', json: { status: $('#ls').value } }); toast('Status saved'); loadLeads().catch(() => { }); openLead(l.id); } catch (err) { toast(err.message, true); } };
+    $('#lPrev').onclick = () => { const pv = leadPrevId(l.id); if (pv) openLead(pv); else toast('That is the first lead in this list.'); };
+    $('#lText').onclick = () => { state.leadKindPref = 'text_out'; showTab('activity'); const kSel = $('#lhKind'); if (kSel) kSel.value = 'text_out'; const f = $('#lhSummary'); if (f) f.focus(); };
+    $('#lSched').onclick = () => { showTab('overview'); const f = $('#lFu'); if (f) { f.scrollIntoView({ block: 'center' }); f.focus(); } };
+    const goIssues = $('#lGoIssues'); if (goIssues) goIssues.onclick = () => { closeLeadWorkspace(); go('issues'); };
     $$('[data-file]').forEach(b => b.onclick = () => downloadFile(files[b.dataset.file]));
     renderLeadAI(l);
     api('/api/admin/users').then(j => { const dl = $('#lOwnerList'); if (dl) dl.innerHTML = (j.users || []).map(u => `<option value="${esc(u.email)}"></option>`).join(''); }).catch(() => {});
     if ($('#lOwnerSave')) $('#lOwnerSave').onclick = async () => { try { await api(`/api/admin/leads/${l.id}/assign`, { method: 'POST', json: { assigned_to: $('#lOwner').value.trim() } }); toast('Responsible person saved'); openLead(l.id); } catch (e) { toast(e.message, true); } };
     if ($('#lNext')) $('#lNext').onclick = () => { const nx = leadNextId(l.id); if (nx) openLead(nx); else toast('That is the last lead in this list.'); };
-    if ($('#lLog')) $('#lLog').onclick = () => { const f = $('#lhSummary'); if (f) { f.scrollIntoView({ block: 'center' }); f.focus(); } };
+    if ($('#lLog')) $('#lLog').onclick = () => { showTab('activity'); const f = $('#lhSummary'); if (f) { f.scrollIntoView({ block: 'center' }); f.focus(); } };
     if ($('#lEdit')) $('#lEdit').onclick = () => openForm({ title: 'Edit lead details', sub: `${KIND_LABEL[l.kind] || 'Lead'} #${l.id}`,
       defs: [{ name: 'contact_name', label: 'Contact name' }, { name: 'company', label: 'Company' }, { name: 'email', label: 'Email', type: 'email' }, { name: 'phone', label: 'Phone' },
         { name: 'project_name', label: 'Project name' }, { name: 'project_type', label: 'Project type' }, { name: 'service', label: 'Service' }, { name: 'address', label: 'Address', wide: true },
@@ -1537,9 +1649,10 @@
     $('#lFuSave').onclick = async () => {
       const d = $('#lFu').value;
       if (!d) { toast('Choose a follow-up date', true); return; }
-      const act = $('#lFuAct').value, extra = $('#lFuNote').value.trim();
+      const act = $('#lFuAct').value, extra = $('#lFuNote').value.trim(), tm = ($('#lFuTime') && $('#lFuTime').value) || '';
       try {
-        await api(`/api/admin/leads/${l.id}/follow-up`, { method: 'POST', json: { date: d, note: extra ? act + ': ' + extra : act } });
+        // The follow-up keeps its date; a chosen time is written into the note so staff see it with the task.
+        await api(`/api/admin/leads/${l.id}/follow-up`, { method: 'POST', json: { date: d, note: (act + (tm ? ' at ' + tm : '')) + (extra ? ': ' + extra : '') } });
         // The scheduled lead leaves the queue, so the next open lead comes up automatically.
         const nx = leadNextId(l.id);
         leadQueue = leadQueue.filter(x => x !== l.id);
