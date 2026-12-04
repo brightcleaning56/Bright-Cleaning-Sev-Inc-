@@ -1602,25 +1602,19 @@
     const origins = [['website', 'Filled in our website form'], ['inbound_call', 'Called us'], ['portal', 'Client portal request'], ['manual', 'Added by our team (we are reaching out)'], ['import', 'Bulk list for staff to call'], ['api', 'Partner or API']];
     const body = `${actions}${tabsHtml}
       <section class="lppane" data-pane="overview">
-        <div class="card lpcard lpnext"><h3 class="secth" style="margin-top:0">Next action</h3>
-          <p class="muted" style="margin:0 0 8px">${l.follow_up_date ? 'Due ' + esc(fmtDate(l.follow_up_date)) + '. The lead stays out of the open list until then, and a task is kept in Issues &amp; tasks.' : 'No follow-up set yet. Set a date and what to do, so the lead is picked up and a task is kept.'}</p>
-          <div class="lpfu"><input type="date" id="lFu" value="${esc(l.follow_up_date || '')}" aria-label="Follow-up date"><input type="time" id="lFuTime" aria-label="Follow-up time"><select id="lFuAct" aria-label="Action">${['Call', 'Email', 'Visit', 'Text', 'Send proposal', 'Other'].map(a => `<option>${a}</option>`).join('')}</select><input id="lFuNote" placeholder="What to do next" value="${esc(l.follow_up_note || '')}" aria-label="Follow-up note" style="flex:1 1 220px"><button type="button" class="btn" id="lFuSave">Save Follow-Up</button></div>
-          ${l.follow_up_date ? '<div class="lpfu2"><button type="button" class="btn ghost" id="lFuClear">Clear</button><button type="button" class="btn ghost" id="lFuDone">Complete next step</button></div>' : ''}
-          <div class="lpowner"><label for="lOwner">Responsible</label><input id="lOwner" list="lOwnerList" value="${esc(l.assigned_to || '')}" placeholder="Unassigned" aria-label="Responsible employee"><datalist id="lOwnerList"></datalist><button type="button" class="btn ghost" id="lOwnerSave">Assign</button></div>
-        </div>
-        <div class="card lpcard"><h3 class="secth" style="margin-top:0">Pipeline progress</h3><div class="lwstep">${stepsHtml}</div></div>
-        <div class="lpgrid">
-          <div>
-            <div class="card lpcard"><h3 class="secth" style="margin-top:0">Lead summary</h3><dl class="facts">${summary.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl></div>
-            ${flagBox}
+        <div class="lpmock">
+          <div class="card lpcard lpsumm"><h3 class="secth" style="margin-top:0">Lead Summary</h3><dl class="facts">${summary.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>${flagBox}</div>
+          <div class="card lpcard lpnext"><h3 class="secth" style="margin-top:0">Next Action</h3>
+            <p class="muted" style="margin:0 0 8px">${l.follow_up_date ? 'Due ' + esc(fmtDate(l.follow_up_date)) + '. The lead stays out of the open list until then, and a task is kept in Issues &amp; tasks.' : 'No follow-up set yet. Set a date and what to do, so the lead is picked up and a task is kept.'}</p>
+            <div class="lpfu"><input type="date" id="lFu" value="${esc(l.follow_up_date || '')}" aria-label="Follow-up date"><input type="time" id="lFuTime" aria-label="Follow-up time"><select id="lFuAct" aria-label="Action">${['Call', 'Email', 'Visit', 'Text', 'Send proposal', 'Other'].map(a => `<option>${a}</option>`).join('')}</select><input id="lFuNote" placeholder="What to do next" value="${esc(l.follow_up_note || '')}" aria-label="Follow-up note" style="flex:1 1 220px"><button type="button" class="btn" id="lFuSave">Save Follow-Up</button></div>
+            ${l.follow_up_date ? '<div class="lpfu2"><button type="button" class="btn ghost" id="lFuClear">Clear</button><button type="button" class="btn ghost" id="lFuDone">Complete next step</button></div>' : ''}
+            <div class="lpowner"><label for="lOwner">Responsible</label><input id="lOwner" list="lOwnerList" value="${esc(l.assigned_to || '')}" placeholder="Unassigned" aria-label="Responsible employee"><datalist id="lOwnerList"></datalist><button type="button" class="btn ghost" id="lOwnerSave">Assign</button></div>
           </div>
-          <div>
-            <div class="card lpcard"><div class="lpheadrow"><h3 class="secth" style="margin:0">Recent activity</h3><button type="button" class="btn small" id="lLog">+ Log Activity</button></div><p class="muted" id="leadCommsSum"></p><div id="leadComms"></div><p style="margin:8px 0 0"><a href="#" data-goto-activity>Open the full history</a></p></div>
-            <div class="card lpcard" id="leadAssistant"><h3 class="secth" style="margin-top:0">AI CRM Assistant</h3><h4 class="secth" style="margin:6px 0 4px;font-size:13px">Recommended Actions</h4><ul class="lpcheck">${checks.map(([ok, t]) => `<li><span aria-hidden="true">${ok ? '✔' : '○'}</span><span>${esc(t)}</span></li>`).join('')}</ul><button type="button" class="btn ghost" disabled title="The AI assistant is switched off on this system">Run AI Follow-Up (AI is off)</button></div>
-            <div id="leadAI" class="lpcard"></div>
-            <div class="card lpcard" id="leadRelated"><h3 class="secth" style="margin-top:0">Related records</h3><p class="muted">Loading…</p></div>
-            <div class="card lpcard"><h3 class="secth" style="margin-top:0">Internal notes</h3><p class="muted" style="margin:0 0 6px">Private to the Bright Clean team.</p><textarea id="ln" placeholder="Calls, site walk notes, next steps. Only visible here." style="width:100%;min-height:90px">${esc(l.notes || '')}</textarea><button class="btn" id="lSave" type="button" style="margin-top:8px">Save note</button></div>
-          </div>
+          <div class="card lpcard lpai" id="leadAssistant"><h3 class="secth" style="margin-top:0">AI CRM Assistant</h3><h4 class="secth" style="margin:6px 0 4px;font-size:13px">Recommended Actions</h4><ul class="lpcheck">${checks.map(([ok, t]) => `<li><span aria-hidden="true">${ok ? '✔' : '○'}</span><span>${esc(t)}</span></li>`).join('')}</ul><button type="button" class="btn ghost" disabled title="The AI assistant is switched off on this system">Run AI Follow-Up (AI is off)</button><div id="leadAI" class="lpcard"></div></div>
+          <div class="card lpcard lpprog"><h3 class="secth" style="margin-top:0">Pipeline Progress</h3><div class="lwstep">${stepsHtml}</div></div>
+          <div class="card lpcard lpact"><div class="lpheadrow"><h3 class="secth" style="margin:0">Recent Activity</h3><button type="button" class="btn small" id="lLog">+ Log Activity</button></div><p class="muted" id="leadCommsSum"></p><div id="leadComms"></div><p style="margin:8px 0 0"><a href="#" data-goto-activity>Open the full history</a></p></div>
+          <div class="card lpcard" id="leadRelated"><h3 class="secth" style="margin-top:0">Related Records</h3><p class="muted">Loading…</p></div>
+          <div class="card lpcard lpnotes"><h3 class="secth" style="margin-top:0">Internal Notes</h3><p class="muted" style="margin:0 0 6px">Private to the Bright Clean team.</p><textarea id="ln" placeholder="Calls, site walk notes, next steps. Only visible here." style="width:100%;min-height:90px">${esc(l.notes || '')}</textarea><button class="btn" id="lSave" type="button" style="margin-top:8px">Save note</button></div>
         </div>
       </section>
       <section class="lppane" data-pane="activity" hidden>
