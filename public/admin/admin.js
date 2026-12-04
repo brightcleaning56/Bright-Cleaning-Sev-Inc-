@@ -1538,7 +1538,14 @@
       const d = $('#lFu').value;
       if (!d) { toast('Choose a follow-up date', true); return; }
       const act = $('#lFuAct').value, extra = $('#lFuNote').value.trim();
-      try { await api(`/api/admin/leads/${l.id}/follow-up`, { method: 'POST', json: { date: d, note: extra ? act + ': ' + extra : act } }); const nx = leadNextId(l.id); toast(nx ? 'Follow-up saved. Next lead.' : 'Follow-up saved.'); openLead(nx || l.id); }
+      try {
+        await api(`/api/admin/leads/${l.id}/follow-up`, { method: 'POST', json: { date: d, note: extra ? act + ': ' + extra : act } });
+        // The scheduled lead leaves the queue, so the next open lead comes up automatically.
+        const nx = leadNextId(l.id);
+        leadQueue = leadQueue.filter(x => x !== l.id);
+        if (nx) { toast('Follow-up saved. Next lead.'); openLead(nx); }
+        else { toast('Follow-up saved. No more leads in this list.'); closeLeadWorkspace(); }
+      }
       catch (err) { toast(err.message, true); }
     };
     if ($('#lFuDone')) $('#lFuDone').onclick = () => openForm({ title: 'Complete this next step', sub: 'The note is kept with the lead and in its history.', defs: [{ name: 'note', label: 'Completion note (what was done)', type: 'textarea', wide: true }],
