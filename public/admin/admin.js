@@ -563,7 +563,7 @@
       if (card.closest('#leadWorkspace, .lppane, .tablewrap, dialog, [role="dialog"], .drawer, #drawer, .lpcard')) return;
       const head = card.firstElementChild;
       if (!head || card.children.length < 2) return;
-      if (!(head.tagName === 'H2' || head.tagName === 'H3' || head.classList.contains('secth'))) return;
+      if (!(head.tagName === 'H2' || head.tagName === 'H3' || head.classList.contains('secth') || head.classList.contains('cardhead'))) return;
       if (head.closest('.pagehead') || head.querySelector('input, select, textarea')) return;
       // The title is read without the toggle's arrow, so the saved key stays the same on every pass.
       const title = [...head.childNodes].filter(n => !(n.nodeType === 1 && n.classList.contains('cs-toggle'))).map(n => n.textContent).join(' ').replace(/\s+/g, ' ').trim().slice(0, 60);
