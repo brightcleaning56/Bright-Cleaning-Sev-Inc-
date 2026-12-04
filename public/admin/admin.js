@@ -568,7 +568,7 @@
     if (cwDirty && cwData && cwData.contract.id !== toId && !leaveContract()) { history.pushState(null, '', '#contracts/' + cwData.contract.id); return; }
     go((location.hash || '#overview').slice(1));
   });
-  $$('#nav button[data-view]').forEach(b => b.addEventListener('click', () => { if (b.dataset.view === 'contracts') { if (!leaveContract()) return; history.replaceState(null, '', '#contracts'); } if (b.dataset.accTab) accTab = b.dataset.accTab; if (b.dataset.leadTab) { state.leadTab = b.dataset.leadTab; state.leadKind = b.dataset.leadPipe ? 'bid' : 'all'; leadStatusSel.value = b.dataset.leadPipe ? 'open' : ''; state.leadPage = 1; } go(b.dataset.view); if (b.dataset.schTab) setTimeout(() => { const t = $('#schTabs [data-sp="' + b.dataset.schTab + '"]'); if (t) t.click(); }, 0); }));
+  $$('#nav button[data-view]').forEach(b => b.addEventListener('click', () => { if (b.dataset.view === 'contracts') { if (!leaveContract()) return; history.replaceState(null, '', '#contracts'); } if (b.dataset.accTab) accTab = b.dataset.accTab; if (b.dataset.leadTab) { state.leadTab = b.dataset.leadTab; state.leadKind = b.dataset.leadPipe ? 'bid' : 'all'; leadStatusSel.value = b.dataset.leadPipe ? 'open' : ''; state.leadPage = 1; } go(b.dataset.view); if (b.dataset.schTab) setTimeout(() => { const t = $('#schTabs [data-sp="' + b.dataset.schTab + '"]'); if (t) { t.click(); $$('#nav button[data-view="schedule"]').forEach(x => x.classList.toggle('active', (x.dataset.schTab || '') === b.dataset.schTab)); } }, 0); }));
   document.addEventListener('click', e => {
     const link = e.target.closest('[data-view-link]');
     if (link) go(link.dataset.viewLink);
@@ -1351,7 +1351,7 @@
       return `<tr class="click" data-lead="${l.id}">${pick}<td>${fmtDate(l.created_at)}<small>${esc(ago(l.created_at))}</small></td><td><b>${esc(l.contact_name)}</b></td><td>${esc(l.email)}<small>${esc(l.phone || '')}</small></td><td>${snippet(l.details)}</td><td>${badge(l.status)}${reviewTag(l)}</td></tr>`;
     };
     $('#leadRows').innerHTML = shown.length ? shown.map(rowHtml).join('') : `<tr><td class="emptyrow" colspan="${heads.length + 1}">${q || tab !== 'all' || (st && st !== 'open') ? 'No leads match your search or tab.' : 'Nothing here yet. New website submissions will show up automatically.'}</td></tr>`;
-    { const el = $('#leadCount'); if (el) { const all = state.leads.filter(l => inKind(l, k)).length; el.textContent = `Showing ${shown.length ? from + 1 : 0}–${from + shown.length} of ${rows.length} in this list (${all} for this kind). Leads received in the Command Center count every bid request and contact message in the period, including archived ones; use Everything (incl. archived) to see them all.`; } }
+    { const el = $('#leadCount'); if (el) { const all = state.leads.filter(l => inKind(l, k)).length; el.textContent = `Showing ${shown.length ? from + 1 : 0}–${from + shown.length} of ${rows.length}`; el.title = `${all} for this kind. Leads received in the Command Center count every bid request and contact message in the period, including archived ones; use Everything (incl. archived) to see them all.`; } }
     { const p = $('#leadPager'); if (p) {
       const cur = state.leadPage;
       const win = []; for (let i = Math.max(1, cur - 2); i <= Math.min(pages, cur + 2); i++) win.push(i);
