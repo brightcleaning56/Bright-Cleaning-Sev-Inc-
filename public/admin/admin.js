@@ -5005,11 +5005,12 @@
       $$('#sp-board [data-job]').forEach(el => el.onclick = () => openJob(Number(el.dataset.job)));
     } else if (disp.tab === 'emp') {
       const r = await api('/api/admin/employees'); disp.emps = r;
-      $('#sp-emp').innerHTML = `<div class="tablewrap card" style="padding:0"><table class="t"><thead><tr><th>Employee</th><th>Role / crew</th><th>Skills</th><th>Today</th><th>This week</th><th class="num">Rate</th><th></th></tr></thead><tbody>${r.employees.map(e => `<tr><td><b>${esc(e.name)}</b><small>${esc(e.phone || e.email || '')}</small></td><td>${esc(e.role || '')}${e.crew ? ' · Crew ' + esc(e.crew) : ''}</td><td><small>${esc(e.skills || '—')}</small></td><td>${!e.active ? '<span class="badge">Inactive</span>' : e.off ? `<span class="badge amber">Off: ${esc(e.off)}</span>` : e.available ? `<span class="badge green">Available</span> <small>${e.jobs_on_date} job(s)</small>` : '<span class="badge">Not scheduled</span>'}</td><td>${e.week_hours} / ${e.max_week_hours} h</td><td class="num">${money(e.hourly_rate)}</td>
+      $('#sp-emp').innerHTML = `<div class="tablewrap card" style="padding:0"><table class="t"><thead><tr><th>Employee</th><th>Role / crew</th><th>Skills</th><th>Today</th><th>This week</th><th class="num">Rate</th><th></th></tr></thead><tbody>${r.employees.map(e => `<tr><td><button type="button" class="linklike" data-cmem="${e.id}"><b>${esc(e.name)}</b></button><small>${esc(e.phone || e.email || '')}</small></td><td>${esc(e.role || '')}${e.crew ? ' · Crew ' + esc(e.crew) : ''}</td><td><small>${esc(e.skills || '—')}</small></td><td>${!e.active ? '<span class="badge">Inactive</span>' : e.off ? `<span class="badge amber">Off: ${esc(e.off)}</span>` : e.available ? `<span class="badge green">Available</span> <small>${e.jobs_on_date} job(s)</small>` : '<span class="badge">Not scheduled</span>'}</td><td>${e.week_hours} / ${e.max_week_hours} h</td><td class="num">${money(e.hourly_rate)}</td>
         <td><button class="btn small ghost" data-ee="${e.id}">Edit</button> <button class="btn small ghost" data-to="${e.id}">Time off</button> <button class="btn small ghost" data-ob="${e.id}">Onboarding</button> <button class="btn small ghost" data-link="${e.id}">Crew link</button> <button class="btn small ghost" data-pin="${e.id}" type="button">Crew PIN</button></td></tr>`).join('') || '<tr><td class="emptyrow" colspan="7">No employees yet. Click “Add employee”.</td></tr>'}</tbody></table></div>
         <div class="two"><div class="card"><h2 style="font-size:16px">Time off</h2>${r.timeoff.map(t => `<p style="margin:4px 0">${esc(t.name)}: ${fmtDate(t.start_date)}${t.end_date !== t.start_date ? ' – ' + fmtDate(t.end_date) : ''} <small class="muted">${esc(t.reason || '')}</small></p>`).join('') || '<p class="muted">None recorded.</p>'}</div>
         <div class="card"><h2 style="font-size:16px">Company holidays</h2>${r.holidays.map(h => `<p style="margin:4px 0">${fmtDate(h.date)} · ${esc(h.name)}</p>`).join('') || '<p class="muted">None.</p>'}<button class="btn small ghost" id="holAdd">Add holiday</button></div></div>`;
       $$('#sp-emp [data-ee]').forEach(b => b.onclick = () => editEmployee(r.employees.find(e => e.id === Number(b.dataset.ee))));
+      $$('#sp-emp [data-cmem]').forEach(b => b.onclick = () => openCrewMember(r.employees.find(e => e.id === Number(b.dataset.cmem))));
       // Onboarding checklist: each confirmed item is saved on its own, so a flaky connection loses nothing.
       $$('#sp-emp [data-ob]').forEach(b => b.onclick = async () => {
         const id = b.dataset.ob, emp = r.employees.find(e => e.id === Number(id));
@@ -5039,6 +5040,25 @@
   function editEmployee(e) {
     openForm({ title: e ? 'Edit employee' : 'Add employee', defs: [{ name: 'name', label: 'Name' }, { name: 'role', label: 'Role', type: 'select', options: ['Cleaner', 'Lead', 'Supervisor', 'Window tech', 'Driver', 'Inspector'] }, { name: 'phone', label: 'Mobile phone' }, { name: 'email', label: 'Email (for dispatch notices)' }, { name: 'crew', label: 'Crew (e.g. A)' }, { name: 'payroll_id', label: 'Payroll file number (ADP)' }, { name: 'skills', label: 'Skills / certifications (comma separated)', wide: true }, { name: 'hourly_rate', label: 'Hourly rate ($)' }, { name: 'max_week_hours', label: 'Weekly hour limit' }, { name: 'day_start', label: 'Usual start', type: 'time' }, { name: 'day_end', label: 'Usual end', type: 'time' }, { name: 'work_days', label: 'Work days (1=Mon … 7=Sun)' }],
       values: e || { role: 'Cleaner', max_week_hours: 40, day_start: '07:00', day_end: '17:00', work_days: '1,2,3,4,5' }, submit: b => api(e ? '/api/admin/employees/' + e.id : '/api/admin/employees', { method: e ? 'PATCH' : 'POST', json: b }), after: () => { toast('Saved'); loadDispatch(); if (disp.tab === 'emp') drawDispTab(); } });
+  }
+  // Crew member panel: who they are, how to reach them, their status and this month's time. Message and Edit from here.
+  async function openCrewMember(e) {
+    if (!e) return;
+    const from = todayISO().slice(0, 8) + '01', to = todayISO();
+    let entries = [];
+    try { entries = ((await api(`/api/admin/time?from=${from}&to=${to}`)).entries || []).filter(t => t.employee_id === e.id); } catch (err) { toast(err.message, true); }
+    const mins = entries.reduce((s, t) => s + (t.minutes || 0), 0), cost = entries.reduce((s, t) => s + (t.cost || 0), 0);
+    const status = !e.active ? 'Inactive' : e.off ? 'Off: ' + e.off : e.available ? 'Available' : 'Busy';
+    const tiles = [['Status', esc(status)], ['Role', esc(e.role || '—')], ['Crew', esc(e.crew || '—')],
+      ['Phone', e.phone ? `<a href="tel:${esc(e.phone)}">${esc(e.phone)}</a>` : '<span class="muted">None on file</span>'],
+      ['Email', e.email ? `<a href="mailto:${esc(e.email)}">${esc(e.email)}</a>` : '<span class="muted">None on file</span>'],
+      ['Hours this month', (mins / 60).toFixed(1)], ['Labor cost this month', money(cost)]];
+    openDrawer({ title: e.name, sub: `${e.role || 'Crew'}${e.crew ? ' · Crew ' + e.crew : ''}`,
+      body: `<div class="snaptiles">${tiles.map(([k, v]) => `<div class="snaptile"><small>${esc(k)}</small><b>${v}</b></div>`).join('')}</div>
+        <h3 class="secth">Time this month</h3>${entries.length ? `<div class="tablewrap" style="padding:0"><table class="t"><thead><tr><th>Date</th><th>Job</th><th class="num">Hours</th></tr></thead><tbody>${entries.slice(0, 50).map(t => `<tr><td>${esc(fmtDate(String(t.clock_in).slice(0, 10)))}</td><td>${esc(t.visit_title || t.project_name || '—')}</td><td class="num">${((t.minutes || 0) / 60).toFixed(2)}</td></tr>`).join('')}</tbody></table></div>${entries.length > 50 ? `<p class="muted">Showing the latest 50 of ${entries.length}.</p>` : ''}` : '<p class="muted">No time recorded this month.</p>'}`,
+      footer: '<button class="btn ghost" data-close>Close</button><button class="btn ghost" id="cmemMsg" type="button">Message</button><button class="btn" id="cmemEdit" type="button">Edit</button>' });
+    $('#cmemMsg').onclick = () => { closeDrawer(); openCrewMessages(e.id).catch(err => toast(err.message, true)); };
+    $('#cmemEdit').onclick = () => { closeDrawer(); editEmployee(e); };
   }
   // Messages with crew members: the list of conversations, one thread, and a reply (email or text to the crew member)
   async function openCrewMessages(eid) {
