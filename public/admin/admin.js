@@ -1578,7 +1578,7 @@
           <p class="muted lpsub">${esc(sub)}</p>
           <div class="lpcontact">
             ${l.phone ? `<span>${esc(l.phone)}</span> <button type="button" class="btn small ghost" ${dialAttrs}>📞 Call</button>` : '<span class="muted">No phone on file</span>'}
-            ${l.email ? `<a href="mailto:${esc(l.email)}">${esc(l.email)}</a> <span data-bounce="${esc(String(l.email).toLowerCase())}"></span>` : '<span class="muted">No email on file</span>'}
+            ${l.email ? `<a href="#" id="lEmailAddr">${esc(l.email)}</a> <span data-bounce="${esc(String(l.email).toLowerCase())}"></span>` : '<span class="muted">No email on file</span>'}
             ${l.address ? `<span>${esc(l.address)}</span>` : ''}
           </div>
         </div>
@@ -1592,7 +1592,7 @@
     const TABS = [['overview', 'Overview'], ['activity', 'Activity'], ['tasks', 'Tasks'], ['files', 'Files'], ['estimates', 'Estimates'], ['proposals', 'Proposals'], ['automations', 'Automations']];
     const actions = `<div class="lpactions">
         ${l.phone ? `<button type="button" class="btn" ${dialAttrs}>📞 Call</button>` : '<button type="button" class="btn" disabled>📞 Call</button>'}
-        ${l.email ? `<a class="btn ghost" href="mailto:${esc(l.email)}">✉ Email</a>` : '<button type="button" class="btn ghost" disabled>✉ Email</button>'}
+        <button type="button" class="btn ghost" id="lEmail" ${l.email ? '' : 'disabled'}>✉ Email</button>
         <button type="button" class="btn ghost" id="lText">💬 Text</button>
         <button type="button" class="btn ghost" id="lSched">📅 Schedule</button>
         ${l.kind !== 'career' ? '<button class="btn ghost" id="lQuote" type="button">🧾 Build Estimate</button>' : ''}
@@ -1638,7 +1638,11 @@
     $$('#leadWorkspace [data-crm-back]').forEach(a => a.onclick = ev => { ev.preventDefault(); closeLeadWorkspace(); go('leads'); });
     $('#ls').onchange = async () => { try { await api(`/api/admin/leads/${l.id}`, { method: 'PATCH', json: { status: $('#ls').value } }); toast('Status saved'); loadLeads().catch(() => { }); openLead(l.id); } catch (err) { toast(err.message, true); } };
     $('#lPrev').onclick = () => { const pv = leadPrevId(l.id); if (pv) openLead(pv); else toast('That is the first lead in this list.'); };
-    $('#lText').onclick = () => { state.leadKindPref = 'text_out'; showTab('activity'); const kSel = $('#lhKind'); if (kSel) kSel.value = 'text_out'; const f = $('#lhSummary'); if (f) f.focus(); };
+    $('#lText').onclick = () => openLeadText(l);
+    const lEm = $('#lEmail');
+    const openEmailFromLead = async () => { let addrs = []; try { const r = await api('/api/admin/leads/' + l.id + '/emails'); addrs = [r.primary, ...((r && r.emails) || []).map(x => x.email)].filter(Boolean); } catch { /* fall back below */ } if (!addrs.length) addrs = [l.email].filter(Boolean); openLeadEmail(l.id, addrs); };
+    if (lEm) lEm.onclick = openEmailFromLead;
+    const lEA = $('#lEmailAddr'); if (lEA) lEA.onclick = ev => { ev.preventDefault(); openEmailFromLead(); };
     $('#lSched').onclick = () => { showTab('overview'); const f = $('#lFu'); if (f) { f.scrollIntoView({ block: 'center' }); f.focus(); } };
     const goIssues = $('#lGoIssues'); if (goIssues) goIssues.onclick = () => { closeLeadWorkspace(); go('issues'); };
     $$('[data-file]').forEach(b => b.onclick = () => downloadFile(files[b.dataset.file]));
@@ -6172,7 +6176,22 @@
       if (!to.length) return toast('Choose at least one address.', true);
       if (!subject || body.length < 2) return toast('Add a subject and a message.', true);
       if (!confirm('Send this email to ' + to.join(', ') + (cc ? ' with CC to ' + cc : '') + ' now?')) return;
-      try { await api('/api/admin/leads/' + id + '/email', { method: 'POST', json: { to: to.join(','), cc, subject, body } }); closeDrawer(); toast('Sent'); }
+      try { await api('/api/admin/leads/' + id + '/email', { method: 'POST', json: { to: to.join(','), cc, subject, body } }); closeDrawer(); toast('Sent'); loadComms({ lead_id: id }, 'leadComms', 'leadCommsSum'); loadLeadHistory(id); }
+      catch (e) { toast(e.message, true); }
+    };
+  }
+  // Text a lead from its record. Nothing is sent until Send is pressed; the text is saved to the lead's history.
+  function openLeadText(l) {
+    if (!l.phone) return toast('No phone number on file for this lead.', true);
+    openDrawer({ title: 'Text this lead', sub: 'Sends a text to ' + l.phone + '. Nothing is sent until you press Send.', body:
+      '<div class="f wide"><label for="ltBody">Message</label><textarea id="ltBody" rows="6" maxlength="600"></textarea></div>' +
+      '<p class="muted" style="margin:0">The text is saved to this lead\'s history.</p>',
+      footer: '<button class="btn ghost" data-close>Cancel</button><button class="btn" id="ltSend">Send text</button>' });
+    $('#ltSend').onclick = async () => {
+      const body = $('#ltBody').value.trim();
+      if (body.length < 2) return toast('Write the text message first.', true);
+      if (!confirm('Send this text to ' + l.phone + ' now?')) return;
+      try { await api('/api/admin/messages/sms', { method: 'POST', json: { lead_id: l.id, body } }); closeDrawer(); toast('Text sent'); loadComms({ lead_id: l.id }, 'leadComms', 'leadCommsSum'); loadLeadHistory(l.id); }
       catch (e) { toast(e.message, true); }
     };
   }
