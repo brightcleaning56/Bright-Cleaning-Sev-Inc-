@@ -20,8 +20,17 @@ function init(db) {
   READY.add(db);
 }
 
+// Outreach moves a brand-new lead out of "New": once we have reached out (a call, text, email, meeting,
+// voicemail or conversation), it shows as "In Review" (the Contacting step), so it is not left looking untouched.
+const OUTREACH = ['call', 'call_attempt', 'conversation', 'voicemail', 'text_out', 'email', 'meeting'];
+function advanceOnOutreach(db, leadId) {
+  if (!Number(leadId)) return;
+  db.prepare("UPDATE leads SET status='In Review' WHERE id=? AND status='New'").run(Number(leadId));
+}
+
 // Records one entry. actor is the signed-in person's email, or 'System'.
 function record(db, leadId, kind, summary, actor, detail, at) {
+  if (OUTREACH.includes(kind)) advanceOnOutreach(db, leadId);
   init(db);
   if (!Number(leadId)) return;
   db.prepare('INSERT INTO lead_activity(lead_id, kind, summary, detail, actor, created_at) VALUES(?,?,?,?,?,?)')
@@ -122,4 +131,4 @@ function mount(app, { db, auth, roleOf, touchLead, logAction }) {
   });
 }
 
-module.exports = { mount, record, timeline, MEANINGFUL };
+module.exports = { mount, record, timeline, MEANINGFUL, advanceOnOutreach };

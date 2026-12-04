@@ -201,6 +201,7 @@ module.exports = function mountCalls(app, ctx) {
     const id = db.prepare(`INSERT INTO calls(direction,phone,contact_name,company,customer_id,lead_id,outcome,purpose,summary,created_by,created_at,source) VALUES('Outbound',?,?,?,?,?,'Dialing','Other',?,?,?,'Click-to-call')`)
       .run(to, cu ? clean(cu.name, 150) : clean(b.name, 150), cu ? clean(cu.company, 200) : '', cu ? cu.id : null, b.lead_id ? Number(b.lead_id) : null, clean(b.note, 500) || '', who, now()).lastInsertRowid;
     if (b.lead_id && app.locals.touchLead) app.locals.touchLead(Number(b.lead_id));
+    if (b.lead_id) require('./leadlog').advanceOnOutreach(db, b.lead_id);
     try {
       const api = (process.env.TWILIO_API_BASE || 'https://api.twilio.com').replace(/\/$/, '');
       const r = await fetch(`${api}/2010-04-01/Accounts/${acctSid()}/Calls.json`, { method: 'POST', headers: { Authorization: 'Basic ' + Buffer.from(acctSid() + ':' + token()).toString('base64'), 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -262,6 +263,7 @@ module.exports = function mountCalls(app, ctx) {
     const id = db.prepare(`INSERT INTO calls(direction,phone,contact_name,company,customer_id,lead_id,outcome,purpose,summary,created_by,created_at,source) VALUES('Outbound',?,?,?,?,?,'Dialing','Other','',?,?,'Browser')`)
       .run(to, cu ? clean(cu.name, 150) : clean(b.name, 150), cu ? clean(cu.company, 200) : '', cu ? cu.id : null, b.lead_id ? Number(b.lead_id) : null, (req.user && req.user.email) || 'staff', now()).lastInsertRowid;
     if (b.lead_id && app.locals.touchLead) app.locals.touchLead(Number(b.lead_id));
+    if (b.lead_id) require('./leadlog').advanceOnOutreach(db, b.lead_id);
     logAction(req, 'started browser call', 'call', id, `to ${to}${cu ? ' (' + (cu.company || cu.name) + ')' : ''}`);
     res.status(201).json({ call_id: id, to });
   });
