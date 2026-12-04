@@ -4639,7 +4639,8 @@
     let ai = null; try { ai = l.ai ? JSON.parse(l.ai) : null; } catch { ai = null; }
     if (!st.enabled && !ai) { box.innerHTML = '<div class="formsection">AI assistant</div><p class="muted">AI is off. Add ANTHROPIC_API_KEY in Render to get an automatic summary, missing-information list and a reply draft for every new lead.</p>'; return; }
     const run = '<button type="button" class="btn ghost" id="aiRun">' + (ai && !ai.error ? 'Re-run AI' : 'Run AI triage') + '</button>';
-    if (!ai || ai.error) { box.innerHTML = `<div class="formsection">AI assistant</div><p class="muted">${ai && ai.error ? 'Last AI run failed: ' + esc(ai.error) : 'Not analyzed yet. New leads are analyzed automatically within a minute.'}</p>${run}`; }
+    // Show the first sentence of a failure; the full message stays in the tooltip.
+    if (!ai || ai.error) { box.innerHTML = `<div class="formsection">AI assistant</div><p class="muted"${ai && ai.error ? ` title="${esc(ai.error)}"` : ''}>${ai && ai.error ? 'Last AI run failed: ' + esc(String(ai.error).split('. ')[0]) + '.' : 'Not analyzed yet. New leads are analyzed automatically within a minute.'}</p>${run}`; }
     else box.innerHTML = `<div class="formsection">AI assistant</div>
       <p><b>${esc(ai.summary)}</b></p>
       <p>${badge(ai.category)} ${ai.priority === 'High' ? '<span class="badge red">High priority</span>' : badge(ai.priority)} <small class="muted">${esc(fmtWhen(ai.at))}</small></p>
