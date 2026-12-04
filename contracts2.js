@@ -31,7 +31,7 @@ module.exports = function mountContracts(app, ctx) {
     if (db.prepare('SELECT id FROM projects WHERE contract_id=?').get(k.id)) return false;
     const site = k.estimate_id ? ((db.prepare('SELECT site_address FROM estimates WHERE id=?').get(k.estimate_id) || {}).site_address || null) : null;
     const status = ['Signed', 'Executed', 'Fully signed'].includes(k.signature_status) ? 'Contracted' : 'Planning';
-    const pid = db.prepare("INSERT INTO projects(contract_id,estimate_id,customer_id,customer_name,company,name,site_address,status,progress,created_at) VALUES(?,?,?,?,?,?,?,?,0,?)").run(k.id, k.estimate_id || null, k.customer_id || null, k.customer_name || null, k.company || null, k.title || 'Commercial cleaning services', site, status, now()).lastInsertRowid;
+    const pid = db.prepare("INSERT INTO projects(contract_id,estimate_id,customer_id,customer_name,company,name,site_address,property_id,status,progress,created_at) VALUES(?,?,?,?,?,?,?,?,?,0,?)").run(k.id, k.estimate_id || null, k.customer_id || null, k.customer_name || null, k.company || null, k.title || 'Commercial cleaning services', site, require('./property-link').propertyForSite(db, k.customer_id, site), status, now()).lastInsertRowid;
     db.prepare('UPDATE contracts SET project_id=COALESCE(project_id,?) WHERE id=?').run(pid, k.id);
     return true;
   };
