@@ -1551,27 +1551,23 @@
 
   // The lead record sits beside the list on wide screens; on narrow screens it takes the full width, as before.
   let leadWsOpen = false;
-  const leadWideScreen = () => window.matchMedia('(min-width: 1100px)').matches;
+  // The lead record is a pop-up over the list. Click the dimmed area, press Escape, or use Close to leave it.
   function openLeadWorkspace({ title, sub, head, body }) {
     leadWsOpen = true;
-    const split = leadWideScreen();
-    const main = $('#leadsMain'), view = $('#v-leads');
-    if (main) main.hidden = !split;
-    if (view) view.classList.toggle('split', split);
     const ws = $('#leadWorkspace'); ws.hidden = false;
     const fallbackHead = `<div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:flex-start"><div style="min-width:0"><h1 style="margin:6px 0 2px;font-size:22px;overflow-wrap:anywhere">${esc(title)}</h1><p class="muted" style="margin:0">${esc(sub)}</p></div><button type="button" class="btn ghost" id="lwBack">Close</button></div>`;
-    ws.innerHTML = (head || fallbackHead) + `<div class="lpbody">${body}</div>`;
+    ws.innerHTML = `<div class="lwdialog" role="dialog" aria-modal="true" aria-label="Lead record">${head || fallbackHead}<div class="lpbody">${body}</div></div>`;
     const back = $('#lwBack'); if (back) back.onclick = () => closeLeadWorkspace();
-    if (split) ws.scrollTop = 0; else window.scrollTo(0, 0);
+    ws.onclick = e => { if (e.target === ws) closeLeadWorkspace(); };
+    const dlg = ws.querySelector('.lwdialog'); if (dlg) dlg.scrollTop = 0;
   }
   function closeLeadWorkspace() {
     if (!leadWsOpen) return;
     leadWsOpen = false;
-    const ws = $('#leadWorkspace'); if (ws) { ws.hidden = true; ws.innerHTML = ''; }
-    const main = $('#leadsMain'); if (main) main.hidden = false;
-    const view = $('#v-leads'); if (view) view.classList.remove('split');
+    const ws = $('#leadWorkspace'); if (ws) { ws.hidden = true; ws.innerHTML = ''; ws.onclick = null; }
     loadLeads().catch(() => { /* list refreshes on next visit */ });
   }
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && leadWsOpen) closeLeadWorkspace(); });
   async function openLead(id) {
     let l;
     try { l = (await api('/api/admin/leads/' + id)).lead; } catch (err) { return toast(err.message, true); }

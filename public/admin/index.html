@@ -1047,11 +1047,10 @@
         <button class="btn ghost" id="exportCsv">Export CSV</button></div></div>
       <section id="leadWorkspace" class="card" style="padding:16px" hidden aria-label="Lead record"></section>
       <style>
-        .leadsView.split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.12fr);gap:16px;align-items:start}
-        .leadsView.split>.pagehead{grid-column:1/-1}
-        .leadsView.split>#leadsMain{grid-column:1;grid-row:2;min-width:0}
-        .leadsView.split>#leadWorkspace{grid-column:2;grid-row:2;position:sticky;top:12px;max-height:calc(100vh - 24px);overflow:auto;min-width:0;align-self:start;padding:14px}
-        @media (max-width:1099px){.leadsView.split{display:block}}
+        /* Lead details open as a pop-up over the list: a dimmed backdrop, and the record scrolls inside the box. */
+        #leadWorkspace{position:fixed;inset:0;z-index:300;margin:0;padding:24px;background:rgba(16,38,62,.45);display:flex;align-items:center;justify-content:center;border:0;box-shadow:none;border-radius:0;overflow:hidden}
+        #leadWorkspace[hidden]{display:none!important}
+        .lwdialog{background:var(--card,#fff);border-radius:16px;width:min(1100px,100%);max-height:calc(100vh - 48px);overflow:auto;padding:18px 20px;box-shadow:0 24px 60px rgba(16,38,62,.3);min-width:0}
         .lphead{display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap}
         .lpav{width:48px;height:48px;border-radius:50%;background:#1f6fd1;color:#fff;display:inline-grid;place-items:center;font-weight:700;flex:0 0 auto}
         .lpav.sm{width:36px;height:36px;font-size:13px;background:#e8eefb;color:#1f4f9a}
