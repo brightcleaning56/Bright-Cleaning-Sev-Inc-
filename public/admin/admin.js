@@ -559,7 +559,8 @@
   }
   function csApply(view) {
     const el = view && document.getElementById('v-' + view); if (!el) return;
-    el.querySelectorAll('.card').forEach(card => {
+    // .pipeblock is the lead Sales Pipeline: its heading and the pipeline card open and close together.
+    el.querySelectorAll('.card, .pipeblock').forEach(card => {
       if (card.closest('#leadWorkspace, .lppane, .tablewrap, dialog, [role="dialog"], .drawer, #drawer, .lpcard')) return;
       const head = card.firstElementChild;
       if (!head || card.children.length < 2) return;
