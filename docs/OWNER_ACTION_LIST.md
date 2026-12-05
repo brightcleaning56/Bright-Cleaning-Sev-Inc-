@@ -219,3 +219,20 @@ Owner actions:
 - Inbound phone greeting: verified by the owner on a live call. Callers hear "Thank you for calling Bright Cleaning Sev Inc." before the office phone rings or a voicemail is taken (build 7984f0c77823).
 - Restarts: the two short restarts came from Render auto-deploys of this branch, not crashes. Memory on the service stayed around 10-20% of the 512 MB limit over 12 hours (Render Metrics).
 - Open for the owner: the restore test (needs BACKUP_KEY), and a check that TWILIO_GREETING on Render does not repeat the company name (the code now says it first).
+
+## Status, 2026-12-05 (deep bug hunt)
+
+- **Fixed and pushed (`631e82a`, suite 330/330, live not yet confirmed).** An invoice can no longer be created as Overdue; the contract cap now counts the invoice's own tax; monthly work orders keep the last day of the month (Jan 31 gives Feb 28); a visit that is Done or In progress cannot be skipped.
+- **Verified but not changed: these need your decision.** Each is a policy choice, so the fix depends on what you want:
+  1. Supervisors can read and change the pricebook (scopes). The role text says "No pricing". Should supervisors lose pricebook access?
+  2. Top search shows proposal totals to supervisors. Should amounts be hidden for them, or search denied to them?
+  3. The customer profile shows proposals and contracts to supervisors. Should it?
+  4. Supervisors can record a unit approval, and that creates an invoice. Should only owner and manager do that?
+  5. Editing a sent contract's value keeps the old signing link live, so a customer can sign the old link at the new value. Should a value change void the signature and send a new link?
+  6. Offline approval of a proposal with several options contracts at the lowest option. Should the office have to pick the option first?
+  7. Revising a proposal drops its pricing options. Should the revision copy them?
+  8. The public bid form has no spam screen and no per-IP limit. Should it get the same protection as the inquiry form?
+  9. Corrective cleaning can book a crew member who is on time off or already busy, and a complaint reinspection accepts any inspection. Should both be checked like normal scheduling?
+  10. Admin sign-in checks the password saved in the app before the Render environment hash. After a password change in the app, rotating the Render hash does nothing. Which should win: the saved password or the Render hash?
+  11. Payroll weekly close uses the UTC date, so a Sunday evening Central shift can fall into the next week. Should it use the business day, as the time report does?
+- **Still unverified:** the human-sent email skip of the suppression list (it may be intended), and whether a won lead can still get automatic callbacks.
