@@ -188,8 +188,10 @@ function mount(app, ctx) {
   app.get('/admin/marketing', auth, (req, res) => res.sendFile(path.join(__dirname, 'admin-private', 'marketing.html')));
   app.get('/api/admin/marketing/summary', auth, (req, res) => handle(res, () => {
     const campaigns = db.prepare("SELECT COUNT(*) total, COALESCE(SUM(CASE WHEN status='active' THEN 1 ELSE 0 END),0) active FROM marketing_campaigns").get();
-    const attributed = db.prepare('SELECT COUNT(*) n FROM marketing_attribution').get().n;
-    const qualified = db.prepare(`SELECT COUNT(*) n FROM marketing_attribution a JOIN leads l ON l.id=a.lead_id WHERE l.status IN (${QUALIFIED_STATUSES.map(() => '?').join(',')})`).get(...QUALIFIED_STATUSES).n;
+    // Campaign-attributed only: a lead counts here when its first touch carries a campaign. Leads that arrived
+    // from a source with no campaign (for example an external bot feed) are not marketing-attributed.
+    const attributed = db.prepare('SELECT COUNT(*) n FROM marketing_attribution WHERE first_campaign_id IS NOT NULL').get().n;
+    const qualified = db.prepare(`SELECT COUNT(*) n FROM marketing_attribution a JOIN leads l ON l.id=a.lead_id WHERE a.first_campaign_id IS NOT NULL AND l.status IN (${QUALIFIED_STATUSES.map(() => '?').join(',')})`).get(...QUALIFIED_STATUSES).n;
     const spend = db.prepare('SELECT COALESCE(SUM(amount),0) amount FROM marketing_spend').get().amount;
     // Count-only context for the funnel: every CRM lead (not just attributed ones), and lifecycle events that resolved to a lead.
     const crmLeads = db.prepare('SELECT COUNT(*) n FROM leads').get().n;
