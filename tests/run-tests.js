@@ -277,6 +277,12 @@ async function startServer(env, dataDir) {
     assert(refused.status === 409 && /W-9/.test(refused.data.error), `${refused.status} ${refused.data.error}`);
     return 'W-9 uploads as a PDF only; sending without it is refused with the reason';
   });
+  await check('Invoices', 'An invoice cannot be created as Overdue: it must go through Send invoice so the send checks run', async () => {
+    const r = await req('POST', '/api/admin/invoices', { token: T, json: { invoice_number: 'OVERDUE-CREATE-1', customer_name: 'Overdue Create', email: 'od@create.test', amount: 50, due_date: '2026-12-31', status: 'Overdue' } });
+    const listed = JSON.stringify((await req('GET', '/api/admin/invoices', { token: T })).data).includes('OVERDUE-CREATE-1');
+    assert(r.status === 409 && !listed, `${r.status} listed=${listed}`);
+    return 'Overdue on create is refused (409) and no invoice row is written';
+  });
   await check('Security', 'Admin session cookie: set HttpOnly and SameSite on sign-in; reads work with the cookie; changes without the X-BC-CSRF header are refused', async () => {
     const out = []; require(path.join(ROOT, 'admin-session')).setCookie({ headers: {} }, { append: (k, v) => out.push(v) }, 'x');
     const sc = out.join(';');

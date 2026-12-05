@@ -230,7 +230,7 @@ module.exports = function mountPM(app, ctx) {
     const scheduledNow = !!p.dispatch_approved_by || ['Contracted', 'Ready to mobilize', 'Mobilization', 'In Progress', 'Quality Review', 'Completed'].includes(derived);
     const n = step ? count : 1, ids = [], status = scheduledNow ? 'Scheduled' : 'Tentative', title = `${(SERVICES[p.service] || {}).label || 'Service'} – ${p.name || number(p)}`;
     for (let i = 0; i < n; i++) {
-      const d = new Date(start + 'T12:00:00Z'); if (freq === 'monthly') d.setUTCMonth(d.getUTCMonth() + i); else d.setUTCDate(d.getUTCDate() + i * step);
+      const d = new Date(start + 'T12:00:00Z'); if (freq === 'monthly') { const y = d.getUTCFullYear(), mo = d.getUTCMonth() + i, last = new Date(Date.UTC(y, mo + 1, 0)).getUTCDate(); d.setUTCFullYear(y, mo, Math.min(d.getUTCDate(), last)); } else d.setUTCDate(d.getUTCDate() + i * step);
       const ds = d.toISOString().slice(0, 10);
       if (db.prepare('SELECT 1 FROM visits WHERE project_id=? AND date=? AND type=?').get(p.id, ds, 'Work order')) continue;
       ids.push(db.prepare("INSERT INTO visits(title,type,date,start_time,end_time,project_id,customer_id,address,assigned_to,status,notes,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)")

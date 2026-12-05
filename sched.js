@@ -276,6 +276,7 @@ module.exports = function mountSched(app, ctx) {
   });
   app.post('/api/admin/dispatch/visits/:id/skip', auth, (req, res) => {
     const v = getVisit(req.params.id); if (!v) return res.status(404).json({ error: 'Job not found.' });
+    if (['Done', 'In progress'].includes(v.status)) return res.status(409).json({ error: 'This visit is already done or in progress, so it cannot be skipped.' });
     const r = clean((req.body || {}).reason, 300); if (!r) return res.status(400).json({ error: 'Give a reason for skipping this visit.' });
     db.prepare("UPDATE visits SET status='Skipped', skip_reason=?, updated_at=? WHERE id=?").run(r, now(), v.id);
     logAction(req, 'skipped', 'visit', v.id, `${v.title} ${v.date}: ${r}`);
