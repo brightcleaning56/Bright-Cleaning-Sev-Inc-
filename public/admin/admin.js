@@ -1567,7 +1567,8 @@
     const ws = $('#leadWorkspace'); if (ws) { ws.hidden = true; ws.innerHTML = ''; ws.onclick = null; }
     loadLeads().catch(() => { /* list refreshes on next visit */ });
   }
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && leadWsOpen) closeLeadWorkspace(); });
+  // Escape closes the top layer only: a drawer or call pop-up open over the lead record closes first.
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && leadWsOpen && !$('#drawerRoot').innerHTML && !callPopupOpen()) closeLeadWorkspace(); });
   async function openLead(id) {
     let l;
     try { l = (await api('/api/admin/leads/' + id)).lead; } catch (err) { return toast(err.message, true); }
@@ -7315,7 +7316,6 @@
     if (first) first.focus();
   }
   function closeDrawer() {
-    if (leadWsOpen) closeLeadWorkspace();
     $('#drawerRoot').innerHTML = '';
     if (lastFocus && document.body.contains(lastFocus)) lastFocus.focus();
   }
