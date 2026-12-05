@@ -768,7 +768,7 @@ async function check(area, name, fn) {
   await check('Command Center UI', 'Live operations: 4 groups render; clicking a number opens a list of exactly that many records; clicking a record opens that exact record; Needs attention opens a breakdown whose lines drill down', async () => {
     await api('POST', '/api/admin/estimates', { customer_name: 'Drill Lead', company: 'Drill Co', scope: 'x', area_sqft: 1000, use_line_items: 1, line_items: [{ description: 'Clean', amount: 500 }] }, T);
     await nav('overview'); await sleep(1600);
-    const groups = [...d.querySelectorAll('#ccLive h3')].map(h => h.textContent);
+    const groups = [...d.querySelectorAll('#ccLive h3')].map(h => h.textContent.replace(/[▾▸]/g, '').trim());
     const row = d.querySelector('#ccLive [data-drill="estimates_in_progress"]'); const shown = Number(row.querySelector('b').textContent);
     row.click(); await sleep(1100);
     const listed = d.querySelectorAll('#drawerRoot [data-open]').length, title = txt('#drawerRoot');
@@ -785,10 +785,10 @@ async function check(area, name, fn) {
   await check('Command Center UI', 'Management group renders; Customize hides a group and the choice is saved for this user (survives a reload); period choice is saved', async () => {
     await api('PUT', '/api/admin/prefs/command_center', {}, T);
     await nav('overview'); await sleep(1600);
-    const before = [...d.querySelectorAll('#ccLive h3')].map(h => h.textContent);
+    const before = [...d.querySelectorAll('#ccLive h3')].map(h => h.textContent.replace(/[▾▸]/g, '').trim());
     d.querySelector('#liveCustom').click(); await sleep(400);
     d.querySelector('#drawerRoot [data-g="Management"]').checked = false; d.querySelector('#custSave').click(); await sleep(1500);
-    const after = [...d.querySelectorAll('#ccLive h3')].map(h => h.textContent);
+    const after = [...d.querySelectorAll('#ccLive h3')].map(h => h.textContent.replace(/[▾▸]/g, '').trim());
     const saved = (await api('GET', '/api/admin/prefs', null, T)).command_center || {};
     await api('PUT', '/api/admin/prefs/command_center', {}, T);
     assert(before.includes('Management') && !after.includes('Management') && after.includes('Sales') && (saved.hidden || []).includes('Management'), JSON.stringify({ before, after, saved }));
@@ -805,31 +805,45 @@ async function check(area, name, fn) {
     await nav('overview');
     // The Command Center fills in after it loads; wait for the Autopilot group (up to 8 seconds) rather than a fixed pause.
     let groups = [];
-    for (let i = 0; i < 16; i++) { await sleep(500); groups = [...d.querySelectorAll('#ccLive h3')].map(h => h.textContent); if (groups.includes('Autopilot activity')) break; }
+    for (let i = 0; i < 16; i++) { await sleep(500); groups = [...d.querySelectorAll('#ccLive h3')].map(h => h.textContent.replace(/[▾▸]/g, '').trim()); if (groups.includes('Autopilot activity')) break; }
     assert(row && /QC-\d+/.test(drawer) && /Autopilot timeline/.test(drawer) && /Assigned to quality manager|Information needed/.test(drawer) && hasStages && groups.includes('Quality') && groups.includes('Autopilot activity'), JSON.stringify({ row: !!row, drawer: drawer.slice(0, 200), hasStages, groups }));
     return `case opened from Quality; timeline + stage actions present; Command Center groups: ${groups.join(', ')}`;
   });
-  await check('Tables UI', 'List tables are sortable (click header: ascending ▲, again: descending ▼) and paginated at 50 rows with Show more / Show all; sort survives a re-render', async () => {
+  await check('Tables UI', 'Lead list is sortable (click header: ascending ▲, again: descending ▼), pages 25 leads at a time with Next, and the sort survives a re-render', async () => {
     for (let i = 0; i < 56; i++) await api('POST', '/api/admin/leads', { kind: 'inquiry', contact_name: 'Pager ' + String(i).padStart(2, '0'), company: 'Zeta ' + (100 - i), email: `p${i}@pager.test`, details: 'paging test' }, T);
     await nav('leads'); await sleep(1500); d.querySelector('#v-leads [data-kind="inquiry"]').click(); await sleep(1200);
-    const tbl = d.querySelector('#v-leads table.t'), rows = () => [...tbl.tBodies[0].rows], vis = () => rows().filter(r => !r.hidden);
-    const total = rows().length, shown = vis().length, more = tbl.parentElement.querySelector('.tblmore');
-    if (!more) throw new Error('no footer: ' + JSON.stringify({ total, shown, enh: tbl.dataset.enh, head: tbl.tHead && tbl.tHead.rows.length, cls: tbl.className, parent: tbl.parentElement.className, cells: rows().slice(0, 3).map(r => r.cells.length) }));
-    more.querySelector('[data-all]').click(); await sleep(200); const afterAll = vis().length;
+    const tbl = d.querySelector('#v-leads table.t'), rows = () => [...tbl.tBodies[0].rows];
+    const total = rows().length, count = txt('#leadCount'), next = d.querySelector('#leadPager [data-lpage="next"]');
+    if (!next) throw new Error('no pager: ' + JSON.stringify({ total, count }));
     const th = [...tbl.tHead.rows[0].cells].find(h => /contact|name|company/i.test(h.textContent)) || tbl.tHead.rows[0].cells[1], col = [...tbl.tHead.rows[0].cells].indexOf(th);
     th.click(); await sleep(100); const asc = rows().map(r => r.cells[col].textContent.trim().toLowerCase()); const ascMark = /▲/.test(th.textContent);
     th.click(); await sleep(100); const desc = rows().map(r => r.cells[col].textContent.trim().toLowerCase()); const descMark = /▼/.test(th.textContent);
     const sorted = a => a.every((v, i) => !i || a[i - 1] <= v);
     await nav('overview'); await sleep(300); await nav('leads'); await sleep(1500); d.querySelector('#v-leads [data-kind="inquiry"]').click(); await sleep(1200);
-    const again = [...tbl.tBodies[0].rows].map(r => r.cells[col].textContent.trim().toLowerCase());
-    assert(total >= 56 && shown === 50 && afterAll === total && sorted(asc) && ascMark && sorted([...desc].reverse()) && descMark && sorted([...again].reverse()), JSON.stringify({ total, shown, afterAll, asc: asc.slice(0, 3), ascMark, desc: desc.slice(0, 3), descMark, again: again.slice(0, 3), col }));
-    return `${total} leads: 50 shown, Show all → ${afterAll}; sort ▲/▼ on "${th.textContent.replace(/[▲▼]/g, '').trim()}"; sort kept after reload of the list`;
+    const tbl2 = d.querySelector('#v-leads table.t');
+    const again = [...tbl2.tBodies[0].rows].map(r => r.cells[col].textContent.trim().toLowerCase());
+    const ofN = Number((count.match(/of\s+(\d+)/) || [])[1] || 0);
+    assert(total === 25 && ofN >= 56 && sorted(asc) && ascMark && sorted([...desc].reverse()) && descMark && sorted([...again].reverse()), JSON.stringify({ total, count, asc, ascMark, desc, descMark, again, col }));
+    return `${ofN} leads: 25 per page with Next; sort ▲/▼ on "${th.textContent.replace(/[▲▼]/g, '').trim()}"; sort kept after reload of the list`;
+  });
+  await check('Lead record UI', 'A drawer opened from the lead record opens in front of it; Escape closes only the drawer; a second Escape closes the lead record', async () => {
+    await nav('leads'); d.querySelector('#leadKinds [data-kind="inquiry"]').click(); await sleep(200);
+    d.querySelector('#leadRows [data-lead]').click(); await sleep(600);
+    assert(!$('#leadWorkspace').hidden, 'lead record did not open');
+    $('#lEditTop').click(); await sleep(500);
+    const drawerOpen = !!$('#drawerRoot').innerHTML;
+    d.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape' })); await sleep(300);
+    const afterFirst = { drawerOpen: !!$('#drawerRoot').innerHTML, leadOpen: !$('#leadWorkspace').hidden };
+    d.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape' })); await sleep(300);
+    const afterSecond = { leadOpen: !$('#leadWorkspace').hidden };
+    assert(drawerOpen && !afterFirst.drawerOpen && afterFirst.leadOpen && !afterSecond.leadOpen, JSON.stringify({ drawerOpen, afterFirst, afterSecond }));
+    return 'drawer over the lead record closed first; the record closed on the next Escape';
   });
   await check('Roles UI', 'An inspector sees only their pages (Quality, Schedule, Customers, Documents, Settings), lands on Quality, sees their role, and a direct link to a blocked page (Calls) sends them back to Quality', async () => {
     await api('POST', '/api/admin/users', { name: 'Ivy Inspector', email: 'ivy@roles.test', password: 'inspector-pass-12345', role: 'inspector' }, T);
     const tok = (await (await fetch(B + '/api/admin/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'ivy@roles.test', password: 'inspector-pass-12345' }) })).json()).token;
     const w2 = await open('/admin/#calls', tok), d2 = w2.document; await sleep(1500);
-    const shown = [...d2.querySelectorAll('#nav [data-view]')].filter(b => !b.hidden).map(b => b.dataset.view);
+    const shown = [...new Set([...d2.querySelectorAll('#nav [data-view]')].filter(b => !b.hidden).map(b => b.dataset.view))];
     const active = d2.querySelector('.view.active'), role = (d2.querySelector('#whoRole') || {}).textContent;
     w2.close();
     assert(tok && JSON.stringify(shown.sort()) === JSON.stringify(['customers', 'documents', 'quality', 'schedule', 'settings']) && active && active.id === 'v-quality' && role === 'Ivy Inspector · Inspector', JSON.stringify({ tok: !!tok, shown, active: active && active.id, role }));
