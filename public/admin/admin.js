@@ -1600,16 +1600,11 @@
       ['Lead Source', ORIGIN[l.origin || 'website'] || 'Website form'],
       ['Service Interest', l.service],
       ['Project / Property', [l.project_name, l.project_type].filter(Boolean).join(' · ')],
-      ['Site address', l.address],
       ['Estimated Value', leadMoney(estVal)],
       ['Assigned To', l.assigned_to || 'Unassigned'],
       ['Received', fmtWhen(l.created_at)],
-      ['Bid due', l.bid_due_date && fmtDate(l.bid_due_date)],
-      ['Start date', l.start_date && fmtDate(l.start_date)],
-      ['Frequency', l.frequency],
-      ['Square footage', l.square_footage],
-      ['Walkthrough', l.walkthrough]
     ].filter(([k, v]) => v || k === 'Estimated Value' || k === 'Assigned To');
+    const insightRows = [['Bid due', l.bid_due_date && fmtDate(l.bid_due_date)], ['Start date', l.start_date && fmtDate(l.start_date)], ['Frequency', l.frequency], ['Square footage', l.square_footage], ['Walkthrough', l.walkthrough]].filter(([, v]) => v);
     const curIdx = ({ "New": 0, "In Review": 1, "Attempting contact": 1, "Contacting": 1, "Qualified": 2, "Estimate": 3, "Estimate Sent": 3, "Proposal Sent": 4, "Proposal in Progress": 4, "Won": 5, "Lost": 5 })[l.status] ?? 0;
     const stepsHtml = ['New', 'Contacting', 'Qualified', 'Estimate', 'Proposal', 'Won'].map((lbl, i) => `<span class="${i === curIdx ? 'on' : i < curIdx ? 'done' : ''}">${lbl}</span>`).join('');
     const dialAttrs = `data-dial="${esc(l.phone || '')}" data-lead="${l.id}" data-name="${esc(l.company || l.contact_name || '')}"`;
@@ -1645,24 +1640,31 @@
     const body = `${actions}${tabsHtml}
       <section class="lppane" data-pane="overview">
         <div class="lpmock">
-          <div class="card lpcard lpsumm"><h3 class="secth" style="margin-top:0">Lead Summary</h3><dl class="facts">${summary.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>${flagBox}</div>
-          <div class="card lpcard lpnext"><h3 class="secth" style="margin-top:0">Next Action</h3>
-            <p class="muted" style="margin:0 0 8px">${l.follow_up_date ? 'Due ' + esc(fmtDate(l.follow_up_date)) + '. The lead stays out of the open list until then, and a task is kept in Issues &amp; tasks.' : 'No follow-up set yet. Set a date and what to do, so the lead is picked up and a task is kept.'}</p>
-            <div class="lpfu"><input type="date" id="lFu" value="${esc(l.follow_up_date || '')}" aria-label="Follow-up date"><input type="time" id="lFuTime" aria-label="Follow-up time"><select id="lFuAct" aria-label="Action">${['Call', 'Email', 'Visit', 'Text', 'Send proposal', 'Other'].map(a => `<option>${a}</option>`).join('')}</select><input id="lFuNote" placeholder="What to do next" value="${esc(l.follow_up_note || '')}" aria-label="Follow-up note" style="flex:1 1 220px"><button type="button" class="btn" id="lFuSave">Save Follow-Up</button></div>
-            ${l.follow_up_date ? '<div class="lpfu2"><button type="button" class="btn ghost" id="lFuClear">Clear</button><button type="button" class="btn ghost" id="lFuDone">Complete next step</button></div>' : ''}
-            <div class="lpowner"><label for="lOwner">Responsible</label><input id="lOwner" list="lOwnerList" value="${esc(l.assigned_to || '')}" placeholder="Unassigned" aria-label="Responsible employee"><datalist id="lOwnerList"></datalist><button type="button" class="btn ghost" id="lOwnerSave">Assign</button></div>
+          <div class="card lpcard lpsumm"><div class="lpheadrow"><h3 class="secth" style="margin:0">Lead Summary</h3><button type="button" class="btn small ghost" id="lEditTop">Edit</button></div><dl class="facts">${summary.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>${flagBox}</div>
+          <div class="lpmid">
+            <div class="card lpcard lpprog"><h3 class="secth" style="margin-top:0">Pipeline Progress</h3><div class="lwstep">${stepsHtml}</div></div>
+            <div class="lpmidrow">
+              <div class="card lpcard lpnext"><h3 class="secth" style="margin-top:0">Next Action</h3>
+                <p class="muted" style="margin:0 0 8px">${l.follow_up_date ? 'Due ' + esc(fmtDate(l.follow_up_date)) + '. The lead stays out of the open list until then, and a task is kept in Issues &amp; tasks.' : 'No follow-up set yet. Set a date and what to do, so the lead is picked up and a task is kept.'}</p>
+                <div class="lpfu"><input type="date" id="lFu" value="${esc(l.follow_up_date || '')}" aria-label="Follow-up date"><input type="time" id="lFuTime" aria-label="Follow-up time"><select id="lFuAct" aria-label="Action">${['Call', 'Email', 'Visit', 'Text', 'Send proposal', 'Other'].map(a => `<option>${a}</option>`).join('')}</select><input id="lFuNote" placeholder="What to do next" value="${esc(l.follow_up_note || '')}" aria-label="Follow-up note" style="flex:1 1 220px"><button type="button" class="btn" id="lFuSave">Save Follow-Up</button></div>
+                ${l.follow_up_date ? '<div class="lpfu2"><button type="button" class="btn ghost" id="lFuClear">Clear</button><button type="button" class="btn ghost" id="lFuDone">Complete next step</button></div>' : ''}
+              </div>
+              <div class="card lpcard lpownercard"><h3 class="secth" style="margin-top:0">Responsible</h3>
+                <div class="lpowner"><input id="lOwner" list="lOwnerList" value="${esc(l.assigned_to || '')}" placeholder="Unassigned" aria-label="Responsible employee"><datalist id="lOwnerList"></datalist><button type="button" class="btn ghost" id="lOwnerSave">Assign</button></div>
+              </div>
+            </div>
           </div>
-          <div class="card lpcard lpai" id="leadAssistant"><h3 class="secth" style="margin-top:0">AI CRM Assistant</h3><h4 class="secth" style="margin:6px 0 4px;font-size:13px">Recommended Actions</h4><ul class="lpcheck">${checks.map(([ok, t]) => `<li><span aria-hidden="true">${ok ? '✔' : '○'}</span><span>${esc(t)}</span></li>`).join('')}</ul><button type="button" class="btn ghost" disabled title="The AI assistant is switched off on this system">Run AI Follow-Up (AI is off)</button><div id="leadAI" class="lpcard"></div></div>
-          <div class="card lpcard lpprog"><h3 class="secth" style="margin-top:0">Pipeline Progress</h3><div class="lwstep">${stepsHtml}</div></div>
+          <div class="card lpcard lpai" id="leadAssistant"><h3 class="secth" style="margin-top:0">AI CRM Assistant</h3><h4 class="secth" style="margin:6px 0 4px;font-size:13px">Recommended Next Steps</h4><ul class="lpcheck">${checks.map(([ok, t]) => `<li><span aria-hidden="true">${ok ? '✔' : '○'}</span><span>${esc(t)}</span></li>`).join('')}</ul><button type="button" class="btn ghost" disabled title="The AI assistant is switched off on this system">Run AI Follow-Up (AI is off)</button><div id="leadAI" class="lpcard"></div></div>
           <div class="card lpcard lpact"><div class="lpheadrow"><h3 class="secth" style="margin:0">Recent Activity</h3><button type="button" class="btn small" id="lLog">+ Log Activity</button></div><p class="muted" id="leadCommsSum"></p><div id="leadComms"></div><p style="margin:8px 0 0"><a href="#" data-goto-activity>Open the full history</a></p></div>
           <div class="card lpcard" id="leadRelated"><h3 class="secth" style="margin-top:0">Related Records</h3><p class="muted">Loading…</p></div>
-          <div class="card lpcard lpnotes"><h3 class="secth" style="margin-top:0">Internal Notes</h3><p class="muted" style="margin:0 0 6px">Private to the Bright Clean team.</p><textarea id="ln" placeholder="Calls, site walk notes, next steps. Only visible here." style="width:100%;min-height:90px">${esc(l.notes || '')}</textarea><button class="btn" id="lSave" type="button" style="margin-top:8px">Save note</button></div>
+          <div class="card lpcard lpins"><h3 class="secth" style="margin-top:0">Lead Insights</h3><dl class="facts"><dt>Lead Type</dt><dd>${esc(KIND_LABEL[l.kind] || l.kind || 'Not set')}</dd><dt>Property Type</dt><dd>${esc(l.property_type || l.project_type || 'Not set')}</dd>${insightRows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}<dt>AI Summary</dt><dd class="muted">Off. The AI assistant is switched off on this system.</dd></dl></div>
         </div>
       </section>
       <section class="lppane" data-pane="activity" hidden>
         <div id="leadHist" class="lpcard"></div>
         ${l.email ? '<div class="card lpcard"><h3 class="secth" style="margin-top:0">Conversation</h3><div id="leadConv"><p class="muted">Loading…</p></div></div>' : ''}
         <div class="card lpcard"><h3 class="secth" style="margin-top:0">Email addresses</h3><div id="lEmails"></div></div>
+        <div class="card lpcard lpnotes"><h3 class="secth" style="margin-top:0">Internal Notes</h3><p class="muted" style="margin:0 0 6px">Private to the Bright Clean team.</p><textarea id="ln" placeholder="Calls, site walk notes, next steps. Only visible here." style="width:100%;min-height:90px">${esc(l.notes || '')}</textarea><button class="btn" id="lSave" type="button" style="margin-top:8px">Save note</button></div>
       </section>
       <section class="lppane" data-pane="tasks" hidden><div class="card lpcard"><h3 class="secth" style="margin-top:0">Next step</h3>${l.follow_up_date ? `<p style="margin:0 0 6px"><b>${esc(fmtDate(l.follow_up_date))}</b> · ${esc(l.follow_up_note || 'No note')}</p>` : '<p class="muted">No follow-up set yet. Set one under Next action on the Overview tab.</p>'}<h3 class="secth">Open tasks for this lead</h3><div id="leadTasksTab"><p class="muted">Loading…</p></div><p class="muted">Tasks are kept in Issues &amp; tasks.</p><button type="button" class="btn ghost" id="lGoIssues">Open Issues &amp; tasks</button></div></section>
       <section class="lppane" data-pane="files" hidden><div class="card lpcard"><h3 class="secth" style="margin-top:0">Files</h3>${files.length ? `<ul class="plain">${files.map((f, i) => `<li><button class="linklike" data-file="${i}">${esc(f.name)}</button></li>`).join('')}</ul>` : '<p class="muted">No files on this lead.</p>'}</div></section>
@@ -1692,6 +1694,7 @@
     api('/api/admin/users').then(j => { const dl = $('#lOwnerList'); if (dl) dl.innerHTML = (j.users || []).map(u => `<option value="${esc(u.email)}"></option>`).join(''); }).catch(() => {});
     if ($('#lOwnerSave')) $('#lOwnerSave').onclick = async () => { try { await api(`/api/admin/leads/${l.id}/assign`, { method: 'POST', json: { assigned_to: $('#lOwner').value.trim() } }); toast('Responsible person saved'); openLead(l.id); } catch (e) { toast(e.message, true); } };
     if ($('#lNext')) $('#lNext').onclick = () => { const nx = leadNextId(l.id); if (nx) openLead(nx); else toast('That is the last lead in this list.'); };
+    if ($('#lEditTop')) $('#lEditTop').onclick = () => { const e = $('#lEdit'); if (e) e.click(); };
     if ($('#lLog')) $('#lLog').onclick = () => { showTab('activity'); const f = $('#lhSummary'); if (f) { f.scrollIntoView({ block: 'center' }); f.focus(); } };
     if ($('#lEdit')) $('#lEdit').onclick = () => openForm({ title: 'Edit lead details', sub: `${KIND_LABEL[l.kind] || 'Lead'} #${l.id}`,
       defs: [{ name: 'contact_name', label: 'Contact name' }, { name: 'company', label: 'Company' }, { name: 'email', label: 'Email', type: 'email' }, { name: 'phone', label: 'Phone' },

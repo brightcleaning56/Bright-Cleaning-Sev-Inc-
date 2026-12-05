@@ -686,10 +686,30 @@
   .lppane[data-pane="overview"] { container-type: inline-size; }
   .lpmock { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: stretch; }
   .lpmock > * { min-width: 0; margin: 0; }
-  .lpmock > .lpprog, .lpmock > .lpact { grid-column: 1 / -1; }
+  /* Layout like the lead mockup: Summary | Pipeline + Next Action + Responsible | AI Assistant, then Activity | Related | Insights. */
+  .lpmid { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .lpmid > .lpcard, .lpmidrow > .lpcard { margin-bottom: 0; }
+  .lpmidrow { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+  .lpmidrow .lpownercard .lpowner { flex-direction: column; align-items: stretch; }
+  .lwdialog .lpbread { display: none; }
+  .lpmidrow .lpownercard .lpowner { margin-top: 0; flex-wrap: nowrap; }
+  .lpmidrow .lpownercard .lpowner input { flex: 1 1 auto; min-width: 0; }
+  .lpins dl.facts { grid-template-columns: 120px minmax(0, 1fr); gap: 8px 10px; font-size: 13px; margin: 0; }
+  .lpact #leadComms { max-height: 90px; overflow: auto; }
+  .lpact p { margin-top: 4px !important; }
+  .lpai > div:not(.lpcard) { max-height: 130px; overflow: auto; }
+  .lpai #leadAI { max-height: 110px; overflow: auto; }
+  .lpins dl.facts { gap: 4px 10px; font-size: 12.5px; }
+  .lpins dl.facts dt, .lpins dl.facts dd { margin: 0; }
+  #leadRelated > div[style*="padding:8px 0"] { padding: 5px 0 !important; }
+  #leadCommsSum:empty { display: none; }
+  .lpmock { align-items: start; }
+  .lpnext .lpfu #lFuNote { grid-column: 1; }
+  .lpnext .lpfu #lFuSave { grid-column: 2; width: 100%; }
+  .lpnext .lpfu #lFuAct { grid-column: 1 / -1; }
   /* Two columns once the lead panel has room; three only when each card can hold its text on one line or two. */
-  @container (min-width: 480px) { .lpmock { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  @container (min-width: 780px) { .lpmock { grid-template-columns: repeat(3, minmax(0, 1fr)); } .lpmock > .lpact { grid-column: span 2; } }
+  @container (min-width: 480px) { .lpmock { grid-template-columns: repeat(2, minmax(0, 1fr)); } .lpmock > .lpmid { grid-column: 1 / -1; } }
+  @container (min-width: 780px) { .lpmock { grid-template-columns: minmax(0, 1fr) minmax(0, 1.9fr) minmax(0, 1fr); } .lpmock > .lpmid { grid-column: auto; } }
   #invAging .st small, #wqKpis .st small { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
   #wqKpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
   #wqKpis .st:nth-child(1) { --tone: #1f6fd1; } #wqKpis .st:nth-child(2) { --tone: #d1382f; } #wqKpis .st:nth-child(3) { --tone: #7a4bd8; } #wqKpis .st:nth-child(4) { --tone: #17904c; } #wqKpis .st:nth-child(5) { --tone: #128a85; } #wqKpis .st:nth-child(6) { --tone: #d98a00; }
@@ -1092,7 +1112,6 @@
         .lpnext{background:#f1edff}
         .lpnext .lpfu{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
         .lpnext .lpfu input,.lpnext .lpfu select{width:100%;box-sizing:border-box;min-width:0;font-size:13px}
-        .lpnext .lpfu #lFuAct,.lpnext .lpfu #lFuNote,.lpnext .lpfu #lFuSave{grid-column:1/-1}
         .lpnext #lFuSave{width:100%}
         .lpsumm dl.facts{grid-template-columns:88px minmax(0,1fr);gap:6px 10px;font-size:13px;margin-bottom:8px}
         .lpai .autobox{padding:6px 8px;margin:6px 0;font-size:12px;line-height:1.35}
@@ -1103,7 +1122,6 @@
         .lpai h4.secth{margin:4px 0 2px}
         .lpdet summary{cursor:pointer;list-style:none}
         .lpdet summary::-webkit-details-marker{display:none}
-        .lpact #leadComms{max-height:260px;overflow:auto}
         .lpnotes textarea{min-height:64px!important}
         .lpsumm dl.facts dd{overflow-wrap:anywhere;word-break:normal}
         .lpai .lpcheck li{font-size:13px}
