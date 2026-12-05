@@ -1654,7 +1654,10 @@
               </div>
             </div>
           </div>
-          <div class="card lpcard lpai" id="leadAssistant"><h3 class="secth" style="margin-top:0">AI CRM Assistant</h3><h4 class="secth" style="margin:6px 0 4px;font-size:13px">Recommended Next Steps</h4><ul class="lpcheck">${checks.map(([ok, t]) => `<li><span aria-hidden="true">${ok ? '✔' : '○'}</span><span>${esc(t)}</span></li>`).join('')}</ul><button type="button" class="btn ghost" disabled title="The AI assistant is switched off on this system">Run AI Follow-Up (AI is off)</button><div id="leadAI" class="lpcard"></div></div>
+          <div class="lpside">
+              <div class="card lpcard lpai" id="leadAssistant"><h3 class="secth" style="margin-top:0">AI CRM Assistant</h3><h4 class="secth" style="margin:6px 0 4px;font-size:13px">Recommended Next Steps</h4><ul class="lpcheck">${checks.map(([ok, t]) => `<li><span aria-hidden="true">${ok ? '✔' : '○'}</span><span>${esc(t)}</span></li>`).join('')}</ul><button type="button" class="btn ghost" disabled title="The AI assistant is switched off on this system">Run AI Follow-Up (AI is off)</button><div id="leadAI" class="lpcard"></div></div>
+            <div class="card lpcard lpnotes"><h3 class="secth" style="margin-top:0">Internal Notes</h3><p class="muted" style="margin:0 0 6px">Private to the Bright Clean team.</p><textarea id="ln" placeholder="Calls, site walk notes, next steps. Only visible here." style="width:100%;min-height:90px">${esc(l.notes || '')}</textarea><button class="btn" id="lSave" type="button" style="margin-top:8px">Save note</button></div>
+          </div>
           <div class="card lpcard lpact"><div class="lpheadrow"><h3 class="secth" style="margin:0">Recent Activity</h3><button type="button" class="btn small" id="lLog">+ Log Activity</button></div><p class="muted" id="leadCommsSum"></p><div id="leadComms"></div><p style="margin:8px 0 0"><a href="#" data-goto-activity>Open the full history</a></p></div>
           <div class="card lpcard" id="leadRelated"><h3 class="secth" style="margin-top:0">Related Records</h3><p class="muted">Loading…</p></div>
           <div class="card lpcard lpins"><h3 class="secth" style="margin-top:0">Lead Insights</h3><dl class="facts"><dt>Lead Type</dt><dd>${esc(KIND_LABEL[l.kind] || l.kind || 'Not set')}</dd><dt>Property Type</dt><dd>${esc(l.property_type || l.project_type || 'Not set')}</dd>${insightRows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}<dt>AI Summary</dt><dd class="muted">Off. The AI assistant is switched off on this system.</dd></dl></div>
@@ -1664,13 +1667,14 @@
         <div id="leadHist" class="lpcard"></div>
         ${l.email ? '<div class="card lpcard"><h3 class="secth" style="margin-top:0">Conversation</h3><div id="leadConv"><p class="muted">Loading…</p></div></div>' : ''}
         <div class="card lpcard"><h3 class="secth" style="margin-top:0">Email addresses</h3><div id="lEmails"></div></div>
-        <div class="card lpcard lpnotes"><h3 class="secth" style="margin-top:0">Internal Notes</h3><p class="muted" style="margin:0 0 6px">Private to the Bright Clean team.</p><textarea id="ln" placeholder="Calls, site walk notes, next steps. Only visible here." style="width:100%;min-height:90px">${esc(l.notes || '')}</textarea><button class="btn" id="lSave" type="button" style="margin-top:8px">Save note</button></div>
+
       </section>
       <section class="lppane" data-pane="tasks" hidden><div class="card lpcard"><h3 class="secth" style="margin-top:0">Next step</h3>${l.follow_up_date ? `<p style="margin:0 0 6px"><b>${esc(fmtDate(l.follow_up_date))}</b> · ${esc(l.follow_up_note || 'No note')}</p>` : '<p class="muted">No follow-up set yet. Set one under Next action on the Overview tab.</p>'}<h3 class="secth">Open tasks for this lead</h3><div id="leadTasksTab"><p class="muted">Loading…</p></div><p class="muted">Tasks are kept in Issues &amp; tasks.</p><button type="button" class="btn ghost" id="lGoIssues">Open Issues &amp; tasks</button></div></section>
       <section class="lppane" data-pane="files" hidden><div class="card lpcard"><h3 class="secth" style="margin-top:0">Files</h3>${files.length ? `<ul class="plain">${files.map((f, i) => `<li><button class="linklike" data-file="${i}">${esc(f.name)}</button></li>`).join('')}</ul>` : '<p class="muted">No files on this lead.</p>'}</div></section>
       <section class="lppane" data-pane="estimates" hidden><div class="card lpcard" id="leadEstTab"><p class="muted">Loading…</p></div></section>
       <section class="lppane" data-pane="proposals" hidden><div class="card lpcard" id="leadPropTab"><p class="muted">Loading…</p></div></section>
       <section class="lppane" data-pane="automations" hidden><div class="card lpcard"><h3 class="secth" style="margin-top:0">Automations</h3>
+        <div id="leadAutoHost"></div>
         <div class="f"><label for="lOrigin">Came from</label><select id="lOrigin">${origins.map(([v, t]) => `<option value="${v}"${(l.origin || 'website') === v ? ' selected' : ''}>${t}</option>`).join('')}</select><span class="hint">Decides how the AI writes to them: a thank-you for people who reached out, an introduction for people we added.</span></div>
         <label class="chk" style="margin-top:8px"><input type="checkbox" id="lCb" ${l.callback_requested ? 'checked' : ''}> Call back requested (automatic calls only go to leads marked this way)</label>
       </div></section>`;
@@ -4656,7 +4660,9 @@
     const auto = l.auto_estimate_id > 0 ? `<div class="autobox"><b>Draft estimate #${l.auto_estimate_id} was prepared automatically</b> from this request using your price book. <button type="button" class="btn small" id="autoOpen">Review estimate</button></div>`
       : (l.intake ? `<div class="autobox">No automatic estimate yet. <button type="button" class="btn small ghost" id="autoDraft">Draft estimate from this request</button></div>` : '');
     if ($('#leadAuto')) $('#leadAuto').remove();
-    box.insertAdjacentHTML('beforebegin', `<div id="leadAuto">${auto}</div>`);
+    // The draft estimate, lead type and introduction boxes live on the Automations tab, so the overview AI card stays short.
+    const autoHost = $('#leadAutoHost');
+    if (autoHost) autoHost.innerHTML = `<div id="leadAuto">${auto}</div>`; else box.insertAdjacentHTML('beforebegin', `<div id="leadAuto">${auto}</div>`);
     if ($('#autoOpen')) $('#autoOpen').onclick = () => { closeDrawer(); go('proposals'); openEstimate(l.auto_estimate_id); };
     if ($('#autoDraft')) $('#autoDraft').onclick = async () => { try { const r = await api(`/api/admin/leads/${l.id}/draft-estimate`, { method: 'POST' }); toast(`Draft estimate #${r.estimate_id} ready${r.total ? ' – ' + money(r.total) : ''}`); closeDrawer(); go('proposals'); openEstimate(r.estimate_id); } catch (e) { toast(e.message, true); } };
     api(`/api/admin/leads/${l.id}/classification`).then(c => {
