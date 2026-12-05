@@ -402,6 +402,81 @@ function mount(app, ctx) {
   app.get('/api/admin/marketing/connections', auth, (req, res) => handle(res, () => {
     res.json({ connections: db.prepare('SELECT id,provider,account_label,status,last_sync_at,last_error FROM marketing_connections ORDER BY provider').all() });
   }));
+
+
+  // AI Autopilot operations center. This first operational layer audits live marketing records and
+  // creates actionable, idempotent work items. It never publishes, spends, emails, or changes CRM status.
+  app.get('/api/admin/marketing/autopilot/overview', auth, (req, res) => handle(res, () => {
+    const crm = db.prepare('SELECT COUNT(*) n FROM leads').get().n;
+    const attributed = db.prepare('SELECT COUNT(*) n FROM marketing_attribution WHERE first_campaign_id IS NOT NULL').get().n;
+    const campaigns = db.prepare("SELECT COUNT(*) total, SUM(CASE WHEN status='draft' THEN 1 ELSE 0 END) drafts, SUM(CASE WHEN status='active' THEN 1 ELSE 0 END) active FROM marketing_campaigns").get();
+    const content = db.prepare("SELECT COUNT(*) total, SUM(CASE WHEN status='draft' THEN 1 ELSE 0 END) drafts, SUM(CASE WHEN status='approved' THEN 1 ELSE 0 END) approved FROM marketing_content").get();
+    const connections = db.prepare("SELECT provider,status,last_sync_at,last_error FROM marketing_connections ORDER BY provider").all();
+    const tasks = db.prepare("SELECT id,job_type,payload_json,status,attempts,available_at,last_error,created_at,updated_at FROM marketing_jobs WHERE job_type LIKE 'autopilot:%' ORDER BY CASE status WHEN 'queued' THEN 0 WHEN 'running' THEN 1 ELSE 2 END, id DESC LIMIT 100").all();
+    const openTasks = tasks.filter(x => x.status === 'queued' || x.status === 'running').length;
+    res.json({
+      business: { crm_leads: crm, attributed_leads: attributed, unattributed_leads: Math.max(0, crm-attributed) },
+      campaigns: campaigns || { total:0, drafts:0, active:0 }, content: content || { total:0, drafts:0, approved:0 },
+      connections, tasks: tasks.map(x => ({...x, payload: (()=>{try{return JSON.parse(x.payload_json||'{}')}catch{return {}}})()})),
+      controls: { autopilot_mode: 'supervised', external_execution_enabled: false, ai_provider_configured: Boolean(process.env.OPENAI_API_KEY || process.env.ANTHROPIC_API_KEY), note: 'Analysis and task creation are available. External publishing, ad spend and outbound email remain disabled until provider authorization and owner approval.' },
+      open_tasks: openTasks
+    });
+  }));
+
+  app.post('/api/admin/marketing/autopilot/run', auth, (req, res) => handle(res, () => {
+    const t = now();
+    const crm = db.prepare('SELECT COUNT(*) n FROM leads').get().n;
+    const attributed = db.prepare('SELECT COUNT(*) n FROM marketing_attribution WHERE first_campaign_id IS NOT NULL').get().n;
+    const campaigns = db.prepare("SELECT COUNT(*) total, SUM(CASE WHEN status='draft' AND approval_status<>'approved' THEN 1 ELSE 0 END) drafts, SUM(CASE WHEN status='active' THEN 1 ELSE 0 END) active FROM marketing_campaigns").get();
+    const contentDrafts = db.prepare("SELECT COUNT(*) n FROM marketing_content WHERE status='draft'").get().n;
+    const connections = db.prepare("SELECT COUNT(*) n FROM marketing_connections WHERE status='connected'").get().n;
+    const recommendations = [];
+    if (crm > attributed) recommendations.push({type:'attribution_review',title:'Review unattributed CRM leads',description:`${crm-attributed} CRM lead(s) have no first-touch campaign attribution. Review phone, referral, website and portal intake mappings.`,priority:'high',route:'/admin#leads'});
+    if (Number(campaigns.drafts||0)>0) recommendations.push({type:'campaign_approval',title:'Review campaign drafts',description:`${campaigns.drafts} campaign draft(s) need owner review before activation.`,priority:'high',route:'/admin/marketing'});
+    if (contentDrafts>0) recommendations.push({type:'content_review',title:'Review creative drafts',description:`${contentDrafts} content item(s) are still drafts and are not publishable.`,priority:'medium',route:'/admin/marketing'});
+    if (connections===0) recommendations.push({type:'provider_setup',title:'Connect marketing providers',description:'No marketing provider connection is verified. Connect authorized accounts before scheduling ads or social publishing.',priority:'high',route:'/admin/marketing'});
+    if (!recommendations.length) recommendations.push({type:'performance_review',title:'Review campaign performance',description:'No immediate setup gaps were found in the current marketing records. Review qualified leads and downstream outcomes before increasing spend.',priority:'medium',route:'/admin/marketing'});
+    // A task is created only when no open task of that type exists and none of that type was closed in the
+    // last 7 days, so repeated runs do not pile up duplicates. Open tasks whose condition has cleared are resolved.
+    const ALL_TYPES = ['attribution_review','campaign_approval','content_review','provider_setup','performance_review'];
+    const wanted = new Set(recommendations.map(r => r.type));
+    const openOf = db.prepare("SELECT 1 FROM marketing_jobs WHERE job_type=? AND status IN ('queued','running') LIMIT 1");
+    const recentlyClosed = db.prepare("SELECT 1 FROM marketing_jobs WHERE job_type=? AND status IN ('completed','dismissed') AND updated_at>=? LIMIT 1");
+    const since = new Date(Date.parse(t) - 7*24*60*60*1000).toISOString();
+    const insert = db.prepare("INSERT INTO marketing_jobs(job_type,payload_json,status,attempts,available_at,idempotency_key,created_at,updated_at) VALUES(?,?,'queued',0,?,?,?,?)");
+    const resolve = db.prepare("UPDATE marketing_jobs SET status='resolved',updated_at=? WHERE job_type=? AND status IN ('queued','running')");
+    let created=0, resolved=0;
+    db.transaction(()=>{
+      for (const r of recommendations) {
+        const jt = 'autopilot:'+r.type;
+        if (openOf.get(jt) || recentlyClosed.get(jt, since)) continue;
+        created += insert.run(jt, JSON.stringify(r), t, jt+':'+t, t, t).changes;
+      }
+      for (const type of ALL_TYPES) if (!wanted.has(type)) resolved += resolve.run(t, 'autopilot:'+type).changes;
+    })();
+    audit(req, 'analysis run', 'autopilot', null, { recommendations:recommendations.length, tasks_created:created, tasks_resolved:resolved });
+    res.status(201).json({ analyzed_at:t, recommendations, tasks_created:created, tasks_resolved:resolved, note:'This run analyzed existing Bright Clean marketing records. It did not send messages, publish content, alter ad accounts or spend money.' });
+  }));
+
+  app.post('/api/admin/marketing/autopilot/tasks/:id/complete', auth, (req, res) => handle(res, () => {
+    const id=positiveId(req.params.id);
+    const job=id && db.prepare("SELECT * FROM marketing_jobs WHERE id=? AND job_type LIKE 'autopilot:%'").get(id);
+    if(!job) return res.status(404).json({error:'Autopilot task not found'});
+    if(!['queued','running'].includes(job.status)) return res.status(409).json({error:'This task is already closed'});
+    db.prepare("UPDATE marketing_jobs SET status='completed',updated_at=?,last_error=NULL WHERE id=?").run(now(),id);
+    audit(req,'task completed','autopilot_task',id,{});
+    res.json({id,status:'completed'});
+  }));
+
+  app.post('/api/admin/marketing/autopilot/tasks/:id/dismiss', auth, (req, res) => handle(res, () => {
+    const id=positiveId(req.params.id);
+    const job=id && db.prepare("SELECT * FROM marketing_jobs WHERE id=? AND job_type LIKE 'autopilot:%'").get(id);
+    if(!job) return res.status(404).json({error:'Autopilot task not found'});
+    if(!['queued','running'].includes(job.status)) return res.status(409).json({error:'This task is already closed'});
+    db.prepare("UPDATE marketing_jobs SET status='dismissed',updated_at=? WHERE id=?").run(now(),id);
+    audit(req,'task dismissed','autopilot_task',id,{});
+    res.json({id,status:'dismissed'});
+  }));
 }
 
 module.exports = mount;

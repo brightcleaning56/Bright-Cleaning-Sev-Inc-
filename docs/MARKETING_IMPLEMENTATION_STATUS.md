@@ -23,7 +23,7 @@ and `expenses.js` differs by about 785 lines. Do not build from them. Build from
 | 8 Release | Not started | No staging deploy, no user acceptance, no rollback drill for this module. |
 
 ## Verified (local, real server on a temporary database)
-- `tests/marketing-test.js`: 22/22. Covers owner/manager/staff access, the status and budget rules, public-form attribution (first and latest touch, declined consent, malformed input), spend import (idempotent, refuses partial batches), lifecycle joins and duplicate delivery, lead-delete behaviour, and that the public events endpoint is gone.
+- `tests/marketing-test.js`: 24/24. Covers owner/manager/staff access, the status and budget rules, public-form attribution (first and latest touch, declined consent, malformed input), spend import (idempotent, refuses partial batches), lifecycle joins and duplicate delivery, lead-delete behaviour, and that the public events endpoint is gone.
 - Full `npm test`: exit 0 (321/321 in `run-tests.js`, plus the chained suites, including the new marketing suite).
 - `tests/ai-test.js` 22/22, `tests/ui-tests.js` 101/101.
 - Browser, local only: all 12 screens render with no JavaScript errors, using fixture data injected in the page. The public contact form gets the attribution hidden field from a campaign URL.
@@ -46,3 +46,13 @@ and `expenses.js` differs by about 785 lines. Do not build from them. Build from
 - Deploy to staging first. Run the migration on a copy of the production database and check lead, estimate, contract, invoice and ledger counts are unchanged.
 - The migration only creates new tables. Rollback: revert the commit and drop the `marketing_*` tables. No existing data is changed, and no existing table is altered.
 - Per the notes in this repo, Render deploys from `claude/bright-cleaning-rebuild-nt1y6e`. Confirm the Render branch setting before pushing this branch.
+
+## Source-package update (AI Autopilot workspace)
+The current ZIP has been updated after the baseline notes above:
+- Added an **AI Autopilot** workspace and navigation entry.
+- Added live readiness overview and a supervised marketing-record audit.
+- Work items go in the existing `marketing_jobs` table. A run creates a task for a recommendation only when no queued or running task of that type exists and none of that type was completed or dismissed in the last 7 days. Open tasks whose condition has cleared are set to `resolved`. Complete/dismiss actions and audit logging are included.
+- The workspace clearly labels external execution as disabled until provider authorization and owner approval exist.
+- Added `docs/AUTONOMOUS_MARKETING_ROADMAP.md` describing the full target operating model and production gates.
+
+This is an additive source change. It does not mean the full autonomous marketing roadmap is complete. In particular, generative AI content/image production, market-data discovery, provider OAuth and publishing, email automation, complete lead lifecycle attribution, financial reconciliation, staging deployment and UAT remain separate work.
