@@ -55,7 +55,7 @@ const check = (what, ok, detail = '') => { results.push(ok); console.log(`${ok ?
     check('One project is linked to the contract', !!proj, proj ? 'project ' + proj.id : 'none');
 
     // 3. Invoice: amount + sales tax; sent; the balance includes the tax.
-    const amount = 400, tax = 24;
+    const amount = 380, tax = 22.8; // fits under the 416.67 contract value once tax is counted
     const inv = await api('POST', '/api/admin/invoices', { invoice_number: 'MONEY-1', project_id: proj.id, customer_name: 'Mo Money', company: 'Money Co', email: 'mo@money.test', amount, tax_amount: tax, due_date: '2027-02-15', status: 'Draft' }, T);
     const invId = inv.d.id || (inv.d.invoice && inv.d.invoice.id);
     check('Invoice is created on the project', !!invId, JSON.stringify(inv.d).slice(0, 120));
@@ -70,14 +70,14 @@ const check = (what, ok, detail = '') => { results.push(ok); console.log(`${ok ?
     const over = await api('POST', `/api/admin/invoices/${invId}/payment`, { amount: 500 }, T);
     check('Payment larger than the balance is refused', over.s === 400, over.s + ' ' + (over.d.error || '').slice(0, 80));
     const p1 = await api('POST', `/api/admin/invoices/${invId}/payment`, { amount: 200, note: 'check 101' }, T);
-    const p2 = await api('POST', `/api/admin/invoices/${invId}/payment`, { amount: 224, note: 'check 102' }, T);
+    const p2 = await api('POST', `/api/admin/invoices/${invId}/payment`, { amount: 202.8, note: 'check 102' }, T);
     check('Two payments record; invoice is Paid in full (tax included)', p1.s === 200 && p2.s === 200 && p2.d.status === 'Paid', p2.d.status + ' paid ' + p2.d.paid_amount);
     const rf = await api('POST', `/api/admin/invoices/${invId}/refund`, { amount: 100, note: 'Customer credit for a missed window' }, T);
     check('Refund of 100 is recorded', rf.s < 300, rf.s + ' ' + JSON.stringify(rf.d).slice(0, 120));
     const invNow = ((await api('GET', '/api/admin/invoices', null, T)).d.invoices || []).find(x => x.id === invId);
     const paidNow = cents(invNow.paid_amount);
-    check('Invoice paid amount after refund is 324.00', paidNow === 32400, (paidNow / 100).toFixed(2));
-    check('Invoice owes 100.00 after refund (424.00 billed)', billed - paidNow === 10000, ((billed - paidNow) / 100).toFixed(2));
+    check('Invoice paid amount after refund is 302.80', paidNow === 30280, (paidNow / 100).toFixed(2));
+    check('Invoice owes 100.00 after refund (402.80 billed)', billed - paidNow === 10000, ((billed - paidNow) / 100).toFixed(2));
     // Marketing events from this invoice: issued once, and one refund event. The invoice has no lead, so they are unresolved.
     {
       const mdb = new (require('better-sqlite3'))(path.join(work, 'data', 'brightclean.db'), { readonly: true });
@@ -95,16 +95,16 @@ const check = (what, ok, detail = '') => { results.push(ok); console.log(`${ok ?
     check('Trial balance balances (debits equal credits)', tb.balanced === true, JSON.stringify({ dr: tb.total_debit, cr: tb.total_credit }));
     const acct = code => ((tb.accounts || []).find(a => a.code === code) || {}).balance;
     check('Ledger A/R (1100) equals billed minus collected', cents(acct('1100')) === billed - paidNow, `${cents(acct('1100'))} vs ${billed - paidNow}`);
-    check('Ledger cash (1000) equals the 324.00 collected after refund', cents(acct('1000')) === paidNow, `${cents(acct('1000'))} vs ${paidNow}`);
-    check('Sales tax liability (2100) equals the 24.00 tax', cents(acct('2100')) === cents(tax), `${cents(acct('2100'))}`);
+    check('Ledger cash (1000) equals the 302.80 collected after refund', cents(acct('1000')) === paidNow, `${cents(acct('1000'))} vs ${paidNow}`);
+    check('Sales tax liability (2100) equals the 22.80 tax', cents(acct('2100')) === cents(tax), `${cents(acct('2100'))}`);
     check('Revenue (4000) excludes the tax', cents(acct('4000')) === cents(amount), `${cents(acct('4000'))}`);
     const tie = (await api('GET', '/api/admin/receivables/tie-out', null, T)).d;
     check('A/R tie-out: customers owe what the ledger shows', tie.tied_out === true, JSON.stringify({ difference: tie.difference, unposted_invoices: tie.unposted_invoices, unposted_payments: tie.unposted_payments }));
 
     // 6. Job cost: invoiced, collected and contract-basis figures on the project.
     const jc = (await api('GET', `/api/admin/projects/${proj.id}/job-cost`, null, T)).d;
-    check('Job cost shows invoiced as 424.00 (tax included)', cents(jc.actual && jc.actual.invoiced) === billed, JSON.stringify(jc.actual && jc.actual.invoiced));
-    check('Job cost shows collected as 324.00 after the refund', cents(jc.actual && jc.actual.collected) === paidNow, JSON.stringify(jc.actual && jc.actual.collected));
+    check('Job cost shows invoiced as 402.80 (tax included)', cents(jc.actual && jc.actual.invoiced) === billed, JSON.stringify(jc.actual && jc.actual.invoiced));
+    check('Job cost shows collected as 302.80 after the refund', cents(jc.actual && jc.actual.collected) === paidNow, JSON.stringify(jc.actual && jc.actual.collected));
     check('Job cost contract-basis value equals the proposal total', cents(jc.actual && jc.actual.contract_basis_value) === priceCents, JSON.stringify(jc.actual && jc.actual.contract_basis_value));
     check('Job cost does not present contract-basis profit as earned profit', jc.actual && jc.actual.earned_revenue === null);
 
