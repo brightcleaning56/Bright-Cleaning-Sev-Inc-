@@ -5539,7 +5539,7 @@
     $$('#qcComplaints [data-cf]').forEach(b => b.onclick = () => { cmpFilter = b.dataset.cf; loadComplaints(); });
     $$('#qcComplaints [data-cmp]').forEach(r => r.onclick = () => openComplaint(Number(r.dataset.cmp)));
   }
-  async function openComplaint(id) {
+  async function openComplaint(id, keep = null) {
     let d; try { d = await api('/api/admin/quality/complaints/' + id); } catch (e) { return toast(e.message, true); }
     const c = d.complaint, ic = { done: '✅', needs_approval: '⏳', blocked: '⚠️', failed: '❌' };
     let emps = []; try { emps = ((await api('/api/admin/employees')).employees || []).filter(e => e.active !== 0); } catch { /* */ }
@@ -5567,7 +5567,9 @@
         <h3 class="secth">Autopilot timeline</h3><div style="font-size:13px">${d.autopilot.map(a => `<div style="margin:3px 0">${ic[a.status] || '•'} ${esc(a.step)} <small class="muted">· ${esc(a.decided_by)} · ${esc(fmtWhen(a.created_at))}${a.evidence ? ' · ' + esc(String(a.evidence).slice(0, 140)) : ''}</small></div>`).join('')}</div>
         <details style="margin-top:8px"><summary>History (${d.history.length})</summary>${d.history.map(h => `<div style="font-size:12px">${esc(fmtWhen(h.created_at))} · ${esc(h.actor || '')} · ${esc(h.action)}${h.next ? ': ' + esc(String(h.prev || '') ? h.prev + ' → ' : '') + esc(h.next) : ''}</div>`).join('')}</details>`,
       footer: `<button class="btn ghost" data-close>Close</button>${state.me && state.me.role === 'inspector' ? '' : `${stageBtn('INVESTIGATING', 'Investigate', ' ghost')}${stageBtn('CORRECTIVE_ACTION', 'Corrective action', ' ghost')}${stageBtn('RESOLVED', 'Resolve')}${stageBtn('CLOSED', 'Close case', ' ghost')}${stageBtn('ESCALATED', 'Escalate', ' ghost')}${stageBtn('ON_HOLD', 'On hold', ' ghost')}`}` });
-    const reload = () => { openComplaint(id); if (state.view === 'quality') loadComplaints(); };
+    // Put back whatever the user had typed before the drawer was rebuilt after an action, so a save never wipes unsaved text.
+    if (keep) Object.entries(keep).forEach(([k, v]) => { const el = document.querySelector('#drawerRoot #' + CSS.escape(k)); if (!el) return; if (el.multiple) [...el.options].forEach(o => { o.selected = v.includes(o.value); }); else el.value = v; });
+    const reload = () => { const snap = {}; $$('#drawerRoot input[id], #drawerRoot textarea[id], #drawerRoot select[id]').forEach(el => { if (el.type === 'date' || el.type === 'time' || el.type === 'text' || el.type === 'email' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') snap[el.id] = el.multiple ? [...el.selectedOptions].map(o => o.value) : el.value; }); openComplaint(id, snap); if (state.view === 'quality') loadComplaints(); };
     if ($('#cmpCall')) $('#cmpCall').onclick = ev => { ev.preventDefault(); closeDrawer(); go('calls'); setTimeout(() => openCall({ id: d.call.id }), 350); };
     $('#cmpNoteSave').onclick = async () => { try { await api(`/api/admin/quality/complaints/${id}/notes`, { method: 'POST', json: { text: $('#cmpNote').value } }); toast('Note saved'); reload(); } catch (e) { toast(e.message, true); } };
     $('#cmpCorr').onclick = async () => { try { if ($('#cmpRoot').value.trim() !== (c.root_cause || '')) await api(`/api/admin/quality/complaints/${id}/stage`, { method: 'POST', json: { to: c.status === 'CORRECTIVE_ACTION' ? 'CORRECTIVE_ACTION' : 'CORRECTIVE_ACTION', root_cause: $('#cmpRoot').value } });
