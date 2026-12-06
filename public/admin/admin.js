@@ -4815,6 +4815,7 @@
   // Accounting in the sidebar is a drop-down: the parent opens the list of accounting pages.
   function setAccExpanded(open) { const t = $('#navAccToggle'), s = $('#navAccSub'); if (!t || !s) return; s.hidden = !open; t.setAttribute('aria-expanded', open ? 'true' : 'false'); }
   $('#navAccToggle') && $('#navAccToggle').addEventListener('click', () => setAccExpanded($('#navAccSub').hidden));
+  $('#navMoreToggle') && $('#navMoreToggle').addEventListener('click', () => { const s = $('#navMoreSub'), t = $('#navMoreToggle'); s.hidden = !s.hidden; t.setAttribute('aria-expanded', s.hidden ? 'false' : 'true'); });
   $('#navLeadToggle') && $('#navLeadToggle').addEventListener('click', () => { const s = $('#navLeadSub'), t = $('#navLeadToggle'); s.hidden = !s.hidden; t.setAttribute('aria-expanded', s.hidden ? 'false' : 'true'); });
   // Quick Add: the usual "new" actions, from any page.
   (() => {
@@ -5919,9 +5920,11 @@
       const bucketLabel = (WQ_BUCKETS[wq.dept].find(([k]) => k === wq.bucket) || [])[1] || wq.bucket;
       const elsewhere = WQ_DEPTS.filter(([k]) => k !== wq.dept && c[k] && Number(c[k].overdue) > 0)
         .map(([k, l]) => `<button type="button" class="btn small ghost" data-wq-jump="${k}">${esc(l)}: ${c[k].overdue} overdue</button>`).join(' ');
-      return `<tr><td colspan="8"><p class="muted" style="margin:6px 0">Nothing in ${esc(deptLabel)} · ${esc(bucketLabel)} right now.</p>${elsewhere ? `<p class="muted" style="margin:6px 0">Other departments have overdue work:</p>${elsewhere}` : ''}</td></tr>`;
+      const next = !elsewhere ? `<p class="muted" style="margin:10px 0 6px">Nothing needs attention right now. To get started: <button type="button" class="btn small ghost" data-wq-go="leads">Add or review leads</button> <button type="button" class="btn small ghost" data-wq-go="calls">Check calls and the phone line</button> <button type="button" class="btn small ghost" data-wq-go="customers">Add a customer</button></p>` : '';
+      return `<tr><td colspan="8"><p class="muted" style="margin:6px 0">Nothing in ${esc(deptLabel)} · ${esc(bucketLabel)} right now.</p>${elsewhere ? `<p class="muted" style="margin:6px 0">Other departments have overdue work:</p>${elsewhere}` : ''}${next}</td></tr>`;
     };
     $('#wqRows').innerHTML = shown.length ? shown.map(wqRow).join('') : wqEmpty();
+    $('#wqRows').querySelectorAll('[data-wq-go]').forEach(b => b.onclick = () => go(b.dataset.wqGo));
     $('#wqRows').querySelectorAll('[data-wq-jump]').forEach(b => b.onclick = () => {
       const k = b.dataset.wqJump, opts = WQ_BUCKETS[k] || [];
       wq.dept = k; wq.bucket = opts.some(([x]) => x === 'overdue') ? 'overdue' : (opts[0] || ['new'])[0];

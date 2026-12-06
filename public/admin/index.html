@@ -984,8 +984,6 @@
       <button data-view="schedule">Scheduling &amp; Dispatch</button>
       <button data-view="schedule" data-sch-tab="emp">Crew Management</button>
       <button data-view="quality">Quality &amp; Inspections</button>
-      <button data-view="documents">Drawings &amp; documents</button>
-      <button data-view="takeoffs">Takeoffs</button>
       <div class="sep"></div>
       <button data-view="reports">Reports &amp; Analytics</button>
       <div class="navgroup" id="navAccGroup" hidden>
@@ -1000,11 +998,18 @@
           <button type="button" data-view="accounting" data-acc-tab="settings">Settings</button>
         </div>
       </div>
-      <button data-view="scopes">Cleaning scopes <span class="count" id="navScopes" hidden></span></button>
-      <button data-view="website">Website photos &amp; video</button>
-      <button data-view="activity">Activity log</button>
-      <button data-view="insurance">Insurance</button>
-      <button type="button" id="navMarketing" hidden>Marketing &amp; growth</button>
+      <div class="navgroup" id="navMoreGroup">
+        <button type="button" class="navparent" id="navMoreToggle" aria-expanded="false" aria-controls="navMoreSub">More tools <span class="caret" aria-hidden="true">▾</span></button>
+        <div class="navsub" id="navMoreSub" hidden>
+          <button data-view="documents">Drawings &amp; documents</button>
+          <button data-view="takeoffs">Takeoffs</button>
+          <button data-view="scopes">Cleaning scopes <span class="count" id="navScopes" hidden></span></button>
+          <button data-view="website">Website photos &amp; video</button>
+          <button data-view="activity">Activity log</button>
+          <button data-view="insurance">Insurance</button>
+          <button type="button" id="navMarketing" hidden>Marketing &amp; growth</button>
+        </div>
+      </div>
       <button data-view="settings">System Settings</button>
     </nav>
     <div class="who"><span id="whoEmail"></span><button id="logout">Sign out</button></div>
