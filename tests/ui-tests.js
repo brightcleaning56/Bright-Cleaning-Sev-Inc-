@@ -258,6 +258,33 @@ async function check(area, name, fn) {
     assert(kpis === 8 && tabs === 4 && /Dispatch board/.test(side) && /Unassigned jobs/.test(side) && emp && assigned && time, JSON.stringify({ kpis, tabs, emp, assigned, time }));
     return `8 KPI cards, 4 tabs, dispatch/unassigned/deadlines panel; employee added from the screen; job panel ranked crew and assigned Uma; time sheets render`;
   });
+  await check('Schedule form crew', 'Schedule a visit: two crew members are both booked on the job; editing it and unpicking one removes only that person', async () => {
+    const tag = String(Date.now()).slice(-6), one = 'Pair One ' + tag, two = 'Pair Two ' + tag, title = 'Pair crew job ' + tag;
+    await api('POST', '/api/admin/employees', { name: one, role: 'Cleaner', hourly_rate: 20, max_week_hours: 40 }, T);
+    await api('POST', '/api/admin/employees', { name: two, role: 'Cleaner', hourly_rate: 20, max_week_hours: 40 }, T);
+    await nav('schedule'); await sleep(1300);
+    $('#scheduleAdd').click(); await sleep(1000);
+    const f = $('#genForm'), pick = n => [...f.elements.crew.options].find(o => o.textContent.startsWith(n));
+    f.elements.title.value = title; f.elements.date.value = require('../bizdate').today(); f.elements.start_time.value = '09:00'; f.elements.end_time.value = '11:00';
+    const a = pick(one), b = pick(two); if (!a || !b) throw new Error('crew picker is missing the new employees');
+    a.selected = true; b.selected = true;
+    $('#genSave').click(); await sleep(1800);
+    const vis = (await api('GET', '/api/admin/visits', null, T)).visits.find(x => x.title === title);
+    if (!vis) throw new Error('visit was not saved');
+    const crewNames = async () => (await api('GET', '/api/admin/dispatch/visits/' + vis.id + '/candidates', null, T)).candidates.filter(c => c.assigned).map(c => c.name).sort();
+    const both = await crewNames();
+    // Edit the same job and unpick the second person.
+    await nav('schedule'); await sleep(1300);
+    d.querySelector('[data-job="' + vis.id + '"]').click(); await sleep(1300);
+    d.querySelector('#drawerRoot #jEdit').click(); await sleep(1500);
+    const f2 = d.querySelector('#genForm'), o2 = [...f2.elements.crew.options].find(o => o.textContent.startsWith(two));
+    if (!o2 || !o2.selected) throw new Error('edit form did not start with both crew selected');
+    o2.selected = false;
+    d.querySelector('#genSave').click(); await sleep(1800);
+    const after = await crewNames();
+    assert(both.length === 2 && both.some(n => n.startsWith(one)) && both.some(n => n.startsWith(two)) && after.length === 1 && after[0].startsWith(one), JSON.stringify({ both, after }));
+    return 'Two crew saved on the new visit; editing and unpicking one left only the other on the job';
+  });
   await check('Proposal page', 'Open proposal can be approved by the customer from the page', async () => {
     const e2 = (await api('POST', '/api/admin/estimates', { customer_name: 'Page', company: 'Page Co', email: 'p@test.test', scope: 'x', labor_hours: 2, labor_rate: 30 }, T)).estimate;
     await api('PATCH', '/api/admin/estimates/' + e2.id, { status: 'Sent' }, T);
