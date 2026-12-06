@@ -37,7 +37,7 @@ module.exports = function (app, { db, auth }) {
     // Calls, matched by the customer or lead id, or by phone number.
     const calls = db.prepare('SELECT * FROM calls ORDER BY id DESC LIMIT 2000').all()
       .filter(c => (cid && c.customer_id === cid) || (lid && c.lead_id === lid) || (phone && digits(c.phone) === phone));
-    for (const c of calls) out.push({ at: c.created_at, channel: 'call', title: (c.direction || '') + ' call: ' + (c.outcome || 'logged'), detail: c.summary || '', actor: c.handled_by || c.contact_name || 'Call log', ref: 'call:' + c.id });
+    for (const c of calls) out.push({ at: c.created_at, channel: 'call', title: (c.direction || '') + ' call: ' + (c.outcome || 'logged'), detail: c.summary || '', actor: c.handled_by || c.contact_name || 'Call log', ref: 'call:' + c.id, call_id: c.id, recording: !!c.recording_url });
 
     // Emails sent (to the address) and received (from it or linked to the lead).
     if (email) {

@@ -1486,10 +1486,22 @@
           return '<div class="tl-row"><span class="tl-icon tl-' + esc(e.channel) + '" aria-hidden="true">' + (ICON[e.channel] || '•') + '</span>'
             + '<div class="tl-body"><div><b>' + esc(label) + '</b>' + (e.title ? ' · ' + esc(e.title) : '') + '</div>'
             + (e.detail ? '<div class="muted tl-detail">' + esc(e.detail) + '</div>' : '')
-            + (e.actor ? '<div class="muted tl-meta">' + esc(e.actor) + '</div>' : '') + '</div>'
+            + (e.actor ? '<div class="muted tl-meta">' + esc(e.actor) + '</div>' : '')
+            + (e.recording && e.call_id ? '<div><button type="button" class="btn small ghost" data-rec="' + esc(e.call_id) + '">▶ Play recording</button></div>' : '') + '</div>'
             + '<time class="tl-when">' + esc(fmtWhen(e.at)) + '</time></div>';
         }).join('') + '</div>'
       : '<p class="empty">Nothing recorded yet.</p>';
+    // Recorded calls: load the audio on demand (same secure endpoint as the Command Center player).
+    box.querySelectorAll('[data-rec]').forEach(b => b.onclick = async () => {
+      try {
+        const r = await fetch('/api/admin/calls/' + b.dataset.rec + '/recording', { headers: { 'X-BC-CSRF': '1' } });
+        if (!r.ok) { let m = 'The recording is not available.'; try { m = (await r.json()).error || m; } catch { /* keep default */ } throw new Error(m); }
+        const url = URL.createObjectURL(await r.blob());
+        const holder = b.parentElement;
+        if (holder && !holder.querySelector('audio')) holder.insertAdjacentHTML('beforeend', '<audio controls preload="none" src="' + url + '" style="width:100%;margin-top:6px"></audio>');
+        b.remove();
+      } catch (err) { toast(err.message, true); }
+    });
   }
 
   // Briefing and accountability for the lead, built only from logged records (see leadlog.js).
