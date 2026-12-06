@@ -1845,10 +1845,26 @@
     closeDrawer();
     go('customers'); setTimeout(() => openCustomerPage(id), 350);
   }, true);
-  function openCustomerPage(id) { cp.id = id; cp.tab = 'overview'; sessionStorage.setItem('bc_cust', id); if (state.view !== 'customers') go('customers'); else { renderCustomers(); loadCustomerPage(); } }
+  // Special-handling pop-up: shown each time a customer profile is opened from a click (not on later refreshes).
+  function showSpecialHandling(d) {
+    const notes = (d.notes || []).filter(n => n.pinned || n.category === 'Special handling');
+    document.getElementById('specialHandlingPop')?.remove();
+    if (!notes.length) return;
+    const wrap = document.createElement('div');
+    wrap.id = 'specialHandlingPop'; wrap.className = 'callPopup';
+    const who = esc((d.customer && (d.customer.company || d.customer.name)) || 'Customer');
+    wrap.innerHTML = `<div class="callPopupCard" role="dialog" aria-label="Special handling"><div class="callPopupHead"><button class="btn small ghost" type="button" id="spHandleClose">Close</button></div><h3>Special handling: ${who}</h3><p class="muted">Read before you contact or visit this customer.</p>${notes.map(n => `<div class="card" style="margin:8px 0"><span class="badge amber">${esc(n.category)}</span><p style="white-space:pre-wrap;margin:6px 0 0">${esc(n.body)}</p><small class="muted">${esc(n.author || '')}</small></div>`).join('')}</div>`;
+    document.body.appendChild(wrap);
+    const close = () => wrap.remove();
+    wrap.querySelector('#spHandleClose').onclick = close;
+    wrap.onclick = e => { if (e.target === wrap) close(); };
+  }
+  function openCustomerPage(id) { cp.id = id; cp.tab = 'overview'; cp.showSpecial = true; sessionStorage.setItem('bc_cust', id); if (state.view !== 'customers') go('customers'); else { renderCustomers(); loadCustomerPage(); } }
   async function loadCustomerPage() {
     if (!cp.id) return;
     const seq = loadCustomerPage.seq = (loadCustomerPage.seq || 0) + 1, id = cp.id;
+    // Take the one-time pop-up request now, so an inspector view (which returns early) cannot leave it pending.
+    const showSpecial = !!cp.showSpecial; cp.showSpecial = false;
     // Inspectors get the site details they need for a visit (contacts, properties, projects). Sales, money and notes stay with the office.
     if (state.me && state.me.role === 'inspector') {
       try {
@@ -1875,6 +1891,7 @@
     if (seq !== loadCustomerPage.seq || id !== cp.id) return;
     cp.d = d;
     renderCustomerPage();
+    if (showSpecial) showSpecialHandling(d);
   }
   const TABS = [['overview', 'Overview'], ['contacts', 'Contacts'], ['properties', 'Properties'], ['notes', 'Notes'], ['calls', 'Calls'], ['emails', 'Emails'], ['comms', 'Communication'], ['issues', 'Issues'], ['estimates', 'Estimates'], ['proposals', 'Proposals'], ['contracts', 'Contracts'], ['projects', 'Projects'], ['invoices', 'Invoices'], ['documents', 'Documents'], ['activity', 'Activity']];
   function renderCustomerPage() {
