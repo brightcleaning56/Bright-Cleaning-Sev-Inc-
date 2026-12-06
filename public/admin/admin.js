@@ -1656,7 +1656,6 @@
             </div>
           </div>
           <div class="lpside">
-              <div class="card lpcard lpai" id="leadAssistant"><h3 class="secth" style="margin-top:0">AI CRM Assistant</h3><h4 class="secth" style="margin:6px 0 4px;font-size:13px">Recommended Next Steps</h4><ul class="lpcheck">${checks.map(([ok, t]) => `<li><span aria-hidden="true">${ok ? '✔' : '○'}</span><span>${esc(t)}</span></li>`).join('')}</ul><button type="button" class="btn ghost" disabled title="The AI assistant is switched off on this system">Run AI Follow-Up (AI is off)</button><div id="leadAI" class="lpcard"></div></div>
             <div class="card lpcard lpnotes"><h3 class="secth" style="margin-top:0">Internal Notes</h3><p class="muted" style="margin:0 0 6px">Private to the Bright Clean team.</p><textarea id="ln" placeholder="Calls, site walk notes, next steps. Only visible here." style="width:100%;min-height:90px">${esc(l.notes || '')}</textarea><button class="btn" id="lSave" type="button" style="margin-top:8px">Save note</button></div>
           </div>
         </div>
@@ -1673,7 +1672,8 @@
       <section class="lppane" data-pane="files" hidden><div class="card lpcard"><h3 class="secth" style="margin-top:0">Files</h3>${files.length ? `<ul class="plain">${files.map((f, i) => `<li><button class="linklike" data-file="${i}">${esc(f.name)}</button></li>`).join('')}</ul>` : '<p class="muted">No files on this lead.</p>'}</div></section>
       <section class="lppane" data-pane="estimates" hidden><div class="card lpcard" id="leadRelated"><h3 class="secth" style="margin-top:0">Related Records</h3><p class="muted">Loading…</p></div><div class="card lpcard" id="leadEstTab"><p class="muted">Loading…</p></div></section>
       <section class="lppane" data-pane="proposals" hidden><div class="card lpcard" id="leadPropTab"><p class="muted">Loading…</p></div></section>
-      <section class="lppane" data-pane="automations" hidden><div class="card lpcard"><h3 class="secth" style="margin-top:0">Automations</h3>
+      <section class="lppane" data-pane="automations" hidden><div class="card lpcard lpai" id="leadAssistant"><h3 class="secth" style="margin-top:0">AI CRM Assistant</h3><h4 class="secth" style="margin:6px 0 4px;font-size:13px">Recommended Next Steps</h4><ul class="lpcheck">${checks.map(([ok, t]) => `<li><span aria-hidden="true">${ok ? '✔' : '○'}</span><span>${esc(t)}</span></li>`).join('')}</ul><button type="button" class="btn ghost" disabled title="The AI assistant is switched off on this system">Run AI Follow-Up (AI is off)</button><div id="leadAI" class="lpcard"></div></div>
+        <div class="card lpcard"><h3 class="secth" style="margin-top:0">Automations</h3>
         <div id="leadAutoHost"></div>
         <div class="f"><label for="lOrigin">Came from</label><select id="lOrigin">${origins.map(([v, t]) => `<option value="${v}"${(l.origin || 'website') === v ? ' selected' : ''}>${t}</option>`).join('')}</select><span class="hint">Decides how the AI writes to them: a thank-you for people who reached out, an introduction for people we added.</span></div>
         <label class="chk" style="margin-top:8px"><input type="checkbox" id="lCb" ${l.callback_requested ? 'checked' : ''}> Call back requested (automatic calls only go to leads marked this way)</label>
