@@ -1074,6 +1074,8 @@
         #leadWorkspace{position:fixed;inset:0;z-index:300;margin:0;padding:10px;background:rgba(16,38,62,.45);display:flex;align-items:center;justify-content:center;border:0;box-shadow:none;border-radius:0;overflow:hidden}
         #leadWorkspace[hidden]{display:none!important}
         .lwdialog{background:var(--card,#fff);border-radius:16px;width:min(1100px,100%);max-height:calc(100vh - 20px);overflow:auto;padding:12px 20px;box-shadow:0 24px 60px rgba(16,38,62,.3);min-width:0}
+        /* Short laptop screens: tighten the record's spacing so the Overview fits closer to one screen. */
+        @media (max-height:820px){.lwdialog{padding:8px 16px}.lpcard{margin-bottom:8px;padding-top:10px;padding-bottom:10px}.lpcard .secth{margin-bottom:4px}.lpactions{margin:8px 0}.lpfu2{margin-top:4px}.lpowner{margin-top:6px}.lpname{font-size:19px}.lpcard .muted{margin-bottom:4px}}
         .lphead{display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap}
         .lpav{width:48px;height:48px;border-radius:50%;background:#1f6fd1;color:#fff;display:inline-grid;place-items:center;font-weight:700;flex:0 0 auto}
         .lpav.sm{width:36px;height:36px;font-size:13px;background:#e8eefb;color:#1f4f9a}
