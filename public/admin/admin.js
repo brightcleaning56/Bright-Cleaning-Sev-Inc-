@@ -1728,7 +1728,11 @@
     $$('#leadWorkspace [data-goto-activity]').forEach(a => a.onclick = ev => { ev.preventDefault(); showTab('activity'); });
     showTab(state.leadPane || 'overview');
     $$('#leadWorkspace [data-crm-back]').forEach(a => a.onclick = ev => { ev.preventDefault(); closeLeadWorkspace(); go('leads'); });
-    $('#ls').onchange = async () => { try { await api(`/api/admin/leads/${l.id}`, { method: 'PATCH', json: { status: $('#ls').value } }); toast('Status saved'); loadLeads().catch(() => { }); openLead(l.id); } catch (err) { toast(err.message, true); } };
+    $('#ls').onchange = async () => {
+      // Keep what the user typed in the open record (notes, follow-up fields) when the status change rebuilds it.
+      const snap = {}; $$('#drawerRoot input[id], #drawerRoot textarea[id], #drawerRoot select[id]').forEach(el => { if (el.id && el.id !== 'ls') snap[el.id] = el.type === 'checkbox' ? el.checked : el.value; });
+      try { await api(`/api/admin/leads/${l.id}`, { method: 'PATCH', json: { status: $('#ls').value } }); toast('Status saved'); loadLeads().catch(() => { }); await openLead(l.id); Object.entries(snap).forEach(([k, v]) => { const el = document.querySelector('#drawerRoot #' + CSS.escape(k)); if (!el) return; if (el.type === 'checkbox') el.checked = v; else el.value = v; }); } catch (err) { toast(err.message, true); }
+    };
     $('#lPrev').onclick = () => { const pv = leadPrevId(l.id); if (pv) openLead(pv); else toast('That is the first lead in this list.'); };
     $('#lText').onclick = () => openLeadText(l);
     const lEm = $('#lEmail');
