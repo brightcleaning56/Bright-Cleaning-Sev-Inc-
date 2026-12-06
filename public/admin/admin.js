@@ -4644,9 +4644,9 @@
   async function loadAISettings() {
     const r = await api('/api/admin/ai/status'); aiStatus = r;
     $('#aiState').innerHTML = r.enabled ? `<span class="badge green">On</span> Model: ${esc(r.model)}` : '<span class="badge amber">Off</span> Add ANTHROPIC_API_KEY in Render (Environment) to turn it on.';
-    $('#aiAuto').checked = r.auto_triage; $('#aiInfo').checked = r.auto_request_info === true; $('#aiIntro').checked = r.auto_intro_email === true; $('#aiReply').checked = r.auto_customer_reply === true; $('#aiDraft').checked = r.auto_draft_estimates !== false;
+    $('#aiAuto').checked = r.auto_triage; $('#aiInfo').checked = r.auto_request_info === true; $('#aiIntro').checked = r.auto_intro_email === true; $('#aiReply').checked = r.auto_customer_reply === true; $('#aiConfirm').checked = r.auto_appointment_confirm === true; $('#aiDraft').checked = r.auto_draft_estimates !== false;
   }
-  [['#aiAuto', 'auto_triage'], ['#aiInfo', 'auto_request_info'], ['#aiIntro', 'auto_intro_email'], ['#aiReply', 'auto_customer_reply'],['#aiDraft', 'auto_draft_estimates']].forEach(([sel, k]) => $(sel).addEventListener('change', async e => { try { await api('/api/admin/ai/settings', { method: 'PUT', json: { [k]: e.target.checked } }); toast('Saved'); } catch (err) { toast(err.message, true); } }));
+  [['#aiAuto', 'auto_triage'], ['#aiInfo', 'auto_request_info'], ['#aiIntro', 'auto_intro_email'], ['#aiReply', 'auto_customer_reply'], ['#aiConfirm', 'auto_appointment_confirm'], ['#aiDraft', 'auto_draft_estimates']].forEach(([sel, k]) => $(sel).addEventListener('change', async e => { try { await api('/api/admin/ai/settings', { method: 'PUT', json: { [k]: e.target.checked } }); toast('Saved'); } catch (err) { toast(err.message, true); } }));
   async function loadApprovalRules() {
     const r = await api('/api/admin/approval-rules'), f = $('#apprCard');
     f.elements.min_margin_pct.value = r.rules.min_margin_pct; f.elements.max_total.value = r.rules.max_total;
