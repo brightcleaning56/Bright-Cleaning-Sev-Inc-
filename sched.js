@@ -228,6 +228,7 @@ module.exports = function mountSched(app, ctx) {
     if (['Cancelled', 'Skipped', 'Done'].includes(v.status) && !b.remove) return res.status(409).json({ error: 'This job is closed, so crew cannot be added to it.' });
     if (b.remove) {
       db.prepare('DELETE FROM visit_crew WHERE visit_id=? AND employee_id=?').run(v.id, e.id);
+      db.prepare('UPDATE visits SET assigned_to=?, updated_at=? WHERE id=?').run(crewOf(v.id).map(x => x.name).join(', '), now(), v.id);
       logAction(req, 'unassigned', 'visit', v.id, `${e.name} from ${v.title} ${v.date}`);
       // Someone already sent the job should hear that it is off their list, not find it gone
       if (v.dispatched_at) await reachCrew(e, `Removed from job: ${v.title} ${v.date}`, `You've been taken off ${v.title} on ${v.date} ${v.start_time || ''}. Please don't go unless the office confirms.\nSign in any time to see your jobs: ${SIGNIN_URL}`, `Bright Clean: you've been taken off ${v.title} ${v.date}. Sign in any time to see your jobs: ${SIGNIN_URL}`);

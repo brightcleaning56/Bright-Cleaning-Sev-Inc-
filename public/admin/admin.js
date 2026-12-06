@@ -4868,10 +4868,11 @@
     if (need.customer) out.customers = state.customers && state.customers.length ? state.customers : (state.customers = (await api('/api/admin/customers')).customers || []);
     if (need.project) out.projects = state.projects && state.projects.length ? state.projects : (state.projects = (await api('/api/admin/projects')).projects || []);
     if (need.user) out.users = (await api('/api/admin/users')).users.map(u => u.email);
+    if (need.crew) out.employees = ((await api('/api/admin/employees')).employees || []).filter(e => e.active !== 0);
     return out;
   }
   async function openForm({ title, sub, defs, values = {}, submit, after, extraFooter }) {
-    const need = { customer: defs.some(d => d.type === 'customer'), project: defs.some(d => d.type === 'project'), user: defs.some(d => d.type === 'user') };
+    const need = { customer: defs.some(d => d.type === 'customer'), project: defs.some(d => d.type === 'project'), user: defs.some(d => d.type === 'user'), crew: defs.some(d => d.type === 'crew') };
     let r = {}; try { r = await refs(need); } catch { /* lists optional */ }
     const v = k => values[k] == null ? '' : values[k];
     const opt = (list, cur, lab) => list.map(o => { const [val, l] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(val)}"${String(val) === String(cur) ? ' selected' : ''}>${esc(lab ? lab(l) : l)}</option>`; }).join('');
@@ -4883,6 +4884,7 @@
       else if (d.type === 'customer') ctl = `<select id="${id}" name="${d.name}"><option value="">None</option>${opt((r.customers || []).map(c => [c.id, c.company || c.name || c.email]), v(d.name))}</select>`;
       else if (d.type === 'project') ctl = `<select id="${id}" name="${d.name}"><option value="">None</option>${opt((r.projects || []).map(p => [p.id, p.name || p.customer_name]), v(d.name))}</select>`;
       else if (d.type === 'user') ctl = `<select id="${id}" name="${d.name}"><option value="">Unassigned</option>${opt(r.users || [], v(d.name))}</select>`;
+      else if (d.type === 'crew') { const picked = (values[d.name] || []).map(String); ctl = `<select id="${id}" name="${d.name}" multiple size="${Math.min(6, Math.max(3, (r.employees || []).length))}">${(r.employees || []).map(e => `<option value="${e.id}"${picked.includes(String(e.id)) ? ' selected' : ''}>${esc(e.name)}${e.role ? ' · ' + esc(e.role) : ''}</option>`).join('')}</select>`; }
       else if (d.type === 'checkbox') return `<div class="f wide"><label class="chk"><input type="checkbox" id="${id}" name="${d.name}" value="1"${values[d.name] ? ' checked' : ''}> ${esc(d.label)}</label>${d.hint ? `<span class="hint">${esc(d.hint)}</span>` : ''}</div>`;
       else if (d.type === 'file') ctl = `<input id="${id}" name="${d.name}" type="file"${d.single ? '' : ' multiple'} accept="${d.accept || '.pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg,.zip'}">`;
       else ctl = `<input id="${id}" name="${d.name}" type="${d.type === 'number' ? 'text" inputmode="decimal' : d.type || 'text'}" value="${esc(v(d.name))}"${d.placeholder ? ` placeholder="${esc(d.placeholder)}"` : ''}>`;
@@ -4893,7 +4895,7 @@
     $('#genSave').onclick = async () => {
       const saveBtn = $('#genSave'); if (saveBtn.disabled) return; saveBtn.disabled = true; // one click, one save
       const f = $('#genForm'), body = {};
-      for (const d of defs) { const el = f.elements[d.name]; if (!el) continue; body[d.name] = d.type === 'checkbox' ? el.checked : d.type === 'file' ? el.files : el.value; }
+      for (const d of defs) { const el = f.elements[d.name]; if (!el) continue; body[d.name] = d.type === 'checkbox' ? el.checked : d.type === 'file' ? el.files : d.type === 'crew' ? [...el.selectedOptions].map(o => Number(o.value)) : el.value; }
       try { const res = await submit(body); closeDrawer(); if (after) after(res); }
       catch (err) { saveBtn.disabled = false; $('#genMsg').className = 'msg err'; $('#genMsg').textContent = err.message; }
     };
@@ -5448,18 +5450,29 @@
     $$('#drawerRoot [data-close]').forEach(el => el.onclick = closeDrawer);
   }
 
-  function scheduleVisit(v) {
+  async function scheduleVisit(v) {
     const o = schedState.options || { type: ['Site visit', 'Walkthrough', 'Cleaning phase', 'Inspection', 'Punch list', 'Other'], status: ['Scheduled', 'Done', 'Cancelled'] };
+    // Crew on this visit now (employee ids), so the picker starts with them selected.
+    let crewNow = []; if (v) { try { crewNow = ((await api(`/api/admin/dispatch/visits/${v.id}/candidates`)).candidates || []).filter(x => x.assigned).map(x => x.id); } catch { crewNow = []; } }
     openForm({ title: v ? v.title : 'Schedule a visit', defs: [
       { name: 'title', label: 'Title', wide: true, placeholder: 'Walkthrough – Ridge Office, Level 2' },
       { name: 'type', label: 'Type', type: 'select', options: o.type }, { name: 'date', label: 'Date', type: 'date' },
       { name: 'start_time', label: 'Start', type: 'time' }, { name: 'end_time', label: 'End', type: 'time' },
       { name: 'customer_id', label: 'Customer', type: 'customer' }, { name: 'project_id', label: 'Project', type: 'project' },
-      { name: 'assigned_to', label: 'Assigned to', type: 'user' }, { name: 'crew_size', label: 'Crew size', type: 'number' },
+      { name: 'crew', label: 'Crew (hold Ctrl or Cmd to pick several)', type: 'crew', wide: true }, { name: 'crew_size', label: 'Crew size', type: 'number' },
       { name: 'address', label: 'Address', wide: true }, { name: 'notes', label: 'Notes', type: 'textarea' },
       ...(v ? [{ name: 'status', label: 'Status', type: 'select', options: o.status }] : [])],
-      values: v || { date: todayISO(), type: 'Site visit' },
-      submit: b => v ? api('/api/admin/visits/' + v.id, { method: 'PATCH', json: b }) : api('/api/admin/visits', { method: 'POST', json: b }),
+      values: { ...(v || { date: todayISO(), type: 'Site visit' }), crew: crewNow },
+      submit: async b => {
+        // Crew go through the dispatch rules (time off, double booking, overtime) one person at a time.
+        const picked = (b.crew || []).map(Number); delete b.crew;
+        const x = v ? await api('/api/admin/visits/' + v.id, { method: 'PATCH', json: b }) : await api('/api/admin/visits', { method: 'POST', json: b });
+        const id = v ? v.id : (x.visit || {}).id, problems = [];
+        for (const e of crewNow.filter(i => !picked.includes(i))) { try { await api(`/api/admin/dispatch/visits/${id}/crew`, { method: 'POST', json: { employee_id: e, remove: true } }); } catch (err) { problems.push(err.message); } }
+        for (const e of picked.filter(i => !crewNow.includes(i))) { try { await api(`/api/admin/dispatch/visits/${id}/crew`, { method: 'POST', json: { employee_id: e } }); } catch (err) { problems.push(err.message); } }
+        if (problems.length) toast('Saved, but some crew were not added: ' + problems.join(' '), true);
+        return x;
+      },
       after: () => { toast(v ? 'Saved' : 'Scheduled'); if (state.view === 'schedule') loadSchedule(); } });
   }
 
