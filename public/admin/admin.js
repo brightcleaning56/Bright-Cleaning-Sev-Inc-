@@ -1654,7 +1654,7 @@
         ${l.phone ? `<button type="button" class="btn" ${dialAttrs}>📞 Call</button>` : '<button type="button" class="btn" disabled>📞 Call</button>'}
         <button type="button" class="btn ghost" id="lEmail" ${l.email ? '' : 'disabled'}>✉ Email</button>
         <button type="button" class="btn ghost" id="lText">💬 Text</button>
-        <button type="button" class="btn ghost" id="lSched">📅 Schedule</button>
+        <button type="button" class="btn ghost" id="lSched">📅 Set follow-up</button>
         ${l.kind !== 'career' ? '<button class="btn ghost" id="lQuote" type="button">🧾 Build Estimate</button>' : ''}
         <details class="lwmore"><summary class="btn ghost">More ▾</summary><div class="lwmorelist"><button class="btn ghost" id="lEdit" type="button">Edit lead</button>${l.customer_id ? '<button class="btn ghost" id="lOpenCust" type="button">Open customer</button>' : '<button class="btn ghost" id="lConvert" type="button">Convert to customer</button>'}<button class="btn danger" id="lDel" type="button">Delete lead</button></div></details>
       </div>`;
@@ -1764,6 +1764,7 @@
       submit: f => api(`/api/admin/leads/${l.id}/work`, { method: 'POST', json: { action: 'complete', ...f } }),
       after: () => { toast('Next step completed'); closeDrawer(); load(state.view); } });
     if ($('#lFuClear')) $('#lFuClear').onclick = async () => {
+      if (!confirm('Clear this follow-up? The lead will no longer show it as due.')) return;
       try { await api(`/api/admin/leads/${l.id}/follow-up`, { method: 'DELETE' }); toast('Follow-up cleared'); closeDrawer(); load(state.view); }
       catch (err) { toast(err.message, true); }
     };
@@ -2352,6 +2353,7 @@
     };
     $('#es').onchange = async ev => {
       const to = ev.target.value;
+      if (to === 'Sent' && !confirm('Mark this proposal Sent? This only changes the status. It does not email the customer. Use Email to customer to send it.')) { ev.target.value = e.status; return; }
       try {
         if (['Sent', 'Approved'].includes(to) && ['Draft', 'Ready'].includes(e.status) && !(await clearApproval(to === 'Sent' ? 'goes to the customer' : 'is marked approved'))) { ev.target.value = e.status; return; }
         await api('/api/admin/estimates/' + e.id, { method: 'PATCH', json: { status: to } }); toast('Status updated'); openEstimate(e.id); loadEstimates();
@@ -5384,7 +5386,7 @@
     const re = () => { loadSchedule(); openJob(id); };
     if (!['owner', 'manager', 'supervisor'].includes(state.me && state.me.role)) $$('#drawerRoot [data-as],#drawerRoot [data-un],#jMove,#jSkip,#jDispatch,#drawerRoot [data-unit-approve],#drawerRoot [data-unit-return],#drawerRoot [data-unit-remove],#jApprove,#jReturn').forEach(el => { el.style.display = 'none'; });
     $$('#drawerRoot [data-as]').forEach(b => b.onclick = async () => { let reason = ''; if (b.dataset.ot === '1') { reason = prompt('This assignment creates overtime. Reason for approving it:'); if (!reason) return; } try { const r = await api(`/api/admin/dispatch/visits/${id}/crew`, { method: 'POST', json: { employee_id: Number(b.dataset.as), override_reason: reason } }); toast(r.warnings && r.warnings.length ? 'Assigned (note: ' + r.warnings.join('; ') + ')' : 'Assigned'); re(); } catch (e) { toast(e.message, true); } });
-    $$('#drawerRoot [data-un]').forEach(b => b.onclick = async () => { try { await api(`/api/admin/dispatch/visits/${id}/crew`, { method: 'POST', json: { employee_id: Number(b.dataset.un), remove: true } }); re(); } catch (e) { toast(e.message, true); } });
+    $$('#drawerRoot [data-un]').forEach(b => b.onclick = async () => { if (!confirm('Take this person off the visit?')) return; try { await api(`/api/admin/dispatch/visits/${id}/crew`, { method: 'POST', json: { employee_id: Number(b.dataset.un), remove: true } }); re(); } catch (e) { toast(e.message, true); } });
     const rvDo = async decision => {
       let note = ''; if (decision === 'return') { note = prompt('What needs fixing? The crew will see this.'); if (!note) return; }
       try { await api(`/api/admin/visits/${id}/review`, { method: 'POST', json: { decision, note } }); toast(decision === 'approve' ? 'Approved. The crew can complete the job now.' : 'Sent back to the crew.'); re(); }
@@ -6233,7 +6235,7 @@
       + '</div>'
       + '<div style="display:flex;gap:8px;flex-wrap:wrap"><input id="lEmailNew" type="email" placeholder="Add another email" style="flex:1;min-width:180px"><button type="button" class="btn small ghost" id="lEmailAdd">Add address</button>'
       + (addrs.length ? '<button type="button" class="btn small" id="lEmailCompose">Email this lead</button>' : '') + '</div>';
-    box.querySelectorAll('[data-rm-email]').forEach(b => b.onclick = async () => { try { await api('/api/admin/leads/' + id + '/emails/' + b.dataset.rmEmail, { method: 'DELETE' }); loadLeadEmails(id); } catch (e) { toast(e.message, true); } });
+    box.querySelectorAll('[data-rm-email]').forEach(b => b.onclick = async () => { if (!confirm('Remove this email address from the lead?')) return; try { await api('/api/admin/leads/' + id + '/emails/' + b.dataset.rmEmail, { method: 'DELETE' }); loadLeadEmails(id); } catch (e) { toast(e.message, true); } });
     box.querySelector('#lEmailAdd').onclick = async () => { const v = box.querySelector('#lEmailNew').value.trim(); if (!v) return; try { await api('/api/admin/leads/' + id + '/emails', { method: 'POST', json: { email: v } }); loadLeadEmails(id); } catch (e) { toast(e.message, true); } };
     if (box.querySelector('#lEmailCompose')) box.querySelector('#lEmailCompose').onclick = () => openLeadEmail(id, addrs);
   }
