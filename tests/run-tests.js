@@ -225,6 +225,12 @@ async function startServer(env, dataDir) {
     assert(r.status === 400 && /valid email/i.test(j.error) && after === before, `${r.status} ${j.error} files ${before}->${after}`);
     return `400 "${j.error}"; upload removed`;
   });
+  await check('Forms', 'Bid form has the same per-IP limit as the inquiry form (intake guard runs before uploads)', async () => {
+    const src = fs.readFileSync(require('path').join(__dirname, '..', 'server.js'), 'utf8');
+    const bids = src.includes("app.post('/api/bids',require('./intake-guard').limiter,"), inq = src.includes("app.post('/api/inquiries',require('./intake-guard').limiter,");
+    assert(bids && inq, 'bid route limited: ' + bids + ', inquiry route limited: ' + inq);
+    return 'POST /api/bids is behind the same intake limiter as /api/inquiries';
+  });
   await check('Forms', 'Bid missing required fields, honeypot spam and unsupported file type are rejected', async () => {
     const send = async (fields, file) => { const fd = new FormData(); Object.entries(fields).forEach(([k, v]) => fd.append(k, v)); if (file) fd.append('documents', new Blob([Buffer.from('x')]), file); const r = await fetch(B + '/api/bids', { method: 'POST', body: fd }); return r.status; };
     const base = { contact_name: 'A', company: 'B', email: 'a@b.test', phone: '1', project_type: 'O', service: 'S', address: 'Z', details: 'D', consent: 'on' };
@@ -2303,6 +2309,14 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     assert(noName.status === 400 && noAgree.status === 400 && ok.status === 200 && d.signer_name === 'Pat Quinn' && d.signer_title === 'Facilities Director' && d.signed_at && d.status === 'Approved' && dec.status === 200 && d2.decline_reason === 'Went with incumbent', JSON.stringify([noName.data, ok.data, d.signer_name]));
     return `no name 400; not authorized 400; accepted by ${d.signer_name}, ${d.signer_title} at ${d.signed_at.slice(0, 16)}; decline reason "${d2.decline_reason}"`;
   });
+  await check('Proposals', 'Offline approval of a multi-option proposal needs the chosen option first', async () => {
+    const mo = (await req('POST', '/api/admin/estimates', { token: T, json: { customer_name: 'Offline Opt', company: 'Offline Co', email: 'offline@opt.test', scope: 'Windows', area_sqft: 3000, production_rate: 400, labor_rate: 30, margin_pct: 30 } })).data.estimate;
+    await req('PUT', '/api/admin/estimates/' + mo.id + '/options', { token: T, json: { options: [{ label: 'A', cost: 300, lines: [{ description: 'Windows', unit: 'each', quantity: 1, unit_price: 500 }] }, { label: 'B', cost: 400, lines: [{ description: 'Windows', unit: 'each', quantity: 2, unit_price: 500 }] }] } });
+    await req('PATCH', '/api/admin/estimates/' + mo.id, { token: T, json: { status: 'Sent' } });
+    const refused = await req('POST', '/api/admin/estimates/' + mo.id + '/record-approval', { token: T, json: { note: 'signed paper copy received' } });
+    assert(refused.status === 409 && /Pick the one the customer chose/.test(refused.data.error || ''), 'multi-option approval: ' + refused.status + ' ' + JSON.stringify(refused.data).slice(0, 200));
+    return 'two options: offline approval refused with 409 until the chosen option is picked';
+  });
   await check('Proposals', 'Revise creates version 2 and keeps v1 unchanged (superseded, link closed); drafts cannot be revised; withdraw needs a reason and closes the link', async () => {
     const e = (await req('POST', '/api/admin/estimates', { token: T, json: { customer_name: 'Rev Test', company: 'Rev Co', email: 'rev@revco.test', scope: 'Windows', area_sqft: 6000, production_rate: 400, labor_rate: 30, margin_pct: 30 } })).data.estimate;
     const draftRev = await req('POST', `/api/admin/bids/${e.id}/revise`, { token: T });
@@ -2767,6 +2781,16 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     const ok = yes.status === 200 && cs0.status === 200 && am.status === 201 && acs.status === 409 && rn.status === 201 && rcs.status === 409;
     assert(ok, JSON.stringify({ yes: yes.status, cs0: cs0.status, am: am.status, acs: acs.status, rn: rn.status, rcs: rcs.status, err: acs.data && acs.data.error }));
     return `original countersigned on approval (200); amendment countersign refused (${acs.status}) until the customer signs; renewal countersign refused (${rcs.status})`;
+  });
+  await check('Contracts', 'Changing the value of a sent contract (generic edit) voids the old signing link', async () => {
+    const k3 = (await req('POST', '/api/admin/contracts', { token: T, json: { company: 'Valueco', title: 'Valueco windows', value: 5000, status: 'Draft' } })).data;
+    const id3 = k3.id || (k3.contract && k3.contract.id);
+    await req('PATCH', `/api/admin/contracts2/${id3}`, { token: T, json: { email: 'a@valueco.test', scope: 'Windows', start_date: '2026-12-01' } });
+    const link3 = (await req('POST', `/api/admin/contracts2/${id3}/send`, { token: T })).data.link.split('/').pop();
+    const changed = await req('PATCH', `/api/admin/contracts/${id3}`, { token: T, json: { value: 6000 } });
+    const oldView = await req('GET', `/api/contract/${link3}`);
+    assert(changed.status === 200 && oldView.status !== 200, 'value change: ' + changed.status + ', old link still opens: ' + oldView.status);
+    return 'value change on a sent contract: old signing link no longer opens';
   });
   await check('Contracts', 'Decline with reason; editing a sent contract voids the old link; amendment supersedes the original once executed; renewal shifts dates and price; dashboard counts', async () => {
     const kid = globalThis.__k;
