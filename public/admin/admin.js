@@ -1492,16 +1492,26 @@
         }).join('') + '</div>'
       : '<p class="empty">Nothing recorded yet.</p>';
     // Recorded calls: load the audio on demand (same secure endpoint as the Command Center player).
-    box.querySelectorAll('[data-rec]').forEach(b => b.onclick = async () => {
-      try {
-        const r = await fetch('/api/admin/calls/' + b.dataset.rec + '/recording', { headers: { 'X-BC-CSRF': '1' } });
-        if (!r.ok) { let m = 'The recording is not available.'; try { m = (await r.json()).error || m; } catch { /* keep default */ } throw new Error(m); }
-        const url = URL.createObjectURL(await r.blob());
-        const holder = b.parentElement;
-        if (holder && !holder.querySelector('audio')) holder.insertAdjacentHTML('beforeend', '<audio controls preload="none" src="' + url + '" style="width:100%;margin-top:6px"></audio>');
-        b.remove();
-      } catch (err) { toast(err.message, true); }
-    });
+    box.querySelectorAll('[data-rec]').forEach(b => b.onclick = () => playCallRecording(b.dataset.rec, b, b.parentElement));
+    // On a lead, also offer the latest recorded call on the Overview, so it can be played without opening Activity.
+    if (boxId === 'leadComms') {
+      const latest = h.entries.find(e => e.recording && e.call_id);
+      const top = $('#leadRecLatest');
+      if (top) top.innerHTML = latest ? '<button type="button" class="btn small ghost" id="leadRecLatestBtn">▶ Play latest recorded call</button> <span class="muted">' + esc(fmtWhen(latest.at)) + '</span>' : '';
+      const lb = $('#leadRecLatestBtn');
+      if (lb && latest) lb.onclick = () => playCallRecording(latest.call_id, lb, top);
+    }
+  }
+
+  // Loads a recorded call's audio and puts a player under the given holder; the button it came from goes away.
+  async function playCallRecording(callId, btn, holder) {
+    try {
+      const r = await fetch('/api/admin/calls/' + callId + '/recording', { headers: { 'X-BC-CSRF': '1' } });
+      if (!r.ok) { let m = 'The recording is not available.'; try { m = (await r.json()).error || m; } catch { /* keep default */ } throw new Error(m); }
+      const url = URL.createObjectURL(await r.blob());
+      if (holder && !holder.querySelector('audio')) holder.insertAdjacentHTML('beforeend', '<audio controls src="' + url + '" style="width:100%;margin-top:6px"></audio>');
+      if (btn) btn.remove();
+    } catch (err) { toast(err.message, true); }
   }
 
   // Briefing and accountability for the lead, built only from logged records (see leadlog.js).
@@ -1653,7 +1663,7 @@
     const body = `${actions}${tabsHtml}
       <section class="lppane" data-pane="overview">
         <div class="lpmock">
-          <div class="card lpcard lpsumm"><div class="lpheadrow"><h3 class="secth" style="margin:0">Lead Summary</h3><button type="button" class="btn small ghost" id="lEditTop">Edit</button></div><dl class="facts">${summary.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>${flagBox}</div>
+          <div class="card lpcard lpsumm"><div class="lpheadrow"><h3 class="secth" style="margin:0">Lead Summary</h3><button type="button" class="btn small ghost" id="lEditTop">Edit</button></div><dl class="facts">${summary.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>${flagBox}<div id="leadRecLatest" style="margin-top:6px"></div></div>
           <div class="lpmid">
             <div class="card lpcard lpprog"><h3 class="secth" style="margin-top:0">Pipeline Progress</h3><div class="lwstep">${stepsHtml}</div></div>
             <div class="lpmidrow">
