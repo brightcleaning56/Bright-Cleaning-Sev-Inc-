@@ -2316,6 +2316,16 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     const wNo = await req('POST', `/api/admin/bids/${rv.data.id}/withdraw`, { token: T, json: {} });
     const w = await req('POST', `/api/admin/bids/${rv.data.id}/withdraw`, { token: T, json: { reason: 'Customer paused the project' } });
     const wLink = await req('POST', `/api/proposal/${nw.public_token}/respond`, { json: { decision: 'approve', signer_name: 'X Y', agree: true } });
+    // A revision keeps the pricing options (the copy is priced the same, with the chosen option pointing at the new copy).
+    const eo = (await req('POST', '/api/admin/estimates', { token: T, json: { customer_name: 'Opt Rev', company: 'Opt Co', email: 'optrev@revco.test', scope: 'Windows', area_sqft: 6000, production_rate: 400, labor_rate: 30, margin_pct: 30 } })).data.estimate;
+    const putOpts = await req('PUT', `/api/admin/estimates/${eo.id}/options`, { token: T, json: { options: [{ label: 'Option A', cost: 600, lines: [{ description: 'Windows', unit: 'each', quantity: 2, unit_price: 500 }] }, { label: 'Option B', cost: 1200, lines: [{ description: 'Windows', unit: 'each', quantity: 4, unit_price: 500 }] }] } });
+    assert(putOpts.status === 200, 'options save: ' + putOpts.status + ' ' + JSON.stringify(putOpts.data));
+    const eoSent = await req('PATCH', '/api/admin/estimates/' + eo.id, { token: T, json: { status: 'Sent' } });
+    assert(eoSent.status === 200, 'send with options: ' + eoSent.status + ' ' + JSON.stringify(eoSent.data).slice(0, 200));
+    const eoRev = await req('POST', `/api/admin/bids/${eo.id}/revise`, { token: T });
+    const optsNew = (await req('GET', `/api/admin/estimates/${eoRev.data.id}/options`, { token: T })).data.options || [];
+    const optsOld = (await req('GET', `/api/admin/estimates/${eo.id}/options`, { token: T })).data.options || [];
+    assert(eoRev.status === 201 && optsNew.length === 2 && optsNew.map(o => o.label).join('|') === 'Option A|Option B' && optsNew.every(o => o.id && !optsOld.some(x => x.id === o.id)) && optsNew.every((o, i) => o.total === optsOld[i].total), 'revision options: ' + eoRev.status + ' ' + JSON.stringify(eoRev.data).slice(0, 200) + ' new ' + JSON.stringify(optsNew).slice(0, 200) + ' old ' + JSON.stringify(optsOld).slice(0, 200));
     assert(draftRev.status === 400 && lock.status === 409 && rv.status === 201 && rv.data.version === 2 && old.estimate.status === 'Superseded' && old.versions.length === 2 && oldLink.status === 410 && nw.status === 'Draft' && nw.version === 2 && nw.public_token !== e.public_token && Math.abs(nw.proposal_total - e.proposal_total) < 0.01 && wNo.status === 400 && w.status === 200 && wLink.status === 410 && /withdrawn/.test(wLink.data.error), JSON.stringify({ draftRev: draftRev.status, lock: lock.status, rv: rv.data, old: old.estimate.status, oldLink: oldLink.status, w: w.status, wLink: wLink.data }));
     return `draft revise 400; terms locked after send 409; v2 created (#${rv.data.id}), v1 superseded, old link 410; withdraw w/o reason 400; withdrawn link 410 ("${wLink.data.error.slice(0, 50)}…")`;
   });
@@ -4103,6 +4113,12 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     const denied = R.check('staff', 'POST', '/api/admin/dispatch/visits/9/move'), allowed = R.check('supervisor', 'POST', '/api/admin/dispatch/visits/9/move');
     assert(denied && !allowed, 'staff should be denied and supervisor allowed: ' + denied + ' / ' + allowed);
     return 'central gate refuses staff on assign, move, skip and dispatch; supervisors and above allowed';
+  });
+  await check('Security', 'Pricebook: supervisors can read scopes but cannot change prices or items; managers can', async () => {
+    const R = require('../roles');
+    const supRead = R.check('supervisor', 'GET', '/api/admin/scopes'), supWrite = R.check('supervisor', 'PATCH', '/api/admin/scopes/3'), supNew = R.check('supervisor', 'POST', '/api/admin/scopes'), mgrWrite = R.check('manager', 'PATCH', '/api/admin/scopes/3');
+    assert(supRead === null && supWrite && supNew && mgrWrite === null, 'read ' + supRead + ' / write ' + supWrite + ' / new ' + supNew + ' / manager ' + mgrWrite);
+    return 'supervisor: read allowed, PATCH and POST refused; manager allowed';
   });
 
   await check('Projects', 'Milestone billing: a share of the contract bills once, only after the milestone is done; shares stay within 100%', async () => {

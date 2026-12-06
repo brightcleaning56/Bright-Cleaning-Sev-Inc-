@@ -172,7 +172,8 @@ module.exports = function mountUnitRequests(app, ctx) {
 
   // ---- Approval recorded by staff: by phone, email, or the owner ----
   app.post('/api/admin/unit-requests/:id/approve', auth, (req, res) => {
-    if (!canRun(req)) return res.status(403).json({ error: 'Only an owner, manager or supervisor can record an approval.' });
+    // Recording an approval creates or changes an invoice, so only the owner and manager can do it (not supervisors).
+    if (!['owner', 'manager'].includes(roleOf(who(req)))) return res.status(403).json({ error: 'Only an owner or manager can record an approval, because it creates an invoice.' });
     const r = db.prepare('SELECT * FROM unit_requests WHERE id=?').get(Number(req.params.id));
     if (!r) return res.status(404).json({ error: 'Request not found.' });
     if (r.status !== 'Quoted') return res.status(409).json({ error: 'This request is already approved.' });

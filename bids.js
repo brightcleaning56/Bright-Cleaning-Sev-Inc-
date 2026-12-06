@@ -129,6 +129,20 @@ module.exports = function mountBids(app, ctx) {
     const t = now(), root = e.root_id || e.id, exp = new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10);
     const nid = db.prepare(`INSERT INTO estimates(${keep.join(',')},status,version,root_id,parent_id,public_token,expires_on,created_at,updated_at) VALUES(${keep.map(() => '?').join(',')},'Draft',?,?,?,?,?,?,?)`)
       .run(...keep.map(k => e[k]), (e.version || 1) + 1, root, e.id, require('crypto').randomBytes(24).toString('hex'), exp, t, t).lastInsertRowid;
+    // Pricing options and their lines come into the revision too, and the chosen option is pointed at its new copy.
+    const optMap = new Map();
+    for (const o of db.prepare('SELECT * FROM estimate_options WHERE estimate_id=? ORDER BY position, id').all(e.id)) {
+      const oc = { ...o, estimate_id: nid }; delete oc.id;
+      const oCols = Object.keys(oc);
+      const newOpt = db.prepare(`INSERT INTO estimate_options(${oCols.join(',')}) VALUES(${oCols.map(c => '@' + c).join(',')})`).run(oc).lastInsertRowid;
+      optMap.set(o.id, newOpt);
+      for (const l of db.prepare('SELECT * FROM estimate_option_lines WHERE option_id=? ORDER BY position, id').all(o.id)) {
+        const lc = { ...l, option_id: newOpt }; delete lc.id;
+        const lCols = Object.keys(lc);
+        db.prepare(`INSERT INTO estimate_option_lines(${lCols.join(',')}) VALUES(${lCols.map(c => '@' + c).join(',')})`).run(lc);
+      }
+    }
+    db.prepare('UPDATE estimates SET selected_option_id=? WHERE id=?').run(optMap.get(e.selected_option_id) || null, nid);
     db.prepare("UPDATE estimates SET status='Superseded', superseded_by=?, updated_at=? WHERE id=?").run(nid, t, e.id);
     logAction(req, 'revised', 'estimate', e.id, `${number(e)} v${e.version || 1} → v${(e.version || 1) + 1} (#${nid}); old version kept as superseded`);
     res.status(201).json({ id: nid, version: (e.version || 1) + 1 });

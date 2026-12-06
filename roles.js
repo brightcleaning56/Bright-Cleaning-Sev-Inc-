@@ -21,6 +21,8 @@ const HOME = { inspector: 'quality', sales: 'leads' };
 const SUPERVISOR_DENY = [
   /^\/api\/admin\/(invoices|next-invoice-number|financial-summary|estimates|bids|leads|approvals|approval-rules|templates|contracts|contracts2|takeoffs|emails|inbox|email-undeliverable|reports|ai|ai-receptionist|automation|backups|users|system-health|audit-log|m365)(\/|$)/,
   /^\/api\/admin\/settings(\/|$)/, // company settings and the reminder log (customer contact details); own password and name stay available
+  // The pricebook (scopes): supervisors can read it for field work, but cannot change prices or add or remove items.
+  [/^(POST|PATCH|DELETE)$/, /^\/api\/admin\/scopes(\/|$)/],
   /^\/api\/admin\/(dashboard|command-center|command-center\/divisions)$/,
   /^\/api\/admin\/pm\/.*cost/, /^\/api\/admin\/customers\/\d+\/(invoices|billing|statement)/,
   [/^(PUT|PATCH|POST|DELETE)$/, /^\/api\/admin\/(settings|business-profile|phone\/settings|phone\/callback-owner|issues\/config|quality\/settings)(\/|$)/]
