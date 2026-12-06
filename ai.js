@@ -25,9 +25,17 @@ Never invent prices, rates, availability, insurance, licenses, certifications or
 
   async function call(messages, system, maxTokens = 1500) {
     if (!key()) { const e = new Error('AI is off: add ANTHROPIC_API_KEY in Render to turn it on.'); e.code = 'AI_OFF'; throw e; }
-    const r = await fetch(apiUrl(), { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': key(), 'anthropic-version': '2023-06-01' },
-      body: JSON.stringify({ model: model(), max_tokens: maxTokens, system, messages }) });
-    const j = await r.json().catch(() => ({}));
+    // A stalled request must not hang the caller: give up after AI_TIMEOUT_MS (default 30 s).
+    const ctl = new AbortController(), limit = Number(process.env.AI_TIMEOUT_MS) || 30000, timer = setTimeout(() => ctl.abort(), limit);
+    let r, j;
+    try {
+      r = await fetch(apiUrl(), { method: 'POST', signal: ctl.signal, headers: { 'content-type': 'application/json', 'x-api-key': key(), 'anthropic-version': '2023-06-01' },
+        body: JSON.stringify({ model: model(), max_tokens: maxTokens, system, messages }) });
+      j = await r.json().catch(() => ({}));
+    } catch (err) {
+      if (err && err.name === 'AbortError') { const e = new Error('AI did not answer in time. Try again in a moment.'); e.code = 'AI_TIMEOUT'; throw e; }
+      throw err;
+    } finally { clearTimeout(timer); }
     if (!r.ok) {
       // Out of credit is an account problem, not a fault in the app: say what to do.
       const raw = (j.error && j.error.message) || 'unknown error';

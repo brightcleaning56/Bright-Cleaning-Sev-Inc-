@@ -9,6 +9,7 @@ async function check(name, fn) { try { const ev = await fn(); results.push({ nam
   const fake = http.createServer((req, res) => { let b = ''; req.on('data', c => b += c); req.on('end', () => {
     const j = JSON.parse(b || '{}');
     if (req.url === '/email') { mails.push(j); res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ ErrorCode: 0, MessageID: 'x' })); }
+    if (/HANGTEST/.test(b)) return; // never answers: the app must give up on its own
     seen.push({ url: req.url, key: req.headers['x-api-key'], ver: req.headers['anthropic-version'], body: j });
     if (/REJECTKEY/.test(b)) { res.writeHead(401, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } })); }
     if (failNext) { failNext = false; res.writeHead(529, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: { message: 'Overloaded' } })); }
@@ -50,7 +51,7 @@ async function check(name, fn) { try { const ev = await fn(); results.push({ nam
   const PORT = 4400 + Math.floor(Math.random() * 50), B = 'http://127.0.0.1:' + PORT;
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'bc-ai-')); const OWNER = 'owner@brightclean.test', PW = 'owner-password-1234';
   const env = { ...process.env, PORT: String(PORT), NODE_ENV: 'staging', PRICEBOOK_IMPORT: 'on', JWT_SECRET: crypto.randomBytes(32).toString('hex'), ADMIN_EMAIL: OWNER, ADMIN_PASSWORD_HASH: await bcrypt.hash(PW, 8),
-    DATA_DIR: path.join(work, 'data'), UPLOAD_DIR: path.join(work, 'up'), ANTHROPIC_API_KEY: 'test-ai-key', ANTHROPIC_API_URL: FAKE, TWILIO_AUTH_TOKEN: 'tw-ai-token', PUBLIC_BASE_URL: 'https://brightclean.net', TWILIO_FORWARD_TO: '+15155550199', TWILIO_ACCOUNT_SID: 'AC' + 'a'.repeat(32), TWILIO_NUMBER: '+15153033024', ANTHROPIC_MODEL: 'test-model', AI_SWEEP_MS: '400',
+    DATA_DIR: path.join(work, 'data'), UPLOAD_DIR: path.join(work, 'up'), ANTHROPIC_API_KEY: 'test-ai-key', ANTHROPIC_API_URL: FAKE, AI_TIMEOUT_MS: '600', TWILIO_AUTH_TOKEN: 'tw-ai-token', PUBLIC_BASE_URL: 'https://brightclean.net', TWILIO_FORWARD_TO: '+15155550199', TWILIO_ACCOUNT_SID: 'AC' + 'a'.repeat(32), TWILIO_NUMBER: '+15153033024', ANTHROPIC_MODEL: 'test-model', AI_SWEEP_MS: '400',
     POSTMARK_TOKEN: 'pm', POSTMARK_API_URL: FAKE, FROM_EMAIL: 'info@brightclean.net', NOTIFY_EMAIL: 'info@brightclean.net' };
   delete env.SMTP_HOST;
   const child = spawn(process.execPath, ['server.js'], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] }); let log = ''; child.stdout.on('data', d => log += d); child.stderr.on('data', d => log += d);
@@ -92,6 +93,11 @@ async function check(name, fn) { try { const ev = await fn(); results.push({ nam
     const r = await api('POST', '/api/admin/ai/calls/extract', { notes: 'REJECTKEY call notes' }, T);
     assert(r.status === 502 && /ANTHROPIC_API_KEY/.test(r.data.error) && /rejected/.test(r.data.error), JSON.stringify(r.data));
     return r.data.error;
+  });
+  await check('AI: a stalled request gives up with a clear message', async () => {
+    const t0 = Date.now(); const r = await api('POST', '/api/admin/ai/calls/extract', { notes: 'HANGTEST call notes' }, T); const took = Date.now() - t0;
+    assert(r.status === 502 && /did not answer in time/.test(r.data.error || '') && took < 5000, JSON.stringify({ status: r.status, took, data: r.data }));
+    return `${r.data.error} (after ${took} ms)`;
   });
   await check('Call notes -> structured fields', async () => {
     const r = await api('POST', '/api/admin/ai/calls/extract', { notes: 'Dana from Ridge called, 80k sf office final clean, Dec walkthrough, 515-555-0100' }, T);
