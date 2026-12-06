@@ -13,6 +13,9 @@ module.exports = function mountCalls(app, ctx) {
   const token = () => process.env.TWILIO_AUTH_TOKEN || '';
   const base = () => (process.env.PUBLIC_BASE_URL || 'https://brightclean.net').replace(/\/$/, '');
   const today = () => require('./bizdate').today(), now = () => new Date().toISOString();
+  // Server-side backstop: the receptionist never says a price. The prompt forbids it; this replaces any reply that still has one.
+  const PRICE_RE = /\$\s*\d|\d[\d,.]*\s*(dollars?|bucks|cents?|percent|%)|\bper\s+(sq|square|hour|hr|month|visit)\b|\/\s*(sq|square|hr|hour|month|visit)\b/i;
+  const safeSay = t => PRICE_RE.test(t || '') ? 'Pricing is set after a walkthrough, so a team member will confirm the exact price with you. What is the best number to reach you?' : t;
   function valid(req) {
     const sig = String(req.headers['x-twilio-signature'] || ''); if (!sig || !token()) return false;
     const url = base() + req.originalUrl, b = req.body || {};
@@ -461,7 +464,7 @@ Business hours: ${isOpen() ? 'open now' : 'currently closed'}.`;
       for (let round = 0; round < 3; round++) {
         const j = await claudeTurn(msgs, SYSTEM(sess, cu)), content = j.content || [];
         msgs.push({ role: 'assistant', content });
-        say = content.filter(c => c.type === 'text').map(c => c.text).join(' ').trim();
+        say = safeSay(content.filter(c => c.type === 'text').map(c => c.text).join(' ').trim());
         const uses = content.filter(c => c.type === 'tool_use'); if (!uses.length) break;
         const results = [];
         for (const u of uses) {
@@ -515,7 +518,7 @@ Business hours: ${isOpen() ? 'open now' : 'currently closed'}.`;
       let say = '';
       for (let round = 0; round < 3; round++) {
         const j = await claudeTurn(msgs, SYSTEM(fake, null) + '\nTHIS IS A TEST FROM THE ADMIN: actions are simulated and nothing is saved.'), content = j.content || [];
-        msgs.push({ role: 'assistant', content }); say = content.filter(c => c.type === 'text').map(c => c.text).join(' ').trim();
+        msgs.push({ role: 'assistant', content }); say = safeSay(content.filter(c => c.type === 'text').map(c => c.text).join(' ').trim());
         const uses = content.filter(c => c.type === 'tool_use'); if (!uses.length) break;
         msgs.push({ role: 'user', content: uses.map(u => { actions.push({ action: u.name, details: u.input }); return { type: 'tool_result', tool_use_id: u.id, content: u.name === 'end_call' ? 'Ending call.' : u.name === 'transfer_to_human' ? 'Transferring now.' : 'Done (test — not saved).' }; }) });
         if (uses.some(u => ['end_call', 'transfer_to_human'].includes(u.name))) { if (!say) say = uses.some(u => u.name === 'transfer_to_human') ? 'One moment while I connect you.' : 'Thank you for calling Bright Cleaning Sev Inc. Goodbye.'; break; }

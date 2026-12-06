@@ -18,6 +18,7 @@ async function check(name, fn) { try { const ev = await fn(); results.push({ nam
       const tool = (name, input, text) => ({ content: [...(text ? [{ type: 'text', text }] : []), { type: 'tool_use', id: 'tu_' + Math.random().toString(36).slice(2), name, input }], stop_reason: 'tool_use' });
       let out;
       if (Array.isArray(last.content) && last.content[0] && last.content[0].type === 'tool_result') out = { content: [{ type: 'text', text: /Ending/.test(last.content[0].content) ? 'Thanks for calling Bright Clean. Goodbye!' : 'Got it, thank you. Someone from Bright Clean will follow up today. May I have your name?' }] };
+      else if (said.includes('pricetest')) out = { content: [{ type: 'text', text: 'That job would be about $250 for a 2,000 square foot office.' }], stop_reason: 'end_turn' };
       else if (said.includes('quote')) out = tool('save_caller_details', { service_category: 'construction', service_needed: 'Final clean for a 40,000 square foot clinic', location: 'Ankeny, Iowa', square_footage: '40,000', bid_due_date: '2026-12-10', drawings_available: 'yes, can email' });
       else if (said.includes('dana')) out = tool('save_caller_details', { name: 'Dana Ruiz', company: 'Ridge Builders', email: 'dana@ridge.test', service_needed: 'Final clean for a 40,000 square foot clinic' });
       else if (said.includes('person')) out = tool('transfer_to_human', { reason: 'caller asked for a person' });
@@ -409,6 +410,12 @@ async function check(name, fn) { try { const ev = await fn(); results.push({ nam
     return 'suggested Insurance for a company bill; the bill category is unchanged';
   });
 
+  // Last on purpose: the receptionist fake reply is recorded in `seen`, which earlier checks read.
+  await check('AI receptionist: a price in a reply is replaced before the caller hears it', async () => {
+    const r = await api('POST', '/api/admin/ai-receptionist/test', { messages: [{ role: 'user', text: 'pricetest how much for an office clean' }] }, T);
+    assert(r.status === 200 && /Pricing is set after a walkthrough/.test(r.data.reply || '') && !/\$250/.test(r.data.reply || ''), JSON.stringify(r.data).slice(0, 300));
+    return r.data.reply;
+  });
   child.kill(); fake.close();
   fs.writeFileSync(path.join(__dirname, 'ai-results.json'), JSON.stringify({ run_at: new Date().toISOString(), results }, null, 2));
   console.log(`${results.filter(r => r.status === 'PASS').length}/${results.length} passed`); process.exit(results.every(r => r.status === 'PASS') ? 0 : 1);
