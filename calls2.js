@@ -136,6 +136,12 @@ module.exports = function mountCalls(app, ctx) {
   app.post('/api/webhooks/twilio/dial-result', hook((req, res) => {
     const b = req.body || {}, st = String(b.DialCallStatus || '');
     if (st === 'completed' || st === 'answered') return res.type('text/xml').send('<?xml version="1.0" encoding="UTF-8"?><Response><Hangup/></Response>');
+    // A caller who asked for a person stays on the line: ring the team again (up to 6 tries, about two minutes) before voicemail.
+    const tryNo = Number(req.query.try || 1);
+    if (req.query.ai && tryNo < 6) {
+      const nums = ringPhones().filter(p => p !== b.From).map(p => `<Number>${esc(p)}</Number>`).join(''), cli = softphone() ? '<Client>office</Client>' : '';
+      if (cli || nums) return res.type('text/xml').send(`<?xml version="1.0" encoding="UTF-8"?><Response><Say voice="${VOICE()}">Still trying to reach someone for you. Please hold.</Say><Dial timeout="20" record="record-from-answer" recordingStatusCallback="${base()}/api/webhooks/twilio/recording" action="${base()}/api/webhooks/twilio/dial-result?ai=done&amp;try=${tryNo + 1}">${cli}${nums}</Dial></Response>`);
+    }
     if (!req.query.ai && ctx.aiTakeover) { const x = ctx.aiTakeover(b); if (x) return res.type('text/xml').send(x); }
     recordVoicemail(b, req.query.ai ? 'AI receptionist transferred the caller; no one answered' : 'no one answered' + (ctx.aiWhyNot ? ' — ' + ctx.aiWhyNot() : ''));
     res.type('text/xml').send(`<?xml version="1.0" encoding="UTF-8"?><Response>${voicemail()}</Response>`);
@@ -374,6 +380,16 @@ Goals: understand what the caller needs, collect the details the team needs, sav
 - Complaints from existing customers: get what happened and where, log it with log_complaint, apologize, and say a manager will follow up.
 - Invoice, billing, account or pricing questions: do NOT discuss amounts or account details; use request_callback.
 - If they ask for a person, are upset, or there is an emergency: use transfer_to_human.
+Service guide (what we actually do, from our website):
+- Homes (house or apartment, one to five bedrooms): regular home cleaning plans, plus one-time deep cleans, move-in or move-out cleans, and cleanups after an event or party. Ask: bedrooms, bathrooms, living areas, approximate size, how often, access notes. Extras we can add: inside appliances, interior windows, carpet cleaning, wall spot cleaning. Leave out rooms they don't need cleaned, or use their own supplies, to lower the price.
+- Apartments and multifamily: unit cleaning to the same checklist as a home, and common areas. Scheduled around residents.
+- Offices and commercial buildings (janitorial): recurring cleaning for desks, common areas, kitchens and restrooms, sized by building and visit frequency. Ask: type and size of building, how often, after-hours or daytime.
+- Construction final cleaning: rough or progress clean (debris, surface prep), final clean (floors, fixtures, glass, restrooms, detail areas), touch-up and punch-list, and turnover review. Ask: project name and location, approximate square footage, construction stage, when final cleaning is needed, bid due date, whether drawings are available, and site access. We need site orientation and safety requirements before we start.
+- Windows: interior and exterior, including construction glass.
+- Specialty: floor care, power washing, parking lot upkeep, valet trash.
+- Area: Des Moines, Iowa and the surrounding area; service locations are confirmed against the project.
+- How it works: we confirm the details, do a walkthrough when the space needs one, send a written proposal, and then schedule. Nothing is booked from a form alone. Crews are insured and background-checked, and we bring our own supplies and equipment unless the customer asks otherwise.
+- When to say what: for a quote, ask the questions for the service they described and then offer a walkthrough. For scheduling or availability, say a team member will confirm. For a complaint about past work, log it and say a manager will follow up. For a person, an emergency, or someone upset, transfer them and stay on the line until someone answers.
 Rules: never state or estimate prices, never promise dates, availability or crews, never approve or change contracts, never invent insurance, licenses or certifications. If unsure, say a team member will confirm. Do not read back personal or account information.
 - If a caller's answer conflicts with something they said earlier (for example they said home, then construction), do not switch to the new type yet. Ask one short question to confirm which it is (for example "Just to confirm, is this a home or a construction project?") and follow their answer to that question.
 Caller ID: ${cu ? `matches existing customer "${(cu.company || cu.name || '').replace(/"/g, '')}" (do not confirm account details; you may say you see they have worked with us)` : 'not a known customer'}. Caller number: ${sess.caller || 'unknown'}.
@@ -426,7 +442,7 @@ Business hours: ${isOpen() ? 'open now' : 'currently closed'}.`;
   }
   const sayHangup = t => `<?xml version="1.0" encoding="UTF-8"?><Response><Say voice="${VOICE()}">${esc(t)}</Say><Hangup/></Response>`;
   const transferXml = sess => { db.prepare("UPDATE ai_call_sessions SET transferred=1 WHERE call_sid=?").run(sess.call_sid); const nums = ringPhones().filter(p => p !== sess.caller).map(p => `<Number>${esc(p)}</Number>`).join(''); const cli = softphone() ? '<Client>office</Client>' : '';
-    return `<?xml version="1.0" encoding="UTF-8"?><Response><Say voice="${VOICE()}">One moment while I connect you.</Say>${cli || nums ? `<Dial timeout="20" record="record-from-answer" recordingStatusCallback="${base()}/api/webhooks/twilio/recording" action="${base()}/api/webhooks/twilio/dial-result?ai=done">${cli}${nums}</Dial>` : `<Say voice="${VOICE()}">No one is available right now. Please leave a message after the tone.</Say><Record maxLength="180" playBeep="true" transcribe="true" transcribeCallback="${base()}/api/webhooks/twilio/transcription" recordingStatusCallback="${base()}/api/webhooks/twilio/recording"/>`}</Response>`; };
+    return `<?xml version="1.0" encoding="UTF-8"?><Response><Say voice="${VOICE()}">One moment while I connect you.</Say>${cli || nums ? `<Dial timeout="20" record="record-from-answer" recordingStatusCallback="${base()}/api/webhooks/twilio/recording" action="${base()}/api/webhooks/twilio/dial-result?ai=done&amp;try=1">${cli}${nums}</Dial>` : `<Say voice="${VOICE()}">No one is available right now. Please leave a message after the tone.</Say><Record maxLength="180" playBeep="true" transcribe="true" transcribeCallback="${base()}/api/webhooks/twilio/transcription" recordingStatusCallback="${base()}/api/webhooks/twilio/recording"/>`}</Response>`; };
   app.post('/api/webhooks/twilio/ai-turn', hook(async (req, res) => {
     const b = req.body || {}, sid = clean(b.CallSid, 64);
     let sess = db.prepare('SELECT * FROM ai_call_sessions WHERE call_sid=?').get(sid);
