@@ -213,7 +213,7 @@ require('./engine')(app,{db,auth,logAction,clean});
 require('./contracts2')(app,{db,auth,logAction,clean,adminEmail,getMailer:()=>mailer});
 require('./calls2')(app,{db,auth,logAction,clean,adminEmail,getMailer:()=>mailer});
 require('./complaints')(app,{db,auth,logAction,clean,adminEmail,getMailer:()=>mailer});
-require('./m365')(app,{db,auth,logAction,adminEmail,monitoring});require('./emailsuppress').mount(app,{db,auth,logAction,adminEmail});require('./leadclass').mount(app,{db,auth,getMailer:()=>mailer,logAction});
+require('./m365')(app,{db,auth,logAction,adminEmail,monitoring,getMailer:()=>mailer});require('./emailsuppress').mount(app,{db,auth,logAction,adminEmail});require('./leadclass').mount(app,{db,auth,getMailer:()=>mailer,logAction});
 require('./invoices2')(app,{db,auth,logAction,clean,adminEmail,getMailer:()=>mailer});
 require('./unit-requests')(app,{db,auth,logAction,clean,roleOf:roleFor});
 require('./change-orders')(app,{db,auth,logAction,clean,roleOf:roleFor});
