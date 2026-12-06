@@ -188,6 +188,28 @@
     };
   }
   setTimeout(() => { if (token) initPhone(); }, 1500);
+  // In-app replacement for the browser's prompt(): resolves to the typed text, or null if cancelled.
+  // Keeps the same contract as prompt() so callers only need `await`, and it is styled like the rest of the app.
+  function askText(message, opts = {}) {
+    return new Promise(resolve => {
+      const wrap = document.createElement('div');
+      wrap.setAttribute('role', 'dialog'); wrap.setAttribute('aria-modal', 'true'); wrap.dataset.ask = '1';
+      wrap.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;padding:16px;z-index:900';
+      wrap.innerHTML = `<div style="background:#fff;color:#1e293b;border-radius:14px;padding:18px;width:min(480px,100%);box-shadow:0 20px 50px rgba(15,23,42,.3)">
+        <p style="white-space:pre-wrap;margin:0 0 10px">${esc(message)}</p>
+        <textarea rows="${opts.multiline ? 4 : 1}" style="width:100%;box-sizing:border-box" placeholder="${esc(opts.placeholder || '')}">${esc(opts.value || '')}</textarea>
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button type="button" class="btn ghost" data-no>Cancel</button><button type="button" class="btn" data-yes>OK</button></div></div>`;
+      document.body.appendChild(wrap);
+      const ta = wrap.querySelector('textarea');
+      const finish = v => { document.removeEventListener('keydown', onKey, true); wrap.remove(); resolve(v); };
+      const onKey = e => { if (e.key === 'Escape') finish(null); };
+      document.addEventListener('keydown', onKey, true);
+      wrap.querySelector('[data-no]').onclick = () => finish(null);
+      wrap.querySelector('[data-yes]').onclick = () => finish(ta.value);
+      ta.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !opts.multiline) { e.preventDefault(); finish(ta.value); } };
+      ta.focus(); ta.select();
+    });
+  }
   function toast(text, isErr) {
     const t = document.createElement('div');
     t.className = 'toast' + (isErr ? ' err' : '');
@@ -2067,7 +2089,7 @@
         values: c, submit: b => api(`/api/admin/customers/${c.id}/account`, { method: 'PATCH', json: b }), after: r => { toast(r.changed.length ? 'Saved' : 'No changes'); loadCustomerPage(); } });
     } else if (a === 'remove') {
       const label = c.company || c.name || c.email;
-      const typed = prompt(`Removing a customer cannot be undone. Customers with proposals, contracts, projects or invoices cannot be removed; set them to Inactive instead.\n\nType the customer name to confirm:\n${label}`);
+      const typed = await askText(`Removing a customer cannot be undone. Customers with proposals, contracts, projects or invoices cannot be removed; set them to Inactive instead.\n\nType the customer name to confirm:\n${label}`);
       if (typed == null) return;
       try { await api('/api/admin/customers/' + c.id, { method: 'DELETE', json: { confirm: typed } }); toast('Customer removed'); sessionStorage.removeItem('bc_cust'); go('customers'); } catch (err) { toast(err.message, true); }
     }
@@ -2225,7 +2247,7 @@
     $('#bDup').onclick = async () => { try { const x = await api(`/api/admin/estimates/${e.id}/duplicate`, { method: 'POST' }); toast('Duplicated as a new draft'); await loadEstimates(); openBid(x.id || (x.estimate && x.estimate.id)); } catch (err) { toast(err.message, true); } };
     $('#bSave').onclick = async () => { try { await api('/api/admin/bids/' + e.id, { method: 'PATCH', json: formObj($('#bidForm')) }); toast('Saved'); loadEstimates(); openBid(e.id); } catch (err) { toast(err.message, true); } };
     $('#bRevise') && ($('#bRevise').onclick = async () => { if (!confirm(`Create version ${(e.version || 1) + 1}? This version stays on record and its customer link closes.`)) return; try { const x = await api(`/api/admin/bids/${e.id}/revise`, { method: 'POST' }); toast(`Version ${x.version} created as a draft`); await loadEstimates(); openBid(x.id); } catch (err) { toast(err.message, true); } });
-    $('#bWithdraw') && ($('#bWithdraw').onclick = async () => { const reason = prompt('Why are you withdrawing this proposal? (kept on record; the customer link will close)'); if (!reason) return; try { await api(`/api/admin/bids/${e.id}/withdraw`, { method: 'POST', json: { reason } }); toast('Withdrawn'); await loadEstimates(); openBid(e.id); } catch (err) { toast(err.message, true); } });
+    $('#bWithdraw') && ($('#bWithdraw').onclick = async () => { const reason = await askText('Why are you withdrawing this proposal? (kept on record; the customer link will close)'); if (!reason) return; try { await api(`/api/admin/bids/${e.id}/withdraw`, { method: 'POST', json: { reason } }); toast('Withdrawn'); await loadEstimates(); openBid(e.id); } catch (err) { toast(err.message, true); } });
   }
 
   // Proposal follow-ups and customer texts. The office sees whether the customer opened the proposal, what follow-ups are
@@ -2324,7 +2346,7 @@
     });
     const ec = $('#eCust'); if (ec) ec.onclick = () => { closeDrawer(); go('customers'); setTimeout(() => openCustomerPage(e.customer_id), 350); };
     const mc = $('#eMakeContract'); if (mc) mc.onclick = async () => { mc.disabled = true; try { const r = await api(`/api/admin/estimates/${e.id}/create-contract`, { method: 'POST' }); toast('Contract #' + r.contract_id + ' created'); closeDrawer(); go('contracts'); setTimeout(() => openContract(r.contract_id), 350); } catch (err) { mc.disabled = false; toast(err.message, true); } };
-    const off = $('#eOffline'); if (off) off.onclick = async () => { const note = prompt('How did the customer approve? (kept on record, for example: signed paper copy received)'); if (!note || !note.trim()) return; try { await api(`/api/admin/estimates/${e.id}/record-approval`, { method: 'POST', json: { note: note.trim() } }); toast('Approval recorded'); openEstimate(e.id); } catch (err) { toast(err.message, true); } };
+    const off = $('#eOffline'); if (off) off.onclick = async () => { const note = await askText('How did the customer approve? (kept on record, for example: signed paper copy received)'); if (!note || !note.trim()) return; try { await api(`/api/admin/estimates/${e.id}/record-approval`, { method: 'POST', json: { note: note.trim() } }); toast('Approval recorded'); openEstimate(e.id); } catch (err) { toast(err.message, true); } };
     const ct = $('#eContract'); if (ct) ct.onclick = () => { closeDrawer(); go('contracts'); setTimeout(() => openContract(e.contract_id), 350); };
     const loadEstFiles = async () => { const box = $('#estFiles'); if (!box) return; let f = []; try { f = (await api(`/api/admin/estimates/${e.id}/files`)).files; } catch { /* */ }
       box.innerHTML = `<h3 class="secth" style="margin-top:0">Attached files</h3>${f.length ? `<ul class="plain">${f.map(x => `<li style="margin:4px 0">📎 <a href="#" data-fdl="${x.id}">${esc(x.title || x.file_name)}</a> <small class="muted">${esc(x.kind)} · ${(x.size / 1024).toFixed(0)} KB · ${esc(fmtDate(x.created_at))}${x.uploaded_by ? ' · ' + esc(x.uploaded_by) : ''}</small></li>`).join('')}</ul>` : '<p class="muted">No files attached yet.</p>'}
@@ -4170,14 +4192,14 @@
     const save = () => { const f = formObj($('#kForm')); return api('/api/admin/contracts2/' + id, { method: 'PATCH', json: { ...f, auto_renew: !!f.auto_renew } }); };
     act('#kSave', async () => { try { await save(); toast('Saved'); loadRegister('contracts'); await openContract(id); } catch (e) { toast(e.message, true); } });
     act('#kSend', async () => { try { await save(); const r = await api(`/api/admin/contracts2/${id}/send`, { method: 'POST' }); try { await navigator.clipboard.writeText(r.link); } catch { /* */ } toast(r.emailed ? 'Sent to the customer for signature (link copied)' : 'Signing link created and copied. Email could not be sent, so share the link.'); loadRegister('contracts'); await openContract(id); } catch (e) { toast(e.message, true); } });
-    act('#kCs', async () => { const name = prompt('Office sign-off: type your full name to sign off this contract. The project becomes Contracted.'); if (!name) return; try { await api(`/api/admin/contracts2/${id}/countersign`, { method: 'POST', json: { name } }); toast('Signed off. Contract executed, project is Contracted.'); loadRegister('contracts'); await openContract(id); } catch (e) { toast(e.message, true); } });
+    act('#kCs', async () => { const name = await askText('Office sign-off: type your full name to sign off this contract. The project becomes Contracted.'); if (!name) return; try { await api(`/api/admin/contracts2/${id}/countersign`, { method: 'POST', json: { name } }); toast('Signed off. Contract executed, project is Contracted.'); loadRegister('contracts'); await openContract(id); } catch (e) { toast(e.message, true); } });
     act('#kPdf', () => downloadFile({ name: k.number + '.pdf', url: `/api/admin/contracts2/${id}/pdf` }));
     act('#cwDl', () => downloadFile({ name: k.number + '.pdf', url: `/api/admin/contracts2/${id}/pdf` }));
     act('#cwPrint', () => { const fr = $('#cwFrame'); if (fr && fr.contentWindow) fr.contentWindow.print(); });
     act('#cwFull', () => { const fr = $('#cwFrame'); if (fr && fr.requestFullscreen) fr.requestFullscreen(); });
     act('#cwStd', () => { const t = $('#cw_terms'); if (t) { t.value = d.default_terms; cwDirty = true; } });
-    act('#kAmend', async () => { const reason = prompt('What does the amendment change?'); if (!reason) return; try { const r = await api(`/api/admin/contracts2/${id}/amend`, { method: 'POST', json: { reason } }); toast('Amendment drafted'); loadRegister('contracts'); await openContract(r.id); } catch (e) { toast(e.message, true); } });
-    act('#kRenew', async () => { const pct = prompt('Price change for the renewal term (%), e.g. 3 or 0:', '0'); if (pct === null) return; try { const r = await api(`/api/admin/contracts2/${id}/renew`, { method: 'POST', json: { increase_pct: Number(pct) || 0 } }); toast(`Renewal drafted: ${r.start_date} to ${r.end_date}`); loadRegister('contracts'); await openContract(r.id); } catch (e) { toast(e.message, true); } });
+    act('#kAmend', async () => { const reason = await askText('What does the amendment change?'); if (!reason) return; try { const r = await api(`/api/admin/contracts2/${id}/amend`, { method: 'POST', json: { reason } }); toast('Amendment drafted'); loadRegister('contracts'); await openContract(r.id); } catch (e) { toast(e.message, true); } });
+    act('#kRenew', async () => { const pct = await askText('Price change for the renewal term (%), e.g. 3 or 0:', '0'); if (pct === null) return; try { const r = await api(`/api/admin/contracts2/${id}/renew`, { method: 'POST', json: { increase_pct: Number(pct) || 0 } }); toast(`Renewal drafted: ${r.start_date} to ${r.end_date}`); loadRegister('contracts'); await openContract(r.id); } catch (e) { toast(e.message, true); } });
     act('#kArch', async () => { const restore = !!k.archived_at; if (!restore && !confirm('Archive this contract? It stays on record, becomes read-only and leaves the totals. You can restore it later.')) return; try { await api(`/api/admin/contracts2/${id}/archive`, { method: 'POST', json: { archive: !restore } }); toast(restore ? 'Contract restored' : 'Contract archived'); await load(state.view); openContract(id); } catch (err) { toast(err.message, true); } });
     $$('#cwWrap [data-kv]').forEach(b => b.onclick = () => openContract(Number(b.dataset.kv)));
     loadContractPdf(id);
@@ -4328,9 +4350,9 @@
     });
     if ($('#recPrint')) $('#recPrint').onclick = () => printInvoice(rec);
     if ($('#recPdf')) $('#recPdf').onclick = () => downloadFile({ name: (rec.invoice_number || 'invoice') + '.pdf', url: `/api/admin/invoices/${id}/pdf` });
-    if ($('#recSend')) $('#recSend').onclick = async () => { const to = prompt('Send the invoice (PDF attached) to:', rec.email || ''); if (!to) return; let body = { to };
+    if ($('#recSend')) $('#recSend').onclick = async () => { const to = await askText('Send the invoice (PDF attached) to:', rec.email || ''); if (!to) return; let body = { to };
       try { let r; try { r = await api(`/api/admin/invoices/${id}/send`, { method: 'POST', json: body }); }
-        catch (e) { if (/above the contract value/.test(e.message)) { const reason = prompt(e.message + '\n\nOwner/manager: give the reason to bill above the contract (e.g. approved change order #):'); if (!reason) return; r = await api(`/api/admin/invoices/${id}/send`, { method: 'POST', json: { ...body, over_contract_reason: reason } }); } else throw e; }
+        catch (e) { if (/above the contract value/.test(e.message)) { const reason = await askText(e.message + '\n\nOwner/manager: give the reason to bill above the contract (e.g. approved change order #):'); if (!reason) return; r = await api(`/api/admin/invoices/${id}/send`, { method: 'POST', json: { ...body, over_contract_reason: reason } }); } else throw e; }
         toast(`Invoice ${r.resend ? 're-sent' : 'sent'} to ${r.to}`); closeDrawer(); loadRegister('invoices'); } catch (e) { toast(e.message, true); } };
   }
 
@@ -5082,7 +5104,7 @@
     if ($('#ccEst')) $('#ccEst').onclick = () => { if (ld) openEstimator(null, ld); else openEstimator(null, { contact_name: name, company: cu.company, email: cu.email }); };
     $('#ccDetails').onclick = () => openCall(c);
     if ($('#ccNewLead')) $('#ccNewLead').onclick = async () => {
-      const who2 = prompt('Who is calling? (name or company)'); if (!who2 || !who2.trim()) return;
+      const who2 = await askText('Who is calling? (name or company)'); if (!who2 || !who2.trim()) return;
       try {
         const r = await api('/api/admin/leads', { method: 'POST', json: { contact_name: who2.trim(), phone: c.phone, kind: 'inquiry', details: 'Source: phone call #' + c.id } });
         const lid = r.id || (r.lead && r.lead.id);
@@ -5292,8 +5314,8 @@
         try { draw(await api(`/api/admin/employees/${id}/onboarding`)); bind(); } catch (e) { toast(e.message, true); }
       });
       $$('#sp-emp [data-to]').forEach(b => b.onclick = () => openForm({ title: 'Record time off', defs: [{ name: 'start_date', label: 'From', type: 'date' }, { name: 'end_date', label: 'To', type: 'date' }, { name: 'reason', label: 'Reason', wide: true }], submit: x => api(`/api/admin/employees/${b.dataset.to}/timeoff`, { method: 'POST', json: x }), after: x => { toast(x.needs_reassignment.length ? `Saved. ${x.needs_reassignment.length} job(s) need a new crew member.` : 'Time off saved'); loadDispatch(); drawDispTab(); } }));
-      $$('#sp-emp [data-pin]').forEach(b => b.onclick = async () => { const pin = prompt('Set a 4 to 8 digit PIN for crew sign-in. Give it to them in person; it is not shown again.'); if (!pin) return; try { const x = await api('/api/admin/employees/' + b.dataset.pin + '/crew-pin', { method: 'POST', json: { pin: pin.trim() } }); toast('PIN set. Sign in with ' + (x.login || 'their phone or email') + ' and the PIN at brightclean.net/crew'); } catch (err) { toast(err.message, true); } });
-      $$('#sp-emp [data-link]').forEach(b => b.onclick = async () => { try { const x = await api(`/api/admin/employees/${b.dataset.link}/link`); const url = location.origin + x.url; try { await navigator.clipboard.writeText(url); toast('Crew link copied. Send it to the employee by text.'); } catch { prompt('Crew link (private, send by text):', url); } } catch (e) { toast(e.message, true); } });
+      $$('#sp-emp [data-pin]').forEach(b => b.onclick = async () => { const pin = await askText('Set a 4 to 8 digit PIN for crew sign-in. Give it to them in person; it is not shown again.'); if (!pin) return; try { const x = await api('/api/admin/employees/' + b.dataset.pin + '/crew-pin', { method: 'POST', json: { pin: pin.trim() } }); toast('PIN set. Sign in with ' + (x.login || 'their phone or email') + ' and the PIN at brightclean.net/crew'); } catch (err) { toast(err.message, true); } });
+      $$('#sp-emp [data-link]').forEach(b => b.onclick = async () => { try { const x = await api(`/api/admin/employees/${b.dataset.link}/link`); const url = location.origin + x.url; try { await navigator.clipboard.writeText(url); toast('Crew link copied. Send it to the employee by text.'); } catch { await askText('Crew link (private, send by text):', url); } } catch (e) { toast(e.message, true); } });
       $('#holAdd').onclick = () => openForm({ title: 'Add company holiday', defs: [{ name: 'date', label: 'Date', type: 'date' }, { name: 'name', label: 'Name' }], submit: x => api('/api/admin/holidays', { method: 'POST', json: x }), after: x => { toast(x.affected.length ? `Holiday saved. ${x.affected.length} scheduled job(s) fall on it.` : 'Holiday saved'); drawDispTab(); } });
     } else if (disp.tab === 'time') {
       const r = await api('/api/admin/time');
@@ -5398,26 +5420,26 @@
     const loadJobPhotos = async () => { for (const img of $$('#drawerRoot img[data-photo-src]')) { try { const r = await fetch(img.dataset.photoSrc, { headers: { 'X-BC-CSRF': '1' } }); if (!r.ok) throw new Error('photo'); img.src = URL.createObjectURL(await r.blob()); } catch { img.alt = 'Photo could not load'; } } };
     loadJobPhotos();
     $$('#drawerRoot [data-open-photo]').forEach(b => b.onclick = () => { const img = b.querySelector('img'); if (img && img.src.startsWith('blob:')) window.open(img.src, '_blank'); });
-    if ($('#jCopyTrack')) $('#jCopyTrack').onclick = async () => { try { await navigator.clipboard.writeText(trackLink); toast('Link copied'); } catch { prompt('Client tracking link:', trackLink); } };
+    if ($('#jCopyTrack')) $('#jCopyTrack').onclick = async () => { try { await navigator.clipboard.writeText(trackLink); toast('Link copied'); } catch { await askText('Client tracking link:', trackLink); } };
     if ($('#jSendTrack')) $('#jSendTrack').onclick = async () => { try { const r = await api(`/api/admin/visits/${id}/send-tracking`, { method: 'POST' }); toast(r.sent ? 'Link emailed to the client' : 'Could not send the email'); } catch (e) { toast(e.message, true); } };
     const re = () => { loadSchedule(); openJob(id); };
     if (!['owner', 'manager', 'supervisor'].includes(state.me && state.me.role)) $$('#drawerRoot [data-as],#drawerRoot [data-un],#jMove,#jSkip,#jDispatch,#drawerRoot [data-unit-approve],#drawerRoot [data-unit-return],#drawerRoot [data-unit-remove],#jApprove,#jReturn').forEach(el => { el.style.display = 'none'; });
-    $$('#drawerRoot [data-as]').forEach(b => b.onclick = async () => { let reason = ''; if (b.dataset.ot === '1') { reason = prompt('This assignment creates overtime. Reason for approving it:'); if (!reason) return; } try { const r = await api(`/api/admin/dispatch/visits/${id}/crew`, { method: 'POST', json: { employee_id: Number(b.dataset.as), override_reason: reason } }); toast(r.warnings && r.warnings.length ? 'Assigned (note: ' + r.warnings.join('; ') + ')' : 'Assigned'); re(); } catch (e) { toast(e.message, true); } });
+    $$('#drawerRoot [data-as]').forEach(b => b.onclick = async () => { let reason = ''; if (b.dataset.ot === '1') { reason = await askText('This assignment creates overtime. Reason for approving it:'); if (!reason) return; } try { const r = await api(`/api/admin/dispatch/visits/${id}/crew`, { method: 'POST', json: { employee_id: Number(b.dataset.as), override_reason: reason } }); toast(r.warnings && r.warnings.length ? 'Assigned (note: ' + r.warnings.join('; ') + ')' : 'Assigned'); re(); } catch (e) { toast(e.message, true); } });
     $$('#drawerRoot [data-un]').forEach(b => b.onclick = async () => { if (!confirm('Take this person off the visit?')) return; try { await api(`/api/admin/dispatch/visits/${id}/crew`, { method: 'POST', json: { employee_id: Number(b.dataset.un), remove: true } }); re(); } catch (e) { toast(e.message, true); } });
     const rvDo = async decision => {
-      let note = ''; if (decision === 'return') { note = prompt('What needs fixing? The crew will see this.'); if (!note) return; }
+      let note = ''; if (decision === 'return') { note = await askText('What needs fixing? The crew will see this.'); if (!note) return; }
       try { await api(`/api/admin/visits/${id}/review`, { method: 'POST', json: { decision, note } }); toast(decision === 'approve' ? 'Approved. The crew can complete the job now.' : 'Sent back to the crew.'); re(); }
       catch (e) { toast(e.message, true); }
     };
     $$('#drawerRoot [data-unit-remove]').forEach(b => b.onclick = async () => { if (!confirm('Remove this unit from the job? Its photos and history are deleted too. This cannot be undone.')) return; try { const r = await api(`/api/admin/visits/${id}/units/${b.dataset.unitRemove}`, { method: 'DELETE' }); toast(`Unit removed${r.photos_removed ? ' with ' + r.photos_removed + ' photo(s)' : ''}`); re(); } catch (e) { toast(e.message, true); } });
     $$('#drawerRoot [data-unit-approve]').forEach(b => b.onclick = async () => { try { await api(`/api/admin/visits/${id}/units/${b.dataset.unitApprove}/review`, { method: 'POST', json: { decision: 'approve' } }); toast('Unit approved'); re(); } catch (e) { toast(e.message, true); } });
-    $$('#drawerRoot [data-unit-return]').forEach(b => b.onclick = async () => { const note = prompt('What needs fixing on this unit? The crew will see this.'); if (!note) return; try { await api(`/api/admin/visits/${id}/units/${b.dataset.unitReturn}/review`, { method: 'POST', json: { decision: 'return', note } }); toast('Unit sent back to the crew'); re(); } catch (e) { toast(e.message, true); } });
+    $$('#drawerRoot [data-unit-return]').forEach(b => b.onclick = async () => { const note = await askText('What needs fixing on this unit? The crew will see this.'); if (!note) return; try { await api(`/api/admin/visits/${id}/units/${b.dataset.unitReturn}/review`, { method: 'POST', json: { decision: 'return', note } }); toast('Unit sent back to the crew'); re(); } catch (e) { toast(e.message, true); } });
     if ($('#jApprove')) $('#jApprove').onclick = () => rvDo('approve');
     if ($('#jReturn')) $('#jReturn').onclick = () => rvDo('return');
     $('#jSave').onclick = async () => { const f = formObj($('#jobForm')); try { await api('/api/admin/visits/' + id, { method: 'PATCH', json: { instructions: f.instructions, equipment: f.equipment, rooms: f.rooms, customer_requests: f.customer_requests, crew_needed: f.crew_needed, priority: f.priority, checklist: JSON.stringify(f.checklist.split('\n').map(t => t.trim()).filter(Boolean).map(t => { const o = list.find(x => (x.text || x.title) === t); return o || { text: t, done: false }; })) } }); toast('Saved'); re(); } catch (e) { toast(e.message, true); } };
     $('#jEdit').onclick = () => scheduleVisit((schedState.visits || []).find(x => x.id === id) || v);
     $('#jDispatch').onclick = async () => { try { const r = await api(`/api/admin/dispatch/visits/${id}/dispatch`, { method: 'POST' }); toast(`Dispatched to ${r.crew} crew member(s); ${r.notified} notified${(r.not_reached || []).length ? '. Could not reach: ' + r.not_reached.join(', ') + ' (add an email or phone to their record, or share their crew link)' : ''}`, !!(r.not_reached || []).length); re(); } catch (e) { toast(e.message, true); } };
-    $('#jSkip').onclick = async () => { const reason = prompt('Why is this visit being skipped?'); if (!reason) return; try { await api(`/api/admin/dispatch/visits/${id}/skip`, { method: 'POST', json: { reason } }); toast('Skipped'); closeDrawer(); loadSchedule(); } catch (e) { toast(e.message, true); } };
+    $('#jSkip').onclick = async () => { const reason = await askText('Why is this visit being skipped?'); if (!reason) return; try { await api(`/api/admin/dispatch/visits/${id}/skip`, { method: 'POST', json: { reason } }); toast('Skipped'); closeDrawer(); loadSchedule(); } catch (e) { toast(e.message, true); } };
     $('#jMove').onclick = () => openForm({ title: 'Move job', defs: [{ name: 'date', label: 'New date', type: 'date' }, { name: 'start_time', label: 'Start', type: 'time' }, { name: 'end_time', label: 'End', type: 'time' }], values: v, submit: async b => { try { return await api(`/api/admin/dispatch/visits/${id}/move`, { method: 'POST', json: b }); } catch (e) { if (/holiday/.test(e.message) && confirm(e.message)) return api(`/api/admin/dispatch/visits/${id}/move`, { method: 'POST', json: { ...b, allow_holiday: true } }); if (/conflicts/.test(e.message) && confirm(e.message + '\n\nMove anyway and remove the conflicting crew members?')) return api(`/api/admin/dispatch/visits/${id}/move`, { method: 'POST', json: { ...b, drop_conflicting: true } }); throw e; } }, after: r => { toast(r.dropped && r.dropped.length ? `Moved. Removed: ${r.dropped.join(', ')}` : 'Moved'); re(); } });
     $$('#drawerRoot [data-close]').forEach(el => el.onclick = closeDrawer);
   }
@@ -5577,7 +5599,7 @@
     $('#cmpReinsp').onclick = async () => { try { const r = await api(`/api/admin/quality/complaints/${id}/reinspection`, { method: 'POST', json: { inspection_id: Number($('#cmpInsp').value) } }); toast(r.passed ? 'Reinspection passed — confirm with the customer' : 'Reinspection failed — corrective action reopened', !r.passed); reload(); } catch (e) { toast(e.message, true); } };
     $$('#drawerRoot [data-acc]').forEach(b => b.onclick = async () => { try { await api(`/api/admin/quality/complaints/${id}/customer-contact`, { method: 'POST', json: { message: $('#cmpMsg').value, accepted: b.dataset.acc === 'yes' ? true : b.dataset.acc === 'no' ? false : undefined } }); toast('Recorded'); reload(); } catch (e) { toast(e.message, true); } });
     $$('#drawerRoot [data-to]').forEach(b => b.onclick = async () => { const to = b.dataset.to; const body = { to, root_cause: $('#cmpRoot').value, resolution_summary: $('#cmpRes').value };
-      if (['ESCALATED', 'ON_HOLD'].includes(to)) { const n = prompt('Why?'); if (!n) return; body.note = n; }
+      if (['ESCALATED', 'ON_HOLD'].includes(to)) { const n = await askText('Why?'); if (!n) return; body.note = n; }
       if (to === 'CLOSED' && !confirm(`Close ${c.number}? This ends the case.`)) return;
       try { await api(`/api/admin/quality/complaints/${id}/stage`, { method: 'POST', json: body }); toast('Updated'); reload(); } catch (e) { toast(e.message, true); } });
   }
@@ -5657,7 +5679,7 @@
     const msg = t => { $('#qMsg').textContent = t; $('#qMsg').hidden = !t; };
     const save = () => api('/api/admin/qc/inspections/' + r.id, { method: 'PATCH', json: { items, notes: $('#qNotes').value } });
     $('#qSave').onclick = async () => { try { const x = await save(); toast(`Saved · ${x.inspection.score == null ? 'not scored yet' : x.inspection.score + '%'}`); loadQuality(); } catch (e) { msg(e.message); } };
-    $('#qSign').onclick = async () => { try { await save(); const name = prompt('Type your full name to sign this inspection:'); if (!name) return; await api(`/api/admin/qc/inspections/${r.id}/sign`, { method: 'POST', json: { name } }); toast('Inspection signed'); closeDrawer(); qState.sel = r.id; loadQuality(); } catch (e) { msg(e.message); } };
+    $('#qSign').onclick = async () => { try { await save(); const name = await askText('Type your full name to sign this inspection:'); if (!name) return; await api(`/api/admin/qc/inspections/${r.id}/sign`, { method: 'POST', json: { name } }); toast('Inspection signed'); closeDrawer(); qState.sel = r.id; loadQuality(); } catch (e) { msg(e.message); } };
     $$('#drawerRoot [data-close]').forEach(el => el.onclick = closeDrawer);
   }
   function drawTemplates() {
@@ -6381,7 +6403,7 @@
     if ($('#emCopySum')) $('#emCopySum').onclick = () => { const t = $('#emView').innerText.split('AI Summary')[1] || ''; if (navigator.clipboard) navigator.clipboard.writeText(t.trim().slice(0, 2000)).then(() => toast('Summary copied'), () => toast('Select the text and copy it', true)); };
     if ($('#emFwdBtn')) $('#emFwdBtn').onclick = () => openEmailCompose({ subject: 'Fwd: ' + (m.subject || ''), body: '\n\n---- Forwarded ----\n' + (m.body || ''), customer_id: L && L.type === 'customer' ? L.id : undefined });
     if ($('#emNoteBtn')) $('#emNoteBtn').onclick = async () => {
-      const note = prompt('Add an internal note (the customer cannot see it)'); if (!note || !note.trim()) return;
+      const note = await askText('Add an internal note (the customer cannot see it)'); if (!note || !note.trim()) return;
       try { if (L && L.type === 'customer') await api('/api/admin/conversations/cust:' + L.id + '/note', { method: 'POST', json: { body: note.trim() } }); else if (L && L.type === 'lead') await api('/api/admin/conversations/lead:' + L.id + '/note', { method: 'POST', json: { body: note.trim() } }); else return toast('Link this email to a customer or lead first.', true); toast('Note saved'); }
       catch (err) { toast(err.message, true); }
     };
@@ -6450,7 +6472,7 @@
       const r = await api(`/api/admin/takeoffs/${id}/adjustments`, { method: 'PUT', json: body }); if (r.error) throw new Error(r.error); $('#prOut').innerHTML = draw(r.price); return r.price; };
     $('#prCalc').onclick = async () => { try { await save(); } catch (e) { toast(e.message, true); } };
     $$('#prForm input[type=checkbox]').forEach(c => c.onchange = () => save().catch(e => toast(e.message, true)));
-    $('#prEst').onclick = async () => { try { await save(); let cn = ''; if (!t.customer_id) { cn = prompt('This takeoff is not linked to a customer. Customer or company name for the estimate:'); if (!cn) return; } let r; try { r = await api(`/api/admin/takeoffs/${id}/estimate`, { method: 'POST', json: { customer_name: cn } }); } catch (e) { if (/revised|recheck/i.test(e.message) && confirm(e.message + '\n\nConfirm the quantities are still right and continue?')) r = await api(`/api/admin/takeoffs/${id}/estimate`, { method: 'POST', json: { customer_name: cn, acknowledge_stale: true } }); else throw e; }
+    $('#prEst').onclick = async () => { try { await save(); let cn = ''; if (!t.customer_id) { cn = await askText('This takeoff is not linked to a customer. Customer or company name for the estimate:'); if (!cn) return; } let r; try { r = await api(`/api/admin/takeoffs/${id}/estimate`, { method: 'POST', json: { customer_name: cn } }); } catch (e) { if (/revised|recheck/i.test(e.message) && confirm(e.message + '\n\nConfirm the quantities are still right and continue?')) r = await api(`/api/admin/takeoffs/${id}/estimate`, { method: 'POST', json: { customer_name: cn, acknowledge_stale: true } }); else throw e; }
       toast(r.updated ? `Draft estimate #${r.estimate_id} re-priced: ${money(r.total)}` : `Estimate #${r.estimate_id} created: ${money(r.total)}`); closeDrawer(); go('proposals'); openEstimate(r.estimate_id); } catch (e) { toast(e.message, true); } };
     const v = $('#prVer'); if (v) v.onclick = async () => { try { const r = await api(`/api/admin/takeoffs/${id}/version`, { method: 'POST' }); toast(`Version ${r.version} created on the current drawings. Recheck the quantities.`); closeDrawer(); loadTakeoffs(); openTakeoff((await api('/api/admin/takeoffs')).takeoffs.find(x => x.id === r.id), null); } catch (e) { toast(e.message, true); } };
     $$('#drawerRoot [data-close]').forEach(el => el.onclick = closeDrawer);
@@ -6504,7 +6526,7 @@
       try {
         if (!lines.length) throw new Error('Add at least one quantity first.');
         const saved = await save();
-        let cn = ''; if (!saved.customer_id) { cn = prompt('This takeoff is not linked to a customer. Customer or company name for the estimate:') || ''; if (!cn) throw new Error('Choose the customer on the takeoff (or enter a customer name) to create the estimate.'); }
+        let cn = ''; if (!saved.customer_id) { cn = await askText('This takeoff is not linked to a customer. Customer or company name for the estimate:') || ''; if (!cn) throw new Error('Choose the customer on the takeoff (or enter a customer name) to create the estimate.'); }
         let r; try { r = await api(`/api/admin/takeoffs/${saved.id}/estimate`, { method: 'POST', json: { customer_name: cn } }); }
         catch (e) { if (/revised|recheck/i.test(e.message) && confirm(e.message + '\n\nConfirm the quantities are still right and continue?')) r = await api(`/api/admin/takeoffs/${saved.id}/estimate`, { method: 'POST', json: { customer_name: cn, acknowledge_stale: true } }); else throw e; }
         toast(r.updated ? `Draft estimate #${r.estimate_id} re-priced` : `Estimate #${r.estimate_id} created from the takeoff`); closeDrawer(); go('proposals'); openEstimate(r.estimate_id);
@@ -6694,9 +6716,9 @@
       openDrawer({ title: isNew ? 'Create new item' : it.title, body: body(), footer: footer() });
       if (keep) { const f = $('#issForm'); Object.entries(keep).forEach(([k, val]) => { if (f.elements[k] && k !== 'type') f.elements[k].value = val; }); }
       wire();
-      if ($('#iCustUpd')) $('#iCustUpd').onclick = async () => { const message = prompt('Message to the customer (only this text is sent — internal notes are never included):', `Thank you for letting us know about "${it.title}". `); if (!message) return;
+      if ($('#iCustUpd')) $('#iCustUpd').onclick = async () => { const message = await askText('Message to the customer (only this text is sent — internal notes are never included):', `Thank you for letting us know about "${it.title}". `); if (!message) return;
         try { const r = await api(`/api/admin/issues/${it.id}/customer-update`, { method: 'POST', json: { message } }); toast('Update emailed to ' + r.to); closeDrawer(); openIssue(r.issue); if (typeof loadIssues === 'function') loadIssues(); } catch (e) { toast(e.message, true); } };
-      if ($('#iVisit')) $('#iVisit').onclick = async () => { const date = prompt('Date for the corrective visit (YYYY-MM-DD):', todayISO()); if (!date) return; const start_time = prompt('Start time (HH:MM, optional):', '08:00') || ''; const end_time = start_time ? (prompt('End time (HH:MM, optional):', '10:00') || '') : '';
+      if ($('#iVisit')) $('#iVisit').onclick = async () => { const date = await askText('Date for the corrective visit (YYYY-MM-DD):', todayISO()); if (!date) return; const start_time = await askText('Start time (HH:MM, optional):', '08:00') || ''; const end_time = start_time ? (await askText('End time (HH:MM, optional):', '10:00') || '') : '';
         try { const r = await api(`/api/admin/issues/${it.id}/schedule-visit`, { method: 'POST', json: { date, start_time, end_time } }); toast(`Corrective visit #${r.visit_id} scheduled for ${date} — assign the crew on the Schedule page`); closeDrawer(); openIssue(r.issue); } catch (e) { toast(e.message, true); } };
     };
     async function loadLinks() {
@@ -6910,20 +6932,20 @@
     box.querySelectorAll('[data-rproj]').forEach(b => b.onclick = () => openProject(Number(b.dataset.rproj), 'overview'));
     box.querySelectorAll('[data-rlink]').forEach(b => b.onclick = async () => {
       const url = location.origin + b.dataset.rlink;
-      try { await navigator.clipboard.writeText(url); toast('Approval link copied. Send it to the client.'); } catch { prompt('Copy this approval link and send it to the client:', url); }
+      try { await navigator.clipboard.writeText(url); toast('Approval link copied. Send it to the client.'); } catch { await askText('Copy this approval link and send it to the client:', url); }
     });
     box.querySelectorAll('[data-rprice]').forEach(b => b.onclick = async () => {
-      const amt = prompt('New price for this unit ($). The rate card price is kept if you leave it the same.', b.dataset.amt); if (amt === null) return;
-      const reason = Number(amt) === Number(b.dataset.amt) ? '' : (prompt('Why is the price different? The client sees this.') || '').trim();
+      const amt = await askText('New price for this unit ($). The rate card price is kept if you leave it the same.', b.dataset.amt); if (amt === null) return;
+      const reason = Number(amt) === Number(b.dataset.amt) ? '' : (await askText('Why is the price different? The client sees this.') || '').trim();
       if (Number(amt) !== Number(b.dataset.amt) && !reason) return toast('Give a reason for a different price.', true);
       try { await api(`/api/admin/unit-requests/${b.dataset.rprice}`, { method: 'PATCH', json: { amount: Number(amt), reason } }); toast('Price changed'); openProject(p.id, 'units'); } catch (e) { toast(e.message, true); }
     });
     box.querySelectorAll('[data-rappr]').forEach(b => b.onclick = async () => {
-      const method = (prompt('How was the approval given? Type: phone, email, or owner') || '').trim().toLowerCase();
+      const method = (await askText('How was the approval given? Type: phone, email, or owner') || '').trim().toLowerCase();
       if (!['phone', 'email', 'owner'].includes(method)) return toast('Choose phone, email, or owner.', true);
-      const by = (prompt(method === 'owner' ? 'Which owner approved it?' : 'Who gave the approval (name)?') || '').trim();
+      const by = (await askText(method === 'owner' ? 'Which owner approved it?' : 'Who gave the approval (name)?') || '').trim();
       if (!by) return toast('Say who approved it.', true);
-      const note = (prompt('Anything to note? (optional)') || '').trim();
+      const note = (await askText('Anything to note? (optional)') || '').trim();
       try { const out = await api(`/api/admin/unit-requests/${b.dataset.rappr}/approve`, { method: 'POST', json: { method, by, note } }); toast(out.invoice_id ? 'Approval recorded. The invoice is updated.' : 'Approval recorded.'); openProject(p.id, 'units'); } catch (e) { toast(e.message, true); }
     });
   }
@@ -6943,12 +6965,12 @@
     if (coForm) coForm.onsubmit = async ev => { ev.preventDefault(); try { await api(`/api/admin/contracts/${p.contract.id}/change-orders`, { method: 'POST', json: formObj(coForm) }); toast('Change order created. Send the approval link to the client.'); openProject(p.id, 'contract'); } catch (e) { toast(e.message, true); } };
     box.querySelectorAll('[data-cocopy]').forEach(b => b.onclick = async () => {
       const url = location.origin + b.dataset.cocopy;
-      try { await navigator.clipboard.writeText(url); toast('Approval link copied.'); } catch { prompt('Copy this approval link and send it to the client:', url); }
+      try { await navigator.clipboard.writeText(url); toast('Approval link copied.'); } catch { await askText('Copy this approval link and send it to the client:', url); }
     });
     box.querySelectorAll('[data-coappr]').forEach(b => b.onclick = async () => {
-      const method = (prompt('How was the approval given? Type: phone, email, or owner') || '').trim().toLowerCase();
+      const method = (await askText('How was the approval given? Type: phone, email, or owner') || '').trim().toLowerCase();
       if (!['phone', 'email', 'owner'].includes(method)) return toast('Choose phone, email, or owner.', true);
-      const by = (prompt(method === 'owner' ? 'Which owner approved it?' : 'Who gave the approval (name)?') || '').trim();
+      const by = (await askText(method === 'owner' ? 'Which owner approved it?' : 'Who gave the approval (name)?') || '').trim();
       if (!by) return toast('Say who approved it.', true);
       try { await api(`/api/admin/change-orders/${b.dataset.coappr}/approve`, { method: 'POST', json: { method, by, note: '' } }); toast('Approved. The contract price is updated.'); openProject(p.id, 'contract'); } catch (e) { toast(e.message, true); }
     });
@@ -7012,7 +7034,7 @@
     $$('#pjWork [data-wt]').forEach(b => b.onclick = () => { pj.wtab = b.dataset.wt; drawWork(); });
     // Merge: this project is the one that keeps the history. Pick the duplicate, see what would move, then confirm.
     if ($('#pjMerge')) $('#pjMerge').onclick = async () => {
-      const num = (prompt('Which duplicate project should merge into this one? Enter its project number, for example PJT-2026-1010.') || '').trim();
+      const num = (await askText('Which duplicate project should merge into this one? Enter its project number, for example PJT-2026-1010.') || '').trim();
       if (!num) return;
       let all; try { all = (await api('/api/admin/pm/projects')).projects || []; } catch (e) { return toast(e.message, true); }
       const dup = all.find(x => String(x.number || '').toLowerCase() === num.toLowerCase());
@@ -7323,7 +7345,7 @@
     });
     const vb = document.querySelector('#drawerRoot #voidInv');
     if (vb) vb.onclick = async () => {
-      const reason = (prompt('Why is this invoice being voided? The reason is kept on the history.') || '').trim();
+      const reason = (await askText('Why is this invoice being voided? The reason is kept on the history.') || '').trim();
       if (!reason) return toast('Give a reason to void the invoice.', true);
       if (!confirm('Void ' + inv.number + '? Customers keep the record, but the invoice no longer counts as owed. This cannot be undone from here.')) return;
       try {

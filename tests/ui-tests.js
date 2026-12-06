@@ -51,7 +51,7 @@ async function check(area, name, fn) {
     };
     const dom = await JSDOM.fromURL(B + url, {
       runScripts: 'dangerously', resources: 'usable', pretendToBeVisual: true, virtualConsole: vc,
-      beforeParse(w) { if (token) w.localStorage.setItem('bc_admin_token', token); w.fetch = pageFetch; w.confirm = () => true; w.prompt = (m, d) => d; w.alert = m => { w.__alert = m; }; w.scrollTo = () => { }; w.open = () => ({ document: { write() { }, close() { } } }); w.addEventListener('error', e => errors.push(url + ' ' + e.message)); w.addEventListener('unhandledrejection', e => errors.push(url + ' ' + (e.reason && e.reason.message))); }
+      beforeParse(w) { if (token) w.localStorage.setItem('bc_admin_token', token); w.fetch = pageFetch; w.confirm = () => true; w.prompt = (m, d) => d; w.setInterval(() => { const ta = w.document.querySelector('[data-ask] [data-yes]') && w.document.querySelector('[data-ask] textarea'); if (!ta || ta.dataset.answered) return; ta.dataset.answered = '1'; const card = ta.parentElement; const ans = w.prompt(card.querySelector('p').textContent, ta.value); if (ans === null || ans === undefined) card.querySelector('[data-no]').click(); else { ta.value = ans; card.querySelector('[data-yes]').click(); } }, 20); w.alert = m => { w.__alert = m; }; w.scrollTo = () => { }; w.open = () => ({ document: { write() { }, close() { } } }); w.addEventListener('error', e => errors.push(url + ' ' + e.message)); w.addEventListener('unhandledrejection', e => errors.push(url + ' ' + (e.reason && e.reason.message))); }
     });
     await sleep(1200); return dom.window;
   }
