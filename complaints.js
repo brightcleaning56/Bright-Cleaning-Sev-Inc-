@@ -198,6 +198,9 @@ module.exports = function mountComplaints(app, ctx) {
     if (!inspector(req)) return res.status(403).json({ error: 'Only an inspector, supervisor or manager can record reinspections.' });
     const insp = db.prepare('SELECT * FROM inspections WHERE id=?').get(Number((req.body || {}).inspection_id)); if (!insp) return res.status(404).json({ error: 'Inspection not found.' });
     if (!insp.signed_at) return block(res, 'The inspection must be completed and signed first.');
+    // A reinspection must be an inspection made after the corrective cleaning, not an older one that was already on file.
+    const lastFix = db.prepare("SELECT created_at FROM quality_complaint_actions WHERE complaint_id=? AND action_type='corrective_visit' ORDER BY id DESC LIMIT 1").get(c.id);
+    if (lastFix && String(insp.created_at || '') < String(lastFix.created_at || '')) return block(res, 'Choose an inspection made after the corrective cleaning. Older inspections cannot count as the reinspection.');
     const t = now(), passed = insp.passed === 1;
     db.prepare('INSERT INTO quality_complaint_actions(complaint_id,action_type,description,ref_type,ref_id,status,completed_at,notes,created_at) VALUES(?,?,?,?,?,?,?,?,?)').run(c.id, 'reinspection', `Reinspection #${insp.id} ${passed ? 'passed' : 'FAILED'}`, 'inspection', insp.id, passed ? 'Passed' : 'Failed', t, `score ${insp.score}`, t);
     const to = passed ? 'CUSTOMER_CONFIRMATION' : 'CORRECTIVE_ACTION';

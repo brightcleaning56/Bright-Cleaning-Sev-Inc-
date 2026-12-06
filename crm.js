@@ -102,6 +102,8 @@ module.exports = function mountCRM(app, ctx) {
     // The lead history of the leads this customer came from, so the history stays with the customer after conversion.
     p.lead_history = db.prepare('SELECT * FROM leads WHERE customer_id=? ORDER BY id').all(c.id).map(l => require('./leadlog').timeline(db, l, require('./bizdate').today()));
     // Invoice and payment figures are for owners, managers and office staff. Sales and supervisors still see the customer's proposals and contracts.
+    // Supervisors do not see the customer's proposals, estimates or contracts (sales and office roles still do).
+    if (p.role === 'supervisor') { p.proposals = []; p.contracts = []; p.estimates = []; }
     if (!['owner', 'manager', 'staff'].includes(p.role)) { p.invoices = []; p.payments = []; if (p.financials) { delete p.financials.invoiced; delete p.financials.collected; delete p.financials.outstanding; } }
     res.json(p);
   });

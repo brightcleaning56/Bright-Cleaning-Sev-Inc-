@@ -30,6 +30,8 @@ module.exports = function mountSuite(app, ctx) {
     const q = clean(req.query.q, 100);
     if (q.length < 2) return res.json({ results: [] });
     const like = `%${q.replace(/[%_]/g, m => '\\' + m)}%`;
+    // Supervisors see proposal numbers and status in search, but not the amounts.
+    const hideAmounts = !!roleOf && roleOf(who(req)) === 'supervisor';
     const run = (sql, map) => db.prepare(sql).all(...Array((sql.match(/\?/g) || []).length).fill(like)).map(map);
     const E = " ESCAPE '\\'";
     const results = [
@@ -38,7 +40,7 @@ module.exports = function mountSuite(app, ctx) {
       ...run(`SELECT id,name,company,email FROM customers WHERE name LIKE ?${E} OR company LIKE ?${E} OR email LIKE ?${E} OR phone LIKE ?${E} ORDER BY id DESC LIMIT 8`,
         r => ({ type: 'customer', id: r.id, title: r.company || r.name, sub: `Customer · ${r.email || ''}` })),
       ...run(`SELECT id,customer_name,project_name,status,proposal_total FROM estimates WHERE customer_name LIKE ?${E} OR company LIKE ?${E} OR project_name LIKE ?${E} ORDER BY id DESC LIMIT 8`,
-        r => ({ type: 'estimate', id: r.id, title: r.project_name || r.customer_name, sub: `Proposal #${r.id} · ${r.status} · $${Number(r.proposal_total || 0).toLocaleString('en-US')}` })),
+        r => ({ type: 'estimate', id: r.id, title: r.project_name || r.customer_name, sub: `Proposal #${r.id} · ${r.status}${hideAmounts ? '' : ' · $' + Number(r.proposal_total || 0).toLocaleString('en-US')}` })),
       ...run(`SELECT id,name,customer_name,status FROM projects WHERE name LIKE ?${E} OR customer_name LIKE ?${E} OR site_address LIKE ?${E} ORDER BY id DESC LIMIT 8`,
         r => ({ type: 'project', id: r.id, title: r.name || r.customer_name, sub: `Project · ${r.status}` })),
       ...run(`SELECT id,invoice_number,customer_name,status FROM invoices WHERE invoice_number LIKE ?${E} OR customer_name LIKE ?${E} OR company LIKE ?${E} ORDER BY id DESC LIMIT 8`,
