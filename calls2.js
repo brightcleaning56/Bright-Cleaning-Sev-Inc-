@@ -351,7 +351,8 @@ module.exports = function mountCalls(app, ctx) {
     const sid = clean(b.CallSid, 64), caller = e164(b.From) || clean(b.From, 40), cu = matchCustomer(caller);
     const hello = `Thanks for calling Bright Cleaning Sev Inc. This is the virtual assistant for Bright Cleaning Sev Inc., and this call may be recorded and transcribed. ${cu ? 'It looks like you are calling from a number we have on file. ' : ''}How can I help you today?`;
     db.prepare('INSERT OR IGNORE INTO ai_call_sessions(call_sid, caller, customer_id, reason, started_at, greeting) VALUES(?,?,?,?,?,?)').run(sid, caller, cu ? cu.id : null, reason, now(), hello);
-    return `<?xml version="1.0" encoding="UTF-8"?><Response>${gather(hello)}<Redirect method="POST">${base()}/api/webhooks/twilio/ai-turn</Redirect></Response>`;
+    // Record the whole AI conversation (the caller's audio), not just the speech-to-text transcript.
+    return `<?xml version="1.0" encoding="UTF-8"?><Response><Start><Recording recordingStatusCallback="${base()}/api/webhooks/twilio/recording"/></Start>${gather(hello)}<Redirect method="POST">${base()}/api/webhooks/twilio/ai-turn</Redirect></Response>`;
   }
   // When nobody answers and the mode is "no_answer" (or after hours), the AI takes the call instead of voicemail.
   ctx.aiTakeover = (b) => aiReady() && (aiMode() === 'no_answer' || aiMode() === 'always' || (aiMode() === 'after_hours' && !isOpen())) ? aiStart(b, 'no one answered') : null;
@@ -374,6 +375,7 @@ Goals: understand what the caller needs, collect the details the team needs, sav
 - Invoice, billing, account or pricing questions: do NOT discuss amounts or account details; use request_callback.
 - If they ask for a person, are upset, or there is an emergency: use transfer_to_human.
 Rules: never state or estimate prices, never promise dates, availability or crews, never approve or change contracts, never invent insurance, licenses or certifications. If unsure, say a team member will confirm. Do not read back personal or account information.
+- If a caller's answer conflicts with something they said earlier (for example they said home, then construction), do not switch to the new type yet. Ask one short question to confirm which it is (for example "Just to confirm, is this a home or a construction project?") and follow their answer to that question.
 Caller ID: ${cu ? `matches existing customer "${(cu.company || cu.name || '').replace(/"/g, '')}" (do not confirm account details; you may say you see they have worked with us)` : 'not a known customer'}. Caller number: ${sess.caller || 'unknown'}.
 Business hours: ${isOpen() ? 'open now' : 'currently closed'}.`;
   async function claudeTurn(messages, sys) {
@@ -595,7 +597,7 @@ Business hours: ${isOpen() ? 'open now' : 'currently closed'}.`;
       // Rings the phones to ring and the browser phone (admin open in a browser) so someone can answer.
       const num = phones.map(p => `<Number>${esc(p)}</Number>`).join('') + (softphone() ? '<Client>office</Client>' : '');
       if (lead) db.prepare("INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES('automation','callback connected','lead',?,?,?)").run(lead, 'caller pressed 1', new Date().toISOString());
-      return res.type('text/xml').send(`<?xml version="1.0" encoding="UTF-8"?><Response><Say voice="Polly.Joanna">Connecting you now.</Say><Dial callerId="${esc(twNumber())}" timeout="25" action="${base()}/api/webhooks/twilio/callback-dial?lead=${lead}">${num}</Dial></Response>`);
+      return res.type('text/xml').send(`<?xml version="1.0" encoding="UTF-8"?><Response><Say voice="Polly.Joanna">Connecting you now.</Say><Dial callerId="${esc(twNumber())}" timeout="25" record="record-from-answer" recordingStatusCallback="${base()}/api/webhooks/twilio/recording" action="${base()}/api/webhooks/twilio/callback-dial?lead=${lead}">${num}</Dial></Response>`);
     }
     res.type('text/xml').send('<?xml version="1.0" encoding="UTF-8"?><Response><Say voice="Polly.Joanna">Thank you. Our team will follow up. Goodbye.</Say></Response>');
   }));
