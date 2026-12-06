@@ -173,6 +173,15 @@ module.exports = function mountComplaints(app, ctx) {
     if (!String(c.root_cause || '').trim()) return block(res, 'Record the root cause before scheduling corrective work.');
     const b = req.body || {}; if (!/^\d{4}-\d{2}-\d{2}$/.test(String(b.date || ''))) return res.status(400).json({ error: 'Choose the date for the corrective cleaning.' });
     const ids = (Array.isArray(b.employee_ids) ? b.employee_ids : []).map(Number).filter(n => n > 0 && db.prepare('SELECT 1 FROM employees WHERE id=?').get(n));
+    // Crew on time off that day, or already on another job that day, cannot be booked for corrective work.
+    const clash = [];
+    for (const e of ids) {
+      const who_ = db.prepare('SELECT name FROM employees WHERE id=?').get(e) || { name: 'Crew member #' + e };
+      if (db.prepare('SELECT 1 FROM employee_timeoff WHERE employee_id=? AND start_date<=? AND end_date>=?').get(e, b.date, b.date)) clash.push(who_.name + ' is on time off that day');
+      else if (db.prepare("SELECT 1 FROM visit_crew vc JOIN visits v ON v.id=vc.visit_id WHERE vc.employee_id=? AND v.date=? AND v.status NOT IN ('Cancelled','Skipped')").get(e, b.date)) clash.push(who_.name + ' is already on another job that day');
+    }
+    if (clash.length) return block(res, 'Pick different crew or another day: ' + clash.join('; ') + '.');
+
     const t = now(), vid = db.prepare(`INSERT INTO visits(title,type,date,start_time,end_time,address,customer_id,project_id,notes,status,created_by,created_at,updated_at,issue_id) VALUES(?,?,?,?,?,?,?,?,?,'Scheduled',?,?,?,?)`)
       .run(`Corrective cleaning: ${number(c)}`, 'Corrective work', b.date, /^\d{2}:\d{2}$/.test(b.start_time || '') ? b.start_time : null, null, c.property || null, c.customer_id || null, c.project_id || null, `${clean(b.instructions, 2000) || ''}\n\nComplaint ${number(c)}: ${String(c.description || '').slice(0, 500)}\nRoot cause: ${c.root_cause}`.trim(), who(req), t, t, c.source_issue_id || null).lastInsertRowid;
     for (const e of ids) db.prepare('INSERT OR IGNORE INTO visit_crew(visit_id,employee_id,assigned_by,assigned_at) VALUES(?,?,?,?)').run(vid, e, who(req), t);

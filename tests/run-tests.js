@@ -4435,6 +4435,9 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     const ca = await req('POST', `/api/admin/quality/complaints/${c0.id}/stage`, { token: T, json: { to: 'CORRECTIVE_ACTION', root_cause: 'Crew skipped the floor scrubber step in suite 200' } });
     const cor = await req('POST', `/api/admin/quality/complaints/${c0.id}/corrective`, { token: T, json: { date: d(1), start_time: '18:00', employee_ids: [eid], instructions: 'Scrub suite 200 floors' } });
     const sched = (await req('GET', `/api/admin/visits?from=${d(0)}&to=${d(3)}`, { token: T })).data; const svis = (sched.visits || sched.items || []).find(x => x.id === cor.data.visit_id);
+    // The same crew member cannot be booked for a second job that day.
+    const busyCor = await req('POST', `/api/admin/quality/complaints/${c0.id}/corrective`, { token: T, json: { date: d(1), start_time: '19:00', employee_ids: [eid], instructions: 'Second job' } });
+    assert(busyCor.status >= 400 && /already on another job/.test(busyCor.data.error || ''), 'busy crew should be refused: ' + busyCor.status + ' ' + JSON.stringify(busyCor.data).slice(0, 200));
     // reinspection: failed then passed
     const tpl = (await req('GET', '/api/admin/qc/templates', { token: T })).data.templates[0];
     const mkInsp = async fail => { const i = (await req('POST', '/api/admin/qc/inspections', { token: T, json: { template_id: tpl.id, area: 'Suite 200', date: d(1), customer_id: cu } })).data.inspection; await req('PATCH', '/api/admin/qc/inspections/' + i.id, { token: T, json: { items: i.items.map((x, k) => ({ ...x, result: fail ? 'Fail' : 'Pass', note: fail ? 'Still streaked' : '' })) } }); await req('POST', `/api/admin/qc/inspections/${i.id}/sign`, { token: T, json: { name: 'Sam Supervisor' } }); return i.id; };
