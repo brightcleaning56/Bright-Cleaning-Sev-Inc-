@@ -123,6 +123,24 @@ module.exports = function (app, { db, auth, logAction, clean, roleOf, ops }) {
       if (rows.length) console.log(`New lead next steps spread across days: ${rows.length}.`);
     }
   } catch (e) { console.error('new lead next-step spread failed:', e.message); }
+  // Once: a New lead whose follow-up date has already passed was never picked up. Give it a new date the same way.
+  // It stays New: nobody has reached it yet.
+  try {
+    const done = db.prepare("SELECT 1 FROM app_migrations WHERE name='new_leads_overdue_v1'").get();
+    if (!done) {
+      const t = new Date().toISOString(), today = require('./bizdate').today();
+      const lp = require('./leadlog');
+      const rows = db.prepare("SELECT id, ai FROM leads WHERE status='New' AND customer_id IS NULL AND follow_up_date IS NOT NULL AND follow_up_date <> '' AND follow_up_date < ?").all(today);
+      for (const r of rows) {
+        const plan = lp.followUpPlan(db, r, today);
+        WE.leadSchedule(db, r.id, plan.date, 'system');
+        db.prepare("UPDATE leads SET follow_up_date=?, follow_up_note=?, updated_at=? WHERE id=?").run(plan.date, 'Overdue: rescheduled', t, r.id);
+        recompute(r.id);
+      }
+      db.prepare("INSERT INTO app_migrations(name,at) VALUES('new_leads_overdue_v1',?)").run(t);
+      if (rows.length) console.log(`Overdue New leads given a new follow-up date: ${rows.length}.`);
+    }
+  } catch (e) { console.error('overdue New lead set-up failed:', e.message); }
   // One place that clears a follow-up: the lead returns to its normal stage and its task is closed.
   const clearFollowUp = (lead, who) => {
     const t = new Date().toISOString();
@@ -134,7 +152,9 @@ module.exports = function (app, { db, auth, logAction, clean, roleOf, ops }) {
 
   // Any call, reply or callback touches the lead ("new" becomes "worked"). A follow-up date from a call uses the same
   // follow-up as the lead drawer, so it hides the lead and creates the task.
-  const touchLead = (id, followUp, note, who) => {
+  // opts.defaultIfMissing: when the lead has no follow-up yet, schedule one (the same spread rule as an emailed lead).
+  // Used by outreach a person or the system makes (dialing, callbacks, logged calls with no date), so the lead comes back.
+  const touchLead = (id, followUp, note, who, opts) => {
     const n = Number(id); if (!n) return;
     const t = new Date().toISOString();
     db.prepare("UPDATE leads SET stage = CASE WHEN stage = 'new' THEN 'worked' ELSE stage END, updated_at=? WHERE id=? AND status NOT IN ('Won','Lost','Archived')").run(t, n);
@@ -142,6 +162,10 @@ module.exports = function (app, { db, auth, logAction, clean, roleOf, ops }) {
     require('./leadlog').advanceOnOutreach(db, n);
     const lead = db.prepare('SELECT * FROM leads WHERE id=?').get(n);
     if (lead && validDate(followUp) && lead.follow_up_date !== followUp) scheduleFollowUp(lead, followUp, clean(note, 300) || 'Follow up after a call', who);
+    else if (lead && !validDate(followUp) && opts && opts.defaultIfMissing && !lead.follow_up_date && !['Won', 'Lost', 'Archived'].includes(lead.status)) {
+      const plan = require('./leadlog').followUpPlan(db, lead, require('./bizdate').today());
+      scheduleFollowUp(lead, plan.date, clean(note, 300) || 'Follow up after a call', who);
+    }
     else recompute(n);
   };
   // Clearing a call's follow-up clears the lead's follow-up too, but only when it is the same date (so a later follow-up is kept).

@@ -105,7 +105,7 @@ module.exports = function mountSuite(app, ctx) {
       pick(b.outcome, CALL.outcome, 'Answered'), purpose, clean(b.summary, 4000), isDate(b.follow_up_date) ? b.follow_up_date : null, who(req), now());
     { const digits = String(b.phone || '').replace(/\D/g, '').slice(-10);
       const target = leadId || (digits.length === 10 ? (db.prepare(`SELECT id FROM leads WHERE status NOT IN ('Won','Lost','Archived') AND substr(replace(replace(replace(replace(replace(replace(phone,'-',''),' ',''),'(',''),')',''),'+',''),'.',''), -10) = ? ORDER BY id DESC LIMIT 1`).get(digits) || {}).id : null);
-      if (target && app.locals.touchLead) app.locals.touchLead(target, isDate(b.follow_up_date) ? b.follow_up_date : null, b.summary, who(req)); }
+      if (target && app.locals.touchLead) app.locals.touchLead(target, isDate(b.follow_up_date) ? b.follow_up_date : null, b.summary, who(req), isDate(b.follow_up_date) ? undefined : { defaultIfMissing: true }); }
     logAction(req, 'logged', 'call', info.lastInsertRowid, `${purpose}: ${clean(b.company || b.contact_name || b.phone, 200)}`);
     res.status(201).json({ call: callRow(info.lastInsertRowid), lead_id: leadId });
   });
