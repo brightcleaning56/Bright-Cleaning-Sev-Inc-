@@ -1900,6 +1900,11 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     const msgs = (hist.data && hist.data.messages) || [];
     assert(msgs.some(m => m.sender_role === 'crew' && /more bags/.test(m.body) && m.employee_name === 'Project Msg Crew' && m.visit_title === 'Project msg job'), 'crew message should be in the project history, got ' + JSON.stringify(msgs).slice(0, 300));
     assert(msgs.some(m => m.sender_role === 'office' && /on the way/.test(m.body)), 'office reply should be in the project history');
+    assert((hist.data.project_crew || []).some(c => c.id === eid), 'crew on a job should be listed for messaging from the project');
+    const tagged = await req('POST', `/api/admin/crew-messages/${eid}`, { token: T, json: { body: 'Project note: keys in the lockbox', project_id: pid } });
+    assert(tagged.status === 201, 'office message tagged to the project should send: ' + tagged.status);
+    const hist2 = await req('GET', `/api/admin/pm/projects/${pid}`, { token: T });
+    assert((hist2.data.messages || []).some(m => /lockbox/.test(m.body)), 'a project-tagged office message should be in the project history');
     return 'crew message on a project job is in the project history with the sender and job; office reply too';
   });
 

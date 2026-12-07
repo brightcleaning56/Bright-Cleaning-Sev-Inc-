@@ -684,7 +684,10 @@ module.exports = function mountSched(app, ctx) {
     if (!body) return res.status(400).json({ error: 'Write a message first.' });
     const vid = req.body.visit_id ? Number(req.body.visit_id) || null : null;
     const cmId = db.prepare("INSERT INTO crew_messages(employee_id,visit_id,direction,body,created_at,seen_by_office,seen_by_crew) VALUES(?,?,'office',?,?,1,0)").run(e.id, vid, body, now()).lastInsertRowid;
-    const projectId = vid ? (db.prepare('SELECT project_id FROM visits WHERE id=?').get(vid) || {}).project_id || null : null;
+    // A job tags the message to its project; otherwise the office can tag a project directly (it must exist).
+    const jobProject = vid ? (db.prepare('SELECT project_id FROM visits WHERE id=?').get(vid) || {}).project_id || null : null;
+    const tagged = Number(req.body.project_id) || null;
+    const projectId = jobProject || (tagged && db.prepare('SELECT 1 FROM projects WHERE id=?').get(tagged) ? tagged : null);
     require('./conversations').mirror(db, { kind: 'crew', employeeId: e.id, role: 'office', senderRef: 'office', body, visitId: vid, projectId, legacyRef: 'crew:' + cmId });
     const how = await reachCrew(e, 'Message from the Bright Clean office', `${body}\n\nReply or see your jobs: ${SIGNIN_URL}`, `Bright Clean office: ${body.slice(0, 120)} Sign in: ${SIGNIN_URL}`);
     logAction(req, 'messaged crew', 'employee', e.id, body.slice(0, 80));
