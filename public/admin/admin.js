@@ -4540,6 +4540,26 @@
       '<h3 class="secth">Slowest routes (average ms)</h3>' + part(ins, d => table(d.slowest, [['Route', r => r.route], ['Who', r => r.kind], ['Requests', r => r.n], ['Avg ms', r => r.avg_ms]])) +
       '<h3 class="secth">Server errors by route (last 7 days)</h3>' + part(ins, d => table(d.server_errors, [['Route', r => r.route], ['Status', r => r.status], ['Times', r => r.n]])) +
       '<p class="muted" style="margin-top:10px">' + part(ins, d => 'Requests ' + d.totals.requests + ' · refused ' + d.totals.refused + ' · server errors ' + d.totals.server_errors + ' (last ' + d.days + ' days)') + '</p>';
+    box.insertAdjacentHTML('beforeend', '<div id="secPanel"></div>');
+    loadSecurityPanel();
+  }
+  // Sign-in security (owner only): failed sign-ins, locked accounts, blocked addresses, and a way to lift a block.
+  async function loadSecurityPanel() {
+    const box = document.getElementById('secPanel'); if (!box) return;
+    let d; try { d = await api('/api/admin/security'); } catch (e) { box.innerHTML = ''; return; }
+    const rows = (list, cols) => list.length ? '<div class="tablewrap"><table class="t"><thead><tr>' + cols.map(c => '<th>' + c[0] + '</th>').join('') + '</tr></thead><tbody>' + list.map(r => '<tr>' + cols.map(c => '<td>' + esc(c[1](r)) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>' : '<p class="muted">None.</p>';
+    box.innerHTML =
+      '<h3 class="secth">Sign-in security</h3>' +
+      '<p class="muted">Failed sign-ins in the last 24 hours: ' + esc(d.failed_sign_ins_24h) + '. Limits: lock an account after ' + esc(d.limits.lock_after_wrong_passwords) + ' wrong passwords for ' + esc(d.limits.lock_minutes) + ' minutes; block an address after ' + esc(d.limits.block_address_after_failed_sign_ins) + ' failed sign-ins in an hour; block a scanning address after ' + esc(d.limits.scanner_limit_404_in_10_min) + ' missing-page requests in 10 minutes.</p>' +
+      '<h4 class="secth">Locked accounts</h4>' + rows(d.locked_accounts, [['Email', r => r.email], ['Locked until', r => fmtWhen(r.locked_until)]]) +
+      '<h4 class="secth">Blocked addresses</h4>' + rows(d.blocked_addresses, [['Address', r => r.ip], ['Blocked until', r => fmtWhen(r.blocked_until)]]) +
+      '<h4 class="secth">Recent security events</h4>' + rows(d.events, [['When', r => fmtWhen(r.created_at)], ['Event', r => r.kind], ['Address', r => r.ip], ['Account', r => r.email], ['Detail', r => r.detail]]) +
+      '<form id="unblockForm" style="margin-top:10px"><input name="ip" placeholder="Address to unblock" maxlength="64"> <input name="email" placeholder="Email to unblock" maxlength="254"> <button class="btn" type="submit">Lift block</button> <span id="unblockMsg" class="muted"></span></form>';
+    $('#unblockForm').onsubmit = async ev => {
+      ev.preventDefault(); const m = $('#unblockMsg'); m.textContent = 'Working...';
+      try { await api('/api/admin/security/unblock', { method: 'POST', json: formObj(ev.target) }); m.textContent = 'Lifted.'; loadSecurityPanel(); }
+      catch (e) { m.textContent = e.message; }
+    };
   }
   async function loadSettings() {
     addSignOutEverywhere();
