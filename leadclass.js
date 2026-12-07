@@ -168,6 +168,7 @@ async function sendIntro(db, mailer, l) {
   try {
     const r = await mailer.sendMail({ from: process.env.FROM_EMAIL || process.env.SMTP_USER || 'info@brightclean.net', to: l.email, subject: draft.subject, text: draft.body, automated: true });
     if (r && r.suppressed) return { sent: false, reason: 'blocked: ' + r.reason };
+    try { db.prepare('INSERT INTO ai_outcomes(created_at,kind,ref_id,outcome,draft,final) VALUES(?,?,?,?,?,?)').run(new Date().toISOString(), 'intro', l.id, 'auto_sent', draft.body, draft.body); } catch { /* outcome log is optional */ }
     db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run('automation', 'sent introduction email', 'lead', l.id, draft.subject, new Date().toISOString());
     return { sent: true, subject: draft.subject };
   } catch (e) { return { sent: false, reason: e.message }; }

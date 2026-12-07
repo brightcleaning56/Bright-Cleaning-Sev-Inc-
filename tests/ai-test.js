@@ -416,6 +416,20 @@ async function check(name, fn) { try { const ev = await fn(); results.push({ nam
     assert(r.status === 200 && /Pricing is set after a walkthrough/.test(r.data.reply || '') && !/\$250/.test(r.data.reply || ''), JSON.stringify(r.data).slice(0, 300));
     return r.data.reply;
   });
+  await check('AI outcomes: the 90-day summary of sent, edited and automatic AI emails is available', async () => {
+    const r = await api('GET', '/api/admin/ai/outcomes', null, T);
+    assert(r.status === 200 && Array.isArray(r.data.counts) && r.data.days === 90, JSON.stringify(r.data).slice(0, 200));
+    return `${r.data.counts.length} outcome groups`;
+  });
+  await check('AI spend cap: once the monthly limit is reached, AI calls stop with a clear message', async () => {
+    const st = (await api('GET', '/api/admin/ai/status', null, T)).data;
+    assert(typeof st.spent_this_month === 'number' && st.monthly_cap_usd === 50, 'status fields: ' + JSON.stringify(st).slice(0, 200));
+    await api('PUT', '/api/admin/ai/settings', { ai_monthly_cap_usd: 0 }, T);
+    const r = await api('POST', '/api/admin/ai/calls/extract', { notes: 'Dana from Ridge called about a clean' }, T);
+    await api('PUT', '/api/admin/ai/settings', { ai_monthly_cap_usd: 50 }, T);
+    assert(r.status === 502 && /limit/.test(r.data.error || ''), JSON.stringify(r.data).slice(0, 200));
+    return r.data.error;
+  });
   child.kill(); fake.close();
   fs.writeFileSync(path.join(__dirname, 'ai-results.json'), JSON.stringify({ run_at: new Date().toISOString(), results }, null, 2));
   console.log(`${results.filter(r => r.status === 'PASS').length}/${results.length} passed`); process.exit(results.every(r => r.status === 'PASS') ? 0 : 1);

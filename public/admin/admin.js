@@ -4643,7 +4643,9 @@
   }
   async function loadAISettings() {
     const r = await api('/api/admin/ai/status'); aiStatus = r;
-    $('#aiState').innerHTML = r.enabled ? `<span class="badge green">On</span> Model: ${esc(r.model)}` : '<span class="badge amber">Off</span> Add ANTHROPIC_API_KEY in Render (Environment) to turn it on.';
+    $('#aiState').innerHTML = (r.enabled ? `<span class="badge green">On</span> Model: ${esc(r.model)}` : '<span class="badge amber">Off</span> Add ANTHROPIC_API_KEY in Render (Environment) to turn it on.')
+      + (r.monthly_cap_usd != null ? `<div class="muted" style="margin-top:6px">Spent this month: $${Number(r.spent_this_month || 0).toFixed(2)} of the $${Number(r.monthly_cap_usd).toFixed(2)} monthly limit. <button type="button" class="btn small ghost" id="aiCapBtn">Change limit</button></div>` : '');
+    const capBtn = $('#aiCapBtn'); if (capBtn) capBtn.onclick = async () => { const v = await askText('Monthly AI spending limit in US dollars. When it is reached, AI pauses until next month.', { value: String(r.monthly_cap_usd) }); if (v == null) return; const n = Number(v); if (!Number.isFinite(n) || n < 0) return toast('Enter a dollar amount, for example 50.', true); try { await api('/api/admin/ai/settings', { method: 'PUT', json: { ai_monthly_cap_usd: n } }); toast('Limit saved'); loadAISettings(); } catch (err) { toast(err.message, true); } };
     $('#aiAuto').checked = r.auto_triage; $('#aiInfo').checked = r.auto_request_info === true; $('#aiIntro').checked = r.auto_intro_email === true; $('#aiReply').checked = r.auto_customer_reply === true; $('#aiConfirm').checked = r.auto_appointment_confirm === true; $('#aiDraft').checked = r.auto_draft_estimates !== false;
   }
   [['#aiAuto', 'auto_triage'], ['#aiInfo', 'auto_request_info'], ['#aiIntro', 'auto_intro_email'], ['#aiReply', 'auto_customer_reply'], ['#aiConfirm', 'auto_appointment_confirm'], ['#aiDraft', 'auto_draft_estimates']].forEach(([sel, k]) => $(sel).addEventListener('change', async e => { try { await api('/api/admin/ai/settings', { method: 'PUT', json: { [k]: e.target.checked } }); toast('Saved'); } catch (err) { toast(err.message, true); } }));

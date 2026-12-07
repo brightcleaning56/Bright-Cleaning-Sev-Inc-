@@ -48,8 +48,12 @@ module.exports = function mountMonitoring(app, ctx) {
   const roleOk = req => { const e = String((req.user && req.user.email) || '').toLowerCase(), ow = String(adminEmail || '').toLowerCase(); if (ow && e === ow) return true; const r = db.prepare('SELECT role FROM admin_users WHERE lower(email)=?').get(e); return r && ['owner', 'manager'].includes(r.role); };
   app.get('/api/admin/system-health', auth, (req, res) => {
     if (!roleOk(req)) return res.status(403).json({ error: 'Only an owner or manager can view system health.' });
-    res.json({ errors: db.prepare('SELECT kind, method, path, status, message, count, first_at, last_at FROM app_errors ORDER BY last_at DESC LIMIT 50').all(),
-      csp: { enforced_scripts: process.env.CSP_ENFORCE_SCRIPTS === '1', reports: db.prepare('SELECT directive, blocked, page, sample, count, first_at, last_at FROM csp_reports ORDER BY last_at DESC LIMIT 50').all() } });
+    // Only the last 24 hours: older errors are fixed or stale and would make the screen look worse than it is.
+    const since = new Date(Date.now() - 864e5).toISOString();
+    res.json({ window_hours: 24,
+      errors: db.prepare('SELECT kind, method, path, status, message, count, first_at, last_at FROM app_errors WHERE last_at>=? ORDER BY last_at DESC LIMIT 50').all(since),
+      // server.js enforces script-src unless CSP_ENFORCE_SCRIPTS is set to 0 (the header in use is the source of truth).
+      csp: { enforced_scripts: process.env.CSP_ENFORCE_SCRIPTS !== '0', reports: db.prepare('SELECT directive, blocked, page, sample, count, first_at, last_at FROM csp_reports WHERE last_at>=? ORDER BY last_at DESC LIMIT 50').all(since) } });
   });
   app.get('/api/admin/email-undeliverable', auth, (req, res) => { const em0 = String((req.user && req.user.email) || '').toLowerCase(), ow0 = String(process.env.ADMIN_EMAIL || '').toLowerCase(); const role0 = (ow0 && em0 === ow0) ? 'owner' : ((db.prepare('SELECT role FROM admin_users WHERE lower(email)=?').get(em0) || {}).role || 'staff'); if (!['owner', 'manager'].includes(role0)) return res.status(403).json({ error: 'Only owners and managers can see undeliverable addresses.' }); try { res.json({ addresses: db.prepare('SELECT address, reason, last_at, count FROM email_undeliverable ORDER BY last_at DESC LIMIT 500').all() }); } catch { res.json({ addresses: [] }); } });
   // Usage and friction log: every API call is counted by route, who made it (crew, office or public) and the outcome.

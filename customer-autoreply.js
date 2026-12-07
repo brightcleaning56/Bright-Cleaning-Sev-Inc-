@@ -39,6 +39,7 @@ async function handle({ db, aiCall, mailer, msg, from = process.env.FROM_EMAIL |
   const r = await mailer.sendMail({ from, to: msg.from_addr, subject: subject.slice(0, 200), text: body + '\n\nBright Cleaning Sev Inc.', automated: true });
   if (r && r.suppressed) return { sent: false, reason: 'blocked: ' + r.reason };
   db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run('automation', 'sent automatic customer reply', 'customer', msg.customer_id, subject.slice(0, 200), new Date().toISOString());
+  try { db.prepare('INSERT INTO ai_outcomes(created_at,kind,ref_id,outcome,draft,final) VALUES(?,?,?,?,?,?)').run(new Date().toISOString(), 'customer_reply', msg.customer_id, 'auto_sent', body, body); } catch { /* outcome log is optional */ }
   return { sent: true };
 }
 

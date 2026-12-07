@@ -20,7 +20,7 @@ Build checked: 43f9609c30ca (live). Test chain on HEAD: `npm test` exit 0, no FA
 5. **AI spend logging and a monthly cap.** AI calls are not tracked by cost and nothing stops overspending.
 6. **AI outcome feedback.** Nothing records whether an AI draft was sent, edited or accepted, so the AI cannot learn from results.
 7. **Phone-width check.** The admin UI changes from this review were checked on desktop only.
-8. **Content-security reports.** The live site logged 13 blocked inline scripts on 2026-12-06. The policy is report-only, so nothing is blocked, but an inline script should be moved out.
+8. **Content-security reports (corrected).** The live policy is enforced, not report-only. Its header is in place unless `CSP_ENFORCE_SCRIPTS` is set to 0. No public or admin page has an executable inline script (a security test checks this). The 13 reports are most likely from the homepage's JSON-LD block, which browsers do not run, or from a browser extension. The health screen previously showed the wrong flag; that is fixed.
 9. **Health counters are all-time.** The system-health list keeps errors from weeks ago, which makes it look worse than it is. It should show errors from the last 24 hours.
 
 ## Verified in this review

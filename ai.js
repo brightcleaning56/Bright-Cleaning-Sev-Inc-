@@ -15,6 +15,15 @@ module.exports = function mountAI(app, ctx) {
   const dcols = db.prepare('PRAGMA table_info(documents)').all().map(c => c.name);
   if (!dcols.includes('analysis')) db.exec('ALTER TABLE documents ADD COLUMN analysis TEXT');
   db.exec(`CREATE TABLE IF NOT EXISTS ai_settings(key TEXT PRIMARY KEY, value TEXT)`);
+  // What happened to each AI-written email: sent as drafted, edited before sending, or sent automatically. Used to judge the AI's drafts.
+  db.exec(`CREATE TABLE IF NOT EXISTS ai_outcomes(id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL, kind TEXT NOT NULL, ref_id INTEGER, outcome TEXT NOT NULL, draft TEXT, final TEXT)`);
+  db.exec(`CREATE TABLE IF NOT EXISTS ai_usage(id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL, model TEXT, input_tokens INTEGER, output_tokens INTEGER, cost_usd REAL)`);
+  // Spend control. Costs are estimates in USD per million tokens; override with AI_PRICE_IN_PER_M / AI_PRICE_OUT_PER_M if rates change.
+  const PRICE_IN = () => Number(process.env.AI_PRICE_IN_PER_M) || 3, PRICE_OUT = () => Number(process.env.AI_PRICE_OUT_PER_M) || 15;
+  const monthStart = () => { const d = new Date(); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)).toISOString(); };
+  const spentThisMonth = () => Number(db.prepare('SELECT COALESCE(SUM(cost_usd),0) s FROM ai_usage WHERE created_at>=?').get(monthStart()).s) || 0;
+  // Monthly cap in USD. Default $50 until the owner sets another value in AI settings.
+  const monthlyCap = () => { const r = db.prepare("SELECT value FROM ai_settings WHERE key='ai_monthly_cap_usd'").get(); const n = r ? Number(r.value) : NaN; return Number.isFinite(n) && n >= 0 ? n : 50; };
   const setting = (k, d) => { const r = db.prepare('SELECT value FROM ai_settings WHERE key=?').get(k); return r ? r.value === '1' : d; };
   const logRun = (kind, ref, status, detail) => {
     try { db.prepare('INSERT INTO automation_log(kind,ref_id,stage,sent_to,status,detail,created_at) VALUES(?,?,?,?,?,?,?)').run(kind, ref, 'ai', null, status, String(detail || '').slice(0, 500), now()); } catch { /* table shape differs: ignore */ }
@@ -25,6 +34,8 @@ Never invent prices, rates, availability, insurance, licenses, certifications or
 
   async function call(messages, system, maxTokens = 1500) {
     if (!key()) { const e = new Error('AI is off: add ANTHROPIC_API_KEY in Render to turn it on.'); e.code = 'AI_OFF'; throw e; }
+    const cap = monthlyCap(), spent = spentThisMonth();
+    if (spent >= cap) { const e = new Error(`AI is paused for the rest of this month: spending reached the $${cap} limit ($${spent.toFixed(2)} used). The owner can raise the limit in AI settings.`); e.code = 'AI_CAP'; throw e; }
     // A stalled request must not hang the caller: give up after AI_TIMEOUT_MS (default 30 s).
     const ctl = new AbortController(), limit = Number(process.env.AI_TIMEOUT_MS) || 30000, timer = setTimeout(() => ctl.abort(), limit);
     let r, j;
@@ -44,6 +55,10 @@ Never invent prices, rates, availability, insurance, licenses, certifications or
       if (r.status === 401 || /invalid x-api-key/i.test(raw)) { const e = new Error('AI is off: the ANTHROPIC_API_KEY set in Render was rejected by Anthropic. The owner replaces it with a valid key in Render, then AI works again.'); e.code = 'AI_KEY'; throw e; }
       throw new Error(`AI request failed (${r.status}): ${raw}`);
     }
+    // Record what this call cost. A missing usage block still counts as a call at the average rate, so spend is never undercounted to zero.
+    const inT = Number((j.usage || {}).input_tokens) || 0, outT = Number((j.usage || {}).output_tokens) || 0;
+    const cost = (inT * PRICE_IN() + outT * PRICE_OUT()) / 1e6;
+    try { db.prepare('INSERT INTO ai_usage(created_at,model,input_tokens,output_tokens,cost_usd) VALUES(?,?,?,?,?)').run(new Date().toISOString(), String(j.model || model()), inT, outT, cost); } catch (e) { console.error('ai usage log failed', e.message); }
     const text = (j.content || []).filter(c => c.type === 'text').map(c => c.text).join('\n');
     return text;
   }
@@ -170,8 +185,14 @@ Only report numbers you can trace to a sheet. Never invent quantities; leave the
 
   // ---------- Routes ----------
   const fail = (res, e) => res.status(e.code === 'AI_OFF' ? 503 : 502).json({ error: e.message, ai_off: e.code === 'AI_OFF' });
-  app.get('/api/admin/ai/status', auth, (req, res) => res.json({ enabled: !!key(), model: model(), auto_triage: setting('auto_triage', true), auto_request_info: setting('auto_request_info', false), auto_draft_estimates: setting('auto_draft_estimates', true), auto_intro_email: setting('auto_intro_email', false), auto_customer_reply: setting('auto_customer_reply', false), auto_appointment_confirm: setting('auto_appointment_confirm', false) }));
+  // What happened to AI-written emails over the last 90 days: sent as drafted, edited, or sent automatically.
+  app.get('/api/admin/ai/outcomes', auth, (req, res) => {
+    const since = new Date(Date.now() - 90 * 864e5).toISOString();
+    res.json({ days: 90, counts: db.prepare('SELECT kind, outcome, COUNT(*) n FROM ai_outcomes WHERE created_at>=? GROUP BY kind, outcome ORDER BY kind, outcome').all(since) });
+  });
+  app.get('/api/admin/ai/status', auth,(req, res) => res.json({ enabled: !!key(), model: model(), auto_triage: setting('auto_triage', true), auto_request_info: setting('auto_request_info', false), auto_draft_estimates: setting('auto_draft_estimates', true), auto_intro_email: setting('auto_intro_email', false), auto_customer_reply: setting('auto_customer_reply', false), auto_appointment_confirm: setting('auto_appointment_confirm', false), spent_this_month: Math.round(spentThisMonth() * 100) / 100, monthly_cap_usd: monthlyCap() }));
   app.put('/api/admin/ai/settings', auth, (req, res) => {
+    if ('ai_monthly_cap_usd' in (req.body || {})) { const n = Number(req.body.ai_monthly_cap_usd); if (Number.isFinite(n) && n >= 0) db.prepare("INSERT INTO ai_settings(key,value) VALUES('ai_monthly_cap_usd',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(n)); }
     for (const k of ['auto_triage', 'auto_request_info', 'auto_draft_estimates', 'auto_intro_email', 'auto_customer_reply', 'auto_appointment_confirm']) if (k in (req.body || {})) db.prepare("INSERT INTO ai_settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(k, req.body[k] ? '1' : '0');
     logAction(req, 'changed', 'ai settings', 0, `auto_triage ${!!req.body.auto_triage}`);
     res.json({ enabled: !!key(), model: model(), auto_triage: setting('auto_triage', true), auto_request_info: setting('auto_request_info', false), auto_draft_estimates: setting('auto_draft_estimates', true) });
@@ -375,7 +396,9 @@ Only report what you can read on a sheet, and always give the sheet. Never guess
     // The reply names the person who sent it (name and role), so the customer and the team know who wrote it.
     const sender = (() => { const em = String((req.user && req.user.email) || '').toLowerCase(); const row = db.prepare('SELECT name, role FROM admin_users WHERE lower(email)=?').get(em); const owner = em && process.env.ADMIN_EMAIL && em === String(process.env.ADMIN_EMAIL).toLowerCase(); const name = owner ? (process.env.ADMIN_NAME || 'Eric Moore') : ((row && row.name) || em); const role = owner ? 'Owner' : ({ owner: 'Owner', manager: 'Manager', supervisor: 'Supervisor', inspector: 'Inspector', sales: 'Sales', staff: 'Office staff' }[(row && row.role) || 'staff'] || 'Staff'); return `${name}, ${role}`; })();
     const signed = `${body}\n\nSent by ${sender}, ${COMPANY_NAME}`;
-    try { await mailer.sendMail({ from: process.env.FROM_EMAIL || process.env.SMTP_USER || 'info@brightclean.net', to: l.email, subject, text: signed }); if (app.locals.setLeadWaiting) app.locals.setLeadWaiting(l.id); }
+    try { await mailer.sendMail({ from: process.env.FROM_EMAIL || process.env.SMTP_USER || 'info@brightclean.net', to: l.email, subject, text: signed }); if (app.locals.setLeadWaiting) app.locals.setLeadWaiting(l.id);
+      // Record whether the person sent the AI's draft as written or edited it first.
+      try { const prev = l.ai ? JSON.parse(l.ai) : null; if (prev && prev.reply_body) db.prepare('INSERT INTO ai_outcomes(created_at,kind,ref_id,outcome,draft,final) VALUES(?,?,?,?,?,?)').run(now(), 'lead_reply', l.id, String(prev.reply_body).trim() === body.trim() ? 'sent_as_drafted' : 'edited', String(prev.reply_body), body); } catch (e) { console.error('ai outcome log failed', e.message); } }
     catch (e) {
       // Postmark refuses addresses that bounced or unsubscribed earlier (code 406). Say so plainly; nothing was sent.
       if (/code (406|300)|inactive|invalid email|recipient.*(rejected|suppress)/i.test(String(e.message || '')))
