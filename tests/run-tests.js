@@ -2504,6 +2504,19 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     assert(add.status < 300 && row && row.time.total_minutes === 90, JSON.stringify({ add: add.status, time: row && row.time, n: (me.history || []).length }));
     return 'job left Scheduled after the crew member clocked 90 min lists in their history';
   });
+  await check('Schedule', 'Crew clock-in and clock-out on an unfinished job show in their history', async () => {
+    const { a } = globalThis.__sch;
+    const link = (await req('GET', `/api/admin/employees/${a.id}/link`, { token: T })).data.url;
+    const tok = link.split('/').pop();
+    const vc = vid(await mkVisit('Crew clock job', '2026-12-06', '08:00', '10:00'));
+    const asg = await req('POST', `/api/admin/dispatch/visits/${vc}/crew`, { token: T, json: { employee_id: a.id } });
+    const ci = await req('POST', `/api/crew/${tok}/jobs/${vc}/checkin`, { json: {} });
+    const co = await req('POST', `/api/crew/${tok}/jobs/${vc}/checkout`, { json: {} });
+    const me = (await req('GET', `/api/crew/${tok}?date=2026-12-07`)).data;
+    const row = (me.history || []).find(h => h.id === vc);
+    assert(asg.status < 300 && ci.status === 200 && co.status === 200 && row && row.status !== 'Done' && row.time.entries.length === 1 && !!row.time.entries[0].clock_out, JSON.stringify({ asg: asg.status, ci: ci.status, co: co.status, row: row && { status: row.status, entries: row.time.entries } }));
+    return 'a real check-in and check-out on a job not marked Done lists in history';
+  });
   await check('Schedule', 'Crew link: sees only own dispatched jobs, no prices; check-in/out records time; checklist gates completion; incident reaches Issues; approved time posts labor cost to the project', async () => {
     const { a, v1 } = globalThis.__sch;
     const link = (await req('GET', `/api/admin/employees/${a.id}/link`, { token: T })).data.url;
