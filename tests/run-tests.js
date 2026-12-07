@@ -1877,6 +1877,32 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     return 'submit needs before and after photos; complete waits for approval; return needs a note; crew and office messages both ways';
   });
 
+  await check('Crew project messages', 'A crew message about a project job is tagged to the project and shows in its history; the office reply shows there too', async () => {
+    const emp = await req('POST', '/api/admin/employees', { token: T, json: { name: 'Project Msg Crew', email: 'project.msg@t.test', phone: '5155550134', role: 'Cleaner' } });
+    const eid = emp.data.id || (emp.data.employee && emp.data.employee.id);
+    assert(eid, 'employee not created: ' + emp.status);
+    const row = ((await req('GET', '/api/admin/employees', { token: T })).data.employees || []).find(x => x.id === eid);
+    assert(row && row.crew_link, 'crew link missing');
+    const tk = row.crew_link.split('/').pop();
+    const pdb = new Database(path.join(dataDir, 'brightclean.db'));
+    const pid = Number(pdb.prepare("INSERT INTO projects(name,customer_name,status,created_at) VALUES('Project message test','Test Builder',?,?)").run('In Progress', new Date().toISOString()).lastInsertRowid);
+    pdb.close();
+    const today = require('../bizdate').today();
+    const vis = await req('POST', '/api/admin/visits', { token: T, json: { title: 'Project msg job', date: today, start_time: '13:00', end_time: '14:00', address: '3 Project Rd', project_id: pid } });
+    const vid = vis.data.id || (vis.data.visit && vis.data.visit.id);
+    assert(vid, 'visit not created: ' + vis.status);
+    await req('POST', '/api/admin/dispatch/visits/' + vid + '/crew', { token: T, json: { employee_id: eid } });
+    const sent = await req('POST', `/api/crew/${tk}/messages`, { json: { body: 'Level 2 needs more bags', visit_id: vid } });
+    assert(sent.status === 201, 'crew message on a project job should send: ' + sent.status + ' ' + JSON.stringify(sent.data));
+    const reply = await req('POST', `/api/admin/crew-messages/${eid}`, { token: T, json: { body: 'Bags on the way', visit_id: vid } });
+    assert(reply.status === 201, 'office reply on the job should send: ' + reply.status);
+    const hist = await req('GET', `/api/admin/pm/projects/${pid}`, { token: T });
+    const msgs = (hist.data && hist.data.messages) || [];
+    assert(msgs.some(m => m.sender_role === 'crew' && /more bags/.test(m.body) && m.employee_name === 'Project Msg Crew' && m.visit_title === 'Project msg job'), 'crew message should be in the project history, got ' + JSON.stringify(msgs).slice(0, 300));
+    assert(msgs.some(m => m.sender_role === 'office' && /on the way/.test(m.body)), 'office reply should be in the project history');
+    return 'crew message on a project job is in the project history with the sender and job; office reply too';
+  });
+
   await check('Audit fixes', 'Marking a proposal Sent by hand runs the same insurance check as Send; the extra-fields route answers 404 for unknown tables', async () => {
     const e = await est({});
     const put = await req('PUT', '/api/admin/estimates/' + e.id + '/insurance', { token: T, json: { required: ['general_liability'] } });
