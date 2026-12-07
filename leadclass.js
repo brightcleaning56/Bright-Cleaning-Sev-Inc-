@@ -198,12 +198,80 @@ function startIntroSweep(db, getMailer, isOn, afterSend) {
   return sweep;
 }
 
+// Follow-ups, on their own. A lead that has already had an email from us, whose follow-up date has come, gets one short
+// check-in. Limits: at most 10 follow-up emails in any 24 hours, at most 3 per lead, at least 2 days since the last email
+// to that lead, and only leads that passed the same source and contact checks as the introduction. The text has no price
+// and no commitment; it asks for a call, a walkthrough, or a reply. A lead past its third follow-up is left for a person.
+const FOLLOWUP_MAX_PER_DAY = 10, FOLLOWUP_MAX_PER_LEAD = 3, FOLLOWUP_MIN_GAP_HOURS = 48;
+const FOLLOWUP_WINDOW_DAYS = 60;
+function followUpDraft(l) {
+  const first = String(l.contact_name || '').trim().split(/\s+/)[0] || '';
+  const hi = first && /^[A-Za-z][A-Za-z'-]{1,30}$/.test(first) ? `Hi ${first},` : 'Hello,';
+  const co = String(l.company || '').trim();
+  return {
+    subject: `${COMPANY.name}: following up${co ? ' for ' + co : ''}`,
+    body: `${hi}\n\nWe are following up on your cleaning request. We are still glad to help, and we want to make sure we have the details right before we plan the work.\n\nWould a short call or a walkthrough this week work for you? Just reply to this email with a day and time that suits you.\n\n${COMPANY.name}`
+  };
+}
+async function sendFollowUp(db, mailer, l, touch) {
+  const c = contactCheck(l);
+  if (!c.complete || c.recipient_type !== 'person') return { sent: false, reason: 'contact incomplete' };
+  if (!autoIntroAllowed(l)) return { sent: false, reason: 'not an eligible source' };
+  const sentCount = db.prepare("SELECT COUNT(*) n FROM email_log WHERE lower(to_addr)=lower(?) AND status='sent'").get(l.email).n;
+  if (sentCount === 0) return { sent: false, reason: 'no earlier email to follow up on' };
+  const followUps = db.prepare("SELECT COUNT(*) n FROM audit_log WHERE entity='lead' AND entity_id=? AND action='sent follow-up email'").get(l.id).n;
+  if (followUps >= FOLLOWUP_MAX_PER_LEAD) return { sent: false, reason: 'third follow-up reached; a person follows up' };
+  const last = db.prepare("SELECT MAX(created_at) t FROM email_log WHERE lower(to_addr)=lower(?) AND status='sent'").get(l.email).t;
+  if (last && Date.now() - new Date(last).getTime() < FOLLOWUP_MIN_GAP_HOURS * 36e5) return { sent: false, reason: 'emailed too recently' };
+  const draft = followUpDraft(l);
+  if (!introIsSafe(draft)) return { sent: false, reason: 'price guard' };
+  try {
+    const r = await mailer.sendMail({ from: process.env.FROM_EMAIL || process.env.SMTP_USER || 'info@brightclean.net', to: l.email, subject: draft.subject, text: draft.body, automated: true });
+    if (r && r.suppressed) return { sent: false, reason: 'blocked: ' + r.reason };
+    db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run('automation', 'sent follow-up email', 'lead', l.id, draft.subject, new Date().toISOString());
+    // Schedule the next check (a new date, spread across days), so the lead comes back on its own.
+    try { if (touch) { const plan = require('./leadlog').followUpPlan(db, l, require('./bizdate').today()); touch(l.id, plan.date, 'Follow-up email sent: ' + draft.subject, 'automation'); } }
+    catch (e) { console.error('follow-up date not set:', e.message); }
+    return { sent: true, subject: draft.subject };
+  } catch (e) { return { sent: false, reason: e.message }; }
+}
+function startFollowUpSweep(db, getMailer, isOn, touch) {
+  let busy = false;
+  const sweep = async () => {
+    if (busy || !isOn()) return;
+    busy = true;
+    try {
+      const m = getMailer && getMailer(); if (!m) return;
+      const day = new Date(Date.now() - 864e5).toISOString();
+      const sentToday = db.prepare("SELECT COUNT(*) n FROM audit_log WHERE action='sent follow-up email' AND created_at>=?").get(day).n;
+      let budget = FOLLOWUP_MAX_PER_DAY - sentToday;
+      if (budget <= 0) return;
+      const since = new Date(Date.now() - FOLLOWUP_WINDOW_DAYS * 864e5).toISOString();
+      const today = require('./bizdate').today();
+      const rows = db.prepare("SELECT * FROM leads WHERE status IN ('New','In Review') AND customer_id IS NULL AND follow_up_date IS NOT NULL AND follow_up_date<>'' AND follow_up_date<=? AND email IS NOT NULL AND email<>'' AND created_at>=? ORDER BY follow_up_date, id LIMIT 100").all(today, since);
+      for (const l of rows) {
+        if (budget <= 0) break;
+        if (/\btest\b/i.test(`${l.contact_name || ''} ${l.company || ''}`)) continue;
+        if ((await sendFollowUp(db, m, l, touch)).sent) budget--;
+      }
+    } catch (e) { console.error('follow-up sweep failed:', e.message); }
+    finally { busy = false; }
+  };
+  const t = setInterval(sweep, Number(process.env.INTRO_SWEEP_MS) || 600000);
+  t.unref();
+  return sweep;
+}
+
 function mount(app, ctx) {
   const { db, auth, getMailer, logAction } = ctx;
   const introOn = () => { const r = db.prepare("SELECT value FROM ai_settings WHERE key='auto_intro_email'").get(); return r ? r.value === '1' : false; };
   const { markContacted } = require('./leadlog');
   const afterSend = (lead, subject) => markContacted(db, app, lead.id, 'Intro email sent: ' + subject, 'System');
   if (process.env.INTRO_SWEEP_MS !== '0') startIntroSweep(db, getMailer, introOn, afterSend);
+  // Follow-ups are on by default (owner decision). Turn off with the setting auto_followup_email = 0.
+  const followUpOn = () => { try { const r = db.prepare("SELECT value FROM ai_settings WHERE key='auto_followup_email'").get(); return r ? r.value === '1' : true; } catch { return true; } };
+  const touchFromApp = (...a) => app.locals.touchLead && app.locals.touchLead(...a);
+  if (process.env.INTRO_SWEEP_MS !== '0') startFollowUpSweep(db, getMailer, followUpOn, touchFromApp);
   const leadOf = id => db.prepare('SELECT * FROM leads WHERE id=?').get(Number(id));
   const priorSends = email => email ? db.prepare("SELECT COUNT(*) n FROM email_log WHERE lower(to_addr)=lower(?) AND status='sent'").get(email).n : 0;
 
@@ -250,4 +318,4 @@ function mount(app, ctx) {
   });
 }
 
-module.exports = { classify, segmentOf, intentOf, recipientOf, permittedAction, draftFor, contactCheck, introIsSafe, sendIntro, startIntroSweep, JOB_INBOX, SEGMENTS, mount };
+module.exports = { classify, segmentOf, intentOf, recipientOf, permittedAction, draftFor, contactCheck, introIsSafe, sendIntro, startIntroSweep, sendFollowUp, followUpDraft, startFollowUpSweep, JOB_INBOX, SEGMENTS, mount };
