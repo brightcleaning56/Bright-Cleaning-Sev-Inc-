@@ -657,6 +657,7 @@
     let list = [];
     try { list = (await get(`/api/crew/${token}/messages`)).messages || []; }
     catch (e) { box.innerHTML = `<h1 style="font-size:22px;margin:4px 0 10px">Messages</h1><div class="msg err">${esc(isOffline(e) ? 'Messages need signal. Connect to read and send messages.' : e.message)}</div>`; return; }
+    lastUnread = 0; showUnread(0); // opening the thread marks the office messages read on the server
     const jobs = d ? d.jobs : [];
     box.innerHTML = `<h1 style="font-size:22px;margin:4px 0 4px">Messages</h1><p class="muted">Messages go straight to the office. Pick a job if your message is about one.</p>
       <div class="card">${list.length ? list.map(m => `<div class="bubble ${m.direction === 'crew' ? 'me' : 'office'}"><small>${m.direction === 'crew' ? 'You' : 'Office'} · ${esc(hm(m.created_at))}</small><div>${esc(m.body)}</div></div>`).join('') : '<p class="muted">No messages yet.</p>'}</div>
@@ -670,6 +671,27 @@
       try { await post(`/api/crew/${token}/messages`, { body, visit_id: vid ? Number(vid) : null }); say('Message sent to the office.', true); loadMessages(); }
       catch (e) { say(isOffline(e) ? 'Messages need signal. Try again when you are connected.' : e.message); }
     };
+  }
+
+  // New office messages: a count on the Messages tab, and a notice when one arrives while the crew member is on another screen.
+  let lastUnread = 0;
+  function showUnread(n) {
+    const tab = document.querySelector('[data-view="messages"]'); if (!tab) return;
+    let dot = tab.querySelector('.unread-dot');
+    if (!n) { if (dot) dot.remove(); return; }
+    if (!dot) {
+      dot = document.createElement('span'); dot.className = 'unread-dot'; dot.setAttribute('aria-label', 'unread messages');
+      dot.style.cssText = 'display:inline-block;min-width:18px;padding:0 5px;margin-left:4px;border-radius:9px;background:#b3261e;color:#fff;font-size:12px;line-height:18px;text-align:center';
+      tab.appendChild(dot);
+    }
+    dot.textContent = String(n);
+  }
+  async function checkMessages() {
+    if (document.hidden || !navigator.onLine) return;
+    let n = 0;
+    try { n = Number((await get(`/api/crew/${token}/messages/unread`)).unread) || 0; } catch { return; } // quietly skip if signed out or offline
+    if (n > lastUnread && view !== 'messages') say(`${n === 1 ? 'A new message' : n + ' new messages'} from the office. Tap Messages to read ${n === 1 ? 'it' : 'them'}.`, true);
+    lastUnread = n; showUnread(n);
   }
 
   // Navigation: the tab bar, the quick actions and the Today / Upcoming / Completed switch
@@ -700,6 +722,9 @@
   const quietRefresh = () => { if (!document.hidden && navigator.onLine && !typing() && !flushing) refresh().catch(() => {}); };
   document.addEventListener('visibilitychange', quietRefresh);
   setInterval(quietRefresh, 120000);
+  setInterval(checkMessages, 60000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkMessages(); });
+  checkMessages();
   window.addEventListener('online', async () => { await flush(); await refresh(); flushPhotos(); });
   setInterval(() => { if (queue().length) flush().then(banner); flushPhotos(); }, 30000);
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/crew-sw.js').catch(() => { /* the page works without it */ });

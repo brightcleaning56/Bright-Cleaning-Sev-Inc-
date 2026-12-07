@@ -656,6 +656,12 @@ module.exports = function mountSched(app, ctx) {
   };
   app.get(['/api/crew/:token/messages', '/api/crew/me/messages'], msgGet);
   app.post(['/api/crew/:token/messages', '/api/crew/me/messages'], msgPost);
+  // Office messages the crew member has not opened yet, for the badge on the Messages tab. Does not mark them read.
+  const msgUnread = (req, res) => {
+    const e = crewAuth(req, res); if (!e) return;
+    res.json({ unread: require('./conversations').crewUnread(db, e.id) });
+  };
+  app.get(['/api/crew/:token/messages/unread', '/api/crew/me/messages/unread'], msgUnread);
 
   // Office side: the list of crew conversations, one thread, and a reply
   app.get('/api/admin/crew-messages', auth, (req, res) => {

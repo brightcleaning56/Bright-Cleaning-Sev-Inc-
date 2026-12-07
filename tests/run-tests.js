@@ -1867,8 +1867,12 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     assert(th && th.unread === 1, 'office should see one unread message');
     const reply = await req('POST', `/api/admin/crew-messages/${eid}`, { token: T, json: { body: 'Thanks, keep going' } });
     assert(reply.status === 201, 'office reply should send: ' + reply.status);
+    const badge = await req('GET', `/api/crew/${tk}/messages/unread`);
+    assert(badge.status === 200 && badge.data.unread === 1, 'crew should see one unread office message, got ' + JSON.stringify(badge.data));
     const mine = await req('GET', `/api/crew/${tk}/messages`);
     assert((mine.data.messages || []).some(m => m.direction === 'office' && /keep going/.test(m.body)), 'crew should see the office reply');
+    const cleared = await req('GET', `/api/crew/${tk}/messages/unread`);
+    assert(cleared.data.unread === 0, 'opening the thread should clear the unread count, got ' + cleared.data.unread);
     await req('PATCH', '/api/admin/employees/' + eid, { token: T, json: { active: false } }); // keep this test crew out of later assignment checks
     return 'submit needs before and after photos; complete waits for approval; return needs a note; crew and office messages both ways';
   });

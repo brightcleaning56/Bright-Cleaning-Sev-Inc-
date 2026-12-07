@@ -132,6 +132,12 @@ function markReadByCrew(db, employeeId) {
     AND conversation_id IN (SELECT id FROM conversations WHERE kind='crew' AND employee_id=?)`).run(Number(employeeId));
 }
 
+// How many office messages the crew member has not read yet. Reading it changes nothing.
+function crewUnread(db, employeeId) {
+  return db.prepare(`SELECT COUNT(*) AS n FROM conversation_messages m JOIN conversations c ON c.id=m.conversation_id
+    WHERE c.kind='crew' AND c.employee_id=? AND m.sender_role='office' AND m.seen_by_other=0`).get(Number(employeeId)).n;
+}
+
 // The office has read the crew member's messages.
 function markReadByOffice(db, employeeId) {
   db.prepare(`UPDATE conversation_messages SET seen_by_office=1 WHERE sender_role='crew' AND seen_by_office=0
@@ -183,6 +189,7 @@ function crewEscalationSweep(db, nowMs = Date.now()) {
 
 module.exports.crewThread = crewThread;
 module.exports.markReadByCrew = markReadByCrew;
+module.exports.crewUnread = crewUnread;
 module.exports.markReadByOffice = markReadByOffice;
 module.exports.crewThreads = crewThreads;
 module.exports.crewEscalationSweep = crewEscalationSweep;
