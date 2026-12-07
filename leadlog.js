@@ -36,9 +36,6 @@ function addBusinessDays(day, n) {
   return d.toISOString().slice(0, 10);
 }
 
-// Called whenever the system (or a person in the admin) emails a lead. It logs the email in the lead's history, moves a
-// New lead to In Review, and sets a follow-up date so the lead comes back on its own. If a follow-up date is already set
-// (a person chose it), that date is kept.
 // Picks the follow-up date for a lead. Urgent leads (the AI read them as High priority) are due 2 business days out;
 // everything else 3 business days out. To keep the work from piling onto one day, the date is the least-loaded day
 // among the candidates: urgent leads choose between day 2 and day 3, the rest between day 3 and day 5.
@@ -54,7 +51,10 @@ function followUpPlan(db, lead, today) {
   return { date: best, urgent };
 }
 
-// The email has already gone out when this runs, so a failure here is logged and never reported as a failed send.
+// Called whenever the system (or a person in the admin) emails a lead. It logs the email in the lead's history, moves a
+// New lead to In Review, and sets a follow-up date so the lead comes back on its own. If a follow-up date is already set
+// (a person chose it), that date is kept. The email has already gone out when this runs, so a failure here is logged
+// and never reported as a failed send.
 function markContacted(db, app, leadId, summary, actor) {
   const n = Number(leadId);
   if (!n) return;
