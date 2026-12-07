@@ -165,7 +165,7 @@ async function waitHealthy() {
   await check('Lists: subscriptions, crew, visits and time entries show the records just created', async () => {
     const subs = await req('GET', '/api/admin/subscriptions', owner);
     const emps = await req('GET', '/api/admin/employees', owner);
-    const vis = await req('GET', '/api/admin/visits', owner);
+    const vis = await req('GET', '/api/admin/visits?from=2026-01-01&to=2027-12-31', owner);
     const tm = await req('GET', '/api/admin/time?from=2026-11-01&to=2026-11-30', owner);
     const count = (r, key) => ((r.body && r.body[key]) || []).length;
     assert(count(subs, 'subscriptions') >= 1, 'subscriptions list ' + JSON.stringify(subs.body).slice(0, 120));
