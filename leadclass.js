@@ -154,7 +154,8 @@ function autoIntroAllowed(l) {
 // A reading is only usable when it has a real reply body (not an empty or placeholder text).
 const reply_body_ok = b => typeof b === 'string' && b.trim().length >= 40;
 
-async function sendIntro(db, mailer, l) {
+// afterSend(lead, subject) records the email on the lead (history, status, follow-up date). Optional for callers that only check.
+async function sendIntro(db, mailer, l, afterSend) {
   const c = contactCheck(l);
   if (!c.complete || c.recipient_type !== 'person') return { sent: false, reason: 'contact incomplete' };
   if (!autoIntroAllowed(l)) return { sent: false, reason: 'not an eligible source' };
@@ -170,10 +171,11 @@ async function sendIntro(db, mailer, l) {
     if (r && r.suppressed) return { sent: false, reason: 'blocked: ' + r.reason };
     try { db.prepare('INSERT INTO ai_outcomes(created_at,kind,ref_id,outcome,draft,final) VALUES(?,?,?,?,?,?)').run(new Date().toISOString(), 'intro', l.id, 'auto_sent', draft.body, draft.body); } catch { /* outcome log is optional */ }
     db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run('automation', 'sent introduction email', 'lead', l.id, draft.subject, new Date().toISOString());
+    if (afterSend) afterSend(l, draft.subject); else require('./leadlog').advanceOnOutreach(db, l.id);
     return { sent: true, subject: draft.subject };
   } catch (e) { return { sent: false, reason: e.message }; }
 }
-function startIntroSweep(db, getMailer, isOn) {
+function startIntroSweep(db, getMailer, isOn, afterSend) {
   let busy = false;
   const sweep = async () => {
     if (busy || !isOn()) return;
@@ -186,7 +188,7 @@ function startIntroSweep(db, getMailer, isOn) {
       for (const l of rows) {
         if (n >= INTRO_MAX_PER_RUN) break;
         if (/\btest\b/i.test(`${l.contact_name || ''} ${l.company || ''}`)) continue;
-        if ((await sendIntro(db, m, l)).sent) n++;
+        if ((await sendIntro(db, m, l, afterSend)).sent) n++;
       }
     } catch (e) { console.error('intro sweep failed:', e.message); }
     finally { busy = false; }
@@ -199,7 +201,9 @@ function startIntroSweep(db, getMailer, isOn) {
 function mount(app, ctx) {
   const { db, auth, getMailer, logAction } = ctx;
   const introOn = () => { const r = db.prepare("SELECT value FROM ai_settings WHERE key='auto_intro_email'").get(); return r ? r.value === '1' : false; };
-  if (process.env.INTRO_SWEEP_MS !== '0') startIntroSweep(db, getMailer, introOn);
+  const { markContacted } = require('./leadlog');
+  const afterSend = (lead, subject) => markContacted(db, app, lead.id, 'Intro email sent: ' + subject, 'System');
+  if (process.env.INTRO_SWEEP_MS !== '0') startIntroSweep(db, getMailer, introOn, afterSend);
   const leadOf = id => db.prepare('SELECT * FROM leads WHERE id=?').get(Number(id));
   const priorSends = email => email ? db.prepare("SELECT COUNT(*) n FROM email_log WHERE lower(to_addr)=lower(?) AND status='sent'").get(email).n : 0;
 
@@ -236,7 +240,9 @@ function mount(app, ctx) {
     try {
       const r = await m.sendMail({ from: process.env.FROM_EMAIL || process.env.SMTP_USER || 'info@brightclean.net', to: l.email, subject: draft.subject, text: draft.body, automated: true });
       if (r && r.suppressed) return res.status(409).json({ error: `Not sent: this address is blocked (${r.reason}).` });
-      db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run(req.user?.email || 'admin', 'sent introduction email', 'lead', l.id, draft.subject, new Date().toISOString());
+      const actor = req.user?.email || 'admin';
+      db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run(actor, 'sent introduction email', 'lead', l.id, draft.subject, new Date().toISOString());
+      markContacted(db, app, l.id, 'Intro email sent: ' + draft.subject, actor);
       res.json({ ok: true, subject: draft.subject });
     } catch (e) {
       res.status(502).json({ error: 'The email could not be sent: ' + e.message });

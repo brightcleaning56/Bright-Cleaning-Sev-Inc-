@@ -397,6 +397,8 @@ Only report what you can read on a sheet, and always give the sheet. Never guess
     const sender = (() => { const em = String((req.user && req.user.email) || '').toLowerCase(); const row = db.prepare('SELECT name, role FROM admin_users WHERE lower(email)=?').get(em); const owner = em && process.env.ADMIN_EMAIL && em === String(process.env.ADMIN_EMAIL).toLowerCase(); const name = owner ? (process.env.ADMIN_NAME || 'Eric Moore') : ((row && row.name) || em); const role = owner ? 'Owner' : ({ owner: 'Owner', manager: 'Manager', supervisor: 'Supervisor', inspector: 'Inspector', sales: 'Sales', staff: 'Office staff' }[(row && row.role) || 'staff'] || 'Staff'); return `${name}, ${role}`; })();
     const signed = `${body}\n\nSent by ${sender}, ${COMPANY_NAME}`;
     try { await mailer.sendMail({ from: process.env.FROM_EMAIL || process.env.SMTP_USER || 'info@brightclean.net', to: l.email, subject, text: signed }); if (app.locals.setLeadWaiting) app.locals.setLeadWaiting(l.id);
+      // The reply goes into the lead's history and sets a follow-up date, so the lead does not stay "New" or get forgotten.
+      require('./leadlog').markContacted(db, app, l.id, 'Reply sent: ' + subject, (req.user && req.user.email) || 'admin');
       // Record whether the person sent the AI's draft as written or edited it first.
       try { const prev = l.ai ? JSON.parse(l.ai) : null; if (prev && prev.reply_body) db.prepare('INSERT INTO ai_outcomes(created_at,kind,ref_id,outcome,draft,final) VALUES(?,?,?,?,?,?)').run(now(), 'lead_reply', l.id, String(prev.reply_body).trim() === body.trim() ? 'sent_as_drafted' : 'edited', String(prev.reply_body), body); } catch (e) { console.error('ai outcome log failed', e.message); } }
     catch (e) {
@@ -424,8 +426,9 @@ Only report what you can read on a sheet, and always give the sheet. Never guess
       // A blocked address (opted out, bounced, job inbox) is not a request: record nothing as asked.
       if (sent && sent.suppressed) { logRun('ai_info_request', id, 'suppressed', sent.reason); return; }
       const cur = JSON.parse(db.prepare('SELECT ai FROM leads WHERE id=?').get(id).ai || '{}'); cur.info_requested_at = now();
-      db.prepare("UPDATE leads SET ai=?, status=CASE WHEN status='New' THEN 'In Review' ELSE status END WHERE id=?").run(JSON.stringify(cur), id);
+      db.prepare("UPDATE leads SET ai=? WHERE id=?").run(JSON.stringify(cur), id);
       if (app.locals.setLeadWaiting) app.locals.setLeadWaiting(id);
+      require('./leadlog').markContacted(db, app, id, 'Information request sent: ' + ai.reply_subject, 'automation');
       db.prepare("INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES('automation','requested information','lead',?,?,?)").run(id, ai.missing.join('; ').slice(0, 300), now());
       logRun('ai_info_request', id, 'ok', l.email);
     } catch (e) { logRun('ai_info_request', id, 'failed', e.message); }

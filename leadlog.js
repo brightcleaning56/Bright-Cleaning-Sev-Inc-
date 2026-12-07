@@ -28,6 +28,33 @@ function advanceOnOutreach(db, leadId) {
   db.prepare("UPDATE leads SET status='In Review' WHERE id=? AND status='New'").run(Number(leadId));
 }
 
+// Adds business days to a YYYY-MM-DD date, skipping Saturday and Sunday.
+function addBusinessDays(day, n) {
+  const d = new Date(String(day) + 'T12:00:00Z');
+  let added = 0;
+  while (added < n) { d.setUTCDate(d.getUTCDate() + 1); const wd = d.getUTCDay(); if (wd !== 0 && wd !== 6) added++; }
+  return d.toISOString().slice(0, 10);
+}
+
+// Called whenever the system (or a person in the admin) emails a lead. It logs the email in the lead's history, moves a
+// New lead to In Review, and sets a follow-up date so the lead comes back on its own. If a follow-up date is already set
+// (a person chose it), that date is kept.
+// The email has already gone out when this runs, so a failure here is logged and never reported as a failed send.
+function markContacted(db, app, leadId, summary, actor, followUpDays = 3) {
+  const n = Number(leadId);
+  if (!n) return;
+  try { record(db, n, 'email_out', summary, actor || 'System'); }
+  catch (e) { console.error('lead history not saved:', e.message); }
+  try {
+    const lead = db.prepare('SELECT follow_up_date FROM leads WHERE id=?').get(n);
+    const touch = app && app.locals && app.locals.touchLead;
+    if (touch && lead && !lead.follow_up_date) {
+      const today = require('./bizdate').today();
+      touch(n, addBusinessDays(today, followUpDays), 'Follow up after: ' + String(summary).slice(0, 200), actor || 'System');
+    }
+  } catch (e) { console.error('lead follow-up not set:', e.message); }
+}
+
 // Records one entry. actor is the signed-in person's email, or 'System'.
 function record(db, leadId, kind, summary, actor, detail, at) {
   if (OUTREACH.includes(kind)) advanceOnOutreach(db, leadId);
@@ -145,4 +172,4 @@ function mount(app, { db, auth, roleOf, touchLead, logAction }) {
   });
 }
 
-module.exports = { mount, record, timeline, MEANINGFUL, advanceOnOutreach };
+module.exports = { mount, record, timeline, MEANINGFUL, advanceOnOutreach, markContacted, addBusinessDays };
