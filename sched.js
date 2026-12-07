@@ -421,7 +421,8 @@ module.exports = function mountSched(app, ctx) {
     const jobs = db.prepare("SELECT v.* FROM visits v WHERE ((v.status NOT IN ('Cancelled','Skipped','Tentative') AND v.id IN (SELECT visit_id FROM visit_crew WHERE employee_id=?) AND v.date BETWEEN ? AND ?) OR v.id IN (SELECT visit_id FROM time_entries WHERE employee_id=? AND clock_out IS NULL)) ORDER BY v.date, v.start_time").all(e.id, d, addDays(d, 30), e.id);
     const open = db.prepare('SELECT * FROM time_entries WHERE employee_id=? AND clock_out IS NULL ORDER BY id DESC').get(e.id);
     // Finished and cancelled jobs from the last 90 days, with this crew member's own time and breaks. No prices.
-    const past = db.prepare("SELECT v.* FROM visits v WHERE v.status IN ('Done','Cancelled','Skipped') AND v.date >= ? AND v.date < ? AND (v.id IN (SELECT visit_id FROM visit_crew WHERE employee_id=?) OR v.id IN (SELECT visit_id FROM time_entries WHERE employee_id=?)) ORDER BY v.date DESC, v.start_time DESC LIMIT 100").all(addDays(d, -90), d, e.id, e.id);
+    // A job the crew member clocked time on always lists, even if the office never marked it Done: checking out does not complete a job.
+    const past = db.prepare("SELECT v.* FROM visits v WHERE v.date >= ? AND v.date < ? AND ((v.status IN ('Done','Cancelled','Skipped') AND (v.id IN (SELECT visit_id FROM visit_crew WHERE employee_id=?) OR v.id IN (SELECT visit_id FROM time_entries WHERE employee_id=?))) OR v.id IN (SELECT visit_id FROM time_entries WHERE employee_id=? AND visit_id IS NOT NULL)) ORDER BY v.date DESC, v.start_time DESC LIMIT 100").all(addDays(d, -90), d, e.id, e.id, e.id);
     const history = past.map(v => {
       const entries = db.prepare('SELECT clock_in, clock_out, minutes, time_flag FROM time_entries WHERE visit_id=? AND employee_id=? ORDER BY clock_in').all(v.id, e.id);
       const total = entries.filter(t => t.clock_out).reduce((sum, t) => sum + (Number(t.minutes) || 0), 0);

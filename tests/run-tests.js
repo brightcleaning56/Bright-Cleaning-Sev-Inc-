@@ -2493,6 +2493,17 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     assert(noCrew.status === 409 && staffD.status === 403 && d1.status === 200 && d1.data.crew === 1 && sent.length === 1 && sent[0].to_addr === 'ana@crew.test' && held.status === 409 && /Planning|tentative/i.test(held.data.error) && hol.status === 409 && hol.data.holiday && skipNo.status === 400 && skip.status === 200 && board.kpis.today >= 1 && typeof board.kpis.available === 'number', JSON.stringify({ noCrew: noCrew.data, staffD: staffD.status, d1: d1.data, sent: sent.length, held: held.data, mv: mv.data, hol: hol.data, k: board.kpis }));
     return `no crew 409; staff dispatch 403; dispatched with email to ${sent[0].to_addr}; project in Planning blocks dispatch; holiday move 409; skip needs reason; board KPIs today ${board.kpis.today}, available ${board.kpis.available}/${board.kpis.staff}`;
   });
+  await check('Schedule', 'Crew history shows hours on a job the office never marked Done', async () => {
+    const { a } = globalThis.__sch;
+    const link = (await req('GET', `/api/admin/employees/${a.id}/link`, { token: T })).data.url;
+    const tok = link.split('/').pop();
+    const vh = vid(await mkVisit('Hours check job', '2026-12-06', '08:00', '10:00'));
+    const add = await req('POST', '/api/admin/time', { token: T, json: { employee_id: a.id, visit_id: vh, clock_in: '2026-12-06T06:00:00Z', clock_out: '2026-12-06T07:30:00Z' } });
+    const me = (await req('GET', `/api/crew/${tok}?date=2026-12-07`)).data;
+    const row = (me.history || []).find(h => h.id === vh);
+    assert(add.status < 300 && row && row.time.total_minutes === 90, JSON.stringify({ add: add.status, time: row && row.time, n: (me.history || []).length }));
+    return 'job left Scheduled after the crew member clocked 90 min lists in their history';
+  });
   await check('Schedule', 'Crew link: sees only own dispatched jobs, no prices; check-in/out records time; checklist gates completion; incident reaches Issues; approved time posts labor cost to the project', async () => {
     const { a, v1 } = globalThis.__sch;
     const link = (await req('GET', `/api/admin/employees/${a.id}/link`, { token: T })).data.url;
