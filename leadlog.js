@@ -39,18 +39,33 @@ function addBusinessDays(day, n) {
 // Called whenever the system (or a person in the admin) emails a lead. It logs the email in the lead's history, moves a
 // New lead to In Review, and sets a follow-up date so the lead comes back on its own. If a follow-up date is already set
 // (a person chose it), that date is kept.
+// Picks the follow-up date for a lead. Urgent leads (the AI read them as High priority) are due 2 business days out;
+// everything else 3 business days out. To keep the work from piling onto one day, the date is the least-loaded day
+// among the candidates: urgent leads choose between day 2 and day 3, the rest between day 3 and day 5.
+function followUpPlan(db, lead, today) {
+  let urgent = false;
+  try { urgent = /^high$/i.test(String((JSON.parse(lead.ai || '{}') || {}).priority || '')); } catch { urgent = false; }
+  const base = urgent ? 2 : 3, span = urgent ? 1 : 2;
+  const candidates = [];
+  for (let k = 0; k <= span; k++) candidates.push(addBusinessDays(today, base + k));
+  const load = d => db.prepare("SELECT COUNT(*) n FROM leads WHERE follow_up_date=? AND status NOT IN ('Won','Lost','Archived')").get(d).n;
+  let best = candidates[0], bestN = Infinity;
+  for (const d of candidates) { const n = load(d); if (n < bestN) { best = d; bestN = n; } }
+  return { date: best, urgent };
+}
+
 // The email has already gone out when this runs, so a failure here is logged and never reported as a failed send.
-function markContacted(db, app, leadId, summary, actor, followUpDays = 3) {
+function markContacted(db, app, leadId, summary, actor) {
   const n = Number(leadId);
   if (!n) return;
   try { record(db, n, 'email_out', summary, actor || 'System'); }
   catch (e) { console.error('lead history not saved:', e.message); }
   try {
-    const lead = db.prepare('SELECT follow_up_date FROM leads WHERE id=?').get(n);
+    const lead = db.prepare('SELECT id, follow_up_date, ai FROM leads WHERE id=?').get(n);
     const touch = app && app.locals && app.locals.touchLead;
     if (touch && lead && !lead.follow_up_date) {
-      const today = require('./bizdate').today();
-      touch(n, addBusinessDays(today, followUpDays), 'Follow up after: ' + String(summary).slice(0, 200), actor || 'System');
+      const plan = followUpPlan(db, lead, require('./bizdate').today());
+      touch(n, plan.date, 'Follow up after: ' + String(summary).slice(0, 200), actor || 'System');
     }
   } catch (e) { console.error('lead follow-up not set:', e.message); }
 }
@@ -172,4 +187,4 @@ function mount(app, { db, auth, roleOf, touchLead, logAction }) {
   });
 }
 
-module.exports = { mount, record, timeline, MEANINGFUL, advanceOnOutreach, markContacted, addBusinessDays };
+module.exports = { mount, record, timeline, MEANINGFUL, advanceOnOutreach, markContacted, addBusinessDays, followUpPlan };

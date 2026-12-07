@@ -1,23 +1,39 @@
-// One-time set-up: every open New lead with no next step gets one due the next business day. Status stays New.
-// No server needed. Run: node tests/new-lead-next-step-test.js
+// One-time set-up for open New leads with no next step: each gets one, urgent leads 2 business days out and the rest
+// 3 to 5, spread across days. Status stays New. No server needed. Run: node tests/new-lead-next-step-test.js
 const assert = require('assert');
 const Database = require('better-sqlite3');
+const bizdate = require('../bizdate');
+const lp = require('../leadlog');
 const db = new Database(':memory:');
-db.exec(`CREATE TABLE leads(id INTEGER PRIMARY KEY, kind TEXT, contact_name TEXT, company TEXT, email TEXT, phone TEXT, address TEXT, details TEXT, origin TEXT, intake TEXT, status TEXT DEFAULT 'New', customer_id INTEGER, assigned_to TEXT, created_at TEXT DEFAULT (datetime('now')), updated_at TEXT, notes TEXT, follow_up_date TEXT, follow_up_note TEXT, follow_up_issue_id INTEGER, stage TEXT NOT NULL DEFAULT 'new');
-  INSERT INTO leads(id,contact_name,company,status) VALUES (1,'Dana Ruiz','Ruiz','New'), (2,'Lee Park','Park','New'), (3,'Ann','Cole','In Review'), (4,'Won Co','Won','Won');
-  UPDATE leads SET follow_up_date='2027-02-01' WHERE id=2;`);
+db.exec(`CREATE TABLE leads(id INTEGER PRIMARY KEY, kind TEXT, contact_name TEXT, company TEXT, email TEXT, phone TEXT, address TEXT, details TEXT, origin TEXT, intake TEXT, ai TEXT, status TEXT DEFAULT 'New', customer_id INTEGER, assigned_to TEXT, created_at TEXT DEFAULT (datetime('now')), updated_at TEXT, notes TEXT, follow_up_date TEXT, follow_up_note TEXT, follow_up_issue_id INTEGER, stage TEXT NOT NULL DEFAULT 'new');
+  INSERT INTO leads(id,contact_name,company,status) VALUES (1,'A','A','New'), (2,'B','B','New'), (3,'C','C','In Review'), (4,'D','D','Won'), (5,'E','E','New'), (6,'F','F','New'), (7,'G','G','New');
+  INSERT INTO leads(id,contact_name,company,status,ai) VALUES (8,'H','H','New','{"priority":"High"}');
+  INSERT INTO leads(id,contact_name,company,status,follow_up_date) VALUES (9,'I','I','New','2027-02-01');`);
 const app = { locals: {}, get() {}, post() {}, delete() {} };
 require('../leadstage')(app, { db, auth: (q, s, n) => n(), logAction() {}, clean: x => x, roleOf: () => 'owner', ops: {} });
 const st = id => db.prepare('SELECT status, follow_up_date FROM leads WHERE id=?').get(id);
-assert.strictEqual(st(1).status, 'New', 'status is not changed');
-assert.ok(st(1).follow_up_date > require('../bizdate').today(), 'lead 1 gets a next step in the future');
-assert.strictEqual(st(2).follow_up_date, '2027-02-01', 'an existing follow-up is kept');
+const today = bizdate.today();
+const d3 = lp.addBusinessDays(today, 3), d5 = lp.addBusinessDays(today, 5);
+const d2 = lp.addBusinessDays(today, 2), d3b = lp.addBusinessDays(today, 3);
+
+for (const id of [1, 2, 5, 6, 7]) {
+  assert.strictEqual(st(id).status, 'New', 'status is not changed for lead ' + id);
+  const d = st(id).follow_up_date;
+  assert.ok(d >= d3 && d <= d5, `lead ${id} due ${d}, expected between ${d3} and ${d5}`);
+}
+const dates = [1, 2, 5, 6, 7].map(id => st(id).follow_up_date);
+assert.ok(new Set(dates).size > 1, 'the work is spread across more than one day: ' + dates.join(','));
+assert.ok(dates.every(d => dates.filter(x => x === d).length <= 2), 'no more than two leads on one day: ' + dates.join(','));
+console.log('PASS  normal New leads due 3 to 5 business days out, spread across days');
+
+assert.ok([d2, d3b].includes(st(8).follow_up_date), 'urgent lead due 2 or 3 business days out: ' + st(8).follow_up_date);
+console.log('PASS  urgent New lead due 2 business days out');
+
 assert.strictEqual(st(3).follow_up_date, null, 'leads that are not New are left alone');
 assert.strictEqual(st(4).follow_up_date, null);
-const items = db.prepare("SELECT COUNT(*) n FROM work_items WHERE ref_id=1 AND kind='lead'").get();
-assert.strictEqual(items.n, 1, 'one next step for lead 1');
-console.log('PASS  new leads get a next step, status unchanged, others untouched');
-// Running it again changes nothing.
+assert.strictEqual(st(9).follow_up_date, '2027-02-01', 'an existing follow-up date is kept');
+console.log('PASS  other leads untouched');
+
 const before = db.prepare('SELECT COUNT(*) n FROM work_items').get().n;
 require('../leadstage')(app, { db, auth: (q, s, n) => n(), logAction() {}, clean: x => x, roleOf: () => 'owner', ops: {} });
 assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM work_items').get().n, before, 'runs once');

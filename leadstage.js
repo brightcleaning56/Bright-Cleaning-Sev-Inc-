@@ -101,6 +101,23 @@ module.exports = function (app, { db, auth, logAction, clean, roleOf, ops }) {
       if (rows.length) console.log(`New leads given a next step: ${rows.length}, due ${due}.`);
     }
   } catch (e) { console.error('new lead next-step set-up failed:', e.message); }
+  // Once: the first set-up put every New lead on the same day. Spread them: urgent leads 2 business days out, the rest 3 to 5.
+  try {
+    const done = db.prepare("SELECT 1 FROM app_migrations WHERE name='new_leads_spread_v2'").get();
+    if (!done) {
+      const t = new Date().toISOString(), today = require('./bizdate').today();
+      const lp = require('./leadlog');
+      const rows = db.prepare("SELECT id, ai FROM leads WHERE status='New' AND customer_id IS NULL AND follow_up_note='First contact'").all();
+      for (const r of rows) {
+        const plan = lp.followUpPlan(db, r, today);
+        WE.leadSchedule(db, r.id, plan.date, 'system');
+        db.prepare("UPDATE leads SET follow_up_date=?, updated_at=? WHERE id=?").run(plan.date, t, r.id);
+        recompute(r.id);
+      }
+      db.prepare("INSERT INTO app_migrations(name,at) VALUES('new_leads_spread_v2',?)").run(t);
+      if (rows.length) console.log(`New lead next steps spread across days: ${rows.length}.`);
+    }
+  } catch (e) { console.error('new lead next-step spread failed:', e.message); }
   // One place that clears a follow-up: the lead returns to its normal stage and its task is closed.
   const clearFollowUp = (lead, who) => {
     const t = new Date().toISOString();
