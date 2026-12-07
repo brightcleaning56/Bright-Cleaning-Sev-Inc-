@@ -107,7 +107,12 @@ module.exports = function (app, { db, auth, logAction, clean, roleOf, ops }) {
     if (!done) {
       const t = new Date().toISOString(), today = require('./bizdate').today();
       const lp = require('./leadlog');
-      const rows = db.prepare("SELECT id, ai FROM leads WHERE status='New' AND customer_id IS NULL AND follow_up_note='First contact'").all();
+      // Only touch leads still on the date the first set-up gave them. A date a person changed is kept.
+      const first = db.prepare("SELECT at FROM app_migrations WHERE name='new_leads_next_step'").get();
+      const firstDue = first ? lp.addBusinessDays(require('./bizdate').today(new Date(first.at)), 1) : null;
+      const rows = firstDue
+        ? db.prepare("SELECT id, ai FROM leads WHERE status='New' AND customer_id IS NULL AND follow_up_note='First contact' AND follow_up_date=?").all(firstDue)
+        : [];
       for (const r of rows) {
         const plan = lp.followUpPlan(db, r, today);
         WE.leadSchedule(db, r.id, plan.date, 'system');
