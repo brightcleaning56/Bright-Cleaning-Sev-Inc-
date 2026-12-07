@@ -84,6 +84,23 @@ module.exports = function (app, { db, auth, logAction, clean, roleOf, ops }) {
       if (n) console.log(`Lead follow-up tasks moved to the lead queue: ${n} closed.`);
     }
   } catch (e) { console.error('lead follow-up task clean-up failed:', e.message); }
+  // Once: every open New lead with no next step gets one, due the next business day, so the work queue picks it up.
+  // The lead's status is NOT changed: nobody has contacted it yet, so it stays New until someone does.
+  try {
+    const done = db.prepare("SELECT 1 FROM app_migrations WHERE name='new_leads_next_step'").get();
+    if (!done) {
+      const t = new Date().toISOString();
+      const due = require('./leadlog').addBusinessDays(require('./bizdate').today(), 1);
+      const rows = db.prepare("SELECT id FROM leads WHERE status='New' AND customer_id IS NULL AND (follow_up_date IS NULL OR follow_up_date='')").all();
+      for (const r of rows) {
+        WE.leadSchedule(db, r.id, due, 'system');
+        db.prepare("UPDATE leads SET follow_up_date=?, follow_up_note=?, updated_at=? WHERE id=?").run(due, 'First contact', t, r.id);
+        recompute(r.id);
+      }
+      db.prepare("INSERT INTO app_migrations(name,at) VALUES('new_leads_next_step',?)").run(t);
+      if (rows.length) console.log(`New leads given a next step: ${rows.length}, due ${due}.`);
+    }
+  } catch (e) { console.error('new lead next-step set-up failed:', e.message); }
   // One place that clears a follow-up: the lead returns to its normal stage and its task is closed.
   const clearFollowUp = (lead, who) => {
     const t = new Date().toISOString();
