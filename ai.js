@@ -20,7 +20,8 @@ module.exports = function mountAI(app, ctx) {
   db.exec(`CREATE TABLE IF NOT EXISTS ai_usage(id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL, model TEXT, input_tokens INTEGER, output_tokens INTEGER, cost_usd REAL)`);
   // Spend control. Costs are estimates in USD per million tokens; override with AI_PRICE_IN_PER_M / AI_PRICE_OUT_PER_M if rates change.
   const PRICE_IN = () => Number(process.env.AI_PRICE_IN_PER_M) || 3, PRICE_OUT = () => Number(process.env.AI_PRICE_OUT_PER_M) || 15;
-  const monthStart = () => { const d = new Date(); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)).toISOString(); };
+  // The month starts on the business calendar (Central by default), the same clock the rest of the money reports use.
+  const monthStart = () => { const bd = require('./bizdate'); return bd.startUTC(bd.today().slice(0, 8) + '01'); };
   const spentThisMonth = () => Number(db.prepare('SELECT COALESCE(SUM(cost_usd),0) s FROM ai_usage WHERE created_at>=?').get(monthStart()).s) || 0;
   // Monthly cap in USD. Default $50 until the owner sets another value in AI settings.
   const monthlyCap = () => { const r = db.prepare("SELECT value FROM ai_settings WHERE key='ai_monthly_cap_usd'").get(); const n = r ? Number(r.value) : NaN; return Number.isFinite(n) && n >= 0 ? n : 50; };
