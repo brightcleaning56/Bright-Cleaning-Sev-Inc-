@@ -1,7 +1,17 @@
 # Owner action list
 
 Items that need the owner before the system can move forward. Everything else is built and tested locally and listed in git history.
-Last updated: 2026-12-01.
+Last updated: 2026-12-07.
+
+## Marketing prospects, 2026-12-07 (owner decisions still open)
+
+- **Built and live (build 614133e8a14e, dc524e9):** researched prospects with owner approval, outreach text that must be approved before use (no prices), and "Add to lead list" (owner only). A new lead is saved as origin `manual`, so automatic emails do not go to it. Nothing is sent from the marketing module.
+- **Sending outreach is not built.** Needs your decision on: consent and do-not-contact rules, TCPA and CAN-SPAM wording, and whether a person sends each email by hand.
+- **AI provider for marketing drafts.** Not chosen. Needs your choice and billing.
+- **Google Ads and Meta Ads accounts.** Connections are not set up. See the Google marketing section above for the Google steps.
+- **Prospect data source.** Prospects are entered by hand. Say whether to use a list source and which one.
+- **Voice vendor.** Not chosen. Phone outreach stays off until then. Twilio is also inactive (see the item above).
+- **Pricing learned from proposals.** Not built. Needs your approved pricing rules first.
 
 ## Google Ads sync failing, found 2026-12-03
 
