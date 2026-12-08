@@ -6884,13 +6884,29 @@
   async function loadProjectUnits(p, B) {
     let r; try { r = await api(`/api/admin/pm/projects/${p.id}/units`); } catch (e) { B.innerHTML = `<div class="error">${esc(e.message)}</div>`; return; }
     const types = r.unit_types || ['Apartment', 'Office', 'Room', 'Area', 'Other'];
+    // Put the ticked units on one of the project's jobs. The crew on that job then see the units on their phone.
+    const jobs = r.jobs || [], canAssign = !!state.me && ['owner', 'manager', 'supervisor'].includes(state.me.role);
+    const assignBar = !canAssign ? '' : jobs.length
+      ? `<div class="inl" style="margin-top:12px;align-items:end"><div class="wide"><label for="uaJob">Put the ticked units on this job</label><select id="uaJob">${jobs.map(j => `<option value="${j.id}">${esc(fmtDate(j.date))} · ${esc(j.title || 'Job')} · ${esc(j.crew.length ? j.crew.join(', ') : 'no crew yet')}</option>`).join('')}</select></div><div><button class="btn" id="uaGo" type="button">Assign ticked units</button></div></div><p class="muted">Tick units in the list above, pick the job, then press Assign. The crew on that job see these units on their phone and can start them.</p>`
+      : '<p class="muted" style="margin-top:12px">Schedule a job for this project first, then put its units on that job.</p>';
     const rowsU = r.units.map(u => `<tr class="click" data-unit="${u.id}"><td><input type="checkbox" class="upick" value="${u.id}" aria-label="Select unit ${esc(u.unit_number)}"></td><td><b>${esc(u.unit_type)} ${esc(u.unit_number)}</b></td><td>${esc([u.building, floorTxt(u.floor), u.area, u.room].filter(Boolean).join(' · ') || '—')}</td><td>${esc(u.unit_detail || '')}</td><td class="num">${u.jobs}</td><td class="num">${u.approved}</td><td>${u.active ? `<button class="btn small ghost danger" data-uoff="${u.id}" type="button">Remove</button>` : '<span class="badge">Removed</span>'}</td></tr>`).join('');
     B.innerHTML = `<div class="card"><h2>Units</h2><p class="muted">Every apartment, office, room or area on this project. Crew pick units from this list on each job, so a unit stays the same unit on every visit.</p>
-      <div style="overflow-x:auto"><table class="tbl"><thead><tr><th></th><th>Unit</th><th>Location</th><th>Detail</th><th>Jobs</th><th>Approved</th><th></th></tr></thead><tbody>${rowsU || '<tr><td colspan="7" class="muted">No units yet. Add them below or paste a list.</td></tr>'}</tbody></table></div><div id="unitDetail"></div></div>
+      <div style="overflow-x:auto"><table class="tbl"><thead><tr><th></th><th>Unit</th><th>Location</th><th>Detail</th><th>Jobs</th><th>Approved</th><th></th></tr></thead><tbody>${rowsU || '<tr><td colspan="7" class="muted">No units yet. Add them below or paste a list.</td></tr>'}</tbody></table></div>${assignBar}<div id="unitDetail"></div></div>
       <div class="card" id="unitReqCard"><p class="muted">Loading unit requests…</p></div>
       <div class="card"><h2>Add a unit</h2><form class="inl" id="puForm"><div><label>Type</label><select name="unit_type">${types.map(x => `<option>${esc(x)}</option>`).join('')}</select></div><div><label>Unit number *</label><input name="unit_number" required></div><div><label>Building</label><input name="building"></div><div><label>Floor</label><input name="floor"></div><div><label>Area (commercial)</label><input name="area"></div><div><label>Room (commercial)</label><input name="room"></div><div><label>Detail</label><input name="unit_detail" placeholder="2 Bed / 2 Bath"></div><div class="wide"><button class="btn">Add unit</button></div></form></div>
       <div class="card"><h2>Paste a list</h2><p class="muted">One unit per line: Building | Floor | Unit | Type | Area | Room | Detail. Example: Building A | 2 | 201 | Apartment | | | 2 Bed / 2 Bath. Units already on the list are skipped.</p><textarea id="puBulk" rows="6" style="width:100%"></textarea><p><button class="btn" id="puBulkGo" type="button">Import</button></p></div>`;
     $('#puForm').onsubmit = async ev => { ev.preventDefault(); try { await api(`/api/admin/pm/projects/${p.id}/units`, { method: 'POST', json: formObj($('#puForm')) }); toast('Unit added'); openProject(p.id, 'units'); } catch (e) { toast(e.message, true); } };
+    const uaGo = B.querySelector('#uaGo');
+    if (uaGo) uaGo.onclick = async () => {
+      const ids = [...B.querySelectorAll('.upick:checked')].map(c => Number(c.value));
+      if (!ids.length) return toast('Tick at least one unit in the list first.', true);
+      try {
+        const out = await api(`/api/admin/pm/projects/${p.id}/units/assign`, { method: 'POST', json: { visit_id: Number(B.querySelector('#uaJob').value), unit_ids: ids } });
+        const notAdded = out.skipped.length;
+        toast(`${out.added.length} unit${out.added.length === 1 ? '' : 's'} put on the job${notAdded ? `. ${notAdded} not added: ${out.skipped[0].reason}${notAdded > 1 ? ' (and others)' : ''}` : ''}`, !out.added.length);
+        openProject(p.id, 'units');
+      } catch (e) { toast(e.message, true); }
+    };
     $('#puBulkGo').onclick = async () => { try { const x = await api(`/api/admin/pm/projects/${p.id}/units/bulk`, { method: 'POST', json: { text: $('#puBulk').value } }); toast(`${x.added} added, ${x.skipped.length + x.errors.length} not added`); openProject(p.id, 'units'); } catch (e) { toast(e.message, true); } };
     B.querySelectorAll('[data-uoff]').forEach(b => b.onclick = async () => { if (!confirm('Remove this unit from the list? Past job history keeps it.')) return; try { await api(`/api/admin/pm/project-units/${b.dataset.uoff}`, { method: 'PATCH', json: { active: false } }); openProject(p.id, 'units'); } catch (e) { toast(e.message, true); } });
     // One unit in full: who worked it, what was done, what is left, its photos, history and inspections.

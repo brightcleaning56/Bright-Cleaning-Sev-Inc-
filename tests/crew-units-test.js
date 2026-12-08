@@ -10,6 +10,8 @@ const db = new Database(':memory:');
 db.exec(`CREATE TABLE customer_issues(id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER, project_id INTEGER, type TEXT, category TEXT, title TEXT, description TEXT, priority TEXT, status TEXT, source TEXT, reported_by TEXT, customer_comms TEXT, created_by TEXT, created_at TEXT, updated_at TEXT);`);
 db.exec(`CREATE TABLE visits(id INTEGER PRIMARY KEY, title TEXT, date TEXT, status TEXT, checklist TEXT DEFAULT '[]', project_id INTEGER, customer_id INTEGER, type TEXT);
   CREATE TABLE visit_crew(visit_id INTEGER, employee_id INTEGER, PRIMARY KEY(visit_id, employee_id));
+  CREATE TABLE employees(id INTEGER PRIMARY KEY, name TEXT);
+  INSERT INTO employees(id,name) VALUES(7,'Sam Crew');
   CREATE TABLE documents(id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER, customer_id INTEGER, title TEXT, kind TEXT, file_name TEXT, file_url TEXT, size INTEGER, uploaded_by TEXT, created_at TEXT, visit_id INTEGER);
   CREATE TABLE audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT, action TEXT, entity TEXT, entity_id INTEGER, details TEXT, created_at TEXT);
   INSERT INTO visits(id,title,date,status,checklist) VALUES(1,'Goldfinch Lofts final clean','2026-11-28','Scheduled','[{"text":"Kitchen counters and sink","done":false},{"text":"Floors vacuumed and mopped","done":false}]');
@@ -316,6 +318,34 @@ async function check(name, fn) {
     assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM visit_units WHERE id=?').get(uid).n, 0, 'unit row removed');
     assert.strictEqual(db.prepare("SELECT COUNT(*) n FROM documents WHERE unit_id=?").get(uid).n, 0, 'photo rows removed');
     return 'unit and its photo removed';
+  });
+
+  await check('The office puts a project unit on a job; the crew see it; a second try does not copy it', async () => {
+    const made = await call('POST', '/api/admin/pm/projects/1/units', { unit_number: '910', unit_type: 'Apartment', building: 'Building C' });
+    assert.strictEqual(made.status, 201, 'unit should be added to the register: ' + made.status);
+    const pid = made.data.unit.id;
+    const jobs = await call('GET', '/api/admin/pm/projects/1/units', undefined);
+    const job = jobs.data.jobs.find(j => j.id === 1);
+    assert.ok(job, 'job 1 is listed for assigning units');
+    assert.deepStrictEqual(job.crew, ['Sam Crew'], 'the crew on the job are named');
+    const first = await call('POST', '/api/admin/pm/projects/1/units/assign', { visit_id: 1, unit_ids: [pid] });
+    assert.strictEqual(first.status, 200, 'assign should work: ' + first.status);
+    assert.deepStrictEqual(first.data.added, ['910'], 'unit 910 was put on the job');
+    const row = db.prepare('SELECT * FROM visit_units WHERE visit_id=1 AND project_unit_id=?').get(pid);
+    assert.ok(row, 'the job has the unit');
+    assert.strictEqual(row.status, 'In progress', 'it starts as in progress');
+    assert.strictEqual(row.location_key, db.prepare('SELECT location_key FROM project_units WHERE id=?').get(pid).location_key, 'same unit key as the register');
+    assert.ok(J(row.checklist, []).length === 2, 'the job checklist is copied in');
+    const onJob = await call('GET', '/api/admin/visits/1/units', undefined);
+    assert.ok(onJob.data.units.find(u => u.project_unit_id === pid && u.display_status === 'Not started'), 'the job lists unit 910 as not started, which is what the crew see');
+    const again = await call('POST', '/api/admin/pm/projects/1/units/assign', { visit_id: 1, unit_ids: [pid] });
+    assert.strictEqual(again.status, 200);
+    assert.deepStrictEqual(again.data.added, [], 'not copied twice');
+    assert.strictEqual(again.data.skipped.length, 1, 'reported as already on the job');
+    assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM visit_units WHERE visit_id=1 AND project_unit_id=?').get(pid).n, 1, 'one row only');
+    const none = await call('POST', '/api/admin/pm/projects/1/units/assign', { visit_id: 1, unit_ids: [] });
+    assert.strictEqual(none.status, 400, 'nothing ticked is refused');
+    return 'unit 910 on job 1 for the crew; second try skipped';
   });
 
   // Fails the run on any failed check

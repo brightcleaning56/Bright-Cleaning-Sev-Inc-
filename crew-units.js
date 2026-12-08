@@ -379,7 +379,38 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
     const pid = pidOf(req), st = registerStats(pid);
     const units = db.prepare('SELECT * FROM project_units WHERE project_id=? ORDER BY active DESC, building, floor, area, room, unit_number LIMIT 1000').all(pid)
       .map(r => ({ ...pView(r), jobs: (st[r.id] || {}).jobs || 0, approved: (st[r.id] || {}).approved || 0 }));
-    res.json({ units, unit_types: UNIT_TYPES });
+    // Jobs at this project that units can be put on, with the crew on each, so the office can assign units to a crew member's job.
+    const jobs = db.prepare("SELECT id, title, date, status FROM visits WHERE project_id=? AND status NOT IN ('Cancelled','Skipped','Done') ORDER BY date, id LIMIT 200").all(pid)
+      .map(j => ({ ...j, crew: db.prepare('SELECT e.name FROM visit_crew vc JOIN employees e ON e.id=vc.employee_id WHERE vc.visit_id=? ORDER BY e.name').all(j.id).map(r => r.name) }));
+    res.json({ units, unit_types: UNIT_TYPES, jobs });
+  });
+  // Office puts ticked register units onto one of the project's jobs, so the crew on that job see them and can start them.
+  // A unit already on that job is skipped, never copied twice. Owners, managers and supervisors only.
+  app.post('/api/admin/pm/projects/:pid/units/assign', auth, (req, res) => {
+    if (!require('./roles').canRunOperations(roleOf(req))) return res.status(403).json({ error: 'Only an owner, manager or supervisor can put units on a job.' });
+    const pid = pidOf(req), b = req.body || {};
+    const v = db.prepare('SELECT * FROM visits WHERE id=? AND project_id=?').get(Number(b.visit_id) || -1, pid);
+    if (!v) return res.status(404).json({ error: 'That job is not on this project.' });
+    if (OPEN_VISIT.includes(v.status)) return res.status(409).json({ error: `This job is ${v.status.toLowerCase()}, so units cannot be added to it.` });
+    const ids = [...new Set((Array.isArray(b.unit_ids) ? b.unit_ids : []).map(Number).filter(Boolean))];
+    if (!ids.length) return res.status(400).json({ error: 'Tick at least one unit first.' });
+    if (ids.length > 200) return res.status(400).json({ error: 'Put at most 200 units on a job at a time.' });
+    const t = now(), by = who(req), template = J(v.checklist, []).map(x => ({ text: x.text || x.title || '', done: false }));
+    const out = { added: [], skipped: [] };
+    db.transaction(() => {
+      for (const id of ids) {
+        const pu = db.prepare('SELECT * FROM project_units WHERE project_id=? AND id=? AND active=1').get(pid, id);
+        if (!pu) { out.skipped.push({ id, reason: 'Not an active unit on this project' }); continue; }
+        if (db.prepare('SELECT 1 FROM visit_units WHERE visit_id=? AND (project_unit_id=? OR location_key=?) LIMIT 1').get(v.id, pu.id, pu.location_key)) { out.skipped.push({ id, reason: `Unit ${pu.unit_number} is already on this job` }); continue; }
+        const uid = db.prepare(`INSERT INTO visit_units(visit_id,location_key,project_unit_id,unit_number,building,floor,area,room,phase,unit_type,unit_detail,notes,status,checklist,created_at,updated_at)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(v.id, pu.location_key, pu.id, pu.unit_number, pu.building || null, pu.floor || null, pu.area || null, pu.room || null,
+          pu.phase || null, pu.unit_type || 'Apartment', pu.unit_detail || null, null, 'In progress', JSON.stringify(template), t, t).lastInsertRowid;
+        logEvent(uid, by, 'assigned by office', v.title);
+        out.added.push(pu.unit_number);
+      }
+    })();
+    if (out.added.length) logAction(req, 'assigned units to job', 'visit', v.id, `${v.title}: ${out.added.length} unit(s) (${out.added.join(', ')})`);
+    res.json({ ...out, counts: countsFor(v.id) });
   });
   app.post('/api/admin/pm/projects/:pid/units', auth, (req, res) => {
     const r = addProjectUnit(pidOf(req), fieldsOf(req.body || {}));
