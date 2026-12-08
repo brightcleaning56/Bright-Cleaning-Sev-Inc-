@@ -41,6 +41,7 @@ function templateDraft(p) {
 
 function mount(app, ctx) {
   const { db, auth, logAction, handle, clean = (v, n = 500) => String(v == null ? '' : v).slice(0, n) } = ctx;
+  try { db.exec('ALTER TABLE marketing_prospects ADD COLUMN lead_id INTEGER'); } catch (e) { /* column already exists */ }
   const now = () => new Date().toISOString();
   const who = req => text((req.user || {}).email, 254) || 'admin';
   const audit = (req, action, id, details = {}) => {
@@ -100,6 +101,33 @@ function mount(app, ctx) {
     db.prepare("UPDATE marketing_prospects SET status='rejected', updated_at=? WHERE id=?").run(now(), p.id);
     audit(req, 'rejected', p.id, {});
     res.json({ prospect: view(load(p.id)) });
+  }));
+
+  // Puts an approved prospect on the CRM lead list. Reuses an open lead with the same email (or the same company when
+  // there is no email), so no business is listed twice. A new lead is saved as origin 'manual': the automatic first email
+  // and follow-up emails only go to leads from the website, portal or phone, so nothing is sent to it.
+  app.post('/api/admin/marketing/prospects/:id/lead', auth, (req, res) => handle(res, () => {
+    const p = load(idOf(req.params.id));
+    if (!p) return res.status(404).json({ error: 'Prospect not found' });
+    if (p.status !== 'approved') return res.status(409).json({ error: 'Approve this prospect before adding it to the lead list' });
+    const linked = p.lead_id && db.prepare('SELECT id FROM leads WHERE id=?').get(p.lead_id);
+    if (linked) return res.json({ prospect: view(p), lead_id: p.lead_id, created: false });
+    const open = "status NOT IN ('Archived','Lost')";
+    const existing = p.contact_email
+      ? db.prepare(`SELECT id FROM leads WHERE lower(email)=? AND ${open} ORDER BY id DESC LIMIT 1`).get(p.contact_email)
+      : db.prepare(`SELECT id FROM leads WHERE lower(COALESCE(company,''))=lower(?) AND ${open} ORDER BY id DESC LIMIT 1`).get(p.company);
+    let leadId = existing && existing.id, created = false;
+    if (!leadId) {
+      const t = now();
+      const info = db.prepare("INSERT INTO leads(kind,status,contact_name,company,email,phone,address,details,created_at,updated_at,origin) VALUES('bid','New',?,?,?,?,?,?,?,?,'manual')")
+        .run(p.contact_name || p.company, p.company, p.contact_email, p.contact_phone, [p.city, p.state].filter(Boolean).join(', ') || null,
+          `Marketing prospect (${p.prospect_type.replace(/_/g, ' ')}). Approved by ${p.approved_by || 'owner'}. Nothing sent yet.`, t, t);
+      leadId = info.lastInsertRowid;
+      created = true;
+    }
+    db.prepare('UPDATE marketing_prospects SET lead_id=?, updated_at=? WHERE id=?').run(leadId, now(), p.id);
+    audit(req, created ? 'lead created' : 'lead linked', p.id, { lead_id: leadId });
+    res.status(created ? 201 : 200).json({ prospect: view(load(p.id)), lead_id: leadId, created });
   }));
 
   // Writes an outreach draft for an approved prospect. Blank body uses the template. Any draft is checked for prices first.

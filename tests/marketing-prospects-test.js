@@ -7,6 +7,7 @@ const ROOT = path.join(__dirname, '..');
 
 const db = new Database(':memory:');
 db.exec(fs.readFileSync(path.join(ROOT, 'marketing-schema.sql'), 'utf8'));
+db.exec(`CREATE TABLE leads(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, status TEXT, contact_name TEXT, company TEXT, email TEXT, phone TEXT, address TEXT, details TEXT, created_at TEXT, updated_at TEXT, origin TEXT);`);
 
 const routes = {};
 const app = {
@@ -107,6 +108,34 @@ assert.ok(approvedOnly.length === 1 && approvedOnly[0].id === pa.id, 'status fil
 assert.ok(call('GET', PATH, { query: { type: 'hotel' } }).body.prospects.length === 0, 'type filter');
 assert.ok(call('GET', PATH, { query: { status: 'bogus' } }).body.prospects.length >= 3, 'unknown status ignored');
 ok('the list filters by status and type');
+
+// 12. An approved prospect goes onto the CRM lead list: a new lead saved as origin 'manual', reused when one is open, never duplicated.
+const LEAD = PATH + '/:id/lead';
+assert.strictEqual(call('POST', LEAD, { params: { id: b.id } }).code, 409, 'a rejected prospect cannot go on the lead list');
+const onList = call('POST', LEAD, { params: { id: pa.id } });
+assert.strictEqual(onList.code, 201);
+assert.strictEqual(onList.body.created, true);
+const newLead = db.prepare('SELECT * FROM leads WHERE id=?').get(onList.body.lead_id);
+assert.strictEqual(newLead.status, 'New');
+assert.strictEqual(newLead.origin, 'manual', 'manual origin keeps the automatic first email and follow-ups off');
+assert.strictEqual(newLead.email, 'jamie@lakeview.example');
+assert.strictEqual(newLead.company, 'Lakeview Apartments');
+assert.strictEqual(newLead.address, 'Des Moines, IA');
+assert.strictEqual(call('POST', LEAD, { params: { id: pa.id } }).body.created, false, 'adding it again reuses the same lead');
+assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM leads').get().n, 1, 'no second lead');
+db.prepare("INSERT INTO leads(kind,status,contact_name,company,email,origin,created_at,updated_at) VALUES('bid','In Review','Pat','Other Co','pat@other.example','website','2026-12-01','2026-12-01')").run();
+const existing = db.prepare("SELECT id FROM leads WHERE email='pat@other.example'").get();
+const pc = create({ company: 'Other Co', prospect_type: 'general_contractor', contact_email: 'Pat@Other.example' }).body.prospect;
+call('POST', PATH + '/:id/approve', { params: { id: pc.id } });
+const reused = call('POST', LEAD, { params: { id: pc.id } });
+assert.strictEqual(reused.body.lead_id, existing.id, 'an open lead with the same email is reused');
+assert.strictEqual(reused.body.created, false);
+db.prepare("INSERT INTO leads(kind,status,contact_name,company,email,origin,created_at,updated_at) VALUES('bid','Lost','Lee','Gone Co','lee@gone.example','website','2026-12-01','2026-12-01')").run();
+const pd = create({ company: 'Gone Co', prospect_type: 'retail', contact_email: 'lee@gone.example' }).body.prospect;
+call('POST', PATH + '/:id/approve', { params: { id: pd.id } });
+const fresh = call('POST', LEAD, { params: { id: pd.id } });
+assert.strictEqual(fresh.body.created, true, 'a lost lead is not reused; a new one is made');
+ok('an approved prospect goes on the lead list once, reusing an open lead with the same email');
 
 // 11. Nothing in the module sends email, text or calls.
 const src = fs.readFileSync(path.join(ROOT, 'marketing-prospects.js'), 'utf8');

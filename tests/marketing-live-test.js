@@ -94,6 +94,14 @@ const assert = (c, m) => { if (!c) throw new Error(m); };
       const r = await api('POST', `/api/admin/marketing/prospects/${pid}/outreach-draft`, { subject: 'Offer', body: 'Our rate is $0.25 per square foot.' }, T);
       assert(r.status === 400, 'status ' + r.status);
     });
+
+    await check('prospect: approved prospect goes on the lead list once, over HTTP', async () => {
+      const a = await api('POST', `/api/admin/marketing/prospects/${pid}/lead`, {}, T);
+      assert(a.status === 201 && a.data.created === true, 'first add ' + a.status);
+      const b = await api('POST', `/api/admin/marketing/prospects/${pid}/lead`, {}, T);
+      assert(b.status === 200 && b.data.created === false && b.data.lead_id === a.data.lead_id, 'second add ' + b.status);
+      return 'lead #' + a.data.lead_id;
+    });
   } finally {
     child.kill();
   }

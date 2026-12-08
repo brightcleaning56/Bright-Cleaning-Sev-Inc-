@@ -175,8 +175,9 @@ function prospectAct(p){
   const b=(act,label,kind='button-secondary')=>`<button class="button ${kind}" data-pract="${act}" data-id="${p.id}">${label}</button>`;
   if(p.status==='researched')return b('approve','Approve')+' '+b('reject','Reject');
   if(p.status==='rejected')return '<span class="muted">Rejected</span>';
-  if(p.outreach_status==='approved')return '<span class="muted">Outreach text approved. Sending is not built.</span>';
-  return b('draft',p.outreach_status==='draft'?'Redraft (template)':'Write outreach')+(p.outreach_status==='draft'?' '+b('oapprove','Approve outreach','button-primary'):'');
+  const onList=p.lead_id?`<span class="muted">Lead #${p.lead_id}</span>`:b('lead','Add to lead list');
+  if(p.outreach_status==='approved')return onList+' <span class="muted">Outreach text approved. Sending is not built.</span>';
+  return onList+' '+b('draft',p.outreach_status==='draft'?'Redraft (template)':'Write outreach')+(p.outreach_status==='draft'?' '+b('oapprove','Approve outreach','button-primary'):'');
 }
 function prospects(){return api('/prospects?limit=200').then(d=>{
   const rows=d.prospects.map(p=>`<tr><td><b>${esc(p.company)}</b><br><small class="muted">${esc([p.city,p.state].filter(Boolean).join(', ')||'—')}</small></td><td>${esc(prTypes[p.prospect_type]||p.prospect_type)}</td><td>${esc(p.contact_name||'—')}<br><small class="muted">${esc(p.contact_email||'no email')}</small></td><td>${status(p.status)}</td><td>${status(p.outreach_status==='none'?'not started':p.outreach_status)}${p.outreach?`<details><summary>Outreach text</summary><b>${esc(p.outreach.subject)}</b><pre style="white-space:pre-wrap">${esc(p.outreach.body)}</pre></details>`:''}</td><td>${prospectAct(p)}</td></tr>`).join('');
@@ -191,7 +192,7 @@ function prospects(){return api('/prospects?limit=200').then(d=>{
     panel('Prospects',`${d.prospects.length} shown. Approve a prospect, then its outreach text. Nothing is sent from here.`,table(['Business','Type','Contact','Status','Outreach','Actions'],rows,'No prospects yet.'));
   $('#prAdd').onsubmit=async ev=>{ev.preventDefault();try{await api('/prospects',{method:'POST',body:Object.fromEntries(new FormData(ev.target))});toast('Prospect added');render();}catch(e){toast(e.message);}};
   view.onclick=async ev=>{const btn=ev.target.closest('[data-pract]');if(!btn)return;const id=btn.dataset.id;
-    const paths={approve:`/prospects/${id}/approve`,reject:`/prospects/${id}/reject`,draft:`/prospects/${id}/outreach-draft`,oapprove:`/prospects/${id}/outreach/approve`};
+    const paths={approve:`/prospects/${id}/approve`,reject:`/prospects/${id}/reject`,lead:`/prospects/${id}/lead`,draft:`/prospects/${id}/outreach-draft`,oapprove:`/prospects/${id}/outreach/approve`};
     try{await api(paths[btn.dataset.pract],{method:'POST',body:{}});toast('Saved');render();}catch(e){toast(e.message);}};
 });}
 const views={dashboard,autopilot,campaigns,studio,keywords,prospects,calendar:content,publishing,google,meta,seo,attribution,roi,settings};
