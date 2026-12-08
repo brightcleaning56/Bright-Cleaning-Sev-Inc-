@@ -11,6 +11,7 @@ db.exec(`CREATE TABLE customer_issues(id INTEGER PRIMARY KEY AUTOINCREMENT, cust
 db.exec(`CREATE TABLE visits(id INTEGER PRIMARY KEY, title TEXT, date TEXT, status TEXT, checklist TEXT DEFAULT '[]', project_id INTEGER, customer_id INTEGER, type TEXT);
   CREATE TABLE visit_crew(visit_id INTEGER, employee_id INTEGER, PRIMARY KEY(visit_id, employee_id));
   CREATE TABLE employees(id INTEGER PRIMARY KEY, name TEXT);
+  CREATE TABLE invoices(id INTEGER PRIMARY KEY AUTOINCREMENT, invoice_number TEXT UNIQUE, project_id INTEGER, customer_id INTEGER, customer_name TEXT, company TEXT, email TEXT, amount REAL, paid_amount REAL DEFAULT 0, due_date TEXT, status TEXT, created_at TEXT, line_items TEXT, recipients TEXT);
   INSERT INTO employees(id,name) VALUES(7,'Sam Crew');
   CREATE TABLE documents(id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER, customer_id INTEGER, title TEXT, kind TEXT, file_name TEXT, file_url TEXT, size INTEGER, uploaded_by TEXT, created_at TEXT, visit_id INTEGER);
   CREATE TABLE audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT, action TEXT, entity TEXT, entity_id INTEGER, details TEXT, created_at TEXT);
@@ -320,34 +321,70 @@ async function check(name, fn) {
     return 'unit and its photo removed';
   });
 
-  await check('The office puts a project unit on a job; the crew see it; a second try does not copy it', async () => {
+  await check('The office gives project units to a crew member on a job; the crew see them; a second try updates, not copies', async () => {
     const made = await call('POST', '/api/admin/pm/projects/1/units', { unit_number: '910', unit_type: 'Apartment', building: 'Building C' });
     assert.strictEqual(made.status, 201, 'unit should be added to the register: ' + made.status);
     const pid = made.data.unit.id;
-    const jobs = await call('GET', '/api/admin/pm/projects/1/units', undefined);
-    const job = jobs.data.jobs.find(j => j.id === 1);
+    const list = await call('GET', '/api/admin/pm/projects/1/units', undefined);
+    const job = list.data.jobs.find(j => j.id === 1);
     assert.ok(job, 'job 1 is listed for assigning units');
-    assert.deepStrictEqual(job.crew, ['Sam Crew'], 'the crew on the job are named');
-    const first = await call('POST', '/api/admin/pm/projects/1/units/assign', { visit_id: 1, unit_ids: [pid] });
+    assert.deepStrictEqual(job.crew, [{ id: 7, name: 'Sam Crew' }], 'the crew on the job are listed with their ids');
+    assert.deepStrictEqual(list.data.crew, [{ id: 7, name: 'Sam Crew' }], 'the project has this crew member');
+    const first = await call('POST', '/api/admin/pm/projects/1/units/assign', { visit_id: 1, employee_id: 7, unit_ids: [pid] });
     assert.strictEqual(first.status, 200, 'assign should work: ' + first.status);
     assert.deepStrictEqual(first.data.added, ['910'], 'unit 910 was put on the job');
     const row = db.prepare('SELECT * FROM visit_units WHERE visit_id=1 AND project_unit_id=?').get(pid);
     assert.ok(row, 'the job has the unit');
     assert.strictEqual(row.status, 'In progress', 'it starts as in progress');
+    assert.strictEqual(row.assigned_employee_id, 7, 'it is given to the crew member');
     assert.strictEqual(row.location_key, db.prepare('SELECT location_key FROM project_units WHERE id=?').get(pid).location_key, 'same unit key as the register');
     assert.ok(J(row.checklist, []).length === 2, 'the job checklist is copied in');
     const onJob = await call('GET', '/api/admin/visits/1/units', undefined);
     assert.ok(onJob.data.units.find(u => u.project_unit_id === pid && u.display_status === 'Not started'), 'the job lists unit 910 as not started, which is what the crew see');
-    const again = await call('POST', '/api/admin/pm/projects/1/units/assign', { visit_id: 1, unit_ids: [pid] });
+    const again = await call('POST', '/api/admin/pm/projects/1/units/assign', { visit_id: 1, employee_id: 7, unit_ids: [pid] });
     assert.strictEqual(again.status, 200);
     assert.deepStrictEqual(again.data.added, [], 'not copied twice');
-    assert.strictEqual(again.data.skipped.length, 1, 'reported as already on the job');
+    assert.deepStrictEqual(again.data.updated, ['910'], 'the existing unit is given to the crew member again');
     assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM visit_units WHERE visit_id=1 AND project_unit_id=?').get(pid).n, 1, 'one row only');
-    const none = await call('POST', '/api/admin/pm/projects/1/units/assign', { visit_id: 1, unit_ids: [] });
+    const none = await call('POST', '/api/admin/pm/projects/1/units/assign', { visit_id: 1, employee_id: 7, unit_ids: [] });
     assert.strictEqual(none.status, 400, 'nothing ticked is refused');
-    return 'unit 910 on job 1 for the crew; second try skipped';
+    const noCrew = await call('POST', '/api/admin/pm/projects/1/units/assign', { visit_id: 1, unit_ids: [pid] });
+    assert.strictEqual(noCrew.status, 400, 'a crew member must be chosen');
+    db.prepare("INSERT INTO visits(id,title,date,status,project_id) VALUES(3,'Empty job','2026-12-20','Scheduled',1)").run();
+    const notOn = await call('POST', '/api/admin/pm/projects/1/units/assign', { visit_id: 3, employee_id: 7, unit_ids: [pid] });
+    assert.strictEqual(notOn.status, 409, 'a crew member not on the job cannot be given its units');
+    return 'unit 910 given to Sam Crew on job 1; again updates; not on job refused';
   });
 
+  await check('Finished units are billed on a draft invoice, once; the invoice is not sent', async () => {
+    db.exec("INSERT OR IGNORE INTO projects(id,name) VALUES(1,'Test project')");
+    const pu = db.prepare("SELECT vu.id FROM visit_units vu JOIN project_units pu ON pu.id=vu.project_unit_id WHERE vu.visit_id=1 AND pu.unit_number='910'").get();
+    const before = await call('GET', '/api/admin/pm/projects/1/unit-billing', undefined);
+    assert.strictEqual(before.status, 200);
+    assert.ok(!before.data.ready.find(u => u.id === pu.id), 'a unit not yet approved is not billable');
+    db.prepare("UPDATE visit_units SET status='Done', completed_at=? WHERE id=?").run(new Date().toISOString(), pu.id);
+    const ready = await call('GET', '/api/admin/pm/projects/1/unit-billing', undefined);
+    const u = ready.data.ready.find(x => x.id === pu.id);
+    assert.ok(u, 'the approved unit is billable');
+    assert.strictEqual(u.assigned_to, 'Sam Crew', 'it shows who did it');
+    const bad = await call('POST', '/api/admin/pm/projects/1/units/invoice', { items: [{ visit_unit_id: pu.id, amount: 0 }] });
+    assert.strictEqual(bad.status, 400, 'a price must be above zero');
+    const made = await call('POST', '/api/admin/pm/projects/1/units/invoice', { items: [{ visit_unit_id: pu.id, amount: 250 }] });
+    assert.strictEqual(made.status, 201, 'draft invoice created: ' + made.status + ' ' + JSON.stringify(made.data));
+    assert.ok(/^BC-\d{4}-\d{4}$/.test(made.data.invoice_number), 'invoice number');
+    assert.strictEqual(made.data.amount, 250);
+    const inv = db.prepare('SELECT * FROM invoices WHERE id=?').get(made.data.invoice_id);
+    assert.strictEqual(inv.status, 'Draft', 'the invoice is a draft, not sent');
+    assert.strictEqual(inv.amount, 250);
+    assert.ok(J(inv.line_items, []).some(l => /910/.test(l.service) && l.amount === 250), 'the unit is a line on the invoice');
+    assert.strictEqual(db.prepare('SELECT invoice_id FROM visit_units WHERE id=?').get(pu.id).invoice_id, made.data.invoice_id, 'the unit is marked billed');
+    const twice = await call('POST', '/api/admin/pm/projects/1/units/invoice', { items: [{ visit_unit_id: pu.id, amount: 250 }] });
+    assert.strictEqual(twice.status, 409, 'a billed unit cannot be billed again');
+    const after = await call('GET', '/api/admin/pm/projects/1/unit-billing', undefined);
+    assert.ok(!after.data.ready.find(x => x.id === pu.id), 'no longer waiting to be billed');
+    assert.ok(after.data.billed.find(x => x.id === pu.id && x.invoice_number === made.data.invoice_number), 'shown as billed');
+    return `${made.data.invoice_number} draft for $250; billed once`;
+  });
   // Fails the run on any failed check
   let failed = 0;
   for (const [status, name, note] of results) {

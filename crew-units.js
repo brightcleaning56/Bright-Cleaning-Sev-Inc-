@@ -35,7 +35,8 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
     UNIQUE(project_id, location_key))`);
   try {
     const cols = db.prepare('PRAGMA table_info(visit_units)').all().map(c => c.name);
-    for (const [c, t] of [['project_unit_id', 'INTEGER'], ['unit_type', 'TEXT'], ['unit_detail', 'TEXT']]) if (!cols.includes(c)) db.exec(`ALTER TABLE visit_units ADD COLUMN ${c} ${t}`);
+    // assigned_employee_id: the crew member the office gave the unit to. price and invoice_id: set when the finished unit is billed.
+    for (const [c, t] of [['project_unit_id', 'INTEGER'], ['unit_type', 'TEXT'], ['unit_detail', 'TEXT'], ['assigned_employee_id', 'INTEGER'], ['price', 'REAL'], ['invoice_id', 'INTEGER']]) if (!cols.includes(c)) db.exec(`ALTER TABLE visit_units ADD COLUMN ${c} ${t}`);
   } catch { /* table created above */ }
   // Unit history: every change the crew or the office makes to a unit, with who and when.
   db.exec(`CREATE TABLE IF NOT EXISTS visit_unit_events(id INTEGER PRIMARY KEY AUTOINCREMENT, unit_id INTEGER NOT NULL, at TEXT NOT NULL, actor TEXT, action TEXT NOT NULL, detail TEXT)`);
@@ -381,36 +382,111 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
       .map(r => ({ ...pView(r), jobs: (st[r.id] || {}).jobs || 0, approved: (st[r.id] || {}).approved || 0 }));
     // Jobs at this project that units can be put on, with the crew on each, so the office can assign units to a crew member's job.
     const jobs = db.prepare("SELECT id, title, date, status FROM visits WHERE project_id=? AND status NOT IN ('Cancelled','Skipped','Done') ORDER BY date, id LIMIT 200").all(pid)
-      .map(j => ({ ...j, crew: db.prepare('SELECT e.name FROM visit_crew vc JOIN employees e ON e.id=vc.employee_id WHERE vc.visit_id=? ORDER BY e.name').all(j.id).map(r => r.name) }));
-    res.json({ units, unit_types: UNIT_TYPES, jobs });
+      .map(j => ({ ...j, crew: db.prepare('SELECT e.id, e.name FROM visit_crew vc JOIN employees e ON e.id=vc.employee_id WHERE vc.visit_id=? ORDER BY e.name').all(j.id) }));
+    // Crew members on the project's open jobs, for the office to pick one when giving units out.
+    const crew = db.prepare("SELECT DISTINCT e.id, e.name FROM visit_crew vc JOIN visits v ON v.id=vc.visit_id JOIN employees e ON e.id=vc.employee_id WHERE v.project_id=? AND v.status NOT IN ('Cancelled','Skipped','Done') ORDER BY e.name").all(pid);
+    res.json({ units, unit_types: UNIT_TYPES, jobs, crew });
   });
-  // Office puts ticked register units onto one of the project's jobs, so the crew on that job see them and can start them.
-  // A unit already on that job is skipped, never copied twice. Owners, managers and supervisors only.
+  // Office gives ticked register units to one crew member on one of the project's jobs. The crew member must already be on
+  // that job (put them on it in Schedule). A unit already on the job is given to the crew member, not copied twice.
   app.post('/api/admin/pm/projects/:pid/units/assign', auth, (req, res) => {
-    if (!require('./roles').canRunOperations(roleOf(req))) return res.status(403).json({ error: 'Only an owner, manager or supervisor can put units on a job.' });
+    if (!require('./roles').canRunOperations(roleOf(req))) return res.status(403).json({ error: 'Only an owner, manager or supervisor can assign units.' });
     const pid = pidOf(req), b = req.body || {};
     const v = db.prepare('SELECT * FROM visits WHERE id=? AND project_id=?').get(Number(b.visit_id) || -1, pid);
     if (!v) return res.status(404).json({ error: 'That job is not on this project.' });
-    if (OPEN_VISIT.includes(v.status)) return res.status(409).json({ error: `This job is ${v.status.toLowerCase()}, so units cannot be added to it.` });
+    if (OPEN_VISIT.includes(v.status)) return res.status(409).json({ error: `This job is ${v.status.toLowerCase()}, so units cannot be assigned on it.` });
+    const emp = Number(b.employee_id) || 0;
+    if (!emp) return res.status(400).json({ error: 'Choose the crew member first.' });
+    if (!db.prepare('SELECT 1 FROM visit_crew WHERE visit_id=? AND employee_id=?').get(v.id, emp)) return res.status(409).json({ error: 'That crew member is not on this job. Put them on the job in Schedule first, then assign the units.' });
+    const crewName = (db.prepare('SELECT name FROM employees WHERE id=?').get(emp) || {}).name || 'crew member';
     const ids = [...new Set((Array.isArray(b.unit_ids) ? b.unit_ids : []).map(Number).filter(Boolean))];
     if (!ids.length) return res.status(400).json({ error: 'Tick at least one unit first.' });
-    if (ids.length > 200) return res.status(400).json({ error: 'Put at most 200 units on a job at a time.' });
+    if (ids.length > 200) return res.status(400).json({ error: 'Assign at most 200 units at a time.' });
     const t = now(), by = who(req), template = J(v.checklist, []).map(x => ({ text: x.text || x.title || '', done: false }));
-    const out = { added: [], skipped: [] };
+    const out = { added: [], updated: [], skipped: [] };
     db.transaction(() => {
       for (const id of ids) {
         const pu = db.prepare('SELECT * FROM project_units WHERE project_id=? AND id=? AND active=1').get(pid, id);
         if (!pu) { out.skipped.push({ id, reason: 'Not an active unit on this project' }); continue; }
-        if (db.prepare('SELECT 1 FROM visit_units WHERE visit_id=? AND (project_unit_id=? OR location_key=?) LIMIT 1').get(v.id, pu.id, pu.location_key)) { out.skipped.push({ id, reason: `Unit ${pu.unit_number} is already on this job` }); continue; }
-        const uid = db.prepare(`INSERT INTO visit_units(visit_id,location_key,project_unit_id,unit_number,building,floor,area,room,phase,unit_type,unit_detail,notes,status,checklist,created_at,updated_at)
-          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(v.id, pu.location_key, pu.id, pu.unit_number, pu.building || null, pu.floor || null, pu.area || null, pu.room || null,
-          pu.phase || null, pu.unit_type || 'Apartment', pu.unit_detail || null, null, 'In progress', JSON.stringify(template), t, t).lastInsertRowid;
-        logEvent(uid, by, 'assigned by office', v.title);
+        const existing = db.prepare('SELECT * FROM visit_units WHERE visit_id=? AND (project_unit_id=? OR location_key=?) LIMIT 1').get(v.id, pu.id, pu.location_key);
+        if (existing) {
+          if (existing.status === 'Done') { out.skipped.push({ id, reason: `Unit ${pu.unit_number} is already approved` }); continue; }
+          db.prepare('UPDATE visit_units SET assigned_employee_id=?, updated_at=? WHERE id=?').run(emp, t, existing.id);
+          logEvent(existing.id, by, 'assigned to crew', crewName);
+          out.updated.push(pu.unit_number);
+          continue;
+        }
+        const uid = db.prepare(`INSERT INTO visit_units(visit_id,location_key,project_unit_id,unit_number,building,floor,area,room,phase,unit_type,unit_detail,notes,status,checklist,assigned_employee_id,created_at,updated_at)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(v.id, pu.location_key, pu.id, pu.unit_number, pu.building || null, pu.floor || null, pu.area || null, pu.room || null,
+          pu.phase || null, pu.unit_type || 'Apartment', pu.unit_detail || null, null, 'In progress', JSON.stringify(template), emp, t, t).lastInsertRowid;
+        logEvent(uid, by, 'assigned to crew', crewName);
         out.added.push(pu.unit_number);
       }
     })();
-    if (out.added.length) logAction(req, 'assigned units to job', 'visit', v.id, `${v.title}: ${out.added.length} unit(s) (${out.added.join(', ')})`);
-    res.json({ ...out, counts: countsFor(v.id) });
+    const changed = out.added.length + out.updated.length;
+    if (changed) logAction(req, 'assigned units to crew', 'visit', v.id, `${v.title}: ${changed} unit(s) to ${crewName} (${[...out.added, ...out.updated].join(', ')})`);
+    res.json({ ...out, crew: crewName, counts: countsFor(v.id) });
+  });
+
+  // ---- Billing for finished units. A unit is billed only after the office has approved it (status Done).
+  // Owners and managers only. The invoice is a draft: nothing is sent until someone sends it from Invoices.
+  const billRole = req => ['owner', 'manager'].includes(roleOf(req));
+  const dueDateOf = iso => { const d = new Date(new Date(iso).getTime() + 30 * 864e5); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).toISOString().slice(0, 10); };
+  const locationOf = r => [r.building, r.floor ? 'Floor ' + r.floor : '', r.area, r.room].filter(Boolean).join(' · ');
+  const readySql = `SELECT vu.id, vu.unit_number, vu.unit_type, vu.building, vu.floor, vu.area, vu.room, vu.price, vu.completed_at, vu.assigned_employee_id,
+      v.id AS job_id, v.title AS job_title, v.date AS job_date, e.name AS assigned_to
+    FROM visit_units vu JOIN visits v ON v.id=vu.visit_id LEFT JOIN employees e ON e.id=vu.assigned_employee_id
+    WHERE v.project_id=? AND vu.status='Done' AND (vu.invoice_id IS NULL OR vu.invoice_id IN (SELECT id FROM invoices WHERE status='Void'))
+    ORDER BY vu.completed_at, vu.id`;
+  const unitLine = r => `${r.unit_type || 'Unit'} ${r.unit_number}${locationOf(r) ? ' (' + locationOf(r) + ')' : ''} — ${r.job_title || 'job'}`;
+  app.get('/api/admin/pm/projects/:pid/unit-billing', auth, (req, res) => {
+    if (!billRole(req)) return res.status(403).json({ error: 'Only an owner or manager can bill units.' });
+    const pid = pidOf(req);
+    const ready = db.prepare(readySql).all(pid).map(r => ({ id: r.id, unit_number: r.unit_number, unit_type: r.unit_type || 'Unit', location: locationOf(r),
+      job_id: r.job_id, job_title: r.job_title, job_date: r.job_date, assigned_to: r.assigned_to || null, price: r.price, completed_at: r.completed_at }));
+    const billed = db.prepare(`SELECT vu.id, vu.unit_number, vu.unit_type, vu.price, vu.invoice_id, i.invoice_number, i.status AS invoice_status
+      FROM visit_units vu JOIN visits v ON v.id=vu.visit_id LEFT JOIN invoices i ON i.id=vu.invoice_id
+      WHERE v.project_id=? AND vu.invoice_id IS NOT NULL AND (i.status IS NULL OR i.status<>'Void') ORDER BY vu.id`).all(pid);
+    res.json({ ready, billed });
+  });
+  // Bills the ticked finished units on one draft invoice. Each unit is one line, at the price the office enters.
+  app.post('/api/admin/pm/projects/:pid/units/invoice', auth, (req, res) => {
+    if (!billRole(req)) return res.status(403).json({ error: 'Only an owner or manager can bill units.' });
+    const pid = pidOf(req), b = req.body || {};
+    const p = db.prepare('SELECT * FROM projects WHERE id=?').get(pid);
+    if (!p) return res.status(404).json({ error: 'Project not found.' });
+    const items = Array.isArray(b.items) ? b.items : [];
+    if (!items.length) return res.status(400).json({ error: 'Tick at least one finished unit and enter its price.' });
+    if (items.length > 200) return res.status(400).json({ error: 'Bill at most 200 units on one invoice.' });
+    const ready = new Map(db.prepare(readySql).all(pid).map(r => [r.id, r]));
+    const seen = new Set(), lines = [], billIds = [];
+    let total = 0;
+    for (const it of items) {
+      const id = Number(it.visit_unit_id);
+      if (seen.has(id)) return res.status(400).json({ error: 'A unit is ticked twice.' });
+      seen.add(id);
+      const r = ready.get(id);
+      if (!r) return res.status(409).json({ error: 'One of these units is not finished and waiting to be billed. Refresh the list.' });
+      const amt = Math.round(Number(it.amount) * 100) / 100;
+      if (!Number.isFinite(amt) || amt <= 0) return res.status(400).json({ error: `Enter a price above $0 for unit ${r.unit_number}.` });
+      lines.push({ service: unitLine(r), amount: amt });
+      billIds.push({ id, amount: amt });
+      total = Math.round((total + amt) * 100) / 100;
+    }
+    const t = now(), y = new Date(t).getFullYear();
+    const mx = db.prepare('SELECT invoice_number FROM invoices WHERE invoice_number LIKE ?').all(`BC-${y}-%`).reduce((m, r) => Math.max(m, Number(String(r.invoice_number).split('-')[2]) || 0), 0);
+    const number = `BC-${y}-${String(mx + 1).padStart(4, '0')}`;
+    const cust = p.customer_id ? db.prepare('SELECT * FROM customers WHERE id=?').get(p.customer_id) : null;
+    let invId = 0;
+    db.transaction(() => {
+      invId = db.prepare("INSERT INTO invoices(invoice_number,project_id,customer_id,customer_name,company,email,amount,paid_amount,due_date,status,created_at,line_items,recipients) VALUES(?,?,?,?,?,?,?,0,?,'Draft',?,?,?)")
+        .run(number, pid, p.customer_id || null, (cust && cust.name) || p.customer_name || '', (cust && cust.company) || p.company || '', (cust && cust.email) || '',
+          total, dueDateOf(t), t, JSON.stringify(lines), (cust && cust.billing_emails) || '').lastInsertRowid;
+      const up = db.prepare('UPDATE visit_units SET invoice_id=?, price=?, updated_at=? WHERE id=?');
+      for (const x of billIds) { up.run(invId, x.amount, t, x.id); logEvent(x.id, who(req), 'billed', `invoice ${number}: $${x.amount.toFixed(2)}`); }
+    })();
+    logAction(req, 'created invoice', 'invoice', invId, `${p.name || 'Project'}: ${lines.length} unit line(s), $${total.toFixed(2)} (draft, not sent)`);
+    res.status(201).json({ invoice_id: invId, invoice_number: number, amount: total, units: lines.length });
   });
   app.post('/api/admin/pm/projects/:pid/units', auth, (req, res) => {
     const r = addProjectUnit(pidOf(req), fieldsOf(req.body || {}));
@@ -449,7 +525,8 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
         const vu = db.prepare('SELECT * FROM visit_units WHERE id=?').get(row.id);
         const view = unitView(vu);
         const crew = db.prepare('SELECT e.name FROM visit_crew vc JOIN employees e ON e.id=vc.employee_id WHERE vc.visit_id=?').all(row.visit_id).map(r => r.name);
-        return { ...view, photos: view.photos.map(ph => ({ ...ph, ...fileOf(ph.id) })),
+        const assigned_to = vu.assigned_employee_id ? ((db.prepare('SELECT name FROM employees WHERE id=?').get(vu.assigned_employee_id) || {}).name || null) : null;
+        return { ...view, photos: view.photos.map(ph => ({ ...ph, ...fileOf(ph.id) })), assigned_to, price: vu.price == null ? null : vu.price, invoice_id: vu.invoice_id || null,
           job: { id: row.visit_id, title: row.job_title, date: row.job_date, status: row.job_status, review_status: row.job_review }, crew,
           left_to_do: [...view.progress.before_missing.map(a => `Before photo: ${a}`), ...view.progress.after_missing.map(a => `After photo: ${a}`),
             ...view.checklist.filter(x => !x.done).map(x => `Checklist: ${x.text || x.title || ''}`), ...(view.review_note ? [`Office note: ${view.review_note}`] : [])] };

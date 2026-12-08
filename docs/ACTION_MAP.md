@@ -2,7 +2,7 @@
 
 Generated from the code by `node tools/action-map.js` (2026-12-08). Do not edit by hand.
 
-**378** button/form handlers that call the server or move the user somewhere · **527** server calls · **0** dangling (no matching route) · 536 admin API routes exist.
+**378** button/form handlers that call the server or move the user somewhere · **527** server calls · **0** dangling (no matching route) · 538 admin API routes exist.
 
 | Control (label) | Event | Server call(s) → module · permission | Goes to / result | Confirms | Observed in click audit |
 |---|---|---|---|---|---|

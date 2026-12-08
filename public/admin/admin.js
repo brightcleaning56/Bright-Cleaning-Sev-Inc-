@@ -6885,28 +6885,41 @@
     let r; try { r = await api(`/api/admin/pm/projects/${p.id}/units`); } catch (e) { B.innerHTML = `<div class="error">${esc(e.message)}</div>`; return; }
     const types = r.unit_types || ['Apartment', 'Office', 'Room', 'Area', 'Other'];
     // Put the ticked units on one of the project's jobs. The crew on that job then see the units on their phone.
-    const jobs = r.jobs || [], canAssign = !!state.me && ['owner', 'manager', 'supervisor'].includes(state.me.role);
-    const assignBar = !canAssign ? '' : jobs.length
-      ? `<div class="inl" style="margin-top:12px;align-items:end"><div class="wide"><label for="uaJob">Put the ticked units on this job</label><select id="uaJob">${jobs.map(j => `<option value="${j.id}">${esc(fmtDate(j.date))} · ${esc(j.title || 'Job')} · ${esc(j.crew.length ? j.crew.join(', ') : 'no crew yet')}</option>`).join('')}</select></div><div><button class="btn" id="uaGo" type="button">Assign ticked units</button></div></div><p class="muted">Tick units in the list above, pick the job, then press Assign. The crew on that job see these units on their phone and can start them.</p>`
-      : '<p class="muted" style="margin-top:12px">Schedule a job for this project first, then put its units on that job.</p>';
+    const jobs = r.jobs || [], crewList = r.crew || [], canAssign = !!state.me && ['owner', 'manager', 'supervisor'].includes(state.me.role);
+    const canBill = !!state.me && ['owner', 'manager'].includes(state.me.role);
+    const assignBar = !canAssign ? '' : crewList.length
+      ? `<div class="inl" style="margin-top:12px;align-items:end"><div><label for="uaCrew">Give to crew member</label><select id="uaCrew">${crewList.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></div><div class="wide"><label for="uaJob">On this job</label><select id="uaJob"></select></div><div><button class="btn" id="uaGo" type="button">Assign ticked units</button></div></div><p class="muted">Tick units in the list above, pick the crew member and a job they are on, then press Assign. They see these units on their phone and can start them.</p>`
+      : '<p class="muted" style="margin-top:12px">No crew member is on a job at this project yet. Put crew on a job in Schedule, then give them units here.</p>';
     const rowsU = r.units.map(u => `<tr class="click" data-unit="${u.id}"><td><input type="checkbox" class="upick" value="${u.id}" aria-label="Select unit ${esc(u.unit_number)}"></td><td><b>${esc(u.unit_type)} ${esc(u.unit_number)}</b></td><td>${esc([u.building, floorTxt(u.floor), u.area, u.room].filter(Boolean).join(' · ') || '—')}</td><td>${esc(u.unit_detail || '')}</td><td class="num">${u.jobs}</td><td class="num">${u.approved}</td><td>${u.active ? `<button class="btn small ghost danger" data-uoff="${u.id}" type="button">Remove</button>` : '<span class="badge">Removed</span>'}</td></tr>`).join('');
     B.innerHTML = `<div class="card"><h2>Units</h2><p class="muted">Every apartment, office, room or area on this project. Crew pick units from this list on each job, so a unit stays the same unit on every visit.</p>
       <div style="overflow-x:auto"><table class="tbl"><thead><tr><th></th><th>Unit</th><th>Location</th><th>Detail</th><th>Jobs</th><th>Approved</th><th></th></tr></thead><tbody>${rowsU || '<tr><td colspan="7" class="muted">No units yet. Add them below or paste a list.</td></tr>'}</tbody></table></div>${assignBar}<div id="unitDetail"></div></div>
+      ${canBill ? '<div class="card" id="unitBilling"><p class="muted">Loading finished units…</p></div>' : ''}
       <div class="card" id="unitReqCard"><p class="muted">Loading unit requests…</p></div>
       <div class="card"><h2>Add a unit</h2><form class="inl" id="puForm"><div><label>Type</label><select name="unit_type">${types.map(x => `<option>${esc(x)}</option>`).join('')}</select></div><div><label>Unit number *</label><input name="unit_number" required></div><div><label>Building</label><input name="building"></div><div><label>Floor</label><input name="floor"></div><div><label>Area (commercial)</label><input name="area"></div><div><label>Room (commercial)</label><input name="room"></div><div><label>Detail</label><input name="unit_detail" placeholder="2 Bed / 2 Bath"></div><div class="wide"><button class="btn">Add unit</button></div></form></div>
       <div class="card"><h2>Paste a list</h2><p class="muted">One unit per line: Building | Floor | Unit | Type | Area | Room | Detail. Example: Building A | 2 | 201 | Apartment | | | 2 Bed / 2 Bath. Units already on the list are skipped.</p><textarea id="puBulk" rows="6" style="width:100%"></textarea><p><button class="btn" id="puBulkGo" type="button">Import</button></p></div>`;
     $('#puForm').onsubmit = async ev => { ev.preventDefault(); try { await api(`/api/admin/pm/projects/${p.id}/units`, { method: 'POST', json: formObj($('#puForm')) }); toast('Unit added'); openProject(p.id, 'units'); } catch (e) { toast(e.message, true); } };
+    // The job list narrows to the jobs the chosen crew member is on.
+    const fillJobs = () => {
+      const sel = B.querySelector('#uaCrew'), jsel = B.querySelector('#uaJob'), go = B.querySelector('#uaGo');
+      if (!sel || !jsel) return;
+      const cid = Number(sel.value), mine = jobs.filter(j => j.crew.some(c => c.id === cid));
+      jsel.innerHTML = mine.map(j => `<option value="${j.id}">${esc(fmtDate(j.date))} · ${esc(j.title || 'Job')}</option>`).join('') || '<option value="">No job for this crew member</option>';
+      go.disabled = !mine.length;
+    };
+    if (B.querySelector('#uaCrew')) B.querySelector('#uaCrew').onchange = fillJobs;
+    fillJobs();
     const uaGo = B.querySelector('#uaGo');
     if (uaGo) uaGo.onclick = async () => {
       const ids = [...B.querySelectorAll('.upick:checked')].map(c => Number(c.value));
       if (!ids.length) return toast('Tick at least one unit in the list first.', true);
       try {
-        const out = await api(`/api/admin/pm/projects/${p.id}/units/assign`, { method: 'POST', json: { visit_id: Number(B.querySelector('#uaJob').value), unit_ids: ids } });
-        const notAdded = out.skipped.length;
-        toast(`${out.added.length} unit${out.added.length === 1 ? '' : 's'} put on the job${notAdded ? `. ${notAdded} not added: ${out.skipped[0].reason}${notAdded > 1 ? ' (and others)' : ''}` : ''}`, !out.added.length);
+        const out = await api(`/api/admin/pm/projects/${p.id}/units/assign`, { method: 'POST', json: { visit_id: Number(B.querySelector('#uaJob').value), employee_id: Number(B.querySelector('#uaCrew').value), unit_ids: ids } });
+        const done = out.added.length + out.updated.length, notDone = out.skipped.length;
+        toast(`${done} unit${done === 1 ? '' : 's'} given to ${out.crew}${notDone ? `. ${notDone} not changed: ${out.skipped[0].reason}${notDone > 1 ? ' (and others)' : ''}` : ''}`, !done);
         openProject(p.id, 'units');
       } catch (e) { toast(e.message, true); }
     };
+    if (canBill) renderUnitBilling(p, B);
     $('#puBulkGo').onclick = async () => { try { const x = await api(`/api/admin/pm/projects/${p.id}/units/bulk`, { method: 'POST', json: { text: $('#puBulk').value } }); toast(`${x.added} added, ${x.skipped.length + x.errors.length} not added`); openProject(p.id, 'units'); } catch (e) { toast(e.message, true); } };
     B.querySelectorAll('[data-uoff]').forEach(b => b.onclick = async () => { if (!confirm('Remove this unit from the list? Past job history keeps it.')) return; try { await api(`/api/admin/pm/project-units/${b.dataset.uoff}`, { method: 'PATCH', json: { active: false } }); openProject(p.id, 'units'); } catch (e) { toast(e.message, true); } });
     // One unit in full: who worked it, what was done, what is left, its photos, history and inspections.
@@ -6935,6 +6948,37 @@
     };
     B.querySelectorAll('[data-unit]').forEach(r => r.onclick = e => { if (e.target.closest('button,input')) return; showUnit(Number(r.dataset.unit)); });
     renderUnitRequests(p, B);
+  }
+  // Bill finished units: the units the office has approved and not yet billed. Enter each price, tick them, create a draft invoice.
+  async function renderUnitBilling(p, B) {
+    const box = B.querySelector('#unitBilling'); if (!box) return;
+    let bl; try { bl = await api(`/api/admin/pm/projects/${p.id}/unit-billing`); } catch (e) { box.innerHTML = `<div class="error">${esc(e.message)}</div>`; return; }
+    const money = v => '$' + Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const rows = bl.ready.map(u => `<tr><td><input type="checkbox" class="bpick" value="${u.id}" aria-label="Bill unit ${esc(u.unit_number)}"></td>
+        <td><b>${esc(u.unit_type)} ${esc(u.unit_number)}</b>${u.location ? `<br><small class="muted">${esc(u.location)}</small>` : ''}</td>
+        <td>${esc(u.job_title || 'Job')}${u.job_date ? `<br><small class="muted">${esc(fmtDate(u.job_date))}</small>` : ''}</td>
+        <td>${esc(u.assigned_to || '—')}</td>
+        <td class="num"><input type="number" min="0" step="0.01" class="bprice" data-id="${u.id}" value="${u.price == null ? '' : Number(u.price).toFixed(2)}" style="width:110px" aria-label="Price for unit ${esc(u.unit_number)}"></td></tr>`).join('');
+    const billedNums = [...new Set(bl.billed.map(x => x.invoice_number).filter(Boolean))];
+    box.innerHTML = `<h2>Bill finished units</h2>
+      <p class="muted">Units the office has approved. Enter the price for each unit, tick the ones to bill, then create a draft invoice. Nothing is sent until you send it from Invoices.</p>
+      ${bl.ready.length ? `<div style="overflow-x:auto"><table class="tbl"><thead><tr><th></th><th>Unit</th><th>Job</th><th>Crew</th><th>Price</th></tr></thead><tbody>${rows}</tbody></table></div>
+        <p><button class="btn" id="billGo" type="button">Create draft invoice for ticked units</button></p>` : '<p class="muted">No finished units are waiting to be billed. A unit shows here once the office approves it.</p>'}
+      ${billedNums.length ? `<p class="muted">Already on invoice: ${billedNums.map(esc).join(', ')}</p>` : ''}`;
+    const go = box.querySelector('#billGo');
+    if (!go) return;
+    go.onclick = async () => {
+      const picks = [...box.querySelectorAll('.bpick:checked')].map(c => ({ visit_unit_id: Number(c.value), amount: Number(box.querySelector(`.bprice[data-id="${c.value}"]`).value) }));
+      if (!picks.length) return toast('Tick at least one finished unit first.', true);
+      if (picks.some(x => !(x.amount > 0))) return toast('Enter a price above $0 for each ticked unit.', true);
+      const total = picks.reduce((t, x) => t + x.amount, 0);
+      if (!confirm(`Create a draft invoice for ${picks.length} unit${picks.length === 1 ? '' : 's'}, ${money(total)} in total? It is not sent until you send it.`)) return;
+      try {
+        const out = await api(`/api/admin/pm/projects/${p.id}/units/invoice`, { method: 'POST', json: { items: picks } });
+        toast(`Draft invoice ${out.invoice_number} created for ${money(out.amount)} (not sent)`);
+        openProject(p.id, 'units');
+      } catch (e) { toast(e.message, true); }
+    };
   }
   // Unit requests on a project. Tick units in the list, pick the service and conditions, check each price, then create the request.
   // Each request becomes its own project; its approved units become that project's invoice. Prices come from the rate card.
