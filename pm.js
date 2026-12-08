@@ -435,8 +435,10 @@ module.exports = function mountPM(app, ctx) {
     // Sales tax comes off the contract balance (the proposal total includes tax). The invoice amount is before tax; amount + tax = what is owed.
     const linesSum = Math.round(services.reduce((t, s) => t + (Number(s.amount) || 0), 0) * 100) / 100;
     const taxRate = est && Number(est.tax_pct) > 0 ? Number(est.tax_pct) : 0;
-    const taxAmt = Math.round(linesSum * taxRate) / 100;
-    const amt = Math.round((due - taxAmt) * 100) / 100;
+    let taxAmt = Math.round(linesSum * taxRate) / 100;
+    let amt = Math.round((due - taxAmt) * 100) / 100;
+    // When the proposal's tax is more than the balance left to bill, split the balance itself into amount and tax (the adjustment line reconciles the lines).
+    if (amt < 0) { amt = Math.round((due / (1 + taxRate / 100)) * 100) / 100; taxAmt = Math.round((due - amt) * 100) / 100; }
     const gap = Math.round((amt - linesSum) * 100) / 100;
     if (services.length && Math.abs(gap) >= 0.01) services.push({ service: 'Contract adjustment (proposal lines differ from the contract balance)', amount: gap });
     const created = now();

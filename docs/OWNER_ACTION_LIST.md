@@ -16,7 +16,7 @@ Last updated: 2026-12-07.
 ## Google Ads sync failing, found 2026-12-03
 
 - The live sync returns "The caller does not have permission [USER_PERMISSION_DENIED]" and has never completed (last sync: none). The Google Ads account 4628114894 is connected, but no manager (MCC) account is set, and the developer token may only have test access.
-- Owner steps: (1) confirm the developer token access level in the Google Ads API Center; apply for Standard access if it is still Test (see item 3 under Google marketing); (2) if the Bright Clean account is managed under an MCC, set its ID in Marketing settings as the login customer. No code change is needed.
+- Owner steps: (1) confirm the developer token access level in the Google Ads API Center; apply for Standard access if it is still Test (see item 3 under Google marketing); (2) if the Bright Clean account is managed under an MCC, set the manager account ID in Render as the environment variable GOOGLE_ADS_LOGIN_CUSTOMER_ID (there is no Marketing settings field for it). No code change is needed.
 
 ## Decided 2026-12-03 (owner said: take care of these)
 

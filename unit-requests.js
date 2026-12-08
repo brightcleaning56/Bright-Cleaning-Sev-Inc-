@@ -59,10 +59,12 @@ module.exports = function mountUnitRequests(app, ctx) {
     const existing = proj.billing_invoice_id ? db.prepare('SELECT * FROM invoices WHERE id=?').get(proj.billing_invoice_id) : null;
     const unbilled = rows.filter(r => !r.invoice_id);
     if (existing && existing.status === 'Draft') {
-      const lines = rows.map(r => ({ service: `${r.service} — ${r.unit_label || 'unit'}`, amount: money(r.amount) }));
+      // Only units on this draft or not yet on any invoice: units already billed on an earlier (sent) invoice are never billed again.
+      const onDraft = rows.filter(r => !r.invoice_id || r.invoice_id === existing.id);
+      const lines = onDraft.map(r => ({ service: `${r.service} — ${r.unit_label || 'unit'}`, amount: money(r.amount) }));
       const total = money(lines.reduce((t, l) => t + l.amount, 0));
       db.prepare('UPDATE invoices SET amount=?, line_items=?, reviewed_by=NULL, reviewed_at=NULL WHERE id=?').run(total, JSON.stringify(lines), existing.id);
-      db.prepare("UPDATE unit_requests SET invoice_id=? WHERE request_project_id=? AND status='Approved'").run(existing.id, pid);
+      db.prepare("UPDATE unit_requests SET invoice_id=? WHERE request_project_id=? AND status='Approved' AND (invoice_id IS NULL OR invoice_id=?)").run(existing.id, pid, existing.id);
       return existing.id;
     }
     if (!unbilled.length) return existing ? existing.id : null;
