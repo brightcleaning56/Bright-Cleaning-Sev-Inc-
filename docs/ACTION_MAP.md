@@ -1,8 +1,8 @@
 # Admin action → destination map
 
-Generated from the code by `node tools/action-map.js` (2026-12-04). Do not edit by hand.
+Generated from the code by `node tools/action-map.js` (2026-12-08). Do not edit by hand.
 
-**370** button/form handlers that call the server or move the user somewhere · **519** server calls · **0** dangling (no matching route) · 515 admin API routes exist.
+**378** button/form handlers that call the server or move the user somewhere · **527** server calls · **0** dangling (no matching route) · 533 admin API routes exist.
 
 | Control (label) | Event | Server call(s) → module · permission | Goes to / result | Confirms | Observed in click audit |
 |---|---|---|---|---|---|
@@ -62,16 +62,20 @@ Generated from the code by `node tools/action-map.js` (2026-12-04). Do not edit 
 | Automations | onclick | — | panel: Automations |  |  |
 | New Message | onclick | GET `/api/admin/customers` → ops.js · any signed-in user<br>POST `/api/admin/messages/sms` → followups.js · any signed-in user | panel: New message<br>refreshes list | yes |  |
 | Send SMS | onclick | POST `/api/admin/messages/sms` → followups.js · any signed-in user | refreshes list | yes |  |
+| select: Lead status | onchange | PATCH `/api/admin/leads/:p` → server.js · any signed-in user | opens: Lead<br>refreshes list |  |  |
+| ‹ | onclick | — | opens: Lead |  |  |
+| 💬 Text | onclick | — | opens: LeadText |  |  |
 | Assign | onclick | POST `/api/admin/leads/:p/assign` → workqueue.js · any signed-in user | opens: Lead |  |  |
+| › | onclick | — | opens: Lead |  |  |
 | Edit lead | onclick | PATCH `/api/admin/leads/:p` → server.js · any signed-in user | opens: Form<br>opens: Lead |  |  |
 | Save note | onclick | PATCH `/api/admin/leads/:p` → server.js · any signed-in user | opens: Lead |  |  |
-| Build estimate | onclick | — | opens: Estimator |  |  |
+| 🧾 Build Estimate | onclick | — | opens: Estimator |  |  |
 | Call back requested (automatic calls only go to leads marke | onchange | POST `/api/admin/leads/:p/callback-request` → calls2.js · any signed-in user | stays on page (message) |  |  |
 | Convert to customer | onclick | GET `/api/admin/leads` (via refreshNewCount) → server.js · any signed-in user<br>POST `/api/admin/leads/:p/convert` → leadstage.js · module check (owner/manager) | page: customers<br>opens: CustomerPage | yes |  |
 | Open customer | onclick | — | page: customers<br>opens: CustomerPage |  |  |
-| Save follow-up | onclick | POST `/api/admin/leads/:p/follow-up` → leadstage.js · module check (owner/manager) | opens: Lead |  |  |
+| Save Follow-Up | onclick | POST `/api/admin/leads/:p/follow-up` → leadstage.js · module check (owner/manager) | opens: Lead |  |  |
 | Complete next step | onclick | POST `/api/admin/leads/:p/work` → leadstage.js · module check (owner/manager) | opens: Form |  |  |
-| Clear | onclick | DELETE `/api/admin/leads/:p/follow-up` → leadstage.js · module check (owner/manager) | stays on page (message) |  |  |
+| Clear | onclick | DELETE `/api/admin/leads/:p/follow-up` → leadstage.js · module check (owner/manager) | stays on page (message) | yes |  |
 | Delete lead | onclick | DELETE `/api/admin/leads/:p` → admin-ext.js · any signed-in user | stays on page (message) | yes |  |
 | Start inspection | onclick | GET `/api/admin/qc/templates` (via newInspection) → qc.js · any signed-in user<br>GET `/api/admin/customers` (via newInspection) → ops.js · any signed-in user<br>GET `/api/admin/customers/:p/links` (via newInspection) → crm.js · any signed-in user<br>POST `/api/admin/qc/inspections` (via newInspection) → qc.js · any signed-in user | stays on page (message) |  |  |
 | Save next action | onclick | POST `/api/admin/customers/:p/next-action` → crm.js · any signed-in user | refreshes list |  |  |
@@ -101,7 +105,7 @@ Generated from the code by `node tools/action-map.js` (2026-12-04). Do not edit 
 | Send text | onclick | POST `/api/admin/estimates/:p/sms` → followups.js · any signed-in user | stays on page (message) | yes |  |
 | input #estFileIn | onchange | POST `/api/admin/documents` → suite.js · any signed-in user | refreshes list |  |  |
 | Approve for sending | onclick | POST `/api/admin/estimates/:p/approve` → approvals.js · any signed-in user | opens: Estimate |  |  |
-| ${options(STATUS.estimates.filter(x => x !== 'Approved' // e | onchange | GET `/api/admin/estimates/:p/approval` (via clearApproval) → approvals.js · module check (owner/manager)<br>POST `/api/admin/estimates/:p/approve` (via clearApproval) → approvals.js · any signed-in user<br>POST `/api/admin/estimates/:p/request-approval` (via clearApproval) → approvals.js · any signed-in user<br>PATCH `/api/admin/estimates/:p` → server.js · any signed-in user | opens: Estimate<br>refreshes list |  |  |
+| ${options(STATUS.estimates.filter(x => x !== 'Approved' // e | onchange | GET `/api/admin/estimates/:p/approval` (via clearApproval) → approvals.js · module check (owner/manager)<br>POST `/api/admin/estimates/:p/approve` (via clearApproval) → approvals.js · any signed-in user<br>POST `/api/admin/estimates/:p/request-approval` (via clearApproval) → approvals.js · any signed-in user<br>PATCH `/api/admin/estimates/:p` → server.js · any signed-in user | opens: Estimate<br>refreshes list | yes |  |
 | Email to customer | onclick | GET `/api/admin/estimates/:p/approval` (via clearApproval) → approvals.js · module check (owner/manager)<br>POST `/api/admin/estimates/:p/approve` (via clearApproval) → approvals.js · any signed-in user<br>POST `/api/admin/estimates/:p/request-approval` (via clearApproval) → approvals.js · any signed-in user<br>POST `/api/admin/estimates/:p/send` → server.js · any signed-in user | refreshes list | yes |  |
 | Edit | onclick | GET `/api/admin/estimates/:p` (via editEstimate) → server.js · any signed-in user | stays on page (message) |  |  |
 | Duplicate | onclick | GET `/api/admin/estimates/:p` (via editEstimate) → server.js · any signed-in user<br>POST `/api/admin/estimates/:p/duplicate` → admin-ext.js · any signed-in user | stays on page (message) |  |  |
@@ -125,6 +129,7 @@ Generated from the code by `node tools/action-map.js` (2026-12-04). Do not edit 
 | Refund | onclick | POST `/api/admin/invoices/:p/refund` → admin-ext.js · central gate: owner,manager | opens: Form<br>refreshes list |  |  |
 | Resend invoice / Send invoice | onclick | POST `/api/admin/invoices/:p/send` → invoices2.js · any signed-in user | stays on page (message) |  |  |
 | input #w9File | onchange | GET `/api/admin/company/w9` (via showW9) → invoices2.js · any signed-in user<br>POST `/api/admin/company/w9` → invoices2.js · module check (owner/manager) | stays on page (message) |  |  |
+| Form: Lift block | onsubmit | POST `/api/admin/security/unblock` → security-defense.js · central gate: owner | refreshes list |  |  |
 | Form: Save automatic callbacks | onsubmit | PUT `/api/admin/outbound-callbacks` → calls2.js · central gate: owner | refreshes list | yes |  |
 | New API key | onclick | POST `/api/admin/api-keys` → integrations.js · central gate: owner | opens: Form<br>panel: Copy this key now<br>refreshes list |  |  |
 | Form: Save | onsubmit | PUT `/api/admin/phone/callback-owner` → calls2.js · module check (owner/manager) | stays on page (message) |  |  |
@@ -165,7 +170,7 @@ Generated from the code by `node tools/action-map.js` (2026-12-04). Do not edit 
 | Approve | onclick | POST `/api/admin/visits/:p/review` (via rvDo) → sched.js · module check (owner/manager) | stays on page (message) |  |  |
 | Send back | onclick | POST `/api/admin/visits/:p/review` (via rvDo) → sched.js · module check (owner/manager) | stays on page (message) |  |  |
 | Save | onclick | PATCH `/api/admin/visits/:p` → suite.js · any signed-in user | stays on page (message) |  |  |
-| Edit details | onclick | PATCH `/api/admin/visits/:p` (via scheduleVisit) → suite.js · any signed-in user<br>POST `/api/admin/visits` (via scheduleVisit) → suite.js · any signed-in user | stays on page (message) |  |  |
+| Edit details | onclick | GET `/api/admin/dispatch/visits/:p/candidates` (via scheduleVisit) → sched.js · any signed-in user<br>PATCH `/api/admin/visits/:p` (via scheduleVisit) → suite.js · any signed-in user<br>POST `/api/admin/visits` (via scheduleVisit) → suite.js · any signed-in user<br>POST `/api/admin/dispatch/visits/:p/crew` (via scheduleVisit) → sched.js · module check (owner/manager) | stays on page (message) |  |  |
 | Re-send to crew / Confirm dispatch | onclick | POST `/api/admin/dispatch/visits/:p/dispatch` → sched.js · module check (owner/manager) | stays on page (message) |  |  |
 | Skip | onclick | POST `/api/admin/dispatch/visits/:p/skip` → sched.js · any signed-in user | refreshes list |  |  |
 | Move | onclick | POST `/api/admin/dispatch/visits/:p/move` → sched.js · any signed-in user | opens: Form | yes |  |
@@ -190,6 +195,7 @@ Generated from the code by `node tools/action-map.js` (2026-12-04). Do not edit 
 | Send | onclick | POST `/api/admin/customers/:p/email` → crm.js · any signed-in user<br>DELETE `/api/admin/email-center/drafts/:p` → emailcenter.js · any signed-in user<br>GET `/api/admin/email-center` → emailcenter.js · any signed-in user | stays on page (message) | yes |  |
 | Discard | onclick | DELETE `/api/admin/email-center/drafts/:p` → emailcenter.js · any signed-in user<br>GET `/api/admin/email-center` → emailcenter.js · any signed-in user | stays on page (message) | yes |  |
 | Send | onclick | POST `/api/admin/leads/:p/email` → crm.js · any signed-in user | stays on page (message) | yes |  |
+| Send text | onclick | POST `/api/admin/messages/sms` → followups.js · any signed-in user | stays on page (message) | yes |  |
 | Send | onclick | POST `/api/admin/customers/:p/email` → crm.js · any signed-in user<br>GET `/api/admin/email-center` → emailcenter.js · any signed-in user | stays on page (message) | yes |  |
 | Send reply | onclick | POST `/api/admin/customers/:p/email` → crm.js · any signed-in user<br>GET `/api/admin/email-center` → emailcenter.js · any signed-in user | stays on page (message) | yes |  |
 | Mark unread / Mark read | onclick | POST `/api/admin/email-center/:p/flags` (via flagAndRedraw) → emailcenter.js · any signed-in user<br>GET `/api/admin/email-center` (via flagAndRedraw) → emailcenter.js · any signed-in user | stays on page (message) |  |  |
@@ -247,6 +253,7 @@ Generated from the code by `node tools/action-map.js` (2026-12-04). Do not edit 
 | #cmBoxes [data-cmb] | each-onclick | — | refreshes list |  |  |
 | ' + esc(l) + ' [data-cms] | each-onchange | — | refreshes list |  |  |
 | Mark real [data-lb] | each-onclick | GET `/api/admin/leads` (via refreshNewCount) → server.js · any signed-in user<br>POST `/api/admin/leads/bulk` → admin-ext.js · module check (owner/manager) | stays on page (message) | yes |  |
+| Leads &amp; CRM [data-crm-back] | each-onclick | — | page: leads |  |  |
 | Active [data-cust] | each-onclick | — | opens: CustomerPage |  |  |
 | · [data-insp] | each-onclick | GET `/api/admin/qc/inspections/:p` (via showInspection) → qc.js · any signed-in user<br>POST `/api/admin/documents` (via showInspection) → suite.js · any signed-in user<br>POST `/api/admin/ai/qc/:p/summary` (via showInspection) → ai.js · any signed-in user<br>POST `/api/admin/qc/inspections/:p/corrective` (via showInspection) → qc.js · any signed-in user<br>POST `/api/admin/qc/inspections/:p/reinspect` (via showInspection) → qc.js · any signed-in user<br>POST `/api/admin/qc/inspections/:p/accept` (via showInspection) → qc.js · any signed-in user | stays on page (message) |  |  |
 | Log call [data-a] | each-onclick | POST `/api/admin/customers/:p/email` (via custAction) → crm.js · any signed-in user<br>PATCH `/api/admin/customers/:p/account` (via custAction) → crm.js · any signed-in user<br>DELETE `/api/admin/customers/:p` (via custAction) → ops.js · module check (owner/manager) | stays on page (message) |  |  |
@@ -280,6 +287,7 @@ Generated from the code by `node tools/action-map.js` (2026-12-04). Do not edit 
 | Tab buttons #schTabs | each-onclick | GET `/api/admin/employees` (via drawDispTab) → sched.js · module check (owner/manager)<br>POST `/api/admin/employees/:p/onboarding/:p` (via drawDispTab) → sched.js · module check (owner/manager)<br>GET `/api/admin/employees/:p/onboarding` (via drawDispTab) → sched.js · module check (owner/manager)<br>POST `/api/admin/employees/:p/timeoff` (via drawDispTab) → sched.js · any signed-in user<br>POST `/api/admin/employees/:p/crew-pin` (via drawDispTab) → sched.js · module check (owner/manager)<br>GET `/api/admin/employees/:p/link` (via drawDispTab) → sched.js · module check (owner/manager)<br>POST `/api/admin/holidays` (via drawDispTab) → sched.js · any signed-in user<br>GET `/api/admin/time` (via drawDispTab) → sched.js · any signed-in user<br>POST `/api/admin/time/:p/close` (via drawDispTab) → sched.js · module check (owner/manager)<br>POST `/api/admin/time/:p/approve` (via drawDispTab) → sched.js · module check (owner/manager)<br>POST `/api/admin/time` (via drawDispTab) → sched.js · module check (owner/manager) | stays on page (message) |  |  |
 | Void / Crew [data-job] | each-onclick | — | opens: Job |  |  |
 | Void / Crew [data-job] | each-onclick | — | opens: Job |  |  |
+| Message [data-msg] | each-onclick | — | opens: CrewMessages |  |  |
 | #sp-emp [data-cmem] | each-onclick | — | opens: CrewMember |  |  |
 | Onboarding [data-ob] | each-onclick | POST `/api/admin/employees/:p/onboarding/:p` (via bind) → sched.js · module check (owner/manager)<br>GET `/api/admin/employees/:p/onboarding` → sched.js · module check (owner/manager) | panel: Onboarding: |  |  |
 | #drawerRoot [data-obk] | each-onchange | POST `/api/admin/employees/:p/onboarding/:p` (via bind) → sched.js · module check (owner/manager) | stays on page (message) |  |  |
@@ -291,7 +299,7 @@ Generated from the code by `node tools/action-map.js` (2026-12-04). Do not edit 
 | #drawerRoot [data-cm] | each-onclick | — | opens: CrewMessages |  |  |
 | #drawerRoot [data-open-photo] | each-onclick | — | download/new tab |  |  |
 | /^overtime/.test(w)) ? 1 : 0}">Assign [data-as] | each-onclick | POST `/api/admin/dispatch/visits/:p/crew` → sched.js · module check (owner/manager) | stays on page (message) |  |  |
-| Remove [data-un] | each-onclick | POST `/api/admin/dispatch/visits/:p/crew` → sched.js · module check (owner/manager) | stays on page (message) |  |  |
+| Remove [data-un] | each-onclick | POST `/api/admin/dispatch/visits/:p/crew` → sched.js · module check (owner/manager) | stays on page (message) | yes |  |
 | Remove unit from job [data-unit-remove] | each-onclick | DELETE `/api/admin/visits/:p/units/:p` → crew-units.js · module check (owner/manager) | stays on page (message) | yes |  |
 | Approve unit [data-unit-approve] | each-onclick | POST `/api/admin/visits/:p/units/:p/review` → crew-units.js · module check (owner/manager) | stays on page (message) |  |  |
 | Send unit back [data-unit-return] | each-onclick | POST `/api/admin/visits/:p/units/:p/review` → crew-units.js · module check (owner/manager) | stays on page (message) |  |  |
@@ -321,9 +329,9 @@ Generated from the code by `node tools/action-map.js` (2026-12-04). Do not edit 
 | #drawerRoot [data-ty] | each-onclick | POST `/api/admin/issues/:p/customer-update` (via draw) → issues.js · any signed-in user<br>POST `/api/admin/issues/:p/schedule-visit` (via draw) → issues.js · any signed-in user | stays on page (message) |  |  |
 | #tkind button | each-onclick | POST `/api/admin/issues/:p/customer-update` (via draw) → issues.js · any signed-in user<br>POST `/api/admin/issues/:p/schedule-visit` (via draw) → issues.js · any signed-in user | stays on page (message) |  |  |
 | Tab buttons #pjTabs | each-onclick | — | refreshes list |  |  |
-| #rows-projects [data-pj] | each-onclick | GET `/api/admin/pm/projects/:p` (via drawPjSide) → pm.js · any signed-in user | stays on page (message) |  |  |
+| #rows-projects [data-pj] | each-onclick | GET `/api/admin/pm/projects/:p` (via drawPjSide) → pm.js · module check (owner/manager) | stays on page (message) |  |  |
 | Schedule work [data-w] | each-onclick | — | opens: Project |  |  |
-| #pjWork [data-wt] | each-onclick | GET `/api/admin/users` (via drawWork) → admin-ext.js · central gate: owner,manager<br>POST `/api/admin/pm/projects/:p/next-action` (via drawWork) → pm.js · any signed-in user<br>POST `/api/admin/pm/projects/:p/next-action/complete` (via drawWork) → pm.js · any signed-in user<br>DELETE `/api/admin/pm/projects/:p/next-action` (via drawWork) → pm.js · any signed-in user<br>POST `/api/admin/customers` (via drawWork) → ops.js · any signed-in user<br>PATCH `/api/admin/pm/projects/:p` (via drawWork) → pm.js · module check (owner/manager)<br>GET `/api/admin/pm/projects` (via drawWork) → pm.js · any signed-in user<br>POST `/api/admin/pm/projects/:p/merge` (via drawWork) → pm.js · any signed-in user<br>POST `/api/admin/pm/projects/:p/status` (via drawWork) → pm.js · any signed-in user<br>POST `/api/admin/pm/projects/:p/readiness` (via drawWork) → pm.js · any signed-in user<br>POST `/api/admin/pm/projects/:p/approve-dispatch` (via drawWork) → pm.js · module check (owner/manager)<br>POST `/api/admin/pm/projects/:p/signoff` (via drawWork) → pm.js · module check (owner/manager)<br>POST `/api/admin/pm/projects/:p/billing-handoff` (via drawWork) → pm.js · module check (owner/manager)<br>POST `/api/admin/pm/projects/:p/work-orders` (via drawWork) → pm.js · any signed-in user<br>POST `/api/admin/pm/projects/:p/plan` (via drawWork) → pm.js · any signed-in user<br>POST `/api/admin/pm/projects/:p/tasks` (via drawWork) → pm.js · any signed-in user<br>PATCH `/api/admin/pm/tasks/:p` (via drawWork) → pm.js · module check (owner/manager)<br>GET `/api/admin/qc/templates` (via drawWork) → qc.js · any signed-in user<br>POST `/api/admin/qc/inspections` (via drawWork) → qc.js · any signed-in user<br>POST `/api/admin/pm/projects/:p/costs` (via drawWork) → pm.js · any signed-in user<br>POST `/api/admin/pm/projects/:p/updates` (via drawWork) → pm.js · any signed-in user | stays on page (message) |  |  |
+| #pjWork [data-wt] | each-onclick | GET `/api/admin/users` (via drawWork) → admin-ext.js · central gate: owner,manager<br>POST `/api/admin/pm/projects/:p/next-action` (via drawWork) → pm.js · any signed-in user<br>POST `/api/admin/pm/projects/:p/next-action/complete` (via drawWork) → pm.js · any signed-in user<br>DELETE `/api/admin/pm/projects/:p/next-action` (via drawWork) → pm.js · any signed-in user<br>POST `/api/admin/customers` (via drawWork) → ops.js · any signed-in user<br>PATCH `/api/admin/pm/projects/:p` (via drawWork) → pm.js · module check (owner/manager)<br>GET `/api/admin/pm/projects` (via drawWork) → pm.js · any signed-in user<br>POST `/api/admin/pm/projects/:p/merge` (via drawWork) → pm.js · any signed-in user<br>POST `/api/admin/pm/projects/:p/status` (via drawWork) → pm.js · any signed-in user<br>POST `/api/admin/pm/projects/:p/readiness` (via drawWork) → pm.js · any signed-in user<br>POST `/api/admin/pm/projects/:p/approve-dispatch` (via drawWork) → pm.js · module check (owner/manager)<br>POST `/api/admin/pm/projects/:p/signoff` (via drawWork) → pm.js · module check (owner/manager)<br>POST `/api/admin/pm/projects/:p/billing-handoff` (via drawWork) → pm.js · module check (owner/manager)<br>POST `/api/admin/pm/projects/:p/work-orders` (via drawWork) → pm.js · any signed-in user<br>POST `/api/admin/pm/projects/:p/plan` (via drawWork) → pm.js · any signed-in user<br>POST `/api/admin/pm/projects/:p/tasks` (via drawWork) → pm.js · any signed-in user<br>PATCH `/api/admin/pm/tasks/:p` (via drawWork) → pm.js · module check (owner/manager)<br>GET `/api/admin/qc/templates` (via drawWork) → qc.js · any signed-in user<br>POST `/api/admin/qc/inspections` (via drawWork) → qc.js · any signed-in user<br>POST `/api/admin/pm/projects/:p/costs` (via drawWork) → pm.js · any signed-in user<br>POST `/api/admin/pm/projects/:p/updates` (via drawWork) → pm.js · any signed-in user<br>POST `/api/admin/crew-messages/:p` (via drawWork) → sched.js · module check (owner/manager) | stays on page (message) |  |  |
 | Readiness item [data-rk] | each-onchange | POST `/api/admin/pm/projects/:p/readiness` → pm.js · any signed-in user | stays on page (message) |  |  |
 | Mark done [data-ts] | each-onclick | PATCH `/api/admin/pm/tasks/:p` → pm.js · module check (owner/manager) | stays on page (message) |  |  |
 | Accept [data-ta] | each-onclick | PATCH `/api/admin/pm/tasks/:p` → pm.js · module check (owner/manager) | stays on page (message) |  |  |
@@ -355,7 +363,7 @@ Generated from the code by `node tools/action-map.js` (2026-12-04). Do not edit 
 | Log call | listen-click | GET `/api/admin/calls` (via logCall) → suite.js · any signed-in user<br>POST `/api/admin/calls` (via logCall) → suite.js · any signed-in user | stays on page (message) |  |  |
 | Follow-ups due | listen-change | PUT `/api/admin/prefs/:p` (via savePref) → command.js · any signed-in user | stays on page (message) |  |  |
 | Voicemails | listen-change | PUT `/api/admin/prefs/:p` (via savePref) → command.js · any signed-in user | stays on page (message) |  |  |
-| Schedule job | listen-click | PATCH `/api/admin/visits/:p` (via scheduleVisit) → suite.js · any signed-in user<br>POST `/api/admin/visits` (via scheduleVisit) → suite.js · any signed-in user | stays on page (message) |  |  |
+| Schedule job | listen-click | GET `/api/admin/dispatch/visits/:p/candidates` (via scheduleVisit) → sched.js · any signed-in user<br>PATCH `/api/admin/visits/:p` (via scheduleVisit) → suite.js · any signed-in user<br>POST `/api/admin/visits` (via scheduleVisit) → suite.js · any signed-in user<br>POST `/api/admin/dispatch/visits/:p/crew` (via scheduleVisit) → sched.js · module check (owner/manager) | stays on page (message) |  |  |
 | Crew messages | listen-click | — | opens: CrewMessages |  |  |
 | select: Range | listen-change | — | refreshes list |  |  |
 | select: View | listen-change | — | refreshes list |  |  |
@@ -378,12 +386,13 @@ Generated from the code by `node tools/action-map.js` (2026-12-04). Do not edit 
 | Add scope item | listen-click | — | opens: Scope |  |  |
 | Import price book | listen-click | POST `/api/admin/scopes/import-pricebook` → scopes.js · any signed-in user | refreshes list | yes |  |
 
-## Server routes with no admin control (57)
+## Server routes with no admin control (68)
 Not necessarily dead: some serve the public site, crews, webhooks, exports or scheduled jobs. Review before removing anything.
 
 - GET /api/admin/roles (admin-ext.js)
 - GET /api/admin/vendors (aging.js)
 - POST /api/admin/vendors (aging.js)
+- GET /api/admin/ai/outcomes (ai.js)
 - GET /api/admin/approvals/pending (approvals.js)
 - GET /api/admin/ledger/audit (audit.js)
 - GET /api/admin/automation/ai-settings (autobid.js)
@@ -406,6 +415,14 @@ Not necessarily dead: some serve the public site, crews, webhooks, exports or sc
 - POST /api/admin/issues/run-reminders (issues.js)
 - GET /api/admin/ledger/accounts (ledger.js)
 - GET /api/admin/ledger/trial-balance (ledger.js)
+- GET /api/admin/marketing/prospects (marketing-prospects.js)
+- POST /api/admin/marketing/prospects (marketing-prospects.js)
+- POST /api/admin/marketing/prospects/import (marketing-prospects.js)
+- POST /api/admin/marketing/prospects/:p/approve (marketing-prospects.js)
+- POST /api/admin/marketing/prospects/:p/reject (marketing-prospects.js)
+- POST /api/admin/marketing/prospects/:p/lead (marketing-prospects.js)
+- POST /api/admin/marketing/prospects/:p/outreach-draft (marketing-prospects.js)
+- POST /api/admin/marketing/prospects/:p/outreach/approve (marketing-prospects.js)
 - GET /api/admin/marketing/providers (marketing-providers.js)
 - POST /api/admin/marketing/providers/:p/connect (marketing-providers.js)
 - POST /api/admin/marketing/providers/:p/disconnect (marketing-providers.js)
@@ -430,14 +447,16 @@ Not necessarily dead: some serve the public site, crews, webhooks, exports or sc
 - POST /api/admin/marketing/spend/import (marketing.js)
 - GET /api/admin/marketing/events/exceptions (marketing.js)
 - GET /api/admin/marketing/connections (marketing.js)
+- GET /api/admin/marketing/autopilot/overview (marketing.js)
+- POST /api/admin/marketing/autopilot/run (marketing.js)
+- POST /api/admin/marketing/autopilot/tasks/:p/complete (marketing.js)
+- POST /api/admin/marketing/autopilot/tasks/:p/dismiss (marketing.js)
+- GET /api/admin/pricing/review (pricing-review.js)
+- GET /api/admin/sales/learning (sales-learning.js)
 - GET /api/admin/financial-summary (server.js)
 - GET /api/admin/blocked-intake (spam-screen.js)
 - POST /api/admin/time-entries/:p/task (task-costs.js)
 - POST /api/admin/project-costs/:p/task (task-costs.js)
-- GET /api/admin/work-items (work-engine.js)
-- GET /api/admin/work-items/:p (work-engine.js)
-- POST /api/admin/work-items (work-engine.js)
-- POST /api/admin/work-items/:p/:p (work-engine.js)
 
 ## Dangling calls
 None — every button calls a route that exists.

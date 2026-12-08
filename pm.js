@@ -153,15 +153,17 @@ module.exports = function mountPM(app, ctx) {
     const s = summary(p), est = p.estimate_id ? db.prepare('SELECT id, project_name, scope, scope_category, property_type, dwelling_units, offices, office_rooms, rooms, bathrooms, proposal_total, labor_hours, total_cost, version, assumptions, exclusions, status, signer_name, signed_at FROM estimates WHERE id=?').get(p.estimate_id)
       : (s.contract && db.prepare('SELECT id, project_name, scope, scope_category, property_type, dwelling_units, offices, office_rooms, rooms, bathrooms, proposal_total, labor_hours, total_cost, version, assumptions, exclusions, status, signer_name, signed_at FROM estimates WHERE id=(SELECT estimate_id FROM contracts WHERE id=?)').get(s.contract.id));
     const q = (sql, ...a) => { try { return db.prepare(sql).all(...a); } catch { return []; } };
+    // Crew messages are readable only by the roles the crew inbox allows (sched.js), not by every role that can open a project.
+    const canSeeCrewMsgs = ['owner', 'manager', 'supervisor'].includes(roleOf(req));
     res.json({ project: s, estimate: est || null, readiness: readinessOf(p), site: J(p.site_info, {}),
       tasks: db.prepare('SELECT * FROM project_tasks WHERE project_id=? ORDER BY approved DESC, sort, id').all(p.id), costs: db.prepare('SELECT * FROM project_costs WHERE project_id=? ORDER BY cost_date DESC, id DESC').all(p.id),
       updates: db.prepare('SELECT * FROM project_updates WHERE project_id=? ORDER BY id DESC').all(p.id), visits: q('SELECT * FROM visits WHERE project_id=? ORDER BY date, start_time', p.id),
       // Messages about this project's jobs (crew and office), oldest first. Includes older messages tied only to a job on the project.
-      messages: q(`SELECT m.id, m.sender_role, m.body, m.visit_id, m.created_at, c.employee_id, e.name AS employee_name, v.title AS visit_title
+      messages: !canSeeCrewMsgs ? [] : q(`SELECT m.id, m.sender_role, m.body, m.visit_id, m.created_at, c.employee_id, e.name AS employee_name, v.title AS visit_title
         FROM conversation_messages m JOIN conversations c ON c.id=m.conversation_id LEFT JOIN employees e ON e.id=c.employee_id LEFT JOIN visits v ON v.id=m.visit_id
         WHERE m.project_id=? OR m.visit_id IN (SELECT id FROM visits WHERE project_id=?) ORDER BY m.id`, p.id, p.id),
       // Crew assigned to any job on this project, for the office to message from the project's Messages tab.
-      project_crew: q('SELECT DISTINCT e.id, e.name FROM visit_crew vc JOIN visits v ON v.id=vc.visit_id JOIN employees e ON e.id=vc.employee_id WHERE v.project_id=? AND e.active=1 ORDER BY e.name', p.id),
+      project_crew: !canSeeCrewMsgs ? [] : q('SELECT DISTINCT e.id, e.name FROM visit_crew vc JOIN visits v ON v.id=vc.visit_id JOIN employees e ON e.id=vc.employee_id WHERE v.project_id=? AND e.active=1 ORDER BY e.name', p.id),
       documents: q('SELECT id,title,kind,revision,file_name,file_url,created_at FROM documents WHERE project_id=? ORDER BY id DESC', p.id), inspections: q('SELECT id,area,date,score,passed,inspector FROM inspections WHERE project_id=? ORDER BY date DESC', p.id),
       issues: q("SELECT id,type,title,priority,status,due_date FROM customer_issues WHERE project_id=? ORDER BY id DESC", p.id), invoices: q('SELECT id,invoice_number,amount,paid_amount,status,due_date FROM invoices WHERE project_id=? ORDER BY id DESC', p.id),
       activity: (() => { const ms = db.prepare('SELECT * FROM projects WHERE merged_into_id=?').all(p.id); const ids = [p.id, ...ms.map(x => x.id)]; const nums = [p, ...ms].map(x => `%${number(x)}%`); return db.prepare(`SELECT * FROM audit_log WHERE (entity='project' AND entity_id IN (${ids.map(() => '?').join(',')})) OR (entity IN ('project task','project cost') AND (${nums.map(() => 'details LIKE ?').join(' OR ')})) ORDER BY id DESC LIMIT 200`).all(...ids, ...nums); })(),
@@ -564,7 +566,7 @@ module.exports = function mountPM(app, ctx) {
     const y = new Date().getFullYear(), mx = db.prepare('SELECT invoice_number FROM invoices WHERE invoice_number LIKE ?').all(`BC-${y}-%`).reduce((acc, r) => Math.max(acc, Number(String(r.invoice_number).split('-')[2]) || 0), 0);
     const cust = p.customer_id ? db.prepare('SELECT * FROM customers WHERE id=?').get(p.customer_id) : null;
     const invId = db.prepare("INSERT INTO invoices(invoice_number,project_id,customer_name,company,email,amount,paid_amount,due_date,status,created_at,terms) VALUES(?,?,?,?,?,?,0,?,'Draft',?,?)")
-      .run(`BC-${y}-${String(mx + 1).padStart(4, '0')}`, p.id, p.customer_name || (cust && cust.name) || (k && k.customer_name) || '', p.company || (cust && cust.company) || (k && k.company) || '', (cust && cust.email) || (k && k.email) || '', amount, new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10), now(), `Milestone: ${m.name} (${m.percent}% of the contract)`).lastInsertRowid;
+      .run(`BC-${y}-${String(mx + 1).padStart(4, '0')}`, p.id, p.customer_name || (cust && cust.name) || (k && k.customer_name) || '', p.company || (cust && cust.company) || (k && k.company) || '', (cust && cust.email) || (k && k.email) || '', amount, require('./bizdate').today(new Date(Date.now() + 30 * 864e5)), now(), `Milestone:${m.name} (${m.percent}% of the contract)`).lastInsertRowid;
     db.prepare('UPDATE project_milestones SET billed_invoice_id=? WHERE id=?').run(invId, m.id);
     logAction(req, 'billed milestone', 'project', p.id, `${number(p)}: ${m.name} → draft invoice #${invId} for $${amount.toFixed(2)} (not sent)`);
     res.status(201).json({ invoice_id: invId, amount });

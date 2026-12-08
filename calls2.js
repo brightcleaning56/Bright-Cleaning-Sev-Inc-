@@ -14,7 +14,8 @@ module.exports = function mountCalls(app, ctx) {
   const base = () => (process.env.PUBLIC_BASE_URL || 'https://brightclean.net').replace(/\/$/, '');
   const today = () => require('./bizdate').today(), now = () => new Date().toISOString();
   // Server-side backstop: the receptionist never says a price. The prompt forbids it; this replaces any reply that still has one.
-  const PRICE_RE = /\$\s*\d|\d[\d,.]*\s*(dollars?|bucks|cents?|percent|%)|\bper\s+(sq|square|hour|hr|month|visit)\b|\/\s*(sq|square|hr|hour|month|visit)\b/i;
+  // Currency signs and words (with or without digits: "fifty dollars", "twenty bucks", "50 USD", "€50"), percents, and unit rates.
+  const PRICE_RE = /\$|€|£|\b(dollars?|bucks|euros?|pounds|usd|cents?|percent)\b|%|\d[\d,.]*\s*(an|a|per)\s*(hour|hr|sq|square|month|visit)\b|\bper\s+(sq|square|hour|hr|month|visit)\b|\/\s*(sq|square|hr|hour|month|visit)\b/i;
   const safeSay = t => PRICE_RE.test(t || '') ? 'Pricing is set after a walkthrough, so a team member will confirm the exact price with you. What is the best number to reach you?' : t;
   function valid(req) {
     const sig = String(req.headers['x-twilio-signature'] || ''); if (!sig || !token()) return false;
