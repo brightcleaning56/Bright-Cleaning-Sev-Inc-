@@ -42,7 +42,8 @@ function templateDraft(p) {
 // Reads a CSV with a header row. Handles quoted fields, commas inside quotes and doubled quotes. Header names are
 // lower-cased with spaces turned into underscores, so "Contact Email" becomes contact_email.
 function parseCsv(src) {
-  const lines = String(src).split(/\r?\n/).filter(l => l.trim());
+  // Excel saves CSV files with an invisible byte-order mark at the start; drop it so the first header still reads "company".
+  const lines = String(src).replace(/^﻿/, '').split(/\r?\n/).filter(l => l.trim());
   if (lines.length < 2) return [];
   const split = line => {
     const out = []; let cur = '', quoted = false;

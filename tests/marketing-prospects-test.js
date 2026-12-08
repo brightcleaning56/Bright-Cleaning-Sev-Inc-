@@ -157,6 +157,8 @@ const smith = db.prepare("SELECT * FROM marketing_prospects WHERE company='Smith
 assert.ok(smith, 'a company with a comma is read as one field');
 assert.strictEqual(smith.contact_name, 'Pat "PJ" Jones', 'doubled quotes unescaped');
 assert.strictEqual(JSON.parse(db.prepare("SELECT services_json FROM marketing_prospects WHERE company='Harbor Point Lofts'").get().services_json).join(','), 'unit_turnover', 'unknown service dropped on import');
+const bom = call('POST', IMPORT, { body: { csv: '﻿company,prospect_type\nBOM Test Co,hotel' } });
+assert.strictEqual(bom.body.added, 1, 'a file saved from Excel (byte-order mark) still imports its first row');
 assert.strictEqual(call('POST', IMPORT, { body: { csv: '' } }).code, 400, 'empty paste refused');
 const big = ['company,prospect_type', ...Array.from({ length: 501 }, (_, i) => `Bulk ${i},other`)].join('\n');
 assert.strictEqual(call('POST', IMPORT, { body: { csv: big } }).code, 400, 'more than 500 rows refused');
