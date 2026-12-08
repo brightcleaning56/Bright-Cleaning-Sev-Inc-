@@ -69,6 +69,7 @@ const monitoring={};require('./monitoring')(app,Object.assign(monitoring,{db,aut
 // ---- Central server-side permission gate (audit D-08). Roles: owner (main account or role=owner), manager, staff.
 // Sensitive actions are enforced here so no individual route can forget its check; the UI hiding a button is not security.
 const ROLE_RULES=[
+  {m:/^GET$/,p:/^\/api\/admin\/crew-metrics$/,roles:['owner'],why:'Crew performance facts are limited to the owner.'},
   {m:/^(POST|DELETE)$/,p:/^\/api\/admin\/users(\/\d+)?$/,roles:['owner'],why:'Only an owner can add or remove users.'},
   {m:/^(GET|POST)$/,p:/^\/api\/admin\/security(\/unblock)?$/,roles:['owner'],why:'Only an owner can see sign-in and security events or lift a block.'},
   {m:/^(GET|POST)$/,p:/^\/api\/admin\/backups(\/.*)?$/,roles:['owner'],why:'Only an owner can create or download backups (they contain all company data).'},
@@ -221,6 +222,7 @@ require('./engine')(app,{db,auth,logAction,clean});
 require('./contracts2')(app,{db,auth,logAction,clean,adminEmail,getMailer:()=>mailer});
 require('./calls2')(app,{db,auth,logAction,clean,adminEmail,getMailer:()=>mailer});
 require('./complaints')(app,{db,auth,logAction,clean,adminEmail,getMailer:()=>mailer});
+require('./crew-metrics')(app,{db,auth});
 require('./m365')(app,{db,auth,logAction,adminEmail,monitoring,getMailer:()=>mailer});require('./appointment-confirm').start(db,()=>mailer);require('./emailsuppress').mount(app,{db,auth,logAction,adminEmail});require('./leadclass').mount(app,{db,auth,getMailer:()=>mailer,logAction});
 require('./invoices2')(app,{db,auth,logAction,clean,adminEmail,getMailer:()=>mailer});
 require('./unit-requests')(app,{db,auth,logAction,clean,roleOf:roleFor});

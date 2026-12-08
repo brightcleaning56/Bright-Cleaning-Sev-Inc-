@@ -386,7 +386,7 @@ Generated from the code by `node tools/action-map.js` (2026-12-08). Do not edit 
 | Add scope item | listen-click | — | opens: Scope |  |  |
 | Import price book | listen-click | POST `/api/admin/scopes/import-pricebook` → scopes.js · any signed-in user | refreshes list | yes |  |
 
-## Server routes with no admin control (69)
+## Server routes with no admin control (70)
 Not necessarily dead: some serve the public site, crews, webhooks, exports or scheduled jobs. Review before removing anything.
 
 - GET /api/admin/roles (admin-ext.js)
@@ -404,6 +404,7 @@ Not necessarily dead: some serve the public site, crews, webhooks, exports or sc
 - PUT /api/admin/quality/settings (complaints.js)
 - GET /api/admin/quality/settings (complaints.js)
 - GET /api/admin/contract-value (contract-value.js)
+- GET /api/admin/crew-metrics (crew-metrics.js)
 - POST /api/admin/ledger/payroll-payment (expenses.js)
 - GET /api/admin/ledger/sales-tax (exports.js)
 - PUT /api/admin/followups/auto-sms (followups.js)
