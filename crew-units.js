@@ -50,8 +50,8 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
   const locKey = (...parts) => parts.map(x => String(x || '').trim().toLowerCase()).join('|');
   const unitOf = (vid, uid) => db.prepare('SELECT * FROM visit_units WHERE visit_id=? AND id=?').get(Number(vid), Number(uid));
   const visitOf = id => db.prepare('SELECT * FROM visits WHERE id=?').get(Number(id));
-  // A unit given to one crew member is only theirs: other crew on the job cannot see or work on it.
-  const crewUnitOf = (e, v, uid) => { const u = unitOf(v.id, uid); return u && (!u.assigned_employee_id || u.assigned_employee_id === e.id) ? u : null; };
+  // A crew member works only on the units given to them: other crew on the job cannot see or work on them.
+  const crewUnitOf = (e, v, uid) => { const u = unitOf(v.id, uid); return u && u.assigned_employee_id === e.id ? u : null; };
   const logEvent = (uid, actor, action, detail) => db.prepare('INSERT INTO visit_unit_events(unit_id,at,actor,action,detail) VALUES(?,?,?,?,?)')
     .run(Number(uid), now(), actor || '', action, detail ? String(detail).slice(0, 500) : null);
 
@@ -80,6 +80,13 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
       db.prepare('UPDATE projects SET progress=?, updated_at=? WHERE id=?').run(Math.round((r.d || 0) / r.n * 100), now(), v.project_id);
     } catch (e) { if (!/no such table/.test(String(e.message))) throw e; }
   }
+  const countsFor = vid => countsOfUnits(unitsForVisit(vid));
+  // What one crew member sees on a job: only the units given to them, their counts, and only the project's units they hold on this job.
+  function crewViewOf(vid, eid, projectId) {
+    const units = unitsForVisit(vid).filter(u => u.assigned_employee_id === Number(eid));
+    const mine = new Set(units.map(u => u.project_unit_id).filter(Boolean));
+    return { units, counts: countsOfUnits(units), project_units: projectId ? projectUnitsFor(projectId).filter(p => mine.has(p.id)) : [] };
+  }
   // The office and crew see one word per unit.
   const displayStatus = (u, p) => ({ Submitted: 'With office', Correction: 'Sent back', Done: 'Approved' }[u.status] || (p && !p.photo_total ? 'Not started' : 'In progress'));
   function unitView(u) {
@@ -94,9 +101,9 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
   }
   const unitsForVisit = vid => db.prepare('SELECT * FROM visit_units WHERE visit_id=? ORDER BY building, floor, area, room, unit_number').all(Number(vid)).map(unitView);
   // Counts for the job overview: total, not started, in progress, with the office, sent back, approved, and percent approved.
-  function countsFor(vid) {
+  function countsOfUnits(list) {
     const c = { total: 0, not_started: 0, in_progress: 0, with_office: 0, sent_back: 0, approved: 0, percent: 0 };
-    for (const u of unitsForVisit(vid)) {
+    for (const u of list) {
       c.total++;
       const k = { 'Not started': 'not_started', 'In progress': 'in_progress', 'With office': 'with_office', 'Sent back': 'sent_back', Approved: 'approved' }[u.display_status];
       c[k]++;
@@ -104,7 +111,7 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
     c.percent = c.total ? Math.round((c.approved / c.total) * 100) : 0; // approved only
     // Work done: each unit counts its before photos, after photos and checklist items done. A unit sent to the office or approved counts as all done.
     let work = 0;
-    for (const u of unitsForVisit(vid)) {
+    for (const u of list) {
       if (['Submitted', 'Done'].includes(u.status)) { work += 1; continue; }
       const p = u.progress, steps = AREAS_REQUIRED.length * 2 + p.checklist_total;
       if (!steps) continue;
@@ -147,15 +154,16 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
     const existing = db.prepare('SELECT * FROM visit_units WHERE visit_id=? AND location_key=?').get(v.id, key);
     const fields = { phase: f.phase || null, unit_type: f.unit_type, unit_detail: f.unit_detail || null, notes: clean(b.notes, 1000) || null };
     if (existing) {
+      if (existing.assigned_employee_id && existing.assigned_employee_id !== e.id) return res.status(409).json({ error: 'That unit is given to another crew member.' });
       if (existing.status === 'Done') return res.status(409).json({ error: 'This unit is already approved.' });
-      db.prepare('UPDATE visit_units SET phase=?, unit_type=?, unit_detail=?, notes=?, project_unit_id=COALESCE(?,project_unit_id), updated_at=? WHERE id=?')
-        .run(fields.phase, fields.unit_type, fields.unit_detail, fields.notes, reg ? reg.id : null, t, existing.id);
+      db.prepare('UPDATE visit_units SET phase=?, unit_type=?, unit_detail=?, notes=?, project_unit_id=COALESCE(?,project_unit_id), updated_at=?, assigned_employee_id=? WHERE id=?')
+        .run(fields.phase, fields.unit_type, fields.unit_detail, fields.notes, reg ? reg.id : null, t, e.id, existing.id);
       logEvent(existing.id, e.name, 'updated details', null);
       return res.json({ unit: unitView(unitOf(v.id, existing.id)) });
     }
     const template = J(v.checklist, []).map(x => ({ text: x.text || x.title || '', done: false }));
-    const id = db.prepare(`INSERT INTO visit_units(visit_id,location_key,project_unit_id,unit_number,building,floor,area,room,phase,unit_type,unit_detail,notes,status,checklist,created_at,updated_at)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(v.id, key, reg ? reg.id : null, number, building || null, floor || null, area || null, room || null, fields.phase, fields.unit_type, fields.unit_detail, fields.notes, 'In progress', JSON.stringify(template), t, t).lastInsertRowid;
+    const id = db.prepare(`INSERT INTO visit_units(visit_id,location_key,project_unit_id,unit_number,building,floor,area,room,phase,unit_type,unit_detail,notes,status,checklist,created_at,updated_at,assigned_employee_id)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(v.id, key, reg ? reg.id : null, number, building || null, floor || null, area || null, room || null, fields.phase, fields.unit_type, fields.unit_detail, fields.notes, 'In progress', JSON.stringify(template), t, t, e.id).lastInsertRowid;
     logEvent(id, e.name, 'added unit', [fields.unit_type, building, floor && 'floor ' + floor, area, room].filter(Boolean).join(', ') || null);
     db.prepare("INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)").run(e.name, 'added unit', 'visit', v.id, `${v.title}: unit ${number}`, t);
     res.status(201).json({ unit: unitView(unitOf(v.id, id)) });
@@ -278,7 +286,7 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
     if (!uid) return { error: 'Choose the unit first, then take the photo.' };
     if (!AREAS.includes(area)) return { error: 'Choose the area this photo is of.' };
     if (!STAGES.includes(stage)) return { error: 'Choose Before, During or After.' };
-    const u = crewUnitOf(e, v, uid); if (!u) return { error: 'That unit is not on this job.' };
+    const u = e ? crewUnitOf(e, v, uid) : unitOf(v.id, uid); if (!u) return { error: 'That unit is not on this job.' };
     if (u.status === 'Done') return { error: 'This unit is already approved, so photos can no longer be added to it.' };
     if (u.status === 'Submitted') return { error: 'This unit is with the office. It opens for changes only if the office sends it back.' };
     return { unit: u, area, stage };
@@ -582,5 +590,5 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
   });
 
   const hasUnits = vid => !!db.prepare('SELECT 1 FROM visit_units WHERE visit_id=? LIMIT 1').get(Number(vid));
-  return { unitsForVisit, unitView, countsFor, checkUnitPhoto, recordUnitPhoto, visitUnitsBlock, hasUnits, projectUnitsFor, UNIT_TYPES, AREAS, AREAS_REQUIRED, STAGES };
+  return { unitsForVisit, unitView, countsFor, crewViewOf, checkUnitPhoto, recordUnitPhoto, visitUnitsBlock, hasUnits, projectUnitsFor, UNIT_TYPES, AREAS, AREAS_REQUIRED, STAGES };
 };

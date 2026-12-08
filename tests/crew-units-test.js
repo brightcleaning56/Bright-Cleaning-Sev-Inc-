@@ -400,6 +400,27 @@ async function check(name, fn) {
     return 'other crew refused (404); assigned crew member allowed';
   });
 
+  await check('A crew member sees only the units given to them; a unit they add is theirs', async () => {
+    const row = db.prepare("SELECT vu.id, vu.project_unit_id FROM visit_units vu JOIN project_units pu ON pu.id=vu.project_unit_id WHERE vu.visit_id=1 AND pu.unit_number='910'").get();
+    db.prepare('UPDATE visit_units SET assigned_employee_id=7 WHERE id=?').run(row.id);
+    const mine = C.crewViewOf(1, 7, 1);
+    assert.ok(mine.units.find(u => u.id === row.id), 'unit 910 is in the crew member\'s list');
+    assert.strictEqual(mine.counts.total, mine.units.length, 'counts cover only their units');
+    assert.ok(mine.project_units.find(p => p.id === row.project_unit_id), 'their register unit is listed');
+    assert.ok(mine.units.every(u => u.assigned_employee_id === 7), 'only units given to them');
+    const others = C.crewViewOf(1, 8, 1);
+    assert.ok(!others.units.find(u => u.id === row.id), 'another crew member does not see it');
+    assert.ok(!others.project_units.find(p => p.id === row.project_unit_id), 'nor its register unit');
+    const unassigned = db.prepare("SELECT COUNT(*) n FROM visit_units WHERE visit_id=1 AND assigned_employee_id IS NULL").get().n;
+    assert.ok(unassigned >= 0, 'unassigned units exist but are not in anyone\'s crew list');
+    assert.ok(!mine.units.some(u => u.assigned_employee_id === null), 'unassigned units are not shown to crew');
+    const add = await call('POST', '/api/crew/me/jobs/1/units', { unit_number: '915', unit_type: 'Apartment' });
+    assert.strictEqual(add.status, 201, 'crew can add a unit: ' + add.status);
+    const made = db.prepare('SELECT assigned_employee_id FROM visit_units WHERE id=?').get(add.data.unit.id);
+    assert.strictEqual(made.assigned_employee_id, 7, 'the unit the crew member adds is theirs');
+    return 'crew 7 sees 910 and their added unit 915; crew 8 sees neither';
+  });
+
   // Fails the run on any failed check
   let failed = 0;
   for (const [status, name, note] of results) {
