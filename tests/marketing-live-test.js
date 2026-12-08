@@ -130,6 +130,12 @@ const assert = (c, m) => { if (!c) throw new Error(m); };
       const r = await api('GET', '/api/admin/marketing/events/exceptions', null, MT);
       assert(r.status === 403, 'status ' + r.status);
     });
+    await check('pricing review: manager reads it, sales cannot', async () => {
+      const m = await api('GET', '/api/admin/pricing/review', null, MT);
+      const s = await api('GET', '/api/admin/pricing/review', null, ST);
+      assert(m.status === 200 && m.data.counts, 'manager ' + m.status);
+      assert(s.status === 403, 'sales ' + s.status);
+    });
     await check('sales cannot open any marketing route', async () => {
       const r = await api('GET', '/api/admin/marketing/prospects', null, ST);
       assert(r.status === 403, 'status ' + r.status);

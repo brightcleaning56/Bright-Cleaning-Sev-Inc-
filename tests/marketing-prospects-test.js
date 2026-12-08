@@ -137,6 +137,31 @@ const fresh = call('POST', LEAD, { params: { id: pd.id } });
 assert.strictEqual(fresh.body.created, true, 'a lost lead is not reused; a new one is made');
 ok('an approved prospect goes on the lead list once, reusing an open lead with the same email');
 
+// 13. CSV import: same checks as the form; duplicates and bad rows are reported by line and skipped; nothing is sent.
+const IMPORT = PATH + '/import';
+const csv = [
+  'company,prospect_type,city,state,contact_name,contact_email,services',
+  'Harbor Point Lofts,apartment_management,Omaha,NE,,,unit_turnover;made_up',
+  '"Smith, Jones & Co",general_contractor,Ames,IA,"Pat ""PJ"" Jones",pj@smithjones.example,construction_final_clean',
+  'Lakeview Apartments,apartment_management,Des Moines,IA,,,',
+  'Bad Row,not_a_type,Omaha,NE,,,',
+].join('\n');
+const imp = call('POST', IMPORT, { body: { csv } });
+assert.strictEqual(imp.code, 200);
+assert.strictEqual(imp.body.added, 2, 'two new rows added');
+assert.deepStrictEqual(imp.body.duplicates, [{ line: 4, company: 'Lakeview Apartments' }], 'duplicate reported by line');
+assert.strictEqual(imp.body.invalid.length, 1);
+assert.strictEqual(imp.body.invalid[0].line, 5);
+assert.ok(/prospect type/i.test(imp.body.invalid[0].error), 'bad type reported');
+const smith = db.prepare("SELECT * FROM marketing_prospects WHERE company='Smith, Jones & Co'").get();
+assert.ok(smith, 'a company with a comma is read as one field');
+assert.strictEqual(smith.contact_name, 'Pat "PJ" Jones', 'doubled quotes unescaped');
+assert.strictEqual(JSON.parse(db.prepare("SELECT services_json FROM marketing_prospects WHERE company='Harbor Point Lofts'").get().services_json).join(','), 'unit_turnover', 'unknown service dropped on import');
+assert.strictEqual(call('POST', IMPORT, { body: { csv: '' } }).code, 400, 'empty paste refused');
+const big = ['company,prospect_type', ...Array.from({ length: 501 }, (_, i) => `Bulk ${i},other`)].join('\n');
+assert.strictEqual(call('POST', IMPORT, { body: { csv: big } }).code, 400, 'more than 500 rows refused');
+ok('CSV import checks each row, reports duplicates and bad rows by line, and refuses empty or over-long pastes');
+
 // 11. Nothing in the module sends email, text or calls.
 const src = fs.readFileSync(path.join(ROOT, 'marketing-prospects.js'), 'utf8');
 assert.ok(!/sendMail|mailer|sendSms|twilio|dial/i.test(src), 'prospects module must not send anything');

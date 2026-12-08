@@ -39,6 +39,32 @@ function templateDraft(p) {
   return { subject, body };
 }
 
+// Reads a CSV with a header row. Handles quoted fields, commas inside quotes and doubled quotes. Header names are
+// lower-cased with spaces turned into underscores, so "Contact Email" becomes contact_email.
+function parseCsv(src) {
+  const lines = String(src).split(/\r?\n/).filter(l => l.trim());
+  if (lines.length < 2) return [];
+  const split = line => {
+    const out = []; let cur = '', quoted = false;
+    for (let i = 0; i < line.length; i++) {
+      const c = line[i];
+      if (quoted) {
+        if (c === '"') { if (line[i + 1] === '"') { cur += '"'; i++; } else quoted = false; } else cur += c;
+      } else if (c === '"') quoted = true;
+      else if (c === ',') { out.push(cur); cur = ''; }
+      else cur += c;
+    }
+    out.push(cur);
+    return out.map(s => s.trim());
+  };
+  const head = split(lines[0]).map(h => h.toLowerCase().replace(/\s+/g, '_'));
+  return lines.slice(1).map(l => {
+    const cells = split(l), o = {};
+    head.forEach((h, j) => { o[h] = cells[j] || ''; });
+    return o;
+  });
+}
+
 function mount(app, ctx) {
   const { db, auth, logAction, handle, clean = (v, n = 500) => String(v == null ? '' : v).slice(0, n) } = ctx;
   try { db.exec('ALTER TABLE marketing_prospects ADD COLUMN lead_id INTEGER'); } catch (e) { /* column already exists */ }
@@ -62,18 +88,18 @@ function mount(app, ctx) {
     res.json({ prospects: rows.map(view), types: TYPES, services: SERVICES });
   }));
 
-  app.post('/api/admin/marketing/prospects', auth, (req, res) => handle(res, () => {
-    const b = req.body || {};
+  // One prospect, checked the same way for the form and for an import. Returns { code, body }; never sends anything.
+  const addOne = (req, b) => {
     const company = text(b.company, 160);
-    if (!company) return res.status(400).json({ error: 'Company name is required' });
-    if (!TYPES.includes(b.prospect_type)) return res.status(400).json({ error: 'Choose a prospect type' });
+    if (!company) return { code: 400, body: { error: 'Company name is required' } };
+    if (!TYPES.includes(b.prospect_type)) return { code: 400, body: { error: 'Choose a prospect type' } };
     const email = b.contact_email ? text(b.contact_email, 254).toLowerCase() : null;
-    if (email && !EMAIL.test(email)) return res.status(400).json({ error: 'Contact email is not valid' });
+    if (email && !EMAIL.test(email)) return { code: 400, body: { error: 'Contact email is not valid' } };
     const web = b.website ? website(b.website) : null;
-    if (b.website && !web) return res.status(400).json({ error: 'Website is not a valid address' });
+    if (b.website && !web) return { code: 400, body: { error: 'Website is not a valid address' } };
     const city = text(b.city, 100), state = text(b.state, 2);
     const dup = db.prepare("SELECT id FROM marketing_prospects WHERE lower(company)=lower(?) AND lower(COALESCE(city,''))=lower(?) AND status<>'rejected'").get(company, city || '');
-    if (dup) return res.status(409).json({ error: 'This business is already on the list', prospect_id: dup.id });
+    if (dup) return { code: 409, body: { error: 'This business is already on the list', prospect_id: dup.id } };
     const services = (Array.isArray(b.services) ? b.services : []).filter(s => SERVICES.includes(s));
     const t = now();
     const r = db.prepare(`INSERT INTO marketing_prospects(company,prospect_type,city,state,website,contact_name,contact_email,contact_phone,services_json,notes,source,status,outreach_status,created_by,created_at,updated_at)
@@ -81,7 +107,28 @@ function mount(app, ctx) {
       .run(company, b.prospect_type, city, state, web, text(b.contact_name, 120), email, text(b.contact_phone, 40),
         JSON.stringify([...new Set(services)]), clean(b.notes, 2000).trim() || null, text(b.source, 120), who(req), t, t);
     audit(req, 'researched', r.lastInsertRowid, { type: b.prospect_type });
-    res.status(201).json({ prospect: view(load(r.lastInsertRowid)) });
+    return { code: 201, body: { prospect: view(load(r.lastInsertRowid)) } };
+  };
+  app.post('/api/admin/marketing/prospects', auth, (req, res) => handle(res, () => {
+    const out = addOne(req, req.body || {});
+    res.status(out.code).json(out.body);
+  }));
+
+  // Imports a CSV of researched businesses (header row required). Each row gets the same checks as the form. Duplicates
+  // and invalid rows are skipped and reported by line number. Nothing is sent. Up to 500 rows at a time.
+  app.post('/api/admin/marketing/prospects/import', auth, (req, res) => handle(res, () => {
+    const rows = parseCsv(String((req.body || {}).csv || ''));
+    if (!rows.length) return res.status(400).json({ error: 'Paste a CSV with a header row and at least one business' });
+    if (rows.length > 500) return res.status(400).json({ error: 'Import up to 500 rows at a time' });
+    const result = { added: 0, duplicates: [], invalid: [] };
+    rows.forEach((r, i) => {
+      const line = i + 2; // the header is line 1
+      const out = addOne(req, { ...r, services: String(r.services || '').split(';').map(s => s.trim()).filter(Boolean) });
+      if (out.code === 201) result.added++;
+      else if (out.code === 409) result.duplicates.push({ line, company: r.company || '' });
+      else result.invalid.push({ line, company: r.company || '', error: out.body.error });
+    });
+    res.json(result);
   }));
 
   // Owner approves a prospect as a real target. Only then can an outreach draft be approved.
