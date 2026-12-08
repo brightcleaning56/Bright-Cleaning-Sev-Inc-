@@ -24,7 +24,7 @@ const logs = [];
 const app = express();
 app.use(express.json());
 // Stand-ins for sched.js: the crew member is employee 7 when the request says so; the office user is always allowed.
-const crewAuth = (req, res) => { if (req.headers['x-crew'] !== '7') { res.status(401).json({ error: 'Sign in' }); return null; } return { id: 7, name: 'Sam Crew' }; };
+const crewAuth = (req, res) => { const id = req.headers['x-crew']; if (id !== '7' && id !== '8') { res.status(401).json({ error: 'Sign in' }); return null; } return id === '8' ? { id: 8, name: 'Other Crew' } : { id: 7, name: 'Sam Crew' }; };
 const assigned = (e, vid) => db.prepare('SELECT v.* FROM visit_crew c JOIN visits v ON v.id=c.visit_id WHERE c.employee_id=? AND v.id=?').get(e.id, Number(vid));
 const auth = (req, res, next) => { req.user = { email: 'owner@t.test' }; next(); };
 const logAction = (req, action, entity, id, details) => logs.push({ action, details });
@@ -385,6 +385,21 @@ async function check(name, fn) {
     assert.ok(after.data.billed.find(x => x.id === pu.id && x.invoice_number === made.data.invoice_number), 'shown as billed');
     return `${made.data.invoice_number} draft for $250; billed once`;
   });
+  await check('A unit given to one crew member is theirs alone: other crew on the job cannot work on it', async () => {
+    db.exec("INSERT OR IGNORE INTO employees(id,name) VALUES(8,'Other Crew'); INSERT OR IGNORE INTO visit_crew(visit_id,employee_id) VALUES(1,8);");
+    const pu = db.prepare("SELECT vu.id FROM visit_units vu JOIN project_units pu ON pu.id=vu.project_unit_id WHERE vu.visit_id=1 AND pu.unit_number='910'").get();
+    assert.ok(pu, 'unit 910 is on job 1');
+    db.prepare('UPDATE visit_units SET assigned_employee_id=8 WHERE id=?').run(pu.id);
+    const path = `http://127.0.0.1:${server.address().port}/api/crew/me/jobs/1/units/${pu.id}/notes`;
+    const other = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-crew': '7' }, body: JSON.stringify({ body: 'Sam was here' }) });
+    assert.strictEqual(other.status, 404, 'the other crew member cannot note the unit: ' + other.status);
+    const owner = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-crew': '8' }, body: JSON.stringify({ body: 'Checked the kitchen' }) });
+    assert.notStrictEqual(owner.status, 404, 'the crew member it was given to can work on it');
+    assert.notStrictEqual(owner.status, 401);
+    db.prepare('UPDATE visit_units SET assigned_employee_id=NULL WHERE id=?').run(pu.id);
+    return 'other crew refused (404); assigned crew member allowed';
+  });
+
   // Fails the run on any failed check
   let failed = 0;
   for (const [status, name, note] of results) {

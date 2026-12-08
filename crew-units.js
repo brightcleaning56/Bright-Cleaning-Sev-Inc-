@@ -50,6 +50,8 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
   const locKey = (...parts) => parts.map(x => String(x || '').trim().toLowerCase()).join('|');
   const unitOf = (vid, uid) => db.prepare('SELECT * FROM visit_units WHERE visit_id=? AND id=?').get(Number(vid), Number(uid));
   const visitOf = id => db.prepare('SELECT * FROM visits WHERE id=?').get(Number(id));
+  // A unit given to one crew member is only theirs: other crew on the job cannot see or work on it.
+  const crewUnitOf = (e, v, uid) => { const u = unitOf(v.id, uid); return u && (!u.assigned_employee_id || u.assigned_employee_id === e.id) ? u : null; };
   const logEvent = (uid, actor, action, detail) => db.prepare('INSERT INTO visit_unit_events(unit_id,at,actor,action,detail) VALUES(?,?,?,?,?)')
     .run(Number(uid), now(), actor || '', action, detail ? String(detail).slice(0, 500) : null);
 
@@ -83,7 +85,7 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
   function unitView(u) {
     const p = progressOf(u);
     return { id: u.id, unit_number: u.unit_number, building: u.building || '', floor: u.floor || '', area: u.area || '', room: u.room || '',
-      phase: u.phase || '', unit_type: u.unit_type || 'Apartment', unit_detail: u.unit_detail || '', project_unit_id: u.project_unit_id || null, notes: u.notes || '', status: u.status, display_status: displayStatus(u, p),
+      phase: u.phase || '', unit_type: u.unit_type || 'Apartment', unit_detail: u.unit_detail || '', project_unit_id: u.project_unit_id || null, assigned_employee_id: u.assigned_employee_id || null, notes: u.notes || '', status: u.status, display_status: displayStatus(u, p),
       checklist: J(u.checklist, []), submitted_at: u.submitted_at || null, review_note: u.review_note || null,
       reviewed_by: u.reviewed_by || null, completed_at: u.completed_at || null, progress: p,
       history: db.prepare('SELECT at, actor, action, detail FROM visit_unit_events WHERE unit_id=? ORDER BY id DESC LIMIT 60').all(u.id),
@@ -164,7 +166,7 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
     const e = crewAuth(req, res); if (!e) return;
     const v = assigned(e, req.params.vid); if (!v) return res.status(404).json({ error: 'This job is not assigned to you.' });
     if (OPEN_VISIT.includes(v.status)) return res.status(409).json({ error: `This job is ${v.status.toLowerCase()}, so nothing more can be recorded on it.` });
-    const u = unitOf(v.id, req.params.uid); if (!u) return res.status(404).json({ error: 'That unit is not on this job.' });
+    const u = crewUnitOf(e, v, req.params.uid); if (!u) return res.status(404).json({ error: 'That unit is not on this job.' });
     if (['Submitted', 'Done'].includes(u.status)) return res.status(409).json({ error: u.status === 'Done' ? 'This unit is already approved, so its notes are closed.' : 'This unit is with the office. Ask them to return it before adding notes.' });
     if (u.status === 'Done') return res.status(409).json({ error: 'This unit is already approved.' });
     const body = clean((req.body || {}).body, 1000);
@@ -179,7 +181,7 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
     const e = crewAuth(req, res); if (!e) return;
     const v = assigned(e, req.params.vid); if (!v) return res.status(404).json({ error: 'This job is not assigned to you.' });
     if (OPEN_VISIT.includes(v.status)) return res.status(409).json({ error: `This job is ${v.status.toLowerCase()}, so nothing more can be changed on it.` });
-    const u = unitOf(v.id, req.params.uid); if (!u) return res.status(404).json({ error: 'That unit is not on this job.' });
+    const u = crewUnitOf(e, v, req.params.uid); if (!u) return res.status(404).json({ error: 'That unit is not on this job.' });
     if (u.status !== 'Submitted') return res.status(409).json({ error: u.status === 'Done' ? 'This unit is already approved, so it cannot be taken back.' : 'This unit is not with the office, so there is nothing to take back.' });
     db.prepare("UPDATE visit_units SET status='In progress', submitted_at=NULL, updated_at=? WHERE id=?").run(now(), u.id);
     logEvent(u.id, e.name, 'took the unit back to fix it', null);
@@ -190,7 +192,7 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
     const e = crewAuth(req, res); if (!e) return;
     const v = assigned(e, req.params.vid); if (!v) return res.status(404).json({ error: 'This job is not assigned to you.' });
     if (OPEN_VISIT.includes(v.status)) return res.status(409).json({ error: `This job is ${v.status.toLowerCase()}, so photos can no longer be removed.` });
-    const u = unitOf(v.id, req.params.uid); if (!u) return res.status(404).json({ error: 'That unit is not on this job.' });
+    const u = crewUnitOf(e, v, req.params.uid); if (!u) return res.status(404).json({ error: 'That unit is not on this job.' });
     if (u.status === 'Done') return res.status(409).json({ error: 'This unit is already approved, so its photos are locked.' });
     if (u.status === 'Submitted') return res.status(409).json({ error: 'This unit is with the office. Take it back first to remove photos.' });
     const doc = db.prepare("SELECT * FROM documents WHERE id=? AND unit_id=? AND kind='Photos'").get(Number(req.params.photoId), u.id);
@@ -206,7 +208,7 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
     const e = crewAuth(req, res); if (!e) return;
     const v = assigned(e, req.params.vid); if (!v) return res.status(404).json({ error: 'This job is not assigned to you.' });
     if (OPEN_VISIT.includes(v.status)) return res.status(409).json({ error: `This job is ${v.status.toLowerCase()}, so units can no longer be removed.` });
-    const u = unitOf(v.id, req.params.uid); if (!u) return res.status(404).json({ error: 'That unit is not on this job.' });
+    const u = crewUnitOf(e, v, req.params.uid); if (!u) return res.status(404).json({ error: 'That unit is not on this job.' });
     const p = unitView(u).progress;
     const hasPhotos = (p.photos || []).some(x => x.count > 0);
     const ticked = (p.checklist_total || 0) - (p.checklist_open || 0);
@@ -220,7 +222,7 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
   app.post(crewPaths('/units/:uid/issues'), (req, res) => {
     const e = crewAuth(req, res); if (!e) return;
     const v = assigned(e, req.params.vid); if (!v) return res.status(404).json({ error: 'This job is not assigned to you.' });
-    const u = unitOf(v.id, req.params.uid); if (!u) return res.status(404).json({ error: 'That unit is not on this job.' });
+    const u = crewUnitOf(e, v, req.params.uid); if (!u) return res.status(404).json({ error: 'That unit is not on this job.' });
     const b = req.body || {}, title = clean(b.title, 200), desc = clean(b.description, 3000), t = now();
     if (!title) return res.status(400).json({ error: 'Describe what was found in a few words.' });
     const category = ISSUE_CATEGORIES.includes(b.category) ? b.category : 'Other';
@@ -236,7 +238,7 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
     const e = crewAuth(req, res); if (!e) return;
     const v = assigned(e, req.params.vid); if (!v) return res.status(404).json({ error: 'This job is not assigned to you.' });
     if (OPEN_VISIT.includes(v.status)) return res.status(409).json({ error: `This job is ${v.status.toLowerCase()}, so nothing more can be recorded on it.` });
-    const u = unitOf(v.id, req.params.uid); if (!u) return res.status(404).json({ error: 'That unit is not on this job.' });
+    const u = crewUnitOf(e, v, req.params.uid); if (!u) return res.status(404).json({ error: 'That unit is not on this job.' });
     if (u.status === 'Done') return res.status(409).json({ error: 'This unit is already approved.' });
     if (u.status === 'Submitted') return res.status(409).json({ error: 'This unit is with the office. It opens for changes only if the office sends it back.' });
     const p = progressOf(u);
@@ -255,7 +257,7 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
     const e = crewAuth(req, res); if (!e) return;
     const v = assigned(e, req.params.vid); if (!v) return res.status(404).json({ error: 'This job is not assigned to you.' });
     if (OPEN_VISIT.includes(v.status)) return res.status(409).json({ error: `This job is ${v.status.toLowerCase()}, so nothing more can be recorded on it.` });
-    const u = unitOf(v.id, req.params.uid); if (!u) return res.status(404).json({ error: 'That unit is not on this job.' });
+    const u = crewUnitOf(e, v, req.params.uid); if (!u) return res.status(404).json({ error: 'That unit is not on this job.' });
     if (['Submitted', 'Done'].includes(u.status)) return res.status(409).json({ error: u.status === 'Done' ? 'This unit is already approved.' : 'This unit is already with the office.' });
     const p = progressOf(u);
     if (p.before_missing.length) return res.status(409).json({ error: `Take the required before photos first: ${p.before_missing.join(', ')}.` });
@@ -271,12 +273,12 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
 
   // Photo check for a unit photo, run by the photo upload route before the files are stored.
   // Returns { error } or { unit, area, stage }.
-  function checkUnitPhoto(v, body) {
+  function checkUnitPhoto(v, body, e) {
     const uid = Number((body || {}).unit_id), area = clean((body || {}).area, 40), stage = clean((body || {}).stage, 20);
     if (!uid) return { error: 'Choose the unit first, then take the photo.' };
     if (!AREAS.includes(area)) return { error: 'Choose the area this photo is of.' };
     if (!STAGES.includes(stage)) return { error: 'Choose Before, During or After.' };
-    const u = unitOf(v.id, uid); if (!u) return { error: 'That unit is not on this job.' };
+    const u = crewUnitOf(e, v, uid); if (!u) return { error: 'That unit is not on this job.' };
     if (u.status === 'Done') return { error: 'This unit is already approved, so photos can no longer be added to it.' };
     if (u.status === 'Submitted') return { error: 'This unit is with the office. It opens for changes only if the office sends it back.' };
     return { unit: u, area, stage };
