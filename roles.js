@@ -29,6 +29,8 @@ const SUPERVISOR_DENY = [
 ];
 // Sales: sales work (leads, estimates, proposals, contracts, calls, email). Refused: money, finance, settings and people admin.
 const SALES_DENY = [
+  // The pricebook: sales cannot change prices or items (proposals are priced from it).
+  [/^(POST|PATCH|DELETE)$/, /^\/api\/admin\/scopes(\/|$)/],
   /^\/api\/admin\/(invoices|next-invoice-number|financial-summary|reports|audit-log|backups|users|system-health|automation|ai-receptionist|approval-rules|dashboard)(\/|$)/,
   /^\/api\/admin\/pm\/.*cost/, /^\/api\/admin\/customers\/\d+\/(invoices|billing|statement)/,
   /^\/api\/admin\/settings(\/|$)/, /^\/api\/admin\/ai\/reports(\/|$)/, /^\/api\/admin\/(ai\/settings|automation\/ai-settings)(\/|$)/,
@@ -36,6 +38,8 @@ const SALES_DENY = [
 ];
 // Office staff: settings, people, backups, approval rules and automation stay with managers. Their own password and name stay available.
 const STAFF_DENY = [
+  // Invoice tax and credit notes change what a customer owes: owner or manager only (refunds already are).
+  [/^POST$/, /^\/api\/admin\/invoices\/\d+\/(tax|credit-note)$/],
   /^\/api\/admin\/(settings|backups|audit-log|system-health|reports)(\/|$)/,
   [/^(PUT|PATCH|POST|DELETE)$/, /^\/api\/admin\/(business-profile|phone\/settings|phone\/callback-owner|issues\/config|quality\/settings|outbound-callbacks|api-keys|users|approval-rules|ai\/settings|automation\/ai-settings|automation|ai-receptionist)(\/|$)/]
 ];

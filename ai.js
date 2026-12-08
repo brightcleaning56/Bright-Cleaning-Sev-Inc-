@@ -64,6 +64,9 @@ Never invent prices, rates, availability, insurance, licenses, certifications or
   }
   app.locals.aiOn = () => !!key();
   app.locals.aiCall = (messages, system, maxTokens) => call(messages, system, maxTokens);
+  // For other AI paths (the phone receptionist): the same monthly cap and the same usage log as above.
+  app.locals.aiSpendOk = () => spentThisMonth() < monthlyCap();
+  app.locals.aiRecordUsage = (model, usage) => { const inT = Number((usage || {}).input_tokens) || 0, outT = Number((usage || {}).output_tokens) || 0; const cost = (inT * PRICE_IN() + outT * PRICE_OUT()) / 1e6; try { db.prepare('INSERT INTO ai_usage(created_at,model,input_tokens,output_tokens,cost_usd) VALUES(?,?,?,?,?)').run(new Date().toISOString(), String(model || ''), inT, outT, cost); } catch (e) { console.error('ai usage log failed', e.message); } };
   function parseJSON(text) {
     const clean0 = String(text).replace(/```json|```/g, '');
     const start = clean0.indexOf('{');

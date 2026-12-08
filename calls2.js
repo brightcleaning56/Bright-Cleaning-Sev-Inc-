@@ -399,12 +399,14 @@ Rules: never state or estimate prices, never promise dates, availability or crew
 Caller ID: ${cu ? `matches existing customer "${(cu.company || cu.name || '').replace(/"/g, '')}" (do not confirm account details; you may say you see they have worked with us)` : 'not a known customer'}. Caller number: ${sess.caller || 'unknown'}.
 Business hours: ${isOpen() ? 'open now' : 'currently closed'}.`;
   async function claudeTurn(messages, sys) {
+    // Same monthly AI cap as the other AI paths; the receptionist then falls back to its message-taking reply.
+    if (app.locals.aiSpendOk && !app.locals.aiSpendOk()) throw new Error('AI is paused for the rest of this month: spending reached the limit.');
     const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), Number(process.env.AI_RECEPTIONIST_TIMEOUT_MS || 9000));
     try {
       const r = await fetch((process.env.ANTHROPIC_API_URL || 'https://api.anthropic.com').replace(/\/$/, '') + '/v1/messages', { method: 'POST', signal: ctl.signal,
         headers: { 'content-type': 'application/json', 'x-api-key': aiKey(), 'anthropic-version': '2023-06-01' },
         body: JSON.stringify({ model: process.env.AI_RECEPTIONIST_MODEL || 'claude-haiku-5-5', max_tokens: 400, system: sys, tools: TOOLS, messages }) });
-      const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error('AI ' + r.status + ': ' + ((j.error && j.error.message) || 'error')); return j;
+      const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error('AI ' + r.status + ': ' + ((j.error && j.error.message) || 'error')); if (app.locals.aiRecordUsage) app.locals.aiRecordUsage(j.model, j.usage); return j;
     } finally { clearTimeout(timer); }
   }
   const str = (v, n) => clean(typeof v === 'string' ? v : '', n);

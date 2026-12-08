@@ -167,6 +167,12 @@ module.exports = function mountSuite(app, ctx) {
   });
   app.patch('/api/admin/visits/:id', auth, (req, res) => {
     const cur = db.prepare('SELECT * FROM visits WHERE id=?').get(Number(req.params.id)); if (!cur) return res.status(404).json({ error: 'Not found.' });
+    // A done job is a record of work that happened: it is not reopened here, and only the listed statuses are accepted (anything else used to save quietly as Scheduled).
+    if (req.body && 'status' in req.body) {
+      const want = String(req.body.status || '').trim().toLowerCase();
+      if (cur.status === 'Done' && want !== 'done') return res.status(409).json({ error: 'A done job cannot be reopened. Ask an owner or manager to correct it.' });
+      if (!['tentative', 'scheduled', 'in progress', 'done', 'cancelled'].includes(want)) return res.status(400).json({ error: 'Choose a valid visit status: Tentative, Scheduled, In progress, Done or Cancelled.' });
+    }
     const { out, errs } = visitValidate({ start_time: cur.start_time, end_time: cur.end_time, ...req.body }, cur);
     if (errs.length) return res.status(400).json({ error: errs.join(' ') });
     // A job with crew on it becomes Done only through the office approval, as the crew's Complete does; it cannot be marked Done directly.
