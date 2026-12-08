@@ -387,6 +387,32 @@ function mount(app, ctx) {
       statuses, attribution_model: 'first_touch', financials: 'not_reconciled' });
   }));
 
+  // All campaigns side by side, with the same definitions as the per-campaign metrics. Each attributed lead has one
+  // first-touch campaign, so the totals do not double count. Spend with no campaign is reported apart, not in totals.
+  app.get('/api/admin/marketing/results', auth, (req, res) => handle(res, () => {
+    const q = QUALIFIED_STATUSES.map(() => '?').join(',');
+    const rows = db.prepare(`SELECT c.id, c.name, c.channel, c.status,
+        COALESCE((SELECT SUM(s.amount) FROM marketing_spend s WHERE s.campaign_id=c.id),0) spend,
+        (SELECT COUNT(DISTINCT a.lead_id) FROM marketing_attribution a WHERE a.first_campaign_id=c.id) attributed,
+        (SELECT COUNT(DISTINCT a.lead_id) FROM marketing_attribution a JOIN leads l ON l.id=a.lead_id WHERE a.first_campaign_id=c.id AND l.status IN (${q})) qualified,
+        (SELECT COUNT(DISTINCT a.lead_id) FROM marketing_attribution a JOIN leads l ON l.id=a.lead_id WHERE a.first_campaign_id=c.id AND l.status='Won') won
+      FROM marketing_campaigns c ORDER BY c.id DESC`).all(...QUALIFIED_STATUSES);
+    const per = (n, s) => (n > 0 ? Math.round((s / n) * 100) / 100 : null);
+    const campaigns = rows.map(r => ({ ...r, cost_per_attributed_lead: per(r.attributed, r.spend), cost_per_qualified_lead: per(r.qualified, r.spend) }));
+    const sum = campaigns.reduce((t, c) => ({ spend: t.spend + c.spend, attributed: t.attributed + c.attributed, qualified: t.qualified + c.qualified, won: t.won + c.won }), { spend: 0, attributed: 0, qualified: 0, won: 0 });
+    res.json({
+      campaigns,
+      total: { ...sum, cost_per_attributed_lead: per(sum.attributed, sum.spend), cost_per_qualified_lead: per(sum.qualified, sum.spend) },
+      definitions: {
+        spend: 'Imported provider spend recorded against the campaign.',
+        attributed: 'Leads whose first touch carries this campaign.',
+        qualified: 'Attributed leads whose lead status is ' + QUALIFIED_STATUSES.join(', ') + '.',
+        cost_per_lead: 'Spend divided by the lead count. Null when there is nothing to divide by.',
+      },
+      attribution_model: 'first_touch', financials: 'not_reconciled',
+    });
+  }));
+
   app.get('/api/admin/marketing/content', auth, (req, res) => handle(res, () => {
     const p = page(req.query);
     res.json({ content: db.prepare('SELECT * FROM marketing_content ORDER BY COALESCE(scheduled_at,created_at) DESC LIMIT ? OFFSET ?').all(p.limit, p.offset) });

@@ -133,6 +133,30 @@ const base = { service_label: 'Move-out cleaning', service_key: 'move_out', chan
     assert(res2.body.cost_per_qualified_lead === null && res2.body.cost_per_attributed_lead === null, 'nulls expected with no leads');
   });
 
+  await check('results: every campaign in one list, with totals that match the rows', async () => {
+    const { routes, db } = setup();
+    const t = new Date().toISOString();
+    db.prepare("INSERT INTO marketing_campaigns(id,name,channel,budget_amount,status,created_at,updated_at) VALUES(1,'Spring','google_ads',0,'draft',?,?)").run(t, t);
+    db.prepare("INSERT INTO marketing_campaigns(id,name,channel,budget_amount,status,created_at,updated_at) VALUES(2,'Empty','meta_ads',0,'draft',?,?)").run(t, t);
+    db.prepare("INSERT INTO marketing_spend(campaign_id,provider,spend_date,amount,created_at) VALUES(1,'manual','2026-12-01',300,?)").run(t);
+    [['Won'], ['Proposal Sent'], ['New'], ['Lost']].forEach(([status], i) => {
+      db.prepare('INSERT INTO leads(id,kind,contact_name,status,created_at) VALUES(?,?,?,?,?)').run(i + 1, 'bid', 'L' + i, status, t);
+      mk.recordTouch(db, i + 1, { utm_source: 'google', utm_campaign: 'spring', campaign_id: 1 }, t);
+    });
+    const handler = routes['GET /api/admin/marketing/results'];
+    const res = { code: 200, body: null, status(c) { this.code = c; return this; }, json(o) { this.body = o; return this; } };
+    await handler({ params: {}, user: {} }, res);
+    const b = res.body;
+    assert(b.campaigns.length === 2, 'one row per campaign, got ' + b.campaigns.length);
+    const spring = b.campaigns.find(c => c.id === 1), empty = b.campaigns.find(c => c.id === 2);
+    assert(spring.attributed === 4 && spring.qualified === 2 && spring.won === 1, 'counts ' + JSON.stringify(spring));
+    assert(spring.cost_per_qualified_lead === 150 && spring.cost_per_attributed_lead === 75, 'per-lead ' + JSON.stringify(spring));
+    assert(empty.spend === 0 && empty.cost_per_attributed_lead === null, 'empty campaign ' + JSON.stringify(empty));
+    assert(b.total.spend === 300 && b.total.attributed === 4 && b.total.qualified === 2, 'totals ' + JSON.stringify(b.total));
+    assert(b.total.cost_per_attributed_lead === 75, 'total cost per lead ' + b.total.cost_per_attributed_lead);
+    assert(b.financials === 'not_reconciled', 'financials flag');
+  });
+
   const failed = results.filter(r => r.status === 'FAIL').length;
   console.log(`\n${results.length - failed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
