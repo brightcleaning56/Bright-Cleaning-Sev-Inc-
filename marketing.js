@@ -183,6 +183,8 @@ function mount(app, ctx) {
   const campaignOr404 = (id) => db.prepare('SELECT * FROM marketing_campaigns WHERE id=?').get(id);
   // Google Ads and Meta connections: connect, callback, read-only spend sync (see marketing-providers.js).
   require('./marketing-providers')(app, { db, auth, logAction, audit, now });
+  // Prospects: researched businesses with owner approval. Nothing is sent from there.
+  require('./marketing-prospects')(app, { db, auth, logAction, handle, clean });
 
   // The page shell is served only to signed-in admins. Its data comes from the API above, which is also signed-in only.
   app.get('/admin/marketing', auth, (req, res) => res.sendFile(path.join(__dirname, 'admin-private', 'marketing.html')));

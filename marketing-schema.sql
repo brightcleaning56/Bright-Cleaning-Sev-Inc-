@@ -77,3 +77,12 @@ CREATE TABLE IF NOT EXISTS marketing_audit (
  id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT, action TEXT NOT NULL, entity_type TEXT NOT NULL,
  entity_id INTEGER, details_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL
 );
+-- Businesses researched for outreach. Owner approves a prospect, then an outreach draft; nothing here sends anything.
+CREATE TABLE IF NOT EXISTS marketing_prospects (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, company TEXT NOT NULL, prospect_type TEXT NOT NULL, city TEXT, state TEXT,
+ website TEXT, contact_name TEXT, contact_email TEXT, contact_phone TEXT, services_json TEXT NOT NULL DEFAULT '[]',
+ notes TEXT, source TEXT, status TEXT NOT NULL DEFAULT 'researched', approved_by TEXT, approved_at TEXT,
+ outreach_subject TEXT, outreach_body TEXT, outreach_status TEXT NOT NULL DEFAULT 'none', outreach_approved_by TEXT, outreach_approved_at TEXT,
+ created_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_marketing_prospects_status ON marketing_prospects(status,prospect_type);

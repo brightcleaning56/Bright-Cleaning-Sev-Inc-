@@ -1,0 +1,53 @@
+// Prospects screen on the marketing admin page, in jsdom with a mocked API. Checks that the list renders,
+// that Approve calls the approve endpoint, and that the screen calls no send endpoint. No server needed.
+// Run: node tests/marketing-prospects-ui-test.js
+const assert = require('assert');
+const fs = require('fs'), path = require('path');
+const { JSDOM, VirtualConsole } = require('jsdom');
+const ROOT = path.join(__dirname, '..');
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+(async () => {
+  const html = fs.readFileSync(path.join(ROOT, 'admin-private', 'marketing.html'), 'utf8');
+  const js = fs.readFileSync(path.join(ROOT, 'public', 'assets', 'marketing.js'), 'utf8');
+  const dom = new JSDOM(html, { runScripts: 'outside-only', url: 'http://localhost/admin/marketing', virtualConsole: new VirtualConsole() });
+  const w = dom.window;
+
+  const prospects = [
+    { id: 1, company: 'Lakeview Apartments', prospect_type: 'apartment_management', city: 'Des Moines', state: 'IA', contact_name: 'Jamie Lee', contact_email: 'jamie@lakeview.example', status: 'researched', outreach_status: 'none', outreach: null },
+  ];
+  const calls = [];
+  w.fetch = async (url, opts = {}) => {
+    const method = (opts.method || 'GET').toUpperCase();
+    calls.push(method + ' ' + url);
+    let body = { };
+    if (url.startsWith('/api/admin/marketing/prospects') && method === 'GET') body = { prospects, types: [], services: [] };
+    else if (url === '/api/admin/marketing/prospects/1/approve' && method === 'POST') { prospects[0].status = 'approved'; body = { prospect: prospects[0] }; }
+    return { ok: true, status: 200, json: async () => body };
+  };
+  w.eval(js);
+
+  const view = w.document.querySelector('#view');
+  const waitFor = async (fn, ms = 3000) => { const t = Date.now(); while (!fn() && Date.now() - t < ms) await sleep(25); };
+  // Let the opening dashboard finish first, so its late responses cannot replace the prospects screen.
+  await waitFor(() => calls.some(c => c.includes('/connections')));
+  await sleep(300);
+  w.document.querySelector('[data-screen="prospects"]').click();
+  await waitFor(() => view.textContent.includes('Lakeview Apartments'));
+  assert.ok(view.textContent.includes('Lakeview Apartments'), 'the prospect is listed; view: ' + view.textContent.slice(0, 300).replace(/\s+/g, ' ') + ' | calls: ' + calls.join(' | '));
+  assert.ok(view.textContent.includes('Apartment management'), 'the type label shows');
+  assert.ok(w.document.querySelector('#prAdd'), 'the add form is on the screen');
+  assert.ok(w.document.querySelector('[data-pract="approve"][data-id="1"]'), 'a researched prospect offers Approve');
+  console.log('PASS  the prospects screen lists researched businesses with an add form and Approve');
+
+  w.document.querySelector('[data-pract="approve"][data-id="1"]').click();
+  await waitFor(() => calls.includes('POST /api/admin/marketing/prospects/1/approve'));
+  assert.ok(calls.includes('POST /api/admin/marketing/prospects/1/approve'), 'Approve calls the approve endpoint: ' + calls.join(' | '));
+  console.log('PASS  Approve calls the approve endpoint');
+
+  assert.ok(calls.every(c => !/send|sms|call|email|mail/i.test(c)), 'no send endpoint was called: ' + calls.join(' | '));
+  console.log('PASS  the screen calls no send endpoint');
+
+  dom.window.close();
+  console.log('\nall prospect UI checks passed');
+})().catch(e => { console.error('FAIL', e.message); process.exit(1); });
