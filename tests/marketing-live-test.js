@@ -135,6 +135,10 @@ const assert = (c, m) => { if (!c) throw new Error(m); };
       const s = await api('GET', '/api/admin/pricing/review', null, ST);
       assert(m.status === 200 && m.data.counts, 'manager ' + m.status);
       assert(s.status === 403, 'sales ' + s.status);
+      const l = await api('GET', '/api/admin/sales/learning', null, MT);
+      const ls = await api('GET', '/api/admin/sales/learning', null, ST);
+      assert(l.status === 200 && Array.isArray(l.data.suggestions), 'learning for manager ' + l.status);
+      assert(ls.status === 403, 'learning for sales ' + ls.status);
     });
     await check('sales cannot open any marketing route', async () => {
       const r = await api('GET', '/api/admin/marketing/prospects', null, ST);

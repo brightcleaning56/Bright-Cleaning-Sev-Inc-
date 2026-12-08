@@ -62,7 +62,7 @@ console.log('PASS  the review contains no writes and no sending code');
 
 // 7. The owner-and-manager rule is in place for the route.
 const server = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
-assert.ok(server.includes("/^\\/api\\/admin\\/pricing\\/review$/,roles:['owner','manager']"), 'role rule for pricing review');
+assert.ok(server.includes("/^GET$/,p:/^\\/api\\/admin\\/(pricing\\/review|sales\\/learning)$/,roles:['owner','manager']"), 'role rule for pricing review and sales learning');
 console.log('PASS  the route is limited to owner and manager');
 
 console.log('\nall pricing review checks passed');
