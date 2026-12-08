@@ -69,6 +69,8 @@ module.exports = function mountChangeOrders(app, ctx) {
     const b = req.body || {};
     const method = String(b.method || '');
     if (!APPROVAL_METHODS.includes(method)) return res.status(400).json({ error: 'Choose how the approval was given: phone, email, or owner.' });
+    // An "owner" approval is recorded only by the owner signed in, not by a manager typing the owner's name.
+    if (method === 'owner' && roleOf(who(req)) !== 'owner') return res.status(403).json({ error: 'Only the owner can record an owner approval.' });
     const by = clean(b.by, 200);
     if (!by) return res.status(400).json({ error: 'Say who gave the approval.' });
     const t = now();

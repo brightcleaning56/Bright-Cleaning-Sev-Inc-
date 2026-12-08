@@ -15,7 +15,7 @@ module.exports = function mountAdminExt(app, ctx) {
     const in14 = new Date(Date.now() + 14 * 864e5).toISOString().slice(0, 10);
     const leadCounts = db.prepare(`SELECT kind, COUNT(*) n, SUM(status='New') fresh, SUM(created_at>=?) week FROM leads GROUP BY kind`).all(weekAgo);
     // Billed = invoices actually sent (Draft and Void are not owed by the customer). Same rule as Reports and Command.
-    const fin = db.prepare(`SELECT COALESCE(SUM(amount),0) billed, COALESCE(SUM(paid_amount),0) collected FROM invoices WHERE status NOT IN ('Draft','Void')`).get();
+    const fin = db.prepare(`SELECT COALESCE(SUM(amount+COALESCE(tax_amount,0)),0) billed, COALESCE(SUM(paid_amount),0) collected FROM invoices WHERE status NOT IN ('Draft','Void')`).get();
     res.json({
       leads: leadCounts,
       newLeads: db.prepare(`SELECT id,kind,contact_name,company,project_name,created_at FROM leads WHERE status='New' ORDER BY created_at DESC LIMIT 8`).all(),

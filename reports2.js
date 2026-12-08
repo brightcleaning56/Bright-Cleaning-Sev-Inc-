@@ -56,7 +56,7 @@ module.exports = function mountReports2(app, ctx) {
     // Project profitability: everything recorded against each project, all time (projects span periods).
     const projects = has('project_costs') ? db.prepare(`SELECT p.id, p.name, p.status, p.company, p.customer_name, COALESCE(k.value,0) contract,
         (SELECT COALESCE(SUM(amount),0) FROM invoices WHERE project_id=p.id AND status NOT IN ('Draft','Void')) invoiced,
-        (SELECT COALESCE(SUM(MIN(paid_amount,amount)),0) FROM invoices WHERE project_id=p.id AND status NOT IN ('Draft','Void')) collected,
+        (SELECT COALESCE(SUM(MIN(paid_amount,amount+COALESCE(tax_amount,0))),0) FROM invoices WHERE project_id=p.id AND status NOT IN ('Draft','Void')) collected,
         (SELECT COALESCE(SUM(amount),0) FROM project_costs WHERE project_id=p.id) cost,
         (SELECT COALESCE(SUM(amount),0) FROM project_costs WHERE project_id=p.id AND category='Labor') labor,
         (SELECT COALESCE(SUM(amount),0) FROM project_costs WHERE project_id=p.id AND category LIKE 'Material%') materials

@@ -509,6 +509,8 @@ module.exports = function mountPM(app, ctx) {
     if (!tgt) return res.status(404).json({ error: 'Target project not found.' });
     if (src.id === tgt.id) return res.status(400).json({ error: 'Pick a different project to merge into.' });
     if (src.merged_into_id) return res.status(409).json({ error: 'This project is already merged into another project.' });
+    // Invoices and their billing caps belong to a contract: projects under different contracts are not merged.
+    if (src.contract_id && tgt.contract_id && src.contract_id !== tgt.contract_id) return res.status(409).json({ error: 'These projects are under different contracts, so they cannot be merged. Merge a duplicate of the same job only.' });
     if (tgt.merged_into_id || tgt.status === 'Archived') return res.status(409).json({ error: 'The target project is archived. Choose an active project.' });
     const tables = projectTables();
     const counts = tables.map(t => ({ table: t, rows: db.prepare(`SELECT COUNT(*) n FROM "${t}" WHERE project_id=?`).get(src.id).n })).filter(x => x.rows > 0);
