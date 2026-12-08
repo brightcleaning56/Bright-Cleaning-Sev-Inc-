@@ -15,7 +15,7 @@ const { SMTPServer } = require('smtp-server');
 const Database = require('better-sqlite3');
 
 const ROOT = path.join(__dirname, '..');
-const PORT = 3990 + Math.floor(Math.random() * 8);
+const PORT = 6200 + Math.floor(Math.random() * 200); // wide range so a stale server from another test is unlikely to share it
 const B = `http://127.0.0.1:${PORT}`;
 const SMTP_PORT = 2600 + Math.floor(Math.random() * 50);
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'bc-test-'));
