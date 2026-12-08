@@ -60,9 +60,9 @@ async function check(area, name, fn) {
   const $$rows = () => d.querySelectorAll('#slRows tr').length;
   const nav = async v => { d.querySelector(`#nav [data-view="${v}"]`).click(); await sleep(600); };
 
-  await check('Admin UI', 'Signed-in portal loads with all 26 sections', async () => {
+  await check('Admin UI', 'Signed-in portal loads with all 27 sections', async () => {
     const views = [...d.querySelectorAll('.view')].map(v => v.id);
-    assert(!$('#app').hidden && views.length === 26, views.join(',')); return views.join(', ');
+    assert(!$('#app').hidden && views.length === 27, views.join(',')); return views.join(', ');
   });
   for (const v of ['overview', 'workqueue', 'leads', 'customers', 'issues', 'calls', 'emails', 'takeoffs', 'schedule', 'quality', 'documents', 'website', 'reports', 'proposals', 'contracts', 'projects', 'invoices', 'scopes', 'activity', 'insurance', 'settings']) {
     await check('Admin UI', `Section "${v}" opens and renders`, async () => {
