@@ -190,6 +190,16 @@
   }
 
   // One job: the big actions first, then photos, then the details (scope, access, checklist) tucked under "Job details".
+  // The unfinished jobs in the order the crew should reach them: today and later first (earliest first), then the overdue ones (most recent first).
+  // So an old job from weeks back never takes the home screen ahead of today's work.
+  function nextUpList(all, today) {
+    const open = all.filter(x => !x.done && x.j.status !== 'Cancelled');
+    const when = x => x.j.date + (x.j.start_time || '');
+    const ahead = open.filter(x => x.j.date >= today).sort((a, b) => when(a).localeCompare(when(b)));
+    const behind = open.filter(x => x.j.date < today).sort((a, b) => when(b).localeCompare(when(a)));
+    return [...ahead, ...behind];
+  }
+
   function jobCard(j, st, featured) {
     const { o, pending, inHere, done } = st;
     const rv = j.review_status || null; // null, Submitted, Approved or Returned
@@ -262,12 +272,12 @@
     const list = openJobId ? all.filter(x => x.j.id === openJobId) : ({ today: todays, upcoming, completed }[sub] || todays);
     const emptyText = { today: 'No jobs for today.', upcoming: 'No upcoming jobs yet.', completed: 'No completed jobs yet.' }[sub];
     // Next stop: the next job that is not finished, with the time the client expects the crew
-    const nextOne = all.filter(x => !x.done && x.j.status !== 'Cancelled').sort((a, b) => (a.j.date + (a.j.start_time || '')).localeCompare(b.j.date + (b.j.start_time || '')))[0];
+    const nextOne = nextUpList(all, today)[0];
     const nextStop = nextOne ? `<div class="card job live"><small class="muted">Next stop</small><h2>${esc(nextOne.j.title)}</h2><div class="meta">${esc(fmt(nextOne.j.date))}${nextOne.j.start_time ? ' · ' + esc(nextOne.j.start_time) : ''} · ${esc(nextOne.j.address || 'Address not set yet')}</div>${nextOne.j.start_time ? `<div class="muted">The client expects the crew at ${esc(nextOne.j.start_time)}. They can follow your arrival on their tracking page.</div>` : ''}${(nextOne.j.on_my_way_at || (nextOne.o && nextOne.o.onmyway)) ? '<div class="msg good">You have told the client you are on the way.</div>' : ''}${nextOne.j.address ? `<div class="links"><a class="btn ghost" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(nextOne.j.address)}">Directions</a></div>` : ''}</div>` : '';
 
     if (view === 'jobs') {
       // Home opens on today's job, full screen (as in the markup). Other jobs are listed below it.
-      const nextUp = all.filter(x => !x.done && x.j.status !== 'Cancelled').sort((a, b) => (a.j.date + (a.j.start_time || '')).localeCompare(b.j.date + (b.j.start_time || ''))); // the next unfinished job, today or earlier if it is still open
+      const nextUp = nextUpList(all, today);
       const todayFeatured = nextUp[0] || null;
       const featured = openJobId ? (all.find(x => x.j.id === openJobId) || null) : todayFeatured;
       const clockedRow = d.clocked_in ? (all.find(x => x.j.id === d.clocked_in.visit_id) || null) : null;
