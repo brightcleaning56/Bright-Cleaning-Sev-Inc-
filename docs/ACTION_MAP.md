@@ -2,7 +2,7 @@
 
 Generated from the code by `node tools/action-map.js` (2026-12-08). Do not edit by hand.
 
-**378** button/form handlers that call the server or move the user somewhere · **527** server calls · **0** dangling (no matching route) · 533 admin API routes exist.
+**378** button/form handlers that call the server or move the user somewhere · **527** server calls · **0** dangling (no matching route) · 534 admin API routes exist.
 
 | Control (label) | Event | Server call(s) → module · permission | Goes to / result | Confirms | Observed in click audit |
 |---|---|---|---|---|---|
@@ -386,7 +386,7 @@ Generated from the code by `node tools/action-map.js` (2026-12-08). Do not edit 
 | Add scope item | listen-click | — | opens: Scope |  |  |
 | Import price book | listen-click | POST `/api/admin/scopes/import-pricebook` → scopes.js · any signed-in user | refreshes list | yes |  |
 
-## Server routes with no admin control (68)
+## Server routes with no admin control (69)
 Not necessarily dead: some serve the public site, crews, webhooks, exports or scheduled jobs. Review before removing anything.
 
 - GET /api/admin/roles (admin-ext.js)
@@ -434,6 +434,7 @@ Not necessarily dead: some serve the public site, crews, webhooks, exports or sc
 - GET /api/admin/marketing/campaigns (marketing.js)
 - GET /api/admin/marketing/campaigns/:p (marketing.js)
 - POST /api/admin/marketing/campaigns (marketing.js)
+- POST /api/admin/marketing/campaigns/generate (marketing.js)
 - PATCH /api/admin/marketing/campaigns/:p (marketing.js)
 - POST /api/admin/marketing/campaigns/:p/budget (marketing.js)
 - POST /api/admin/marketing/campaigns/:p/approve (marketing.js)

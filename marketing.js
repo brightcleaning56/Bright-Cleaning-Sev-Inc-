@@ -244,6 +244,54 @@ function mount(app, ctx) {
     res.status(201).json({ campaign: campaignOr404(r.lastInsertRowid) });
   }));
 
+  // Campaign drafts from the AI. The AI proposes a name, objective and audience only. Every draft is created with
+  // budget 0, status draft and approval pending, so nothing can be activated, spend money, publish or send until the
+  // owner approves and sets a budget. If AI is off, paused or unusable, a plain template draft is made instead.
+  const CAMPAIGN_OBJECTIVES = ['lead_generation', 'brand_awareness', 'retention', 'referral'];
+  const DRAFT_SYSTEM = 'You draft marketing campaign setup for a cleaning and property-service company. Reply with JSON only, no prose. Never include prices, discounts, guarantees or claims about results.';
+  const parseDraft = (raw) => {
+    const m = String(raw || '').match(/\{[\s\S]*\}/);
+    if (!m) return null;
+    let j; try { j = JSON.parse(m[0]); } catch { return null; }
+    const name = text(j.name, 160), audience = text(j.audience, 1000);
+    if (!name) return null;
+    return { name, audience, objective: CAMPAIGN_OBJECTIVES.includes(j.objective) ? j.objective : 'lead_generation' };
+  };
+  const templateDraft = (service, channel, locations) => {
+    const where = locations[0] ? ` in ${locations[0]}` : '';
+    return { name: text(`${service}${where} (${channel.replace(/_/g, ' ')})`, 160), objective: 'lead_generation',
+      audience: text(`Homeowners and property managers${where ? ' ' + where.trim() : ''} looking for ${service.toLowerCase()}.`, 1000) };
+  };
+  app.post('/api/admin/marketing/campaigns/generate', auth, async (req, res) => {
+    try {
+      const b = req.body || {};
+      const service = text(b.service_label, 160);
+      if (!service) return res.status(400).json({ error: 'Service is required' });
+      if (!CHANNELS.includes(b.channel)) return res.status(400).json({ error: 'Unsupported channel' });
+      const locations = Array.isArray(b.target_locations) ? b.target_locations.map(x => text(x, 100)).filter(Boolean).slice(0, 30) : [];
+      let draft = null, source = 'template';
+      const spendOk = !app.locals.aiSpendOk || app.locals.aiSpendOk();
+      if (app.locals.aiOn && app.locals.aiOn() && app.locals.aiCall && spendOk) {
+        try {
+          const raw = await app.locals.aiCall([{ role: 'user', content: `Service: ${service}\nChannel: ${b.channel}\nLocations: ${locations.join(', ') || 'not set'}\n\nReturn JSON with keys: name (under 60 characters), objective (one of ${CAMPAIGN_OBJECTIVES.join(', ')}), audience (one or two sentences).` }], DRAFT_SYSTEM, 300);
+          draft = parseDraft(raw);
+          if (draft) source = 'ai';
+        } catch (e) { console.error('campaign draft AI failed', e.message); }
+      }
+      if (!draft) draft = templateDraft(service, b.channel, locations);
+      const t = now();
+      const r = db.prepare(`INSERT INTO marketing_campaigns(name,channel,objective,service_key,service_label,target_locations,audience,landing_path,budget_amount,budget_period,status,starts_at,ends_at,owner_email,approval_status,created_at,updated_at)
+        VALUES(?,?,?,?,?,?,?,?,0,'monthly','draft',NULL,NULL,?,'pending_owner',?,?)`)
+        .run(draft.name, b.channel, draft.objective, text(b.service_key, 80), service, JSON.stringify(locations), draft.audience,
+          landingPath(b.landing_path), text((req.user || {}).email, 254), t, t);
+      audit(req, 'generated draft', 'campaign', r.lastInsertRowid, { channel: b.channel, source });
+      res.status(201).json({ campaign: campaignOr404(r.lastInsertRowid), source, note: 'Draft only. Budget is $0 and approval is pending. The owner approves and sets a budget before anything can run.' });
+    } catch (e) {
+      console.error('marketing:', e.message);
+      res.status(500).json({ error: 'Marketing request failed.' });
+    }
+  });
+
   // Editable details only. Status, approval and budget have their own owner-only routes below.
   app.patch('/api/admin/marketing/campaigns/:id', auth, (req, res) => handle(res, () => {
     const id = positiveId(req.params.id);
@@ -330,7 +378,13 @@ function mount(app, ctx) {
     const spend = db.prepare('SELECT COALESCE(SUM(amount),0) amount FROM marketing_spend WHERE campaign_id=?').get(id).amount;
     const attributed = db.prepare('SELECT COUNT(DISTINCT lead_id) n FROM marketing_attribution WHERE first_campaign_id=?').get(id).n;
     const statuses = db.prepare('SELECT l.status, COUNT(DISTINCT l.id) count FROM marketing_attribution a JOIN leads l ON l.id=a.lead_id WHERE a.first_campaign_id=? GROUP BY l.status').all(id);
-    res.json({ campaign: c, spend, attributed_leads: attributed, statuses, attribution_model: 'first_touch', financials: 'not_reconciled' });
+    // Cost per lead uses the same qualified definition as the rest of the marketing reports. Null when there is nothing to divide by.
+    const qualified = statuses.filter(s => QUALIFIED_STATUSES.includes(s.status)).reduce((n, s) => n + s.count, 0);
+    const won = statuses.filter(s => s.status === 'Won').reduce((n, s) => n + s.count, 0);
+    const per = (n) => (n > 0 ? Math.round((spend / n) * 100) / 100 : null);
+    res.json({ campaign: c, spend, attributed_leads: attributed, qualified_leads: qualified, won_leads: won,
+      cost_per_attributed_lead: per(attributed), cost_per_qualified_lead: per(qualified),
+      statuses, attribution_model: 'first_touch', financials: 'not_reconciled' });
   }));
 
   app.get('/api/admin/marketing/content', auth, (req, res) => handle(res, () => {
