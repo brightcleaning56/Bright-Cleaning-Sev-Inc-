@@ -10,6 +10,9 @@ const FOLLOW_ROLES = ['owner', 'manager', 'staff', 'sales'];
 
 module.exports = function (app, { db, auth, logAction, clean, roleOf, ops }) {
   const WE = require('./work-engine');
+  // The start-up jobs below read leads.ai (through followUpPlan). This module mounts before ai.js, which adds that
+  // column, so on a fresh database the column must be added here first. Same guarded ALTER as ai.js; a no-op after that.
+  if (!db.prepare('PRAGMA table_info(leads)').all().some(c => c.name === 'ai')) db.exec('ALTER TABLE leads ADD COLUMN ai TEXT');
   const cols = db.prepare('PRAGMA table_info(leads)').all().map(c => c.name);
   for (const [c, t] of [['stage', "TEXT NOT NULL DEFAULT 'new'"], ['follow_up_date', 'TEXT'], ['follow_up_note', 'TEXT'], ['follow_up_issue_id', 'INTEGER'], ['customer_id', 'INTEGER'], ['intake', 'TEXT']]) {
     if (!cols.includes(c)) db.exec(`ALTER TABLE leads ADD COLUMN ${c} ${t}`);
