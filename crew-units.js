@@ -323,6 +323,7 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
       if (u.status !== 'Submitted') return res.status(409).json({ error: 'Only a unit the crew has sent to the office can be approved.' });
       db.prepare("UPDATE visit_units SET status='Done', completed_at=?, reviewed_by=?, review_note=NULL, updated_at=? WHERE id=?").run(t, by, t, u.id);
       logEvent(u.id, by, 'approved', null);
+      syncUnitDraft(v.project_id, req);
       logAction(req, 'approved unit', 'visit', v.id, `${v.title}: unit ${u.unit_number}`);
     } else if (decision === 'return') {
       const note = clean((req.body || {}).note, 500);
@@ -457,20 +458,111 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
   const billRole = req => ['owner', 'manager'].includes(roleOf(req));
   const dueDateOf = iso => { const d = new Date(new Date(iso).getTime() + 30 * 864e5); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).toISOString().slice(0, 10); };
   const locationOf = r => [r.building, r.floor ? 'Floor ' + r.floor : '', r.area, r.room].filter(Boolean).join(' · ');
-  const readySql = `SELECT vu.id, vu.unit_number, vu.unit_type, vu.building, vu.floor, vu.area, vu.room, vu.price, vu.completed_at,
+  // Price columns and the unit-draft flag. Added on first use, so an older database gets them without a restart.
+  const ensureBillingCols = () => {
+    const cols = t => db.prepare(`PRAGMA table_info(${t})`).all().map(c => c.name);
+    if (!cols('project_units').includes('price')) db.exec('ALTER TABLE project_units ADD COLUMN price REAL');
+    const ic = cols('invoices');
+    if (ic.length && !ic.includes('unit_billing')) db.exec('ALTER TABLE invoices ADD COLUMN unit_billing INTEGER NOT NULL DEFAULT 0');
+  };
+  // The price a unit bills at: its own price on the job if set, else the project's default price for that unit.
+  const readySql = `SELECT vu.id, vu.unit_number, vu.unit_type, vu.building, vu.floor, vu.area, vu.room, COALESCE(vu.price, pu.price) AS price, vu.completed_at,
       v.id AS job_id, v.title AS job_title, v.date AS job_date,
       (SELECT GROUP_CONCAT(x.name, ', ') FROM (SELECT e.name FROM visit_unit_crew c JOIN employees e ON e.id=c.employee_id WHERE c.visit_unit_id=vu.id ORDER BY e.name) x) AS assigned_to
-    FROM visit_units vu JOIN visits v ON v.id=vu.visit_id
+    FROM visit_units vu JOIN visits v ON v.id=vu.visit_id LEFT JOIN project_units pu ON pu.id=vu.project_unit_id
     WHERE v.project_id=? AND vu.status='Done' AND (vu.invoice_id IS NULL OR vu.invoice_id IN (SELECT id FROM invoices WHERE status='Void'))
     ORDER BY vu.completed_at, vu.id`;
   const unitLine = r => `${r.unit_type || 'Unit'} ${r.unit_number}${locationOf(r) ? ' (' + locationOf(r) + ')' : ''} — ${r.job_title || 'job'}`;
+  // The project's auto draft: one unsent invoice holding every approved unit that has a price. Rebuilt from the units each time,
+  // so a price change or a new approval shows at once. It is never sent here; the owner sends it from Invoices.
+  function syncUnitDraft(pid, req) {
+    ensureBillingCols();
+    const p = db.prepare('SELECT * FROM projects WHERE id=?').get(Number(pid));
+    if (!p) return null;
+    const t = now();
+    const draft = db.prepare("SELECT * FROM invoices WHERE project_id=? AND unit_billing=1 AND status='Draft' ORDER BY id DESC LIMIT 1").get(p.id);
+    const units = db.prepare(`SELECT vu.id, vu.unit_number, vu.unit_type, vu.building, vu.floor, vu.area, vu.room, vu.invoice_id, COALESCE(vu.price, pu.price) AS price_now, v.title AS job_title
+      FROM visit_units vu JOIN visits v ON v.id=vu.visit_id LEFT JOIN project_units pu ON pu.id=vu.project_unit_id
+      WHERE v.project_id=? AND vu.status='Done' AND (vu.invoice_id IS NULL OR vu.invoice_id=? OR vu.invoice_id IN (SELECT id FROM invoices WHERE status='Void'))`).all(p.id, draft ? draft.id : -1);
+    const priced = units.filter(r => Number(r.price_now) > 0);
+    if (!priced.length && !draft) return null;
+    let id = draft ? draft.id : 0, number = draft ? draft.invoice_number : null;
+    db.transaction(() => {
+      if (!draft && priced.length) {
+        const y = new Date(t).getFullYear();
+        const mx = db.prepare('SELECT invoice_number FROM invoices WHERE invoice_number LIKE ?').all(`BC-${y}-%`).reduce((m, r) => Math.max(m, Number(String(r.invoice_number).split('-')[2]) || 0), 0);
+        number = `BC-${y}-${String(mx + 1).padStart(4, '0')}`;
+        const cust = p.customer_id ? db.prepare('SELECT * FROM customers WHERE id=?').get(p.customer_id) : null;
+        id = db.prepare("INSERT INTO invoices(invoice_number,project_id,customer_id,customer_name,company,email,amount,paid_amount,due_date,status,created_at,line_items,recipients,unit_billing) VALUES(?,?,?,?,?,?,0,0,?,'Draft',?,'[]',?,1)")
+          .run(number, p.id, p.customer_id || null, (cust && cust.name) || p.customer_name || '', (cust && cust.company) || p.company || '', (cust && cust.email) || '',
+            dueDateOf(t), t, (cust && cust.billing_emails) || '').lastInsertRowid;
+      }
+      if (!id) return;
+      // Units that are no longer priced come off the draft; the priced ones go on it.
+      for (const r of units) if (r.invoice_id === id && !(Number(r.price_now) > 0)) db.prepare('UPDATE visit_units SET invoice_id=NULL, updated_at=? WHERE id=?').run(t, r.id);
+      const up = db.prepare('UPDATE visit_units SET invoice_id=?, updated_at=? WHERE id=?');
+      for (const r of priced) if (r.invoice_id !== id) up.run(id, t, r.id);
+      const lines = priced.map(r => ({ service: unitLine(r), amount: Math.round(Number(r.price_now) * 100) / 100 }));
+      const total = Math.round(lines.reduce((s, l) => s + l.amount, 0) * 100) / 100;
+      if (!lines.length) db.prepare('DELETE FROM invoices WHERE id=? AND status=?').run(id, 'Draft');
+      else db.prepare('UPDATE invoices SET line_items=?, amount=? WHERE id=?').run(JSON.stringify(lines), total, id);
+      if (req) logAction(req, 'updated unit draft', 'invoice', id, `${p.name || 'Project'}: ${lines.length} unit line(s), $${total.toFixed(2)} (draft, not sent)`);
+    })();
+    return draftSummary(id);
+  }
+  // What the draft holds now, for the response: number, amount and line count (null when there is no draft).
+  function draftSummary(id) {
+    if (!id) return null;
+    const inv = db.prepare('SELECT id, invoice_number, amount, status, line_items FROM invoices WHERE id=?').get(id);
+    return inv ? { invoice_id: inv.id, invoice_number: inv.invoice_number, amount: inv.amount, status: inv.status, units: J(inv.line_items, []).length } : null;
+  }
+  // Set the price of one unit on a job. Allowed until its invoice is sent: a draft is rebuilt with the new price.
+  app.patch('/api/admin/pm/projects/:pid/units/:uid/price', auth, (req, res) => {
+    if (!billRole(req)) return res.status(403).json({ error: 'Only an owner or manager can set unit prices.' });
+    ensureBillingCols();
+    const pid = pidOf(req), uid = Number(req.params.uid);
+    const vu = db.prepare('SELECT vu.*, v.project_id FROM visit_units vu JOIN visits v ON v.id=vu.visit_id WHERE vu.id=? AND v.project_id=?').get(uid, pid);
+    if (!vu) return res.status(404).json({ error: 'Unit not found on this project.' });
+    const inv = vu.invoice_id ? db.prepare('SELECT * FROM invoices WHERE id=?').get(vu.invoice_id) : null;
+    if (inv && inv.status !== 'Draft') return res.status(409).json({ error: `This unit is on invoice ${inv.invoice_number}, which is already ${String(inv.status).toLowerCase()}. Void or credit it to change the price.` });
+    const raw = (req.body || {}).price;
+    let price = null;
+    if (raw !== null && raw !== undefined && String(raw).trim() !== '') {
+      price = Math.round(Number(raw) * 100) / 100;
+      if (!Number.isFinite(price) || price < 0) return res.status(400).json({ error: 'Enter a price of $0 or more.' });
+    }
+    const t = now();
+    db.prepare('UPDATE visit_units SET price=?, updated_at=? WHERE id=?').run(price, t, uid);
+    logEvent(uid, who(req), 'price set', price == null ? 'back to the project default' : `$${price.toFixed(2)}`);
+    const draft = syncUnitDraft(pid, req);
+    const now_ = db.prepare('SELECT COALESCE(vu.price, pu.price) AS p, vu.invoice_id FROM visit_units vu LEFT JOIN project_units pu ON pu.id=vu.project_unit_id WHERE vu.id=?').get(uid);
+    res.json({ ok: true, price: now_ ? now_.p : null, billed_to: now_ ? now_.invoice_id : null, draft });
+  });
+  // The project's default price for one register unit. Units on a job with no price of their own bill at it.
+  app.patch('/api/admin/pm/project-units/:uid/price', auth, (req, res) => {
+    if (!billRole(req)) return res.status(403).json({ error: 'Only an owner or manager can set unit prices.' });
+    ensureBillingCols();
+    const pu = db.prepare('SELECT * FROM project_units WHERE id=? AND active=1').get(Number(req.params.uid));
+    if (!pu) return res.status(404).json({ error: 'Unit not found.' });
+    const raw = (req.body || {}).price;
+    let price = null;
+    if (raw !== null && raw !== undefined && String(raw).trim() !== '') {
+      price = Math.round(Number(raw) * 100) / 100;
+      if (!Number.isFinite(price) || price < 0) return res.status(400).json({ error: 'Enter a price of $0 or more.' });
+    }
+    db.prepare('UPDATE project_units SET price=?, updated_at=? WHERE id=?').run(price, now(), pu.id);
+    logAction(req, 'set unit default price', 'project', pu.project_id, `Unit ${pu.unit_number}: ${price == null ? 'no default' : '$' + price.toFixed(2)}`);
+    const draft = syncUnitDraft(pu.project_id, req);
+    res.json({ ok: true, price, draft });
+  });
   app.get('/api/admin/pm/projects/:pid/unit-billing', auth, (req, res) => {
+    ensureBillingCols();
     if (!billRole(req)) return res.status(403).json({ error: 'Only an owner or manager can bill units.' });
     const pid = pidOf(req);
     const ready = db.prepare(readySql).all(pid).map(r => ({ id: r.id, unit_number: r.unit_number, unit_type: r.unit_type || 'Unit', location: locationOf(r),
       job_id: r.job_id, job_title: r.job_title, job_date: r.job_date, assigned_to: r.assigned_to || null, price: r.price, completed_at: r.completed_at }));
-    const billed = db.prepare(`SELECT vu.id, vu.unit_number, vu.unit_type, vu.price, vu.invoice_id, i.invoice_number, i.status AS invoice_status
-      FROM visit_units vu JOIN visits v ON v.id=vu.visit_id LEFT JOIN invoices i ON i.id=vu.invoice_id
+    const billed = db.prepare(`SELECT vu.id, vu.unit_number, vu.unit_type, COALESCE(vu.price, pu.price) AS price, vu.invoice_id, i.invoice_number, i.status AS invoice_status
+      FROM visit_units vu JOIN visits v ON v.id=vu.visit_id LEFT JOIN invoices i ON i.id=vu.invoice_id LEFT JOIN project_units pu ON pu.id=vu.project_unit_id
       WHERE v.project_id=? AND vu.invoice_id IS NOT NULL AND (i.status IS NULL OR i.status<>'Void') ORDER BY vu.id`).all(pid);
     res.json({ ready, billed });
   });

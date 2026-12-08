@@ -436,6 +436,30 @@ async function check(name, fn) {
     return 'Sam Crew and Other Crew both given unit 910; one copy on the job';
   });
 
+  await check('An approved priced unit goes on the auto draft; the price can change until the invoice is sent', async () => {
+    const add = await call('POST', '/api/crew/me/jobs/1/units', { unit_number: '900', unit_type: 'Apartment' });
+    assert.strictEqual(add.status, 201, 'crew adds unit 900: ' + add.status);
+    const uid = add.data.unit.id;
+    db.prepare("UPDATE visit_units SET status='Submitted' WHERE id=?").run(uid);
+    const ok = await call('POST', `/api/admin/visits/1/units/${uid}/review`, { decision: 'approve' });
+    assert.strictEqual(ok.status, 200, 'office approves unit 900: ' + ok.status + ' ' + JSON.stringify(ok.data));
+    const noPrice = db.prepare("SELECT COUNT(*) n FROM invoices WHERE unit_billing=1 AND status='Draft'").get().n;
+    assert.strictEqual(noPrice, 0, 'an unpriced unit does not create a draft');
+    const set = await call('PATCH', `/api/admin/pm/projects/1/units/${uid}/price`, { price: 250 });
+    assert.strictEqual(set.status, 200, 'set price: ' + set.status + ' ' + JSON.stringify(set.data));
+    assert.ok(set.data.draft && set.data.draft.status === 'Draft' && set.data.draft.amount === 250, 'a draft with the unit at $250: ' + JSON.stringify(set.data.draft));
+    const inv = db.prepare('SELECT * FROM invoices WHERE id=?').get(set.data.draft.invoice_id);
+    assert.strictEqual(inv.unit_billing, 1, 'the draft is marked as the unit draft');
+    assert.strictEqual(JSON.parse(inv.line_items).length, 1, 'the draft has the unit as one line');
+    const again = await call('PATCH', `/api/admin/pm/projects/1/units/${uid}/price`, { price: 300 });
+    assert.strictEqual(again.data.draft.amount, 300, 'the draft follows the new price before it is sent');
+    assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM invoices WHERE unit_billing=1 AND status=?').get('Draft').n, 1, 'still one unit draft');
+    db.prepare("UPDATE invoices SET status='Sent' WHERE id=?").run(inv.id);
+    const locked = await call('PATCH', `/api/admin/pm/projects/1/units/${uid}/price`, { price: 400 });
+    assert.strictEqual(locked.status, 409, 'a sent invoice cannot be re-priced: ' + locked.status);
+    return 'approved unit on an auto draft at $250, then $300; sent invoice locks the price';
+  });
+
   // Fails the run on any failed check
   let failed = 0;
   for (const [status, name, note] of results) {

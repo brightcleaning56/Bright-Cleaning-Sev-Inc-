@@ -6894,6 +6894,12 @@
     $('#pjList').hidden = true; $('#pjWork').hidden = false; drawWork();
   }
   // Units tab on a project: the project's register of apartments, offices, rooms and areas. Crew pick units from it on each job.
+  // The units on a job with the crew working each one, for the schedule table.
+  const UNIT_STATUS_WORD = { Submitted: 'With office', Correction: 'Sent back', Done: 'Approved' };
+  function unitsNowCell(units) {
+    if (!units || !units.length) return '<span class="muted">No units</span>';
+    return units.map(u => `<div>${esc(u.unit_number)} · ${esc(u.crew || 'no crew')} · <small>${esc(UNIT_STATUS_WORD[u.status] || 'In progress')}</small></div>`).join('');
+  }
   async function loadProjectUnits(p, B) {
     let r; try { r = await api(`/api/admin/pm/projects/${p.id}/units`); } catch (e) { B.innerHTML = `<div class="error">${esc(e.message)}</div>`; return; }
     const types = r.unit_types || ['Apartment', 'Office', 'Room', 'Area', 'Other'];
@@ -6971,31 +6977,25 @@
     const box = B.querySelector('#unitBilling'); if (!box) return;
     let bl; try { bl = await api(`/api/admin/pm/projects/${p.id}/unit-billing`); } catch (e) { box.innerHTML = `<div class="error">${esc(e.message)}</div>`; return; }
     const money = v => '$' + Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    const rows = bl.ready.map(u => `<tr><td><input type="checkbox" class="bpick" value="${u.id}" aria-label="Bill unit ${esc(u.unit_number)}"></td>
-        <td><b>${esc(u.unit_type)} ${esc(u.unit_number)}</b>${u.location ? `<br><small class="muted">${esc(u.location)}</small>` : ''}</td>
+    const draftUnits = bl.billed.filter(x => x.invoice_status === 'Draft');
+    const otherBilled = bl.billed.filter(x => x.invoice_status !== 'Draft');
+    const draftNo = [...new Set(draftUnits.map(x => x.invoice_number).filter(Boolean))];
+    const draftTotal = draftUnits.reduce((t, x) => t + Number(x.price || 0), 0);
+    const priceCell = (u, label) => `<input type="number" min="0" step="0.01" class="bprice" data-id="${u.id}" value="${u.price == null ? '' : Number(u.price).toFixed(2)}" style="width:110px" aria-label="Price for ${esc(label)}">`;
+    const draftRows = draftUnits.map(u => `<tr><td><b>${esc(u.unit_type)} ${esc(u.unit_number)}</b></td><td class="num">${priceCell(u, 'unit ' + u.unit_number)}</td></tr>`).join('');
+    const readyRows = bl.ready.map(u => `<tr><td><b>${esc(u.unit_type)} ${esc(u.unit_number)}</b>${u.location ? `<br><small class="muted">${esc(u.location)}</small>` : ''}</td>
         <td>${esc(u.job_title || 'Job')}${u.job_date ? `<br><small class="muted">${esc(fmtDate(u.job_date))}</small>` : ''}</td>
-        <td>${esc(u.assigned_to || '—')}</td>
-        <td class="num"><input type="number" min="0" step="0.01" class="bprice" data-id="${u.id}" value="${u.price == null ? '' : Number(u.price).toFixed(2)}" style="width:110px" aria-label="Price for unit ${esc(u.unit_number)}"></td></tr>`).join('');
-    const billedNums = [...new Set(bl.billed.map(x => x.invoice_number).filter(Boolean))];
+        <td>${esc(u.assigned_to || '—')}</td><td class="num">${priceCell(u, 'unit ' + u.unit_number)}</td></tr>`).join('');
     box.innerHTML = `<h2>Bill finished units</h2>
-      <p class="muted">Units the office has approved. Enter the price for each unit, tick the ones to bill, then create a draft invoice. Nothing is sent until you send it from Invoices.</p>
-      ${bl.ready.length ? `<div style="overflow-x:auto"><table class="tbl"><thead><tr><th></th><th>Unit</th><th>Job</th><th>Crew</th><th>Price</th></tr></thead><tbody>${rows}</tbody></table></div>
-        <p><button class="btn" id="billGo" type="button">Create draft invoice for ticked units</button></p>` : '<p class="muted">No finished units are waiting to be billed. A unit shows here once the office approves it.</p>'}
-      ${billedNums.length ? `<p class="muted">Already on invoice: ${billedNums.map(esc).join(', ')}</p>` : ''}`;
-    const go = box.querySelector('#billGo');
-    if (!go) return;
-    go.onclick = async () => {
-      const picks = [...box.querySelectorAll('.bpick:checked')].map(c => ({ visit_unit_id: Number(c.value), amount: Number(box.querySelector(`.bprice[data-id="${c.value}"]`).value) }));
-      if (!picks.length) return toast('Tick at least one finished unit first.', true);
-      if (picks.some(x => !(x.amount > 0))) return toast('Enter a price above $0 for each ticked unit.', true);
-      const total = picks.reduce((t, x) => t + x.amount, 0);
-      if (!confirm(`Create a draft invoice for ${picks.length} unit${picks.length === 1 ? '' : 's'}, ${money(total)} in total? It is not sent until you send it.`)) return;
-      try {
-        const out = await api(`/api/admin/pm/projects/${p.id}/units/invoice`, { method: 'POST', json: { items: picks } });
-        toast(`Draft invoice ${out.invoice_number} created for ${money(out.amount)} (not sent)`);
-        openProject(p.id, 'units');
-      } catch (e) { toast(e.message, true); }
-    };
+      <p class="muted">Each approved unit goes on the project's draft invoice once it has a price. Change a price and the draft updates. Nothing is sent until you send it from Invoices.</p>
+      ${draftUnits.length ? `<h3>Draft invoice ${esc(draftNo.join(', '))} · ${money(draftTotal)} (not sent)</h3><div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Unit</th><th>Price</th></tr></thead><tbody>${draftRows}</tbody></table></div><p class="muted">Change any price here until the invoice is sent.</p>` : '<p class="muted">No draft invoice yet. One is created when an approved unit has a price.</p>'}
+      ${bl.ready.length ? `<h3>Approved, waiting for a price</h3><div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Unit</th><th>Job</th><th>Crew</th><th>Price</th></tr></thead><tbody>${readyRows}</tbody></table></div><p class="muted">Enter a price and the unit goes on the draft.</p>` : ''}
+      ${otherBilled.length ? `<p class="muted">Already on invoice: ${[...new Set(otherBilled.map(x => x.invoice_number).filter(Boolean))].map(esc).join(', ')}</p>` : ''}`;
+    box.querySelectorAll('.bprice').forEach(inp => inp.onchange = async () => {
+      const v = inp.value.trim();
+      try { await api(`/api/admin/pm/projects/${p.id}/units/${inp.dataset.id}/price`, { method: 'PATCH', json: { price: v === '' ? null : Number(v) } }); toast('Price saved'); openProject(p.id, 'units'); }
+      catch (e) { toast(e.message, true); inp.value = inp.defaultValue; }
+    });
   }
   // Unit requests on a project. Tick units in the list, pick the service and conditions, check each price, then create the request.
   // Each request becomes its own project; its approved units become that project's invoice. Prices come from the rate card.
@@ -7194,7 +7194,7 @@
       bindOpeners(B);
     } else if (t === 'schedule') {
       B.innerHTML = `<div class="card"><h2>Schedule &amp; work orders</h2><form class="inl" id="woForm"><div><label>Frequency</label><select name="frequency">${['once', 'daily', 'weekly', 'biweekly', 'monthly'].map(f => `<option${(p.frequency || 'once') === f ? ' selected' : ''}>${f}</option>`).join('')}</select></div><div><label>First date</label><input type="date" name="start" value="${esc(p.start_date || todayISO())}"></div><div><label>How many</label><input name="count" value="4" inputmode="numeric"></div><div><label>Start time</label><input type="time" name="start_time" value="08:00"></div><div><label>End time</label><input type="time" name="end_time" value="16:00"></div><div><label>Crew / lead</label><input name="assigned_to" value="${esc(p.manager || '')}"></div><div class="wide"><button class="btn">Generate work orders</button> <small class="muted">${p.dispatch_approved_by ? 'They will be Scheduled.' : 'They stay Tentative until dispatch is approved.'}</small></div></form>
-        ${rowsOr(d.visits.map(v => `<tr><td>${fmtDate(v.date)}</td><td>${esc(v.start_time || '')}–${esc(v.end_time || '')}</td><td>${esc(v.title)}</td><td>${esc(v.type)}</td><td>${esc(v.assigned_to || '—')}</td><td>${badge(v.status)}</td></tr>`), ['Date', 'Time', 'Work', 'Type', 'Crew', 'Status'], 'Nothing scheduled yet.')}</div>`;
+        ${rowsOr(d.visits.map(v => `<tr><td>${fmtDate(v.date)}</td><td>${esc(v.start_time || '')}–${esc(v.end_time || '')}</td><td>${esc(v.title)}</td><td>${esc(v.type)}</td><td>${esc(v.assigned_to || '—')}</td><td>${badge(v.status)}</td><td>${unitsNowCell(v.units_now)}</td></tr>`), ['Date', 'Time', 'Work', 'Type', 'Crew', 'Status', 'Units (who is on each)'], 'Nothing scheduled yet.')}</div>`;
       $('#woForm').onsubmit = async ev => { ev.preventDefault(); if (ev.target.dataset.busy) return; ev.target.dataset.busy = '1'; try { const r = await api(`/api/admin/pm/projects/${p.id}/work-orders`, { method: 'POST', json: formObj(ev.target) }); toast(`${r.created} work order(s) created (${r.status})`); reload(); } catch (e) { toast(e.message, true); } finally { delete ev.target.dataset.busy; } };
     } else if (t === 'crew') {
       const crew = [...new Set([p.manager, ...d.tasks.map(x => x.assigned_to), ...d.visits.map(v => v.assigned_to)].filter(Boolean))];
