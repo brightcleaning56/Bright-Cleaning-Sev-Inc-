@@ -16,6 +16,8 @@ db.exec(`
     amount REAL, paid_amount REAL DEFAULT 0, status TEXT, due_date TEXT, created_at TEXT, line_items TEXT, recipients TEXT);
   CREATE TABLE visits(id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER, title TEXT, status TEXT, date TEXT, start_time TEXT);
   CREATE TABLE visit_crew(visit_id INTEGER, employee_id INTEGER);
+  CREATE TABLE visit_units(id INTEGER PRIMARY KEY AUTOINCREMENT, visit_id INTEGER NOT NULL, unit_number TEXT, status TEXT);
+  CREATE TABLE visit_unit_crew(visit_unit_id INTEGER NOT NULL, employee_id INTEGER NOT NULL, PRIMARY KEY(visit_unit_id, employee_id));
   CREATE TABLE employees(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, active INTEGER DEFAULT 1);
   CREATE TABLE conversations(id INTEGER PRIMARY KEY AUTOINCREMENT, employee_id INTEGER);
   CREATE TABLE conversation_messages(id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id INTEGER, sender_role TEXT, body TEXT, visit_id INTEGER, project_id INTEGER, created_at TEXT);
