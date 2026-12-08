@@ -48,6 +48,14 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   assert.ok(calls.every(c => !/send|sms|call|email|mail/i.test(c)), 'no send endpoint was called: ' + calls.join(' | '));
   console.log('PASS  the screen calls no send endpoint');
 
+  // After approval the row offers "Add to lead list"; clicking it calls the lead route and nothing else.
+  await waitFor(() => w.document.querySelector('[data-pract="lead"][data-id="1"]'));
+  assert.ok(w.document.querySelector('[data-pract="lead"][data-id="1"]'), 'an approved prospect offers Add to lead list');
+  w.document.querySelector('[data-pract="lead"][data-id="1"]').click();
+  await waitFor(() => calls.includes('POST /api/admin/marketing/prospects/1/lead'));
+  assert.ok(calls.includes('POST /api/admin/marketing/prospects/1/lead'), 'Add to lead list calls the lead endpoint: ' + calls.join(' | '));
+  console.log('PASS  Add to lead list calls the lead endpoint');
+
   dom.window.close();
   console.log('\nall prospect UI checks passed');
 })().catch(e => { console.error('FAIL', e.message); process.exit(1); });

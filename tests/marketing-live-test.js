@@ -102,6 +102,38 @@ const assert = (c, m) => { if (!c) throw new Error(m); };
       assert(b.status === 200 && b.data.created === false && b.data.lead_id === a.data.lead_id, 'second add ' + b.status);
       return 'lead #' + a.data.lead_id;
     });
+
+    // Role limits over HTTP: a manager may use marketing but not the owner-only steps; sales may not open marketing at all.
+    const MGR = 'manager@brightclean.test', SALES = 'sales@brightclean.test', RPW = 'staff-password-1234';
+    await check('manager and sales accounts are created by the owner', async () => {
+      const m = await api('POST', '/api/admin/users', { email: MGR, name: 'Test Manager', password: RPW, role: 'manager' }, T);
+      const s = await api('POST', '/api/admin/users', { email: SALES, name: 'Test Sales', password: RPW, role: 'sales' }, T);
+      assert(m.status === 201 && s.status === 201, 'create ' + m.status + ' ' + s.status);
+    });
+    const MT = await signIn(MGR, RPW), ST = await signIn(SALES, RPW);
+    await check('manager can read and add prospects over HTTP', async () => {
+      const r = await api('GET', '/api/admin/marketing/prospects', null, MT);
+      assert(r.status === 200, 'list ' + r.status);
+      const c = await api('POST', '/api/admin/marketing/prospects', { company: 'Manager Test Co', prospect_type: 'other' }, MT);
+      assert(c.status === 201, 'add ' + c.status);
+    });
+    await check('manager cannot approve, reject or add a prospect to the lead list', async () => {
+      const bad = [];
+      for (const u of [`/api/admin/marketing/prospects/${pid}/approve`, `/api/admin/marketing/prospects/${pid}/reject`, `/api/admin/marketing/prospects/${pid}/lead`]) {
+        const r = await api('POST', u, {}, MT);
+        if (r.status !== 403) bad.push(u.split('/').slice(-1)[0] + ' ' + r.status);
+      }
+      assert(!bad.length, 'not refused: ' + bad.join('; '));
+      return '3 owner-only steps refused';
+    });
+    await check('manager cannot open the owner-only exceptions list', async () => {
+      const r = await api('GET', '/api/admin/marketing/events/exceptions', null, MT);
+      assert(r.status === 403, 'status ' + r.status);
+    });
+    await check('sales cannot open any marketing route', async () => {
+      const r = await api('GET', '/api/admin/marketing/prospects', null, ST);
+      assert(r.status === 403, 'status ' + r.status);
+    });
   } finally {
     child.kill();
   }
