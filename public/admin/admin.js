@@ -6888,7 +6888,7 @@
     const jobs = r.jobs || [], crewList = r.crew || [], canAssign = !!state.me && ['owner', 'manager', 'supervisor'].includes(state.me.role);
     const canBill = !!state.me && ['owner', 'manager'].includes(state.me.role);
     const assignBar = !canAssign ? '' : crewList.length
-      ? `<div class="inl" style="margin-top:12px;align-items:end"><div><label for="uaCrew">Give to crew member</label><select id="uaCrew">${crewList.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></div><div class="wide"><label for="uaJob">On this job</label><select id="uaJob"></select></div><div><button class="btn" id="uaGo" type="button">Assign ticked units</button></div></div><p class="muted">Tick units in the list above, pick the crew member and a job they are on, then press Assign. They see these units on their phone and can start them.</p>`
+      ? `<div style="margin-top:12px"><p style="margin:0 0 6px"><b>Give the ticked units to</b> <small class="muted">Tick everyone who works them. Several crew can share a unit.</small></p><div class="inl" style="align-items:end"><div class="wide" id="uaCrewBox">${crewList.map(c => `<label style="display:inline-flex;gap:6px;align-items:center;margin-right:14px"><input type="checkbox" class="uacrew" value="${c.id}"> ${esc(c.name)}</label>`).join('')}</div><div class="wide"><label for="uaJob">On this job</label><select id="uaJob"></select></div><div><button class="btn" id="uaGo" type="button">Assign ticked units</button></div></div></div><p class="muted">Tick units in the list above, tick the crew, pick a job they are all on, then press Assign. They see these units on their phone and can start them.</p>`
       : '<p class="muted" style="margin-top:12px">No crew member is on a job at this project yet. Put crew on a job in Schedule, then give them units here.</p>';
     const rowsU = r.units.map(u => `<tr class="click" data-unit="${u.id}"><td><input type="checkbox" class="upick" value="${u.id}" aria-label="Select unit ${esc(u.unit_number)}"></td><td><b>${esc(u.unit_type)} ${esc(u.unit_number)}</b></td><td>${esc([u.building, floorTxt(u.floor), u.area, u.room].filter(Boolean).join(' · ') || '—')}</td><td>${esc(u.unit_detail || '')}</td><td class="num">${u.jobs}</td><td class="num">${u.approved}</td><td>${u.active ? `<button class="btn small ghost danger" data-uoff="${u.id}" type="button">Remove</button>` : '<span class="badge">Removed</span>'}</td></tr>`).join('');
     B.innerHTML = `<div class="card"><h2>Units</h2><p class="muted">Every apartment, office, room or area on this project. Crew pick units from this list on each job, so a unit stays the same unit on every visit.</p>
@@ -6898,22 +6898,26 @@
       <div class="card"><h2>Add a unit</h2><form class="inl" id="puForm"><div><label>Type</label><select name="unit_type">${types.map(x => `<option>${esc(x)}</option>`).join('')}</select></div><div><label>Unit number *</label><input name="unit_number" required></div><div><label>Building</label><input name="building"></div><div><label>Floor</label><input name="floor"></div><div><label>Area (commercial)</label><input name="area"></div><div><label>Room (commercial)</label><input name="room"></div><div><label>Detail</label><input name="unit_detail" placeholder="2 Bed / 2 Bath"></div><div class="wide"><button class="btn">Add unit</button></div></form></div>
       <div class="card"><h2>Paste a list</h2><p class="muted">One unit per line: Building | Floor | Unit | Type | Area | Room | Detail. Example: Building A | 2 | 201 | Apartment | | | 2 Bed / 2 Bath. Units already on the list are skipped.</p><textarea id="puBulk" rows="6" style="width:100%"></textarea><p><button class="btn" id="puBulkGo" type="button">Import</button></p></div>`;
     $('#puForm').onsubmit = async ev => { ev.preventDefault(); try { await api(`/api/admin/pm/projects/${p.id}/units`, { method: 'POST', json: formObj($('#puForm')) }); toast('Unit added'); openProject(p.id, 'units'); } catch (e) { toast(e.message, true); } };
-    // The job list narrows to the jobs the chosen crew member is on.
+    // The job list narrows to the jobs that every ticked crew member is on.
     const fillJobs = () => {
-      const sel = B.querySelector('#uaCrew'), jsel = B.querySelector('#uaJob'), go = B.querySelector('#uaGo');
-      if (!sel || !jsel) return;
-      const cid = Number(sel.value), mine = jobs.filter(j => j.crew.some(c => c.id === cid));
-      jsel.innerHTML = mine.map(j => `<option value="${j.id}">${esc(fmtDate(j.date))} · ${esc(j.title || 'Job')}</option>`).join('') || '<option value="">No job for this crew member</option>';
+      const jsel = B.querySelector('#uaJob'), go = B.querySelector('#uaGo');
+      if (!jsel) return;
+      const picked = [...B.querySelectorAll('.uacrew:checked')].map(c => Number(c.value));
+      const mine = picked.length ? jobs.filter(j => picked.every(id => j.crew.some(c => c.id === id))) : [];
+      jsel.innerHTML = mine.map(j => `<option value="${j.id}">${esc(fmtDate(j.date))} · ${esc(j.title || 'Job')}</option>`).join('')
+        || `<option value="">${picked.length ? 'No job that all of them are on' : 'Tick the crew first'}</option>`;
       go.disabled = !mine.length;
     };
-    if (B.querySelector('#uaCrew')) B.querySelector('#uaCrew').onchange = fillJobs;
+    B.querySelectorAll('.uacrew').forEach(c => c.onchange = fillJobs);
     fillJobs();
     const uaGo = B.querySelector('#uaGo');
     if (uaGo) uaGo.onclick = async () => {
       const ids = [...B.querySelectorAll('.upick:checked')].map(c => Number(c.value));
+      const crewIds = [...B.querySelectorAll('.uacrew:checked')].map(c => Number(c.value));
       if (!ids.length) return toast('Tick at least one unit in the list first.', true);
+      if (!crewIds.length) return toast('Tick at least one crew member.', true);
       try {
-        const out = await api(`/api/admin/pm/projects/${p.id}/units/assign`, { method: 'POST', json: { visit_id: Number(B.querySelector('#uaJob').value), employee_id: Number(B.querySelector('#uaCrew').value), unit_ids: ids } });
+        const out = await api(`/api/admin/pm/projects/${p.id}/units/assign`, { method: 'POST', json: { visit_id: Number(B.querySelector('#uaJob').value), employee_ids: crewIds, unit_ids: ids } });
         const done = out.added.length + out.updated.length, notDone = out.skipped.length;
         toast(`${done} unit${done === 1 ? '' : 's'} given to ${out.crew}${notDone ? `. ${notDone} not changed: ${out.skipped[0].reason}${notDone > 1 ? ' (and others)' : ''}` : ''}`, !done);
         openProject(p.id, 'units');

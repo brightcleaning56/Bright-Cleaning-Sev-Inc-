@@ -336,7 +336,7 @@ async function check(name, fn) {
     const row = db.prepare('SELECT * FROM visit_units WHERE visit_id=1 AND project_unit_id=?').get(pid);
     assert.ok(row, 'the job has the unit');
     assert.strictEqual(row.status, 'In progress', 'it starts as in progress');
-    assert.strictEqual(row.assigned_employee_id, 7, 'it is given to the crew member');
+    assert.ok(db.prepare('SELECT 1 FROM visit_unit_crew WHERE visit_unit_id=? AND employee_id=7').get(row.id), 'it is given to the crew member');
     assert.strictEqual(row.location_key, db.prepare('SELECT location_key FROM project_units WHERE id=?').get(pid).location_key, 'same unit key as the register');
     assert.ok(J(row.checklist, []).length === 2, 'the job checklist is copied in');
     const onJob = await call('GET', '/api/admin/visits/1/units', undefined);
@@ -389,36 +389,51 @@ async function check(name, fn) {
     db.exec("INSERT OR IGNORE INTO employees(id,name) VALUES(8,'Other Crew'); INSERT OR IGNORE INTO visit_crew(visit_id,employee_id) VALUES(1,8);");
     const pu = db.prepare("SELECT vu.id FROM visit_units vu JOIN project_units pu ON pu.id=vu.project_unit_id WHERE vu.visit_id=1 AND pu.unit_number='910'").get();
     assert.ok(pu, 'unit 910 is on job 1');
-    db.prepare('UPDATE visit_units SET assigned_employee_id=8 WHERE id=?').run(pu.id);
+    db.prepare('DELETE FROM visit_unit_crew WHERE visit_unit_id=?').run(pu.id); db.prepare('INSERT INTO visit_unit_crew(visit_unit_id,employee_id) VALUES(?,?)').run(pu.id, 8);
     const path = `http://127.0.0.1:${server.address().port}/api/crew/me/jobs/1/units/${pu.id}/notes`;
     const other = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-crew': '7' }, body: JSON.stringify({ body: 'Sam was here' }) });
     assert.strictEqual(other.status, 404, 'the other crew member cannot note the unit: ' + other.status);
     const owner = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-crew': '8' }, body: JSON.stringify({ body: 'Checked the kitchen' }) });
     assert.notStrictEqual(owner.status, 404, 'the crew member it was given to can work on it');
     assert.notStrictEqual(owner.status, 401);
-    db.prepare('UPDATE visit_units SET assigned_employee_id=NULL WHERE id=?').run(pu.id);
+    db.prepare('DELETE FROM visit_unit_crew WHERE visit_unit_id=?').run(pu.id);
     return 'other crew refused (404); assigned crew member allowed';
   });
 
   await check('A crew member sees only the units given to them; a unit they add is theirs', async () => {
     const row = db.prepare("SELECT vu.id, vu.project_unit_id FROM visit_units vu JOIN project_units pu ON pu.id=vu.project_unit_id WHERE vu.visit_id=1 AND pu.unit_number='910'").get();
-    db.prepare('UPDATE visit_units SET assigned_employee_id=7 WHERE id=?').run(row.id);
+    db.prepare('DELETE FROM visit_unit_crew WHERE visit_unit_id=?').run(row.id); db.prepare('INSERT INTO visit_unit_crew(visit_unit_id,employee_id) VALUES(?,?)').run(row.id, 7);
     const mine = C.crewViewOf(1, 7, 1);
     assert.ok(mine.units.find(u => u.id === row.id), 'unit 910 is in the crew member\'s list');
     assert.strictEqual(mine.counts.total, mine.units.length, 'counts cover only their units');
     assert.ok(mine.project_units.find(p => p.id === row.project_unit_id), 'their register unit is listed');
-    assert.ok(mine.units.every(u => u.assigned_employee_id === 7), 'only units given to them');
+    assert.ok(mine.units.every(u => u.assigned_ids.includes(7)), 'only units given to them');
     const others = C.crewViewOf(1, 8, 1);
     assert.ok(!others.units.find(u => u.id === row.id), 'another crew member does not see it');
     assert.ok(!others.project_units.find(p => p.id === row.project_unit_id), 'nor its register unit');
-    const unassigned = db.prepare("SELECT COUNT(*) n FROM visit_units WHERE visit_id=1 AND assigned_employee_id IS NULL").get().n;
-    assert.ok(unassigned >= 0, 'unassigned units exist but are not in anyone\'s crew list');
-    assert.ok(!mine.units.some(u => u.assigned_employee_id === null), 'unassigned units are not shown to crew');
+    assert.ok(!mine.units.some(u => !u.assigned_ids.includes(7)), 'only units given to them are shown');
     const add = await call('POST', '/api/crew/me/jobs/1/units', { unit_number: '915', unit_type: 'Apartment' });
     assert.strictEqual(add.status, 201, 'crew can add a unit: ' + add.status);
-    const made = db.prepare('SELECT assigned_employee_id FROM visit_units WHERE id=?').get(add.data.unit.id);
-    assert.strictEqual(made.assigned_employee_id, 7, 'the unit the crew member adds is theirs');
+    const made = db.prepare('SELECT employee_id FROM visit_unit_crew WHERE visit_unit_id=?').all(add.data.unit.id).map(r => r.employee_id);
+    assert.deepStrictEqual(made, [7], 'the unit the crew member adds is theirs');
     return 'crew 7 sees 910 and their added unit 915; crew 8 sees neither';
+  });
+
+  await check('Several crew members can be given the same unit and each sees it', async () => {
+    const row = db.prepare("SELECT vu.id, vu.project_unit_id FROM visit_units vu JOIN project_units pu ON pu.id=vu.project_unit_id WHERE vu.visit_id=1 AND pu.unit_number='910'").get();
+    db.prepare("UPDATE visit_units SET status='In progress' WHERE id=?").run(row.id);
+    const r = await call('POST', '/api/admin/pm/projects/1/units/assign', { visit_id: 1, employee_ids: [7, 8], unit_ids: [row.project_unit_id] });
+    assert.strictEqual(r.status, 200, 'assign to two crew: ' + r.status + ' ' + JSON.stringify(r.data));
+    assert.strictEqual(r.data.crew, 'Sam Crew, Other Crew', 'both names are reported');
+    assert.deepStrictEqual(db.prepare('SELECT employee_id FROM visit_unit_crew WHERE visit_unit_id=? ORDER BY employee_id').all(row.id).map(x => x.employee_id), [7, 8], 'both are given the unit');
+    assert.ok(C.crewViewOf(1, 7, 1).units.find(u => u.id === row.id), 'Sam sees it');
+    assert.ok(C.crewViewOf(1, 8, 1).units.find(u => u.id === row.id), 'Other Crew sees it');
+    const again = await call('POST', '/api/admin/pm/projects/1/units/assign', { visit_id: 1, employee_ids: [7, 8], unit_ids: [row.project_unit_id] });
+    assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM visit_units WHERE visit_id=1 AND project_unit_id=?').get(row.project_unit_id).n, 1, 'still one unit on the job');
+    assert.deepStrictEqual(again.data.updated, ['910'], 'given again, not copied');
+    const off = await call('POST', '/api/admin/pm/projects/1/units/assign', { visit_id: 1, employee_ids: [99], unit_ids: [row.project_unit_id] });
+    assert.strictEqual(off.status, 409, 'a crew member not on the job is refused');
+    return 'Sam Crew and Other Crew both given unit 910; one copy on the job';
   });
 
   // Fails the run on any failed check

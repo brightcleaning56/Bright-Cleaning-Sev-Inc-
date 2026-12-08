@@ -38,6 +38,9 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
     // assigned_employee_id: the crew member the office gave the unit to. price and invoice_id: set when the finished unit is billed.
     for (const [c, t] of [['project_unit_id', 'INTEGER'], ['unit_type', 'TEXT'], ['unit_detail', 'TEXT'], ['assigned_employee_id', 'INTEGER'], ['price', 'REAL'], ['invoice_id', 'INTEGER']]) if (!cols.includes(c)) db.exec(`ALTER TABLE visit_units ADD COLUMN ${c} ${t}`);
   } catch { /* table created above */ }
+  // Which crew members a unit is given to. Several can share a unit (they work it together).
+  db.exec(`CREATE TABLE IF NOT EXISTS visit_unit_crew(visit_unit_id INTEGER NOT NULL, employee_id INTEGER NOT NULL, PRIMARY KEY(visit_unit_id, employee_id))`);
+  db.exec('INSERT OR IGNORE INTO visit_unit_crew(visit_unit_id,employee_id) SELECT id, assigned_employee_id FROM visit_units WHERE assigned_employee_id IS NOT NULL');
   // Unit history: every change the crew or the office makes to a unit, with who and when.
   db.exec(`CREATE TABLE IF NOT EXISTS visit_unit_events(id INTEGER PRIMARY KEY AUTOINCREMENT, unit_id INTEGER NOT NULL, at TEXT NOT NULL, actor TEXT, action TEXT NOT NULL, detail TEXT)`);
   db.exec('CREATE INDEX IF NOT EXISTS visit_unit_events_unit ON visit_unit_events(unit_id)');
@@ -50,8 +53,11 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
   const locKey = (...parts) => parts.map(x => String(x || '').trim().toLowerCase()).join('|');
   const unitOf = (vid, uid) => db.prepare('SELECT * FROM visit_units WHERE visit_id=? AND id=?').get(Number(vid), Number(uid));
   const visitOf = id => db.prepare('SELECT * FROM visits WHERE id=?').get(Number(id));
+  const givenIds = uid => db.prepare('SELECT employee_id FROM visit_unit_crew WHERE visit_unit_id=? ORDER BY employee_id').all(Number(uid)).map(r => r.employee_id);
+  const givenTo = (uid, eid) => givenIds(uid).includes(Number(eid));
+  const assigneesOf = uid => db.prepare('SELECT e.id, e.name FROM visit_unit_crew c JOIN employees e ON e.id=c.employee_id WHERE c.visit_unit_id=? ORDER BY e.name').all(Number(uid));
   // A crew member works only on the units given to them: other crew on the job cannot see or work on them.
-  const crewUnitOf = (e, v, uid) => { const u = unitOf(v.id, uid); return u && u.assigned_employee_id === e.id ? u : null; };
+  const crewUnitOf = (e, v, uid) => { const u = unitOf(v.id, uid); return u && givenTo(u.id, e.id) ? u : null; };
   const logEvent = (uid, actor, action, detail) => db.prepare('INSERT INTO visit_unit_events(unit_id,at,actor,action,detail) VALUES(?,?,?,?,?)')
     .run(Number(uid), now(), actor || '', action, detail ? String(detail).slice(0, 500) : null);
 
@@ -83,7 +89,7 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
   const countsFor = vid => countsOfUnits(unitsForVisit(vid));
   // What one crew member sees on a job: only the units given to them, their counts, and only the project's units they hold on this job.
   function crewViewOf(vid, eid, projectId) {
-    const units = unitsForVisit(vid).filter(u => u.assigned_employee_id === Number(eid));
+    const units = unitsForVisit(vid).filter(u => u.assigned_ids.includes(Number(eid)));
     const mine = new Set(units.map(u => u.project_unit_id).filter(Boolean));
     return { units, counts: countsOfUnits(units), project_units: projectId ? projectUnitsFor(projectId).filter(p => mine.has(p.id)) : [] };
   }
@@ -92,7 +98,7 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
   function unitView(u) {
     const p = progressOf(u);
     return { id: u.id, unit_number: u.unit_number, building: u.building || '', floor: u.floor || '', area: u.area || '', room: u.room || '',
-      phase: u.phase || '', unit_type: u.unit_type || 'Apartment', unit_detail: u.unit_detail || '', project_unit_id: u.project_unit_id || null, assigned_employee_id: u.assigned_employee_id || null, notes: u.notes || '', status: u.status, display_status: displayStatus(u, p),
+      phase: u.phase || '', unit_type: u.unit_type || 'Apartment', unit_detail: u.unit_detail || '', project_unit_id: u.project_unit_id || null, assigned_ids: givenIds(u.id), assignees: assigneesOf(u.id), notes: u.notes || '', status: u.status, display_status: displayStatus(u, p),
       checklist: J(u.checklist, []), submitted_at: u.submitted_at || null, review_note: u.review_note || null,
       reviewed_by: u.reviewed_by || null, completed_at: u.completed_at || null, progress: p,
       history: db.prepare('SELECT at, actor, action, detail FROM visit_unit_events WHERE unit_id=? ORDER BY id DESC LIMIT 60').all(u.id),
@@ -154,16 +160,18 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
     const existing = db.prepare('SELECT * FROM visit_units WHERE visit_id=? AND location_key=?').get(v.id, key);
     const fields = { phase: f.phase || null, unit_type: f.unit_type, unit_detail: f.unit_detail || null, notes: clean(b.notes, 1000) || null };
     if (existing) {
-      if (existing.assigned_employee_id && existing.assigned_employee_id !== e.id) return res.status(409).json({ error: 'That unit is given to another crew member.' });
+      const crewOnIt = givenIds(existing.id); if (crewOnIt.length && !crewOnIt.includes(e.id)) return res.status(409).json({ error: 'That unit is given to another crew member.' });
       if (existing.status === 'Done') return res.status(409).json({ error: 'This unit is already approved.' });
-      db.prepare('UPDATE visit_units SET phase=?, unit_type=?, unit_detail=?, notes=?, project_unit_id=COALESCE(?,project_unit_id), updated_at=?, assigned_employee_id=? WHERE id=?')
-        .run(fields.phase, fields.unit_type, fields.unit_detail, fields.notes, reg ? reg.id : null, t, e.id, existing.id);
+      db.prepare('UPDATE visit_units SET phase=?, unit_type=?, unit_detail=?, notes=?, project_unit_id=COALESCE(?,project_unit_id), updated_at=? WHERE id=?')
+        .run(fields.phase, fields.unit_type, fields.unit_detail, fields.notes, reg ? reg.id : null, t, existing.id);
+      db.prepare('INSERT OR IGNORE INTO visit_unit_crew(visit_unit_id,employee_id) VALUES(?,?)').run(existing.id, e.id);
       logEvent(existing.id, e.name, 'updated details', null);
       return res.json({ unit: unitView(unitOf(v.id, existing.id)) });
     }
     const template = J(v.checklist, []).map(x => ({ text: x.text || x.title || '', done: false }));
-    const id = db.prepare(`INSERT INTO visit_units(visit_id,location_key,project_unit_id,unit_number,building,floor,area,room,phase,unit_type,unit_detail,notes,status,checklist,created_at,updated_at,assigned_employee_id)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(v.id, key, reg ? reg.id : null, number, building || null, floor || null, area || null, room || null, fields.phase, fields.unit_type, fields.unit_detail, fields.notes, 'In progress', JSON.stringify(template), t, t, e.id).lastInsertRowid;
+    const id = db.prepare(`INSERT INTO visit_units(visit_id,location_key,project_unit_id,unit_number,building,floor,area,room,phase,unit_type,unit_detail,notes,status,checklist,created_at,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(v.id, key, reg ? reg.id : null, number, building || null, floor || null, area || null, room || null, fields.phase, fields.unit_type, fields.unit_detail, fields.notes, 'In progress', JSON.stringify(template), t, t).lastInsertRowid;
+    db.prepare('INSERT OR IGNORE INTO visit_unit_crew(visit_unit_id,employee_id) VALUES(?,?)').run(id, e.id);
     logEvent(id, e.name, 'added unit', [fields.unit_type, building, floor && 'floor ' + floor, area, room].filter(Boolean).join(', ') || null);
     db.prepare("INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)").run(e.name, 'added unit', 'visit', v.id, `${v.title}: unit ${number}`, t);
     res.status(201).json({ unit: unitView(unitOf(v.id, id)) });
@@ -397,22 +405,27 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
     const crew = db.prepare("SELECT DISTINCT e.id, e.name FROM visit_crew vc JOIN visits v ON v.id=vc.visit_id JOIN employees e ON e.id=vc.employee_id WHERE v.project_id=? AND v.status NOT IN ('Cancelled','Skipped','Done') ORDER BY e.name").all(pid);
     res.json({ units, unit_types: UNIT_TYPES, jobs, crew });
   });
-  // Office gives ticked register units to one crew member on one of the project's jobs. The crew member must already be on
-  // that job (put them on it in Schedule). A unit already on the job is given to the crew member, not copied twice.
+  // Office gives ticked register units to one or more crew members on one of the project's jobs. Each must already be on that job.
+  // A unit already on the job is given to them too, not copied. Several crew can share a unit and work it together.
   app.post('/api/admin/pm/projects/:pid/units/assign', auth, (req, res) => {
     if (!require('./roles').canRunOperations(roleOf(req))) return res.status(403).json({ error: 'Only an owner, manager or supervisor can assign units.' });
     const pid = pidOf(req), b = req.body || {};
     const v = db.prepare('SELECT * FROM visits WHERE id=? AND project_id=?').get(Number(b.visit_id) || -1, pid);
     if (!v) return res.status(404).json({ error: 'That job is not on this project.' });
     if (OPEN_VISIT.includes(v.status)) return res.status(409).json({ error: `This job is ${v.status.toLowerCase()}, so units cannot be assigned on it.` });
-    const emp = Number(b.employee_id) || 0;
-    if (!emp) return res.status(400).json({ error: 'Choose the crew member first.' });
-    if (!db.prepare('SELECT 1 FROM visit_crew WHERE visit_id=? AND employee_id=?').get(v.id, emp)) return res.status(409).json({ error: 'That crew member is not on this job. Put them on the job in Schedule first, then assign the units.' });
-    const crewName = (db.prepare('SELECT name FROM employees WHERE id=?').get(emp) || {}).name || 'crew member';
+    const emps = [...new Set((Array.isArray(b.employee_ids) ? b.employee_ids : [b.employee_id]).map(Number).filter(Boolean))];
+    if (!emps.length) return res.status(400).json({ error: 'Choose at least one crew member first.' });
+    if (emps.length > 20) return res.status(400).json({ error: 'Give units to at most 20 crew members at a time.' });
+    const nameOf = id => (db.prepare('SELECT name FROM employees WHERE id=?').get(id) || {}).name || 'crew member';
+    for (const emp of emps) {
+      if (!db.prepare('SELECT 1 FROM visit_crew WHERE visit_id=? AND employee_id=?').get(v.id, emp)) return res.status(409).json({ error: `${nameOf(emp)} is not on this job. Put them on the job in Schedule first, then assign the units.` });
+    }
+    const crewNames = emps.map(nameOf).join(', ');
     const ids = [...new Set((Array.isArray(b.unit_ids) ? b.unit_ids : []).map(Number).filter(Boolean))];
     if (!ids.length) return res.status(400).json({ error: 'Tick at least one unit first.' });
     if (ids.length > 200) return res.status(400).json({ error: 'Assign at most 200 units at a time.' });
     const t = now(), by = who(req), template = J(v.checklist, []).map(x => ({ text: x.text || x.title || '', done: false }));
+    const give = db.prepare('INSERT OR IGNORE INTO visit_unit_crew(visit_unit_id,employee_id) VALUES(?,?)');
     const out = { added: [], updated: [], skipped: [] };
     db.transaction(() => {
       for (const id of ids) {
@@ -421,21 +434,22 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
         const existing = db.prepare('SELECT * FROM visit_units WHERE visit_id=? AND (project_unit_id=? OR location_key=?) LIMIT 1').get(v.id, pu.id, pu.location_key);
         if (existing) {
           if (existing.status === 'Done') { out.skipped.push({ id, reason: `Unit ${pu.unit_number} is already approved` }); continue; }
-          db.prepare('UPDATE visit_units SET assigned_employee_id=?, updated_at=? WHERE id=?').run(emp, t, existing.id);
-          logEvent(existing.id, by, 'assigned to crew', crewName);
+          for (const emp of emps) give.run(existing.id, emp);
+          logEvent(existing.id, by, 'assigned to crew', crewNames);
           out.updated.push(pu.unit_number);
           continue;
         }
-        const uid = db.prepare(`INSERT INTO visit_units(visit_id,location_key,project_unit_id,unit_number,building,floor,area,room,phase,unit_type,unit_detail,notes,status,checklist,assigned_employee_id,created_at,updated_at)
-          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(v.id, pu.location_key, pu.id, pu.unit_number, pu.building || null, pu.floor || null, pu.area || null, pu.room || null,
-          pu.phase || null, pu.unit_type || 'Apartment', pu.unit_detail || null, null, 'In progress', JSON.stringify(template), emp, t, t).lastInsertRowid;
-        logEvent(uid, by, 'assigned to crew', crewName);
+        const uid = db.prepare(`INSERT INTO visit_units(visit_id,location_key,project_unit_id,unit_number,building,floor,area,room,phase,unit_type,unit_detail,notes,status,checklist,created_at,updated_at)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(v.id, pu.location_key, pu.id, pu.unit_number, pu.building || null, pu.floor || null, pu.area || null, pu.room || null,
+          pu.phase || null, pu.unit_type || 'Apartment', pu.unit_detail || null, null, 'In progress', JSON.stringify(template), t, t).lastInsertRowid;
+        for (const emp of emps) give.run(uid, emp);
+        logEvent(uid, by, 'assigned to crew', crewNames);
         out.added.push(pu.unit_number);
       }
     })();
     const changed = out.added.length + out.updated.length;
-    if (changed) logAction(req, 'assigned units to crew', 'visit', v.id, `${v.title}: ${changed} unit(s) to ${crewName} (${[...out.added, ...out.updated].join(', ')})`);
-    res.json({ ...out, crew: crewName, counts: countsFor(v.id) });
+    if (changed) logAction(req, 'assigned units to crew', 'visit', v.id, `${v.title}: ${changed} unit(s) to ${crewNames} (${[...out.added, ...out.updated].join(', ')})`);
+    res.json({ ...out, crew: crewNames, counts: countsFor(v.id) });
   });
 
   // ---- Billing for finished units. A unit is billed only after the office has approved it (status Done).
@@ -443,9 +457,10 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
   const billRole = req => ['owner', 'manager'].includes(roleOf(req));
   const dueDateOf = iso => { const d = new Date(new Date(iso).getTime() + 30 * 864e5); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).toISOString().slice(0, 10); };
   const locationOf = r => [r.building, r.floor ? 'Floor ' + r.floor : '', r.area, r.room].filter(Boolean).join(' · ');
-  const readySql = `SELECT vu.id, vu.unit_number, vu.unit_type, vu.building, vu.floor, vu.area, vu.room, vu.price, vu.completed_at, vu.assigned_employee_id,
-      v.id AS job_id, v.title AS job_title, v.date AS job_date, e.name AS assigned_to
-    FROM visit_units vu JOIN visits v ON v.id=vu.visit_id LEFT JOIN employees e ON e.id=vu.assigned_employee_id
+  const readySql = `SELECT vu.id, vu.unit_number, vu.unit_type, vu.building, vu.floor, vu.area, vu.room, vu.price, vu.completed_at,
+      v.id AS job_id, v.title AS job_title, v.date AS job_date,
+      (SELECT GROUP_CONCAT(x.name, ', ') FROM (SELECT e.name FROM visit_unit_crew c JOIN employees e ON e.id=c.employee_id WHERE c.visit_unit_id=vu.id ORDER BY e.name) x) AS assigned_to
+    FROM visit_units vu JOIN visits v ON v.id=vu.visit_id
     WHERE v.project_id=? AND vu.status='Done' AND (vu.invoice_id IS NULL OR vu.invoice_id IN (SELECT id FROM invoices WHERE status='Void'))
     ORDER BY vu.completed_at, vu.id`;
   const unitLine = r => `${r.unit_type || 'Unit'} ${r.unit_number}${locationOf(r) ? ' (' + locationOf(r) + ')' : ''} — ${r.job_title || 'job'}`;
@@ -535,7 +550,7 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
         const vu = db.prepare('SELECT * FROM visit_units WHERE id=?').get(row.id);
         const view = unitView(vu);
         const crew = db.prepare('SELECT e.name FROM visit_crew vc JOIN employees e ON e.id=vc.employee_id WHERE vc.visit_id=?').all(row.visit_id).map(r => r.name);
-        const assigned_to = vu.assigned_employee_id ? ((db.prepare('SELECT name FROM employees WHERE id=?').get(vu.assigned_employee_id) || {}).name || null) : null;
+        const assigned_to = assigneesOf(vu.id).map(a => a.name).join(', ') || null;
         return { ...view, photos: view.photos.map(ph => ({ ...ph, ...fileOf(ph.id) })), assigned_to, price: vu.price == null ? null : vu.price, invoice_id: vu.invoice_id || null,
           job: { id: row.visit_id, title: row.job_title, date: row.job_date, status: row.job_status, review_status: row.job_review }, crew,
           left_to_do: [...view.progress.before_missing.map(a => `Before photo: ${a}`), ...view.progress.after_missing.map(a => `After photo: ${a}`),
