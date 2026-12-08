@@ -188,9 +188,21 @@ function prospects(){return api('/prospects?limit=200').then(d=>{
     <label>Contact name<input name="contact_name"></label><label>Contact email<input name="contact_email" type="email"></label>
     <label>Website<input name="website"></label><label>Notes<input name="notes"></label>
     <div><button class="button button-primary">Add prospect</button></div></form>`;
+  const imp=`<form id="prImport" style="display:grid;gap:10px">
+    <label>Paste CSV (first row is the header: company, prospect_type, city, state, contact_name, contact_email, contact_phone, website, services, notes, source)
+    <textarea name="csv" rows="6" style="width:100%;font-family:monospace" placeholder="company,prospect_type,city,state&#10;Harbor Point Lofts,apartment_management,Omaha,NE"></textarea></label>
+    <div><button class="button button-secondary">Import rows</button> <small class="muted">Duplicates and bad rows are skipped and listed. Nothing is sent.</small></div>
+    <div id="prImportResult" aria-live="polite"></div></form>`;
   view.innerHTML=panel('Add a prospect','Add only businesses you have researched. The owner approves each one before any outreach text is written.',form)+
+    panel('Import prospects','Up to 500 rows at a time. Each row gets the same checks as the form.',imp)+
     panel('Prospects',`${d.prospects.length} shown. Approve a prospect, then its outreach text. Nothing is sent from here.`,table(['Business','Type','Contact','Status','Outreach','Actions'],rows,'No prospects yet.'));
   $('#prAdd').onsubmit=async ev=>{ev.preventDefault();try{await api('/prospects',{method:'POST',body:Object.fromEntries(new FormData(ev.target))});toast('Prospect added');render();}catch(e){toast(e.message);}};
+  $('#prImport').onsubmit=async ev=>{ev.preventDefault();const out=$('#prImportResult');const csv=new FormData(ev.target).get('csv')||'';
+    try{const r=await api('/prospects/import',{method:'POST',body:{csv}});
+      const dups=(r.duplicates||[]).map(x=>`line ${x.line} (${esc(x.company)}) already on the list`);
+      const bad=(r.invalid||[]).map(x=>`line ${x.line} (${esc(x.company)}): ${esc(x.error)}`);
+      out.innerHTML=`<b>Added ${r.added}.</b>`+(dups.length?`<br>Skipped: ${dups.join('; ')}.`:'')+(bad.length?`<br>Not added: ${bad.join('; ')}.`:'')+(r.added?'<br><small class="muted">Press Refresh to see the new rows.</small>':'');}
+    catch(e){out.textContent=e.message;}};
   view.onclick=async ev=>{const btn=ev.target.closest('[data-pract]');if(!btn)return;const id=btn.dataset.id;
     const paths={approve:`/prospects/${id}/approve`,reject:`/prospects/${id}/reject`,lead:`/prospects/${id}/lead`,draft:`/prospects/${id}/outreach-draft`,oapprove:`/prospects/${id}/outreach/approve`};
     try{await api(paths[btn.dataset.pract],{method:'POST',body:{}});toast('Saved');render();}catch(e){toast(e.message);}};

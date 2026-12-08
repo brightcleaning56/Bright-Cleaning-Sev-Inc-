@@ -23,6 +23,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     let body = { };
     if (url.startsWith('/api/admin/marketing/prospects') && method === 'GET') body = { prospects, types: [], services: [] };
     else if (url === '/api/admin/marketing/prospects/1/approve' && method === 'POST') { prospects[0].status = 'approved'; body = { prospect: prospects[0] }; }
+    else if (url === '/api/admin/marketing/prospects/import' && method === 'POST') { body = { added: 1, duplicates: [{ line: 3, company: 'Lakeview Apartments' }], invalid: [] }; }
     return { ok: true, status: 200, json: async () => body };
   };
   w.eval(js);
@@ -55,6 +56,19 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await waitFor(() => calls.includes('POST /api/admin/marketing/prospects/1/lead'));
   assert.ok(calls.includes('POST /api/admin/marketing/prospects/1/lead'), 'Add to lead list calls the lead endpoint: ' + calls.join(' | '));
   console.log('PASS  Add to lead list calls the lead endpoint');
+
+  // The import panel sends the pasted CSV to the import route and reports the result by line; nothing else is called.
+  // Let the render that follows the lead click finish first, so it cannot replace the import panel mid-check.
+  await sleep(300);
+  const imp = w.document.querySelector('#prImport');
+  assert.ok(imp, 'the import form is on the screen');
+  imp.querySelector('textarea[name="csv"]').value = 'company,prospect_type\nLakeview Apartments,apartment_management';
+  imp.dispatchEvent(new w.Event('submit', { cancelable: true }));
+  await waitFor(() => (w.document.querySelector('#prImportResult').textContent || '').includes('Added'));
+  const shown = w.document.querySelector('#prImportResult').textContent;
+  assert.ok(shown.includes('Added 1') && shown.includes('line 3'), 'result shows the count and the skipped line: ' + shown);
+  assert.ok(calls.includes('POST /api/admin/marketing/prospects/import'), 'the import route was called');
+  console.log('PASS  the import panel reports added and skipped rows by line');
 
   dom.window.close();
   console.log('\nall prospect UI checks passed');
