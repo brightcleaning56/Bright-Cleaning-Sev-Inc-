@@ -426,7 +426,9 @@ module.exports = function mountSched(app, ctx) {
     const history = past.map(v => {
       const entries = db.prepare('SELECT clock_in, clock_out, minutes, time_flag FROM time_entries WHERE visit_id=? AND employee_id=? ORDER BY clock_in').all(v.id, e.id);
       const total = entries.filter(t => t.clock_out).reduce((sum, t) => sum + (Number(t.minutes) || 0), 0);
-      return { id: v.id, title: v.title, date: v.date, start_time: v.start_time || '', end_time: v.end_time || '', address: v.address || '', status: v.status, completed_at: v.completed_at || null, arrived_at: v.arrived_at || null, departed_at: v.departed_at || null, time: { entries, total_minutes: total, break_minutes: Math.round(breakMinutes(v.id, e.id)) }, units: crewUnits.countsFor(v.id) };
+      // Title and address only for jobs the crew member is still assigned to, or for the last 30 days. Older jobs keep their own hours and dates.
+      const hide = v.date < addDays(d, -30) && !db.prepare('SELECT 1 FROM visit_crew WHERE visit_id=? AND employee_id=?').get(v.id, e.id);
+      return { id: v.id, title: hide ? 'Past job' : v.title, date: v.date, start_time: v.start_time || '', end_time: v.end_time || '', address: hide ? '' : (v.address || ''), status: v.status, completed_at: v.completed_at || null, arrived_at: v.arrived_at || null, departed_at: v.departed_at || null, time: { entries, total_minutes: total, break_minutes: Math.round(breakMinutes(v.id, e.id)) }, units: crewUnits.countsFor(v.id) };
     });
     res.json({ employee: { name: e.name, role: e.role, crew: e.crew }, date: d, history, clocked_in: open ? { visit_id: open.visit_id, since: open.clock_in } : null,
       jobs: jobs.map(v => {
@@ -682,8 +684,11 @@ module.exports = function mountSched(app, ctx) {
     const e = getEmp(req.params.eid); if (!e) return res.status(404).json({ error: 'Employee not found.' });
     const body = clean((req.body || {}).body, 1000);
     if (!body) return res.status(400).json({ error: 'Write a message first.' });
-    const vid = req.body.visit_id ? Number(req.body.visit_id) || null : null;
-    const cmId = db.prepare("INSERT INTO crew_messages(employee_id,visit_id,direction,body,created_at,seen_by_office,seen_by_crew) VALUES(?,?,'office',?,?,1,0)").run(e.id, vid, body, now()).lastInsertRowid;
+    // A job tag only counts when this crew member is assigned to that job; otherwise the message goes as a general note.
+    const requestedVid = req.body.visit_id ? Number(req.body.visit_id) || null : null;
+    const vid = requestedVid && db.prepare('SELECT 1 FROM visit_crew WHERE visit_id=? AND employee_id=?').get(requestedVid, e.id) ? requestedVid : null;
+    const jobTagDropped = !!requestedVid && !vid;
+    const cmId =db.prepare("INSERT INTO crew_messages(employee_id,visit_id,direction,body,created_at,seen_by_office,seen_by_crew) VALUES(?,?,'office',?,?,1,0)").run(e.id, vid, body, now()).lastInsertRowid;
     // A job tags the message to its project; otherwise the office can tag a project directly (it must exist).
     const jobProject = vid ? (db.prepare('SELECT project_id FROM visits WHERE id=?').get(vid) || {}).project_id || null : null;
     const tagged = Number(req.body.project_id) || null;
@@ -691,7 +696,7 @@ module.exports = function mountSched(app, ctx) {
     require('./conversations').mirror(db, { kind: 'crew', employeeId: e.id, role: 'office', senderRef: 'office', body, visitId: vid, projectId, legacyRef: 'crew:' + cmId });
     const how = await reachCrew(e, 'Message from the Bright Clean office', `${body}\n\nReply or see your jobs: ${SIGNIN_URL}`, `Bright Clean office: ${body.slice(0, 120)} Sign in: ${SIGNIN_URL}`);
     logAction(req, 'messaged crew', 'employee', e.id, body.slice(0, 80));
-    res.status(201).json({ ok: true, reached: how });
+    res.status(201).json({ ok: true, reached: how, job_tag_dropped: jobTagDropped });
   });
 
   // Office review of a submitted job: approve (crew may then complete it) or return it with what to fix
