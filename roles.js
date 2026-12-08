@@ -38,6 +38,8 @@ const SALES_DENY = [
 ];
 // Office staff: settings, people, backups, approval rules and automation stay with managers. Their own password and name stay available.
 const STAFF_DENY = [
+  // The pricebook: pricing stays with managers, so office staff can read it but not change it.
+  [/^(POST|PATCH|DELETE)$/, /^\/api\/admin\/scopes(\/|$)/],
   // Invoice tax and credit notes change what a customer owes: owner or manager only (refunds already are).
   [/^POST$/, /^\/api\/admin\/invoices\/\d+\/(tax|credit-note)$/],
   /^\/api\/admin\/(settings|backups|audit-log|system-health|reports)(\/|$)/,

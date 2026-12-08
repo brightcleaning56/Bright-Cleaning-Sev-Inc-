@@ -36,6 +36,8 @@ function isPrivate(ip) {
   if (!s) return true;
   if (s === '::1' || /^fe80:/i.test(s) || /^f[cd][0-9a-f]{2}:/i.test(s)) return true;
   if (/^127\./.test(s) || /^10\./.test(s) || /^192\.168\./.test(s) || /^169\.254\./.test(s) || s === 'unknown') return true;
+  // Carrier-grade NAT (100.64.0.0/10): phone networks share one address among many people, so an address is never blocked for it.
+  if (/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(s)) return true;
   const m = s.match(/^172\.(\d+)\./);
   return !!m && Number(m[1]) >= 16 && Number(m[1]) <= 31;
 }
@@ -67,11 +69,13 @@ function setUntil(db, key, untilMs) {
 }
 
 // Is this sign-in refused before the password is even checked? Returns a message, or null to continue.
+// The owner's own account is never locked by email: an attacker could otherwise lock the owner out. Network limits still apply.
+const isOwnerEmail = e => !!e && !!process.env.ADMIN_EMAIL && String(e).toLowerCase() === String(process.env.ADMIN_EMAIL).trim().toLowerCase();
 function loginBlock(db, { email, ip, now = Date.now() }) {
   if (!isPrivate(ip) && getCounter(db, 'ipblock:' + ip).until_ms > now) {
     return 'Too many failed sign-ins from this network. Try again later.';
   }
-  if (email && getCounter(db, 'acct:' + email).until_ms > now) {
+  if (email && !isOwnerEmail(email) && getCounter(db, 'acct:' + email).until_ms > now) {
     return 'Too many wrong passwords for this account. Wait 15 minutes and try again.';
   }
   return null;
@@ -81,7 +85,7 @@ function loginBlock(db, { email, ip, now = Date.now() }) {
 function loginFailed(db, { email, ip, now = Date.now() }) {
   const started = [];
   record(db, 'sign-in failed', ip, email, '');
-  if (email) {
+  if (email && !isOwnerEmail(email)) {
     const a = bump(db, 'acct:' + email, ACCT_WINDOW_MS, now);
     if (a.n >= ACCT_MAX && a.until_ms <= now) {
       setUntil(db, 'acct:' + email, now + ACCT_LOCK_MS);
@@ -132,7 +136,8 @@ function guard(app, { db, alert }) {
   alertFn = alert;
   app.use((req, res, next) => {
     const ip = req.ip;
-    if (req.path !== '/api/health' && !isPrivate(ip) && getCounter(db, 'ipblock:' + ip).until_ms > Date.now()) {
+    // The owner's unblock request is let through (it still needs a signed-in owner), so a blocked network can always be cleared.
+    if (req.path !== '/api/health' && req.path !== '/api/admin/security/unblock' && !isPrivate(ip) && getCounter(db, 'ipblock:' + ip).until_ms > Date.now()) {
       return res.status(403).json({ error: 'Access from this network is temporarily blocked.' });
     }
     res.on('finish', () => {
