@@ -418,7 +418,8 @@ module.exports = function mountSched(app, ctx) {
     const e = crewAuth(req, res); if (!e) return;
     const d = clean(req.query.date, 10) || today();
     // A visit the crew member is clocked in to always lists, even if it is outside the date window or no longer assigned to them.
-    const jobs = db.prepare("SELECT v.* FROM visits v WHERE ((v.status NOT IN ('Cancelled','Skipped','Tentative') AND v.id IN (SELECT visit_id FROM visit_crew WHERE employee_id=?) AND v.date BETWEEN ? AND ?) OR v.id IN (SELECT visit_id FROM time_entries WHERE employee_id=? AND clock_out IS NULL)) ORDER BY v.date, v.start_time").all(e.id, d, addDays(d, 30), e.id);
+    // A job not yet finished stays on the phone after its date passes (30 days back), so unfinished work and its units are not lost.
+    const jobs = db.prepare("SELECT v.* FROM visits v WHERE ((v.status NOT IN ('Cancelled','Skipped','Tentative') AND v.id IN (SELECT visit_id FROM visit_crew WHERE employee_id=?) AND v.date BETWEEN ? AND ?) OR v.id IN (SELECT visit_id FROM time_entries WHERE employee_id=? AND clock_out IS NULL) OR (v.status NOT IN ('Done','Cancelled','Skipped','Tentative') AND v.date >= ? AND v.date < ? AND v.id IN (SELECT visit_id FROM visit_crew WHERE employee_id=?))) ORDER BY v.date, v.start_time").all(e.id, d, addDays(d, 30), e.id, addDays(d, -30), d, e.id);
     const open = db.prepare('SELECT * FROM time_entries WHERE employee_id=? AND clock_out IS NULL ORDER BY id DESC').get(e.id);
     // Finished and cancelled jobs from the last 90 days, with this crew member's own time and breaks. No prices.
     // A job the crew member clocked time on always lists, even if the office never marked it Done: checking out does not complete a job.

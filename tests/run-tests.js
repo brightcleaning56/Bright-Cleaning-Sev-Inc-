@@ -1742,6 +1742,29 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     await req('PATCH', '/api/admin/employees/' + eid, { token: T, json: { active: false } });
     return 'sign-in by email and by phone works; wrong PIN and no sign-in are refused; the PIN is never listed';
   });
+  await check('Unfinished past job stays on the crew phone', 'A job still In progress after its date keeps listing for the crew member, with its units; a finished one does not', async () => {
+    const emp = await req('POST', '/api/admin/employees', { token: T, json: { name: 'Carryover Crew Test', email: 'carryover.crew@t.test', phone: '5155550155', role: 'Cleaner' } });
+    const eid = emp.data.id || (emp.data.employee && emp.data.employee.id);
+    assert(eid, 'employee not created: ' + emp.status);
+    await req('POST', '/api/admin/employees/' + eid + '/crew-pin', { token: T, json: { pin: '615273' } });
+    const bizdate = require('../bizdate');
+    const yesterday = new Date(Date.parse(bizdate.today() + 'T00:00:00Z') - 864e5).toISOString().slice(0, 10);
+    const open = await req('POST', '/api/admin/visits', { token: T, json: { title: 'Carryover unfinished job', date: yesterday, start_time: '08:00', end_time: '10:00', address: '2 Carry St' } });
+    const oid = open.data.id || (open.data.visit && open.data.visit.id);
+    assert(oid, 'visit not created: ' + open.status + ' ' + JSON.stringify(open.data));
+    const done = await req('POST', '/api/admin/visits', { token: T, json: { title: 'Carryover finished job', date: yesterday, start_time: '11:00', end_time: '12:00', address: '2 Carry St' } });
+    const did = done.data.id || (done.data.visit && done.data.visit.id);
+    assert(did, 'visit not created: ' + done.status);
+    for (const v of [oid, did]) await req('POST', '/api/admin/dispatch/visits/' + v + '/crew', { token: T, json: { employee_id: eid } });
+    { const dbx = new Database(path.join(dataDir, 'brightclean.db')); dbx.prepare("UPDATE visits SET status='In progress' WHERE id=?").run(oid); dbx.prepare("UPDATE visits SET status='Done' WHERE id=?").run(did); dbx.close(); }
+    const si = await req('POST', '/api/crew/login', { json: { login: 'carryover.crew@t.test', pin: '615273' } });
+    assert(si.status === 200 && cookieOf(si), 'crew should sign in: ' + si.status);
+    const mine = await req('GET', '/api/crew/me', { headers: { Cookie: cookieOf(si) } });
+    const ids = (mine.data.jobs || []).map(j => j.id);
+    assert(ids.includes(oid), 'the unfinished job from yesterday should be on the phone');
+    assert(!ids.includes(did), 'a finished job from yesterday should not be on the phone');
+    return 'unfinished job from yesterday listed; finished one not';
+  });
   await check('Dispatch to crew', 'A dispatched job reaches the crew member: on their personal link, and when they sign in with a PIN, at any time', async () => {
     const emp = await req('POST', '/api/admin/employees', { token: T, json: { name: 'Dispatch Crew Test', email: 'dispatch.crew@t.test', phone: '5155550144', role: 'Cleaner' } });
     const eid = emp.data.id || (emp.data.employee && emp.data.employee.id);
