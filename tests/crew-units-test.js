@@ -365,6 +365,13 @@ async function check(name, fn) {
     assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM visit_units WHERE visit_id=1').get().n, onJobNow, 'no duplicates');
     const allNoCrew = await call('POST', '/api/admin/visits/3/units/all', undefined);
     assert.strictEqual(allNoCrew.status, 409, 'a job with no crew cannot take units yet');
+    // A job with no crew can still take units (placed unassigned); they are not given to anyone yet.
+    const placed = await call('POST', '/api/admin/pm/projects/1/units/assign', { visit_id: 3, unit_ids: [pid], allow_unassigned: true });
+    assert.strictEqual(placed.status, 200, 'units can be placed on a job with no crew: ' + placed.status + ' ' + JSON.stringify(placed.data));
+    assert.deepStrictEqual(placed.data.added, ['910'], 'unit 910 is placed on job 3');
+    assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM visit_unit_crew vuc JOIN visit_units vu ON vu.id=vuc.visit_unit_id WHERE vu.visit_id=3').get().n, 0, 'no crew is given the unit yet');
+    const noEmp = await call('POST', '/api/admin/pm/projects/1/units/assign', { visit_id: 3, unit_ids: [pid] });
+    assert.strictEqual(noEmp.status, 400, 'without allow_unassigned, a crew member is still required');
     return `whole project (${activeUnits} units) on job 1 in one step; again adds nothing; no-crew job refused`;
   });
 

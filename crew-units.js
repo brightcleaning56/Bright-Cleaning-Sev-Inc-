@@ -415,7 +415,8 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
     if (!v) return res.status(404).json({ error: 'That job is not on this project.' });
     if (OPEN_VISIT.includes(v.status)) return res.status(409).json({ error: `This job is ${v.status.toLowerCase()}, so units cannot be assigned on it.` });
     const emps = [...new Set((Array.isArray(b.employee_ids) ? b.employee_ids : [b.employee_id]).map(Number).filter(Boolean))];
-    if (!emps.length) return res.status(400).json({ error: 'Choose at least one crew member first.' });
+    // Units can be placed on a job before any crew is on it (allow_unassigned); they are given to crew later, from this same screen.
+    if (!emps.length && !b.allow_unassigned) return res.status(400).json({ error: 'Choose at least one crew member first.' });
     if (emps.length > 20) return res.status(400).json({ error: 'Give units to at most 20 crew members at a time.' });
     const nameOf = id => (db.prepare('SELECT name FROM employees WHERE id=?').get(id) || {}).name || 'crew member';
     for (const emp of emps) {

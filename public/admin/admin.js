@@ -5490,11 +5490,10 @@
         $('#uAddGo').onclick = async () => {
           const num = ($('#uNum').value || '').trim();
           if (!num) return toast('Type the unit number first.', true);
-          if (!crew.length) return toast('Put crew on this job first, then add the unit.', true);
           try {
             const made = await api(`/api/admin/pm/projects/${v.project_id}/units`, { method: 'POST', json: { unit_number: num, building: $('#uBld').value.trim(), area: $('#uArea').value.trim(), unit_detail: $('#uDet').value.trim() } });
-            const out = await api(`/api/admin/pm/projects/${v.project_id}/units/assign`, { method: 'POST', json: { visit_id: id, employee_ids: crew.map(x => x.id), unit_ids: [made.unit.id] } });
-            toast(`Unit ${num} added and given to the crew${(out.skipped || []).length ? ' (not added: ' + out.skipped[0].reason + ')' : ''}`); re();
+            const out = await api(`/api/admin/pm/projects/${v.project_id}/units/assign`, { method: 'POST', json: { visit_id: id, employee_ids: crew.map(x => x.id), unit_ids: [made.unit.id], allow_unassigned: !crew.length } });
+            toast(`Unit ${num} added to this job${crew.length ? ' and given to the crew' : ' (no crew yet; give it to crew when they are on the job)'}${(out.skipped || []).length ? ' (not added: ' + out.skipped[0].reason + ')' : ''}`); re();
           } catch (e) { toast(e.message, true); }
         };
       }
@@ -5505,7 +5504,6 @@
       const onJob = new Set(units.map(u => u.project_unit_id).filter(Boolean));
       const avail = (r.units || []).filter(u => u.active && !onJob.has(u.id));
       const head = '<h3 class="secth">Add units to this job</h3>';
-      if (!crew.length) { box.innerHTML = head + '<p class="muted">Put crew on this job first (above), then tick the units they will clean.</p>'; return; }
       if (!(r.units || []).length) { box.innerHTML = head + '<p class="muted">This project has no units yet. Add them on the project Units tab first.</p>'; return; }
       if (!avail.length) { box.innerHTML = head + '<p class="muted">Every unit on this project is already on this job.</p>'; return; }
       box.innerHTML = head + `<p class="muted" style="margin:4px 0">Tick the units the crew on this job will clean. Each ticked unit is given to the crew already on the job.</p>
@@ -5520,7 +5518,7 @@
       $('#upGo').onclick = async () => {
         const ids = boxes().filter(b => b.checked).map(b => Number(b.dataset.pick));
         if (!ids.length) return toast('Tick at least one unit first.', true);
-        try { const out = await api(`/api/admin/pm/projects/${v.project_id}/units/assign`, { method: 'POST', json: { visit_id: id, employee_ids: crew.map(x => x.id), unit_ids: ids } }); const n = (out.added || []).length + (out.updated || []).length, s = (out.skipped || []).length; toast(`${n} unit${n === 1 ? '' : 's'} given to the crew${s ? ', ' + s + ' skipped' : ''}`); re(); }
+        try { const out = await api(`/api/admin/pm/projects/${v.project_id}/units/assign`, { method: 'POST', json: { visit_id: id, employee_ids: crew.map(x => x.id), unit_ids: ids, allow_unassigned: !crew.length } }); const n = (out.added || []).length + (out.updated || []).length, s = (out.skipped || []).length; toast(`${n} unit${n === 1 ? '' : 's'} added to this job${crew.length ? ' and given to the crew' : ' (no crew yet)'}${s ? ', ' + s + ' skipped' : ''}`); re(); }
         catch (e) { toast(e.message, true); }
       };
     })();
