@@ -11,7 +11,7 @@ const bizdate = require('./bizdate');
 function ensureColumns(db) {
   const cols = db.prepare('PRAGMA table_info(time_entries)').all().map(c => c.name);
   if (!cols.length) return;
-  for (const [c, t] of [['labor_rate', 'REAL'], ['labor_cost', 'REAL'], ['overtime_minutes', 'INTEGER']]) {
+  for (const [c, t] of [['labor_rate', 'REAL'], ['labor_cost', 'REAL'], ['overtime_minutes', 'INTEGER'], ['break_minutes', 'INTEGER']]) {
     if (!cols.includes(c)) db.exec(`ALTER TABLE time_entries ADD COLUMN ${c} ${t}`);
   }
 }

@@ -5080,13 +5080,21 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     assert(mo && typeof mo.labor_cost === 'number' && typeof mo.hours === 'number' && mo.has_project === false, 'office should see labor cost for the job');
     assert(typeof mo.unit_value === 'number' && typeof mo.units_done === 'number' && typeof mo.entries_without_rate === 'number', 'job money shows approved unit value and missing-rate count');
     assert(Math.abs(mo.profit_before_burden - (mo.unit_value - mo.labor_cost)) < 0.01, 'job result is approved unit value minus labor');
+    // Unpaid breaks: when the crew member checks out, the break comes off paid minutes and is kept on the entry.
+    const coB = await req('POST', `/api/crew/${tk}/jobs/${vid}/checkout`, { json: {} });
+    assert(coB.status === 200, 'checkout after a break should work');
+    { const dbx = new Database(path.join(dataDir, 'brightclean.db')); const te = dbx.prepare('SELECT clock_in, clock_out, minutes, break_minutes FROM time_entries WHERE visit_id=? AND clock_out IS NOT NULL ORDER BY id DESC LIMIT 1').get(vid); dbx.close();
+      assert(te && te.break_minutes >= 0 && te.minutes >= 0, 'closed entry keeps its break minutes');
+      const raw = Math.round((Date.parse(te.clock_out) - Date.parse(te.clock_in)) / 60000);
+      assert(Math.abs(te.minutes + te.break_minutes - raw) <= 1, `paid + breaks = clocked (${te.minutes} + ${te.break_minutes} vs ${raw})`); }
     // Crew hours report: every person's entries add up to their clocked hours, and weeks add up too.
     const chr = await req('GET', '/api/admin/reports/crew-hours?from=2020-01-01&to=2030-01-01', { token: T });
     assert(chr.status === 200 && Array.isArray(chr.data.employees) && chr.data.employees.length > 0, 'crew hours report lists people');
     for (const e of chr.data.employees) {
+      // Paid hours are clocked time minus unpaid breaks. Entries and weeks add up to paid hours; paid + breaks = clocked.
       const sumEntries = e.entries.reduce((s, x) => s + x.hours, 0), sumWeeks = e.weeks.reduce((s, w) => s + w.hours, 0);
-      assert(Math.abs(sumEntries - e.clocked_hours) < 0.05 && Math.abs(sumWeeks - e.clocked_hours) < 0.05, `${e.name}: entries and weeks add up to clocked hours`);
-      assert(Math.abs(e.approved_hours + e.pending_hours - e.clocked_hours) < 0.05, `${e.name}: approved + not approved = clocked`);
+      assert(Math.abs(sumEntries - (e.approved_hours + e.pending_hours)) < 0.05 && Math.abs(sumWeeks - (e.approved_hours + e.pending_hours)) < 0.05, `${e.name}: entries and weeks add up to paid hours`);
+      assert(Math.abs(e.approved_hours + e.pending_hours + e.break_hours - e.clocked_hours) < 0.05, `${e.name}: paid + breaks = clocked`);
     }
     assert(s3.data.photos.length === 0, 'no photos before approval');
     assert((await req('GET', `/api/track/${tok}/photos/1`)).status === 404, 'photos stay hidden before approval');

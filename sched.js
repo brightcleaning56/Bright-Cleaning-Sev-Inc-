@@ -326,9 +326,21 @@ module.exports = function mountSched(app, ctx) {
   });
 
   // ---------- Time tracking ----------
+  // Paid minutes = clocked time minus this crew member's breaks on the job during the shift (unpaid breaks, owner decision).
+  // The breaks taken are stored on the entry (break_minutes) so the clocked and paid figures can both be shown.
   function closeEntry(t, out, source) {
-    const m = Math.max(0, Math.round((Date.parse(out) - Date.parse(t.clock_in)) / 60000));
-    db.prepare('UPDATE time_entries SET clock_out=?, minutes=?, source=COALESCE(source,?) WHERE id=?').run(out, m, source, t.id);
+    const inMs = Date.parse(t.clock_in), outMs = Date.parse(out);
+    const raw = Math.max(0, Math.round((outMs - inMs) / 60000));
+    let brk = 0;
+    if (t.visit_id && outMs > inMs) {
+      for (const b of db.prepare('SELECT start_at, end_at FROM visit_breaks WHERE visit_id=? AND employee_id=?').all(t.visit_id, t.employee_id)) {
+        const s = Math.max(inMs, Date.parse(b.start_at)), e = Math.min(outMs, b.end_at ? Date.parse(b.end_at) : outMs);
+        if (e > s) brk += (e - s) / 60000;
+      }
+    }
+    brk = Math.min(raw, Math.round(brk));
+    const m = raw - brk;
+    db.prepare('UPDATE time_entries SET clock_out=?, minutes=?, break_minutes=?, source=COALESCE(source,?) WHERE id=?').run(out, m, brk, source, t.id);
     return m;
   }
   // The office ends a clock-in the crew could not close (phone lost, job cancelled while checked in). The time is capped at 16 hours.
