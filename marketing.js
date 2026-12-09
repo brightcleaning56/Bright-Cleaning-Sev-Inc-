@@ -13,6 +13,8 @@ const CHANNELS = ['google_ads', 'meta_ads', 'google_business_profile', 'facebook
 const BUDGET_PERIODS = ['daily', 'weekly', 'monthly', 'lifetime'];
 const CAMPAIGN_STATUSES = ['draft', 'active', 'paused', 'ended'];
 const CONTENT_STATUSES = ['draft', 'approved'];
+// A campaign's first touch counts only if it was seen within this many days before the lead came in (owner decision, 2026-12-09).
+const ATTRIBUTION_WINDOW_DAYS = 30;
 const EVENT_TYPES = ['contract_created', 'payment_received', 'refund_issued', 'lead_lost', 'lead_qualified', 'proposal_sent', 'proposal_approved', 'proposal_declined', 'project_completed', 'invoice_issued'];
 // Lead statuses that count as qualified (a lead has been worked past intake). Shown on every report with this definition.
 const QUALIFIED_STATUSES = ['Site Walkthrough', 'Proposal in Progress', 'Proposal Sent', 'Won'];
@@ -80,6 +82,13 @@ function normalizeTouch(db, touch) {
 }
 const hasSignal = t => !!(t && (t.source || t.campaign || t.campaign_id || t.medium));
 
+function firstTouchInWindow(first, at) {
+  const seen = Date.parse(first && first.seen_at);
+  const when = Date.parse(at);
+  if (!Number.isFinite(seen) || !Number.isFinite(when)) return false;
+  return seen <= when && when - seen <= ATTRIBUTION_WINDOW_DAYS * 86400000;
+}
+
 // touch: the touch on the page where the lead was created, optionally with touch.first (the first campaign touch this browser session).
 function recordTouch(db, leadId, touch, at = new Date().toISOString()) {
   const id = positiveId(leadId);
@@ -89,7 +98,9 @@ function recordTouch(db, leadId, touch, at = new Date().toISOString()) {
   const t = normalizeTouch(db, touch);
   // A touch with no signal (direct visit with no campaign data) is not attribution.
   if (!hasSignal(t)) return false;
-  const f = touch.first && typeof touch.first === 'object' && hasSignal(normalizeTouch(db, touch.first)) ? normalizeTouch(db, touch.first) : t;
+  // The stored first touch counts only if it was seen within the attribution window before this lead came in.
+  // Otherwise (too old, or undated) the page where the lead was submitted is the first touch.
+  const f = touch.first && typeof touch.first === 'object' && firstTouchInWindow(touch.first, at) && hasSignal(normalizeTouch(db, touch.first)) ? normalizeTouch(db, touch.first) : t;
   const consent = ['granted', 'declined', 'unknown'].includes(touch.consent) ? touch.consent : 'unknown';
   return db.transaction(() => {
     const existing = db.prepare('SELECT id FROM marketing_attribution WHERE lead_id=?').get(id);
@@ -413,7 +424,7 @@ function mount(app, ctx) {
         qualified: 'Attributed leads whose lead status is ' + QUALIFIED_STATUSES.join(', ') + '.',
         cost_per_lead: 'Spend divided by the lead count. Null when there is nothing to divide by.',
       },
-      attribution_model: 'first_touch', financials: 'not_reconciled',
+      attribution_model: 'first_touch', attribution_window_days: ATTRIBUTION_WINDOW_DAYS, financials: 'not_reconciled',
     });
   }));
 

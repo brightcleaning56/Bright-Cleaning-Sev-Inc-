@@ -41,6 +41,20 @@ function inProcess() {
   mk.recordTouch(db, 2, { utm_source: 'google', campaign_id: 999, landing_path: 'https://evil.example/x', referrer: 'not a url' });
   const b = db.prepare('SELECT * FROM marketing_attribution WHERE lead_id=2').get();
   assert(b.first_campaign_id === null && b.first_landing_path === null && b.first_referrer === null, 'unsafe values were stored: ' + JSON.stringify(b));
+  // Attribution window (30 days): a stored first touch counts only if it was seen within 30 days before the lead came in.
+  const winLead = db.prepare("INSERT INTO leads(id,kind,contact_name,status,created_at) VALUES(?,'bid','Win',?,?)");
+  winLead.run(3, 'New', t); winLead.run(4, 'New', t); winLead.run(5, 'New', t);
+  const here = { utm_source: 'meta', utm_campaign: 'Fall', campaign_id: 2 };
+  const old = { utm_source: 'google', utm_campaign: 'Spring', campaign_id: 1 };
+  mk.recordTouch(db, 3, { ...here, first: { ...old, seen_at: '2026-10-01T00:00:00.000Z' } }, '2026-11-20T10:00:00.000Z'); // 50 days: too old
+  mk.recordTouch(db, 4, { ...here, first: { ...old, seen_at: '2026-11-15T00:00:00.000Z' } }, '2026-11-20T10:00:00.000Z'); // 5 days: counts
+  mk.recordTouch(db, 5, { ...here, first: { ...old } }, '2026-11-20T10:00:00.000Z'); // no date: cannot be checked, not used
+  const w3 = db.prepare('SELECT first_campaign_id FROM marketing_attribution WHERE lead_id=3').get();
+  const w4 = db.prepare('SELECT first_campaign_id FROM marketing_attribution WHERE lead_id=4').get();
+  const w5 = db.prepare('SELECT first_campaign_id FROM marketing_attribution WHERE lead_id=5').get();
+  assert(w3.first_campaign_id === 2, 'a first touch 50 days old should be ignored, got ' + w3.first_campaign_id);
+  assert(w4.first_campaign_id === 1, 'a first touch 5 days old should count, got ' + w4.first_campaign_id);
+  assert(w5.first_campaign_id === 2, 'an undated first touch should be ignored, got ' + w5.first_campaign_id);
   // Declined consent and no-signal touches are not recorded.
   assert(!mk.recordTouch(db, 2, { utm_source: 'x', consent: 'declined' }), 'declined consent was recorded');
   assert(!mk.recordTouch(db, 2, { landing_path: '/faq.html' }), 'a touch with no campaign signal was recorded');

@@ -25,7 +25,8 @@
     var saved = null;
     try { saved = JSON.parse(sessionStorage.getItem('bc_first_touch') || 'null'); } catch (e) { saved = null; }
     if (!saved && hasCampaign(now)) {
-      saved = now;
+      // seen_at lets the server check the 30-day attribution window.
+      saved = Object.assign({}, now, { seen_at: new Date().toISOString() });
       try { sessionStorage.setItem('bc_first_touch', JSON.stringify(saved)); } catch (e) { /* storage blocked: first touch is the current page */ }
     }
     return saved;

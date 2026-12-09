@@ -33,7 +33,7 @@ and `expenses.js` differs by about 785 lines. Do not build from them. Build from
 1. **Consent and tracking.** Attribution uses UTM parameters and a campaign ID from the page URL. No click IDs (gclid, fbclid) are read or stored. Visitors with Do Not Track are not tracked. Whether a consent banner is required, and what it covers, needs counsel. The server records `consent_state='unknown'` until a consent source exists.
 2. **Retention.** Attribution and touchpoints are deleted with the lead (`ON DELETE CASCADE`). Lifecycle events are kept with no lead. A retention period for touchpoints has not been set.
 3. **"Qualified lead".** Defined as a lead status of Site Walkthrough, Proposal in Progress, Proposal Sent or Won. Owner approved this definition on 2026-12-08.
-4. **Attribution model.** First touch is shown on reports; latest touch is kept alongside it. Attribution window is not yet set.
+4. **Attribution model and window.** First touch is shown on reports; latest touch is kept alongside it. Owner set the window to 30 days (2026-12-09): a campaign's first touch counts only if it was seen within 30 days before the lead came in. Otherwise the page where the lead was submitted is used. Undated first touches are not used.
 5. **Revenue and profit definitions.** Accounting owns these. Nothing is reported until they are signed off.
 6. **Activation.** Activating a campaign changes only Bright Clean's internal status. No ad account is touched, because no provider is connected.
 
