@@ -214,6 +214,7 @@
       <div class="jtop"><h2>${esc(j.title)}</h2><span class="pill ${done ? 'done' : ''}">${esc(label)}</span></div>
       <div class="chips"><span class="chip">${esc(fmt(j.date))} · ${esc(j.start_time || '')}${j.end_time ? '–' + esc(j.end_time) : ''}</span><span class="chip">Crew ${(j.crew || []).length}</span>${total ? `<span class="chip">Approved ${uc.approved || 0} of ${total}</span>` : ''}</div>
       <div class="meta">${esc(j.address || 'Address not set yet')}</div>
+      ${(j.units || []).length ? `<div class="meta" style="font-size:15px;color:#0f172a"><b>Units to clean:</b> ${j.units.map(u => esc(u.unit_number) + (u.area || u.room ? ' (' + esc([u.area, u.room].filter(Boolean).join(', ')) + ')' : '')).join(', ')}</div>` : ''}
       ${total ? `<div class="pbar"><span>Job progress</span><div class="track"><i style="width:${pctW}%"></i></div><b>${pctW}%</b></div>` : ''}
       </div></div>
       ${j.on_site_minutes || inHere ? `<div class="meta">Time on site: ${esc(fmtMins(j.on_site_minutes || 0))}${j.break_minutes ? ' · breaks ' + esc(fmtMins(j.break_minutes)) : ''}${j.on_break ? ' · on break' : ''}</div>` : ''}
