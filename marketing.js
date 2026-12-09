@@ -249,12 +249,16 @@ function mount(app, ctx) {
   // owner approves and sets a budget. If AI is off, paused or unusable, a plain template draft is made instead.
   const CAMPAIGN_OBJECTIVES = ['lead_generation', 'brand_awareness', 'retention', 'referral'];
   const DRAFT_SYSTEM = 'You draft marketing campaign setup for a cleaning and property-service company. Reply with JSON only, no prose. Never include prices, discounts, guarantees or claims about results.';
+  const DRAFT_CLAIM = /\$\s*\d|\d\s*%|\bpercent\b|discount|guarantee/i;
   const parseDraft = (raw) => {
     const m = String(raw || '').match(/\{[\s\S]*\}/);
     if (!m) return null;
     let j; try { j = JSON.parse(m[0]); } catch { return null; }
     const name = text(j.name, 160), audience = text(j.audience, 1000);
     if (!name) return null;
+    // The prompt forbids prices, discounts and guarantees, but the model can still write one. A draft that does is
+    // thrown away, so the template draft is used instead. The owner approves drafts, but none should carry a claim.
+    if (DRAFT_CLAIM.test(name) || DRAFT_CLAIM.test(audience)) return null;
     return { name, audience, objective: CAMPAIGN_OBJECTIVES.includes(j.objective) ? j.objective : 'lead_generation' };
   };
   const templateDraft = (service, channel, locations) => {

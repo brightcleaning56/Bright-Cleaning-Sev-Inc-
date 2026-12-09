@@ -157,6 +157,29 @@ const base = { service_label: 'Move-out cleaning', service_key: 'move_out', chan
     assert(b.financials === 'not_reconciled', 'financials flag');
   });
 
+  await check('AI draft with a price, percentage, discount or guarantee is discarded for the template', async () => {
+    const bad = [
+      { name: 'Spring special: $250 move-out clean', audience: 'Homeowners', objective: 'lead_generation' },
+      { name: 'Move-out cleaning', audience: 'Renters who want 20% off', objective: 'lead_generation' },
+      { name: 'Move-out cleaning', audience: 'Guaranteed deposit back', objective: 'lead_generation' },
+      { name: 'Move-out cleaning', audience: 'Best discount in town', objective: 'lead_generation' },
+    ];
+    for (const d of bad) {
+      const { routes } = setup({ locals: { aiOn: () => true, aiCall: async () => JSON.stringify(d) } });
+      const r = await call(routes, GEN, base);
+      assert(r.code === 201 && r.body.source === 'template', 'expected template for ' + JSON.stringify(d) + ', got ' + r.body.source);
+      assert(!/\$|%|discount|guarantee/i.test(r.body.campaign.name + ' ' + r.body.campaign.audience), 'claim leaked into template text');
+    }
+  });
+
+  await check('AI draft without claims is kept as the AI draft', async () => {
+    const good = { name: 'Move-out cleaning for Naperville rentals', audience: 'Property managers and renters preparing to leave a unit.', objective: 'lead_generation' };
+    const { routes } = setup({ locals: { aiOn: () => true, aiCall: async () => JSON.stringify(good) } });
+    const r = await call(routes, GEN, base);
+    assert(r.body.source === 'ai', 'expected ai, got ' + r.body.source);
+    assert(r.body.campaign.name === good.name, 'name kept');
+  });
+
   const failed = results.filter(r => r.status === 'FAIL').length;
   console.log(`\n${results.length - failed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
