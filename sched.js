@@ -416,6 +416,25 @@ module.exports = function mountSched(app, ctx) {
     res.json(out);
   });
   app.post('/api/admin/time/:id/approve', auth, approveTime);
+  // Correct a missed or wrong clock-in before it is approved (e.g. the crew forgot to check in). Needs a reason; approved time is not changed here.
+  app.post('/api/admin/time/:id/correct', auth, (req, res) => {
+    if (!['owner', 'manager'].includes(roleOf(req))) return res.status(403).json({ error: 'Only an owner or manager can correct time.' });
+    const t = db.prepare('SELECT * FROM time_entries WHERE id=?').get(Number(req.params.id));
+    if (!t) return res.status(404).json({ error: 'Entry not found.' });
+    if (t.approved_by) return res.status(409).json({ error: 'This time is already approved, so it cannot be changed here.' });
+    if (!t.clock_out) return res.status(409).json({ error: 'End the clock-in first, then correct the times.' });
+    const b = req.body || {}, reason = clean(b.reason, 300);
+    if (!reason || reason.trim().length < 3) return res.status(400).json({ error: 'Enter the reason for the change (for example: forgot to clock in).' });
+    if (isNaN(Date.parse(b.clock_in)) || isNaN(Date.parse(b.clock_out)) || Date.parse(b.clock_out) <= Date.parse(b.clock_in)) return res.status(400).json({ error: 'Enter a start and an end time (end after start).' });
+    if ((Date.parse(b.clock_out) - Date.parse(b.clock_in)) > 16 * 3600000) return res.status(400).json({ error: 'A single entry cannot be longer than 16 hours.' });
+    const sIso = new Date(b.clock_in).toISOString(), eIso = new Date(b.clock_out).toISOString();
+    const clash = db.prepare('SELECT id, clock_in, clock_out FROM time_entries WHERE employee_id=? AND id<>? AND clock_in < ? AND (clock_out IS NULL OR clock_out > ?) LIMIT 1').get(t.employee_id, t.id, eIso, sIso);
+    if (clash) return res.status(409).json({ error: `This person already has time from ${clash.clock_in.slice(0, 16).replace('T', ' ')}${clash.clock_out ? ' to ' + clash.clock_out.slice(0, 16).replace('T', ' ') : ' (still clocked in)'}. Change the times so they do not overlap.` });
+    const raw = Math.round((Date.parse(eIso) - Date.parse(sIso)) / 60000), brk = Math.min(raw, t.break_minutes || 0), minutes = raw - brk;
+    db.prepare('UPDATE time_entries SET clock_in=?, clock_out=?, minutes=?, time_flag=? WHERE id=?').run(sIso, eIso, minutes, `corrected: ${reason}`, t.id);
+    logAction(req, 'corrected time', 'employee', t.employee_id, `entry ${t.id}: ${t.clock_in} – ${t.clock_out} → ${sIso} – ${eIso} (${reason})`);
+    res.json({ ok: true, minutes });
+  });
 
   // ---------- Crew page (per-employee private link) ----------
   const crewAuth = (req, res) => {
