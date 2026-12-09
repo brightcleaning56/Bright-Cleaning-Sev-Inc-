@@ -3077,14 +3077,21 @@
   }
 
   async function rpPayroll(from, to) {
-    const [lab, rates] = await Promise.all([api(`/api/admin/reports/labor?from=${from}&to=${to}`), api('/api/admin/ledger/rates')]);
+    const [lab, rates, ch] = await Promise.all([api(`/api/admin/reports/labor?from=${from}&to=${to}`), api('/api/admin/ledger/rates'), api(`/api/admin/reports/crew-hours?from=${from}&to=${to}`)]);
     const burden = Number((rates.rates || []).find(r => r.key === 'ledger_burden_pct')?.value) || 0;
+    // Cost is approved time only, with the overtime premium. The rate is that cost over the approved hours it covers.
     const emps = (lab.employees || []).map(e => {
-      const hrs = Number(e.hours) || 0, ot = Number(e.overtime_hours) || 0, direct = Number(e.cost) || 0;
-      return { name: e.name, reg: Math.max(0, hrs - ot), ot, rate: hrs > 0 ? Math.round(direct / hrs * 100) / 100 : 0, direct, burden: Math.round(direct * burden) / 100, total: Math.round((direct + direct * burden / 100) * 100) / 100 };
+      const appr = Number(e.approved_hours) || 0, ot = Number(e.overtime_hours) || 0, direct = Number(e.cost) || 0;
+      return { name: e.name, reg: Math.max(0, Math.round((appr - ot) * 100) / 100), ot, rate: appr > 0 ? Math.round(direct / appr * 100) / 100 : 0, direct, burden: Math.round(direct * burden) / 100, total: Math.round((direct + direct * burden / 100) * 100) / 100 };
     });
     const direct = rpSum(emps, 'direct'), bur = rpSum(emps, 'burden'), total = direct + bur, otHrs = rpSum(emps, 'ot');
-    const kpis = rpKpi('team', 'green', 'Total payroll', money(direct), 'hours × hourly rate') + rpKpi('percent', 'amber', 'Labor burden', money(bur), `${burden}% of payroll`) + rpKpi('clock', 'blue', 'Overtime hours', String(Math.round(otHrs * 100) / 100), 'premium not in costs yet') + rpKpi('layers', 'navy', 'Total labor cost', money(total), '');
+    const kpis = rpKpi('team', 'green', 'Total payroll', money(direct), 'approved hours at each rate, overtime at 1.5×') + rpKpi('percent', 'amber', 'Labor burden', money(bur), `${burden}% of payroll`) + rpKpi('clock', 'blue', 'Overtime hours', String(Math.round(otHrs * 100) / 100), `over ${ch.threshold_hours || 40} hours a week`) + rpKpi('layers', 'navy', 'Total labor cost', money(total), '');
+    // Each crew member's hours, with the weeks and every entry behind them. Breaks are shown, not deducted, until the owner decides.
+    const crewRows = (ch.employees || []).map(e => {
+      const weeks = (e.weeks || []).map(w => `<tr class="sub"><td>Week of ${esc(w.week_start)}</td><td class="num">${esc(w.hours)}</td><td class="num">${esc(w.approved_hours)}</td><td class="num">${esc(w.pending_hours)}</td><td class="num">${esc(w.overtime_hours)}</td><td></td><td></td><td></td></tr>`).join('');
+      const entries = (e.entries || []).map(x => `<tr class="sub"><td>${esc(x.day)} · ${esc(x.job)}${x.approved ? '' : ' <span style="color:#c0362d">(not approved)</span>'}</td><td class="num">${esc(x.hours)}</td><td class="num">${x.approved ? esc(x.hours) : ''}</td><td class="num">${x.approved ? '' : esc(x.hours)}</td><td class="num">${esc(x.overtime_hours || '')}</td><td></td><td></td><td class="num">${esc(money(x.cost))}</td></tr>`).join('');
+      return `<tr><td><b>${esc(e.name)}</b>${e.role ? ` <small class="muted">${esc(e.role)}</small>` : ''}</td><td class="num">${esc(e.clocked_hours)}</td><td class="num">${esc(e.approved_hours)}</td><td class="num">${esc(e.pending_hours)}</td><td class="num">${esc(e.overtime_hours)}</td><td class="num">${esc(e.break_hours)}</td><td class="num">${esc(e.jobs)}</td><td class="num">${esc(money(e.approved_cost))}</td></tr>${weeks}${entries}`;
+    }).join('');
     const donut = total > 0 ? accDonutSvg([{ amount: direct }, { amount: bur }], total) : '<p class="muted">No labor cost in this period.</p>';
     const pending = Number(lab.totals && lab.totals.pending_hours) || 0;
     const body = `<div class="rpgrid">
@@ -3092,6 +3099,9 @@
         ${rpTable(['Employee', 'Regular hrs', 'OT hrs', 'Pay rate', 'Direct cost', 'Burden', 'Total cost'], emps.map(e => `<tr><td>${esc(e.name)}</td><td class="num">${esc(e.reg)}</td><td class="num">${esc(e.ot)}</td><td class="num">${esc(money(e.rate))}/hr</td>${rpNum(e.direct)}${rpNum(e.burden)}${rpNum(e.total)}</tr>`).join('') || '<tr><td colspan="7" class="muted">No approved hours in this period.</td></tr>', 'payroll')}
         ${pending ? `<p class="muted">${esc(pending)} hour(s) are not approved yet and are not in these costs.</p>` : ''}</div>
       <div class="rpside"><div class="card"><h3 class="secth" style="margin-top:0">Labor cost breakdown</h3><div class="rpdonut">${donut}<div class="legend"><div><i style="background:#1f6fd1"></i><span style="flex:1">Direct labor</span><b>${esc(money(direct))}</b></div><div><i style="background:#2fb67c"></i><span style="flex:1">Labor burden</span><b>${esc(money(bur))}</b></div></div></div></div></div></div>
+      <div class="card"><div class="rpsec"><h3>Crew hours by person</h3><span class="muted">Each person's weeks and entries are listed under their name. Breaks are shown but not taken off paid time yet. Overtime is over ${esc(ch.threshold_hours || 40)} hours a week.</span></div>
+        ${rpTable(['Person', 'Clocked hrs', 'Approved hrs', 'Not approved hrs', 'Overtime hrs', 'Breaks hrs', 'Jobs', 'Approved cost'], crewRows || '<tr><td colspan="8" class="muted">No time entries in this period.</td></tr>', 'crew')}
+      </div>
       <p class="muted rpnote">${esc(lab.basis || '')}${burden ? '' : ' Labor burden is 0% in Settings, so no burden is added.'}</p>`;
     const csv = [['Employee', 'Regular hours', 'OT hours', 'Pay rate', 'Direct cost', 'Burden', 'Total cost']];
     emps.forEach(e => csv.push([e.name, e.reg, e.ot, e.rate, e.direct, e.burden, e.total]));

@@ -143,6 +143,47 @@ module.exports = function mountReports2(app, ctx) {
   app.get('/api/admin/reports/finance', auth, (req, res) => res.json(finance({ ...range(req.query), project_id: Number(req.query.project_id) || null })));
   app.get('/api/admin/reports/aging', auth, (req, res) => res.json(aging()));
   app.get('/api/admin/reports/labor', auth, (req, res) => res.json(labor(range(req.query))));
+  // Each crew member's hours: per week, with every entry behind them. Breaks are shown, not deducted, until the owner decides (design A).
+  function crewHours({ from, to }) {
+    const LB = require('./labor'), bz = require('./bizdate'), WEEK = LB.thresholdHours(db);
+    const empty = { from, to, threshold_hours: WEEK, breaks_deducted: false, employees: [], totals: { clocked_hours: 0, approved_hours: 0, pending_hours: 0, overtime_hours: 0, approved_cost: 0, pending_cost: 0 } };
+    if (!has('time_entries')) return empty;
+    const win = bz.window(from, to);
+    const rows = db.prepare(`SELECT t.id, t.employee_id, t.visit_id, t.project_id, t.clock_in, t.clock_out, t.minutes, t.approved_by, t.labor_cost, t.overtime_minutes, COALESCE(t.labor_rate, e.hourly_rate) AS rate, e.name, e.role, v.title AS job_title, v.date AS job_date, p.name AS project_name
+      FROM time_entries t JOIN employees e ON e.id=t.employee_id LEFT JOIN visits v ON v.id=t.visit_id LEFT JOIN projects p ON p.id=t.project_id
+      WHERE t.clock_out IS NOT NULL AND t.clock_in >= ? AND t.clock_in < ? ORDER BY e.name, t.clock_in`).all(...win);
+    const breaks = has('visit_breaks') ? db.prepare(`SELECT b.employee_id, b.start_at, b.end_at FROM visit_breaks b WHERE b.start_at >= ? AND b.start_at < ?`).all(...win) : [];
+    const brMin = {};
+    for (const b of breaks) brMin[b.employee_id] = (brMin[b.employee_id] || 0) + (b.end_at ? Math.max(0, Math.round((new Date(b.end_at) - new Date(b.start_at)) / 60000)) : 0);
+    const byEmp = {};
+    for (const t of rows) {
+      const mins = Number(t.minutes) || 0, h = mins / 60;
+      const day = bz.today(new Date(t.clock_in));
+      const wk = LB.weekStart(day);
+      const e = byEmp[t.employee_id] = byEmp[t.employee_id] || { employee_id: t.employee_id, name: t.name, role: t.role || '', clocked_minutes: 0, approved_minutes: 0, pending_minutes: 0, overtime_minutes: 0, approved_cost: 0, pending_cost: 0, jobs: new Set(), weeks: {}, entries: [] };
+      const approved = !!t.approved_by;
+      const cost = approved ? (t.labor_cost != null ? Number(t.labor_cost) : LB.costOf(db, { id: t.id, employee_id: t.employee_id, clock_in: t.clock_in, minutes: mins, rate: t.rate }).cost) : LB.costOf(db, { id: t.id, employee_id: t.employee_id, clock_in: t.clock_in, minutes: mins, rate: t.rate }).cost;
+      const ot = approved ? Number(t.overtime_minutes) || 0 : 0;
+      e.clocked_minutes += mins;
+      if (approved) { e.approved_minutes += mins; e.approved_cost += cost; } else { e.pending_minutes += mins; e.pending_cost += cost; }
+      e.overtime_minutes += ot;
+      if (t.visit_id) e.jobs.add(t.visit_id);
+      const w = e.weeks[wk] = e.weeks[wk] || { week_start: wk, hours: 0, approved_hours: 0, pending_hours: 0 };
+      w.hours += h; if (approved) w.approved_hours += h; else w.pending_hours += h;
+      e.entries.push({ id: t.id, day, clock_in: t.clock_in, clock_out: t.clock_out, hours: r2(h), approved, job: t.job_title || t.project_name || 'Not tied to a job', visit_id: t.visit_id || null, cost: r2(cost), overtime_hours: r2(ot / 60) });
+    }
+    const employees = Object.values(byEmp).map(e => {
+      // Weekly overtime over the company threshold, counting every finished hour in the week (approved or not), so the split matches the labor report.
+      const weeks = Object.values(e.weeks).sort((a, b) => a.week_start.localeCompare(b.week_start)).map(w => ({ week_start: w.week_start, hours: r2(w.hours), approved_hours: r2(w.approved_hours), pending_hours: r2(w.pending_hours), overtime_hours: r2(Math.max(0, w.hours - WEEK)) }));
+      const overtime = weeks.reduce((s, w) => s + w.overtime_hours, 0);
+      return { employee_id: e.employee_id, name: e.name, role: e.role, clocked_hours: r2(e.clocked_minutes / 60), break_hours: r2((brMin[e.employee_id] || 0) / 60),
+        approved_hours: r2(e.approved_minutes / 60), pending_hours: r2(e.pending_minutes / 60), overtime_hours: r2(overtime), jobs: e.jobs.size,
+        approved_cost: r2(e.approved_cost), pending_cost: r2(e.pending_cost), weeks, entries: e.entries.sort((a, b) => a.clock_in.localeCompare(b.clock_in)) };
+    }).sort((a, b) => b.clocked_hours - a.clocked_hours);
+    const sum = k => r2(employees.reduce((s, e) => s + e[k], 0));
+    return { ...empty, employees, totals: { clocked_hours: sum('clocked_hours'), approved_hours: sum('approved_hours'), pending_hours: sum('pending_hours'), overtime_hours: sum('overtime_hours'), approved_cost: sum('approved_cost'), pending_cost: sum('pending_cost') } };
+  }
+  app.get('/api/admin/reports/crew-hours', auth, (req, res) => res.json(crewHours(range(req.query))));
   const money = n => '$' + (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   app.get('/api/admin/reports/pdf', auth, (req, res) => {
     const rg = range(req.query), f = finance(rg), a = aging(), l = labor(rg), d = new Doc();
