@@ -303,9 +303,18 @@ function burdenPct(db) {
   try { const r = db.prepare("SELECT value FROM settings WHERE key='ledger_burden_pct'").get(); const v = Number(r && r.value); return v > 0 && v <= 100 ? v : 0; }
   catch { return 0; }
 }
+// Burden applies only to labor posted on or after the moment the rate was last saved (ledger_burden_from).
+// Labor posted before that keeps what it had; it is never back-posted.
+function burdenFrom(db) {
+  try { const r = db.prepare("SELECT value FROM settings WHERE key='ledger_burden_from'").get(); const t = Date.parse(r && r.value); return Number.isFinite(t) ? t : null; }
+  catch { return null; }
+}
 function syncBurden(db) {
   const pct = burdenPct(db);
   if (!pct) return 0;
+  const from = burdenFrom(db);
+  if (from == null) return 0; // no saved-from moment: nothing is burdened until the rate is saved on the Accounting page
+  const after = iso => { const t = Date.parse(iso); return Number.isFinite(t) && t >= from; };
   ensureRateColumn(db); LB.ensureColumns(db);
   let n = 0;
   const post = (ref, base, date, memo, account) => {
@@ -318,12 +327,14 @@ function syncBurden(db) {
     for (const c of db.prepare('SELECT * FROM project_costs ORDER BY id').all()) {
       if (!/labou?r|crew|wage|payroll/i.test(String(c.category || ''))) continue;
       if (!postedEntry(db, 'project-cost', 'project-cost:' + c.id)) continue;
+      if (!after(c.created_at)) continue; // posted before the rate was saved: no back-posting
       post('burden:project-cost:' + c.id, Number(c.amount) || 0, String(c.cost_date || '').slice(0, 10) || (c.created_at ? bizdate.today(new Date(c.created_at)) : bizdate.today()), 'Labor burden on job cost ' + c.id, '5000');
     }
   }
   if (hasTable(db, 'time_entries') && hasTable(db, 'employees')) {
     for (const t of db.prepare('SELECT t.*, COALESCE(t.labor_rate, e.hourly_rate) AS hourly_rate FROM time_entries t JOIN employees e ON e.id=t.employee_id WHERE t.approved_by IS NOT NULL AND t.cost_id IS NULL AND t.project_id IS NULL AND t.clock_in IS NOT NULL ORDER BY t.id').all()) {
       if (!postedEntry(db, 'payroll', 'time:' + t.id)) continue;
+      if (!after(t.approved_at)) continue; // approved before the rate was saved: no back-posting
       const base = LB.storedCost(t);
       post('burden:time:' + t.id, base, bizdate.today(new Date(t.clock_in)), 'Labor burden on unassigned time ' + t.id, '6100');
     }

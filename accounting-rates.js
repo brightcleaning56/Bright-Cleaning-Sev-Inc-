@@ -5,7 +5,7 @@
 
 const RATES = {
   ledger_burden_pct: { label: 'Labor burden %', def: 0, min: 0, max: 100, step: 0.01,
-    applies: 'Burden is posted with each approved time entry from now on. Entries already posted keep the burden they had.' },
+    applies: 'Burden is added to labor posted from the moment this rate is saved. Labor posted before then is not changed.' },
   sales_tax_rate_pct: { label: 'Sales tax %', def: 6, min: 0, max: 20, step: 0.01,
     applies: 'Suggested on invoices issued from now on. Invoices already posted keep their tax.' },
   overtime_after_hours: { label: 'Overtime after (hours a week)', def: 40, min: 1, max: 168, step: 0.5,
@@ -31,6 +31,8 @@ function setRate(db, key, raw, by) {
   if (raw === '' || raw == null || !Number.isFinite(v) || v < m.min || v > m.max) throw new Error(`${m.label} must be between ${m.min} and ${m.max}.`);
   const before = currentValue(db, key), now = new Date().toISOString();
   db.prepare('INSERT INTO settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at').run(key, String(v), now);
+  // Burden applies only to labor posted from this moment on; labor posted earlier is never back-posted.
+  if (key === 'ledger_burden_pct' && before !== v) db.prepare('INSERT INTO settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at').run('ledger_burden_from', now, now);
   require('./audit').record(db, { actor: by, action: 'changed rate', entity: 'settings', entityId: null, detail: `${m.label}: ${before} to ${v}` });
   return { key, value: v, previous: before };
 }
