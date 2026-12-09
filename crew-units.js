@@ -408,7 +408,7 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
   });
   // Office gives ticked register units to one or more crew members on one of the project's jobs. Each must already be on that job.
   // A unit already on the job is given to them too, not copied. Several crew can share a unit and work it together.
-  app.post('/api/admin/pm/projects/:pid/units/assign', auth, (req, res) => {
+  const assignUnits = (req, res) => {
     if (!require('./roles').canRunOperations(roleOf(req))) return res.status(403).json({ error: 'Only an owner, manager or supervisor can assign units.' });
     const pid = pidOf(req), b = req.body || {};
     const v = db.prepare('SELECT * FROM visits WHERE id=? AND project_id=?').get(Number(b.visit_id) || -1, pid);
@@ -451,6 +451,24 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
     const changed = out.added.length + out.updated.length;
     if (changed) logAction(req, 'assigned units to crew', 'visit', v.id, `${v.title}: ${changed} unit(s) to ${crewNames} (${[...out.added, ...out.updated].join(', ')})`);
     res.json({ ...out, crew: crewNames, counts: countsFor(v.id) });
+  };
+  app.post('/api/admin/pm/projects/:pid/units/assign', auth, assignUnits);
+  // Whole project on one job: every active unit on the job's project goes on the job, given to the crew already on it.
+  // Units already on the job are updated, not copied; approved units are skipped by the same rules as the register assign.
+  app.post('/api/admin/visits/:id/units/all', auth, (req, res) => {
+    if (!require('./roles').canRunOperations(roleOf(req))) return res.status(403).json({ error: 'Only an owner, manager or supervisor can assign units.' });
+    const v = db.prepare('SELECT * FROM visits WHERE id=?').get(Number(req.params.id) || -1);
+    if (!v) return res.status(404).json({ error: 'Job not found.' });
+    if (!v.project_id) return res.status(400).json({ error: 'This job is not on a project, so it has no units to put on it.' });
+    if (OPEN_VISIT.includes(v.status)) return res.status(409).json({ error: `This job is ${v.status.toLowerCase()}, so units cannot be assigned on it.` });
+    const crewIds = db.prepare('SELECT employee_id FROM visit_crew WHERE visit_id=?').all(v.id).map(r => r.employee_id);
+    if (!crewIds.length) return res.status(409).json({ error: 'Put crew on this job first, then add the units.' });
+    const unitIds = db.prepare('SELECT id FROM project_units WHERE project_id=? AND active=1 ORDER BY id').all(v.project_id).map(r => r.id);
+    if (!unitIds.length) return res.status(409).json({ error: 'This project has no units yet. Add them on the project Units tab first.' });
+    if (unitIds.length > 200) return res.status(400).json({ error: 'This project has more than 200 units. Put them on the job in batches from the project Units tab.' });
+    req.params.pid = String(v.project_id);
+    req.body = { visit_id: v.id, employee_ids: crewIds, unit_ids: unitIds };
+    return assignUnits(req, res);
   });
 
   // ---- Billing for finished units. A unit is billed only after the office has approved it (status Done).

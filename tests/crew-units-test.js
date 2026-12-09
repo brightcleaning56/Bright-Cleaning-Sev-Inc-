@@ -353,7 +353,19 @@ async function check(name, fn) {
     db.prepare("INSERT INTO visits(id,title,date,status,project_id) VALUES(3,'Empty job','2026-12-20','Scheduled',1)").run();
     const notOn = await call('POST', '/api/admin/pm/projects/1/units/assign', { visit_id: 3, employee_id: 7, unit_ids: [pid] });
     assert.strictEqual(notOn.status, 409, 'a crew member not on the job cannot be given its units');
-    return 'unit 910 given to Sam Crew on job 1; again updates; not on job refused';
+    // Whole project on the job: every active unit of the project goes on job 1 for its crew, in one step.
+    const activeUnits = db.prepare('SELECT COUNT(*) n FROM project_units WHERE project_id=1 AND active=1').get().n;
+    const all = await call('POST', '/api/admin/visits/1/units/all', undefined);
+    assert.strictEqual(all.status, 200, 'the whole project can go on the job: ' + all.status + ' ' + JSON.stringify(all.data));
+    assert.strictEqual(all.data.added.length + all.data.updated.length + all.data.skipped.length, activeUnits, 'every active project unit is accounted for');
+    const onJobNow = db.prepare('SELECT COUNT(*) n FROM visit_units WHERE visit_id=1').get().n;
+    assert.ok(onJobNow >= activeUnits - all.data.skipped.length, 'the job holds the project units');
+    const allAgain = await call('POST', '/api/admin/visits/1/units/all', undefined);
+    assert.deepStrictEqual(allAgain.data.added, [], 'a second try adds nothing new');
+    assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM visit_units WHERE visit_id=1').get().n, onJobNow, 'no duplicates');
+    const allNoCrew = await call('POST', '/api/admin/visits/3/units/all', undefined);
+    assert.strictEqual(allNoCrew.status, 409, 'a job with no crew cannot take units yet');
+    return `whole project (${activeUnits} units) on job 1 in one step; again adds nothing; no-crew job refused`;
   });
 
   await check('Finished units are billed on a draft invoice, once; the invoice is not sent', async () => {
