@@ -85,6 +85,28 @@ async function check(name, fn) { try { const ev = await fn(); results.push(1); c
       db.close();
       assert(n === 1, 'proposal approved recorded ' + n + ' times');
     });
+    // Proposal sent: one event when the email really goes out (sending again does not add one); none when delivery fails.
+    await check('Sent: a proposal records one proposal-sent event only when the email goes out', async () => {
+      const e = await api('POST', '/api/admin/estimates', { lead_id: approvalLead, customer_name: 'Approval Pat', email: 'approval.pat@example.test', project_name: 'Office send test', scope: 'Office cleaning, weekly', area_sqft: 20000, production_rate: 400, labor_rate: 30, tax_pct: 0, overhead_pct: 0, margin_pct: 40 }, T);
+      assert(e.status < 300 && e.data.estimate && e.data.estimate.id, 'proposal not created: ' + e.status);
+      const sentId = e.data.estimate.id;
+      const sent = await api('POST', `/api/admin/estimates/${sentId}/send`, {}, T);
+      const db = dbRead();
+      const n = db.prepare("SELECT COUNT(*) n FROM marketing_events WHERE event_type='proposal_sent' AND source_record_id=? AND lead_id=?").get('estimate:' + sentId, approvalLead).n;
+      db.close();
+      if (sent.status === 200) {
+        const again = await api('POST', `/api/admin/estimates/${sentId}/send`, {}, T);
+        const db2 = dbRead();
+        const n2 = db2.prepare("SELECT COUNT(*) n FROM marketing_events WHERE event_type='proposal_sent' AND source_record_id=? AND lead_id=?").get('estimate:' + sentId, approvalLead).n;
+        db2.close();
+        assert(n === 1 && n2 === 1, 'proposal sent recorded ' + n + ' then ' + n2 + ' times (resend ' + again.status + ')');
+        return 'email sent; one event';
+      }
+      // Delivery failed (no mail server in this run): the proposal must not count as sent.
+      assert(sent.status === 502 || sent.status === 503, 'send refused with ' + sent.status + ': ' + JSON.stringify(sent.data).slice(0, 160));
+      assert(n === 0, 'a failed send recorded ' + n + ' proposal-sent event(s)');
+      return 'delivery failed; no event recorded';
+    });
     // Project completed: a signed contract on a proposal for this lead, work started, no open tasks, customer sign-off and a
     // signed passing inspection. The project status is worked out when the project is read, which records the event once.
     let projectId = null;

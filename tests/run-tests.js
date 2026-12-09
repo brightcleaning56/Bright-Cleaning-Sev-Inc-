@@ -4385,6 +4385,11 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     };
     const failed = Object.entries(chk).filter(([, v]) => !v).map(([k]) => k);
     assert(!failed.length, 'failed: ' + failed.join(', ') + ' | ' + JSON.stringify({ blocked: blocked.data, sent: sent.data && sent.data.error, pub: pub.insurance }));
+    // The sent proposal records exactly one proposal-sent marketing event (the lead link is optional here).
+    const mdb = new (require('better-sqlite3'))(require('path').join(globalThis.__dataDir, 'brightclean.db'), { readonly: true });
+    const sentEvents = mdb.prepare("SELECT COUNT(*) n FROM marketing_events WHERE event_type='proposal_sent' AND source_record_id=?").get('estimate:' + est.id).n;
+    mdb.close();
+    assert(sentEvents === 1, 'proposal sent recorded ' + sentEvents + ' times');
     return 'sending is blocked until the required certificate is attached; then it sends and the certificate shows on the proposal';
   });
   await check('Email', 'Every sent email records the signed-in person who sent it', async () => {
