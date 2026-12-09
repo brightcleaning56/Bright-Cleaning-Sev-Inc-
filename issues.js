@@ -38,7 +38,7 @@ module.exports = function mountIssues(app, ctx) {
   const today = () => require('./bizdate').today();
   const who = req => ((req.user && req.user.email) || '').toLowerCase() || null;
   const users = () => [...new Set([...(adminEmail ? [adminEmail.toLowerCase()] : []), ...db.prepare('SELECT email FROM admin_users').all().map(r => r.email.toLowerCase())])];
-  const roleOf = email => { const e = String(email || '').toLowerCase(); if (!adminEmail || e === adminEmail.toLowerCase()) return 'owner'; const r = db.prepare('SELECT role FROM admin_users WHERE lower(email)=?').get(e); return (r && r.role) || 'staff'; };
+  const roleOf = email => { const e = String(email || '').toLowerCase(); if (adminEmail && e === adminEmail.toLowerCase()) return 'owner'; const r = db.prepare('SELECT role FROM admin_users WHERE lower(email)=?').get(e); return (r && r.role) || 'staff'; };
   const isOpen = s => !DONE.includes(s);
   const categories = () => { const r = db.prepare("SELECT value FROM issue_config WHERE key='categories'").get(); try { const v = r && JSON.parse(r.value); if (Array.isArray(v) && v.length) return v; } catch { /* default */ } return DEFAULT_CATEGORIES; };
   const OPEN_SQL = `status NOT IN ('Resolved','Verified','Closed')`;

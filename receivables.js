@@ -74,7 +74,7 @@ function mount(app, ctx) {
   ensureSchema(db);
   const run = (res, fn) => { try { res.json(fn()); } catch (e) { res.status(400).json({ error: e.message }); } };
   app.get('/api/admin/invoices/:id/balance', auth, (req, res) => run(res, () => invoiceBalance(db, req.params.id)));
-  app.post('/api/admin/invoices/:id/credit-note', auth, (req, res) => run(res, () => ({ ok: true, id: recordCredit(db, { invoiceId: req.params.id, amount: (req.body || {}).amount, date: (req.body || {}).date, reason: (req.body || {}).reason, by: req.user && req.user.email }) })));
+  app.post('/api/admin/invoices/:id/credit-note', auth, (req, res) => run(res, () => { const id = recordCredit(db, { invoiceId: req.params.id, amount: (req.body || {}).amount, date: (req.body || {}).date, reason: (req.body || {}).reason, by: req.user && req.user.email }); require('./audit').record(db, { actor: req.user && req.user.email, action: 'issued credit note', entity: 'invoice', entityId: req.params.id, detail: `$${(req.body || {}).amount || ''} ${(req.body || {}).reason || ''}` }); return { ok: true, id }; }));
 }
 
 module.exports = { ensureSchema, invoiceBalance, recordRefund, recordCredit, mount };

@@ -31,7 +31,7 @@ module.exports = function mountCRM(app, ctx) {
   const STATUSES = ['Prospect', 'Active', 'Inactive', 'Do not service'], NOTE_CATS = ['General', 'Special handling', 'Site access', 'Billing', 'Sales', 'Service', 'Complaint follow-up'];
   const PROP_TYPES = ['Office', 'Multifamily', 'Construction site', 'Retail', 'Healthcare', 'School', 'Industrial', 'Other'];
   const getCust = id => db.prepare('SELECT * FROM customers WHERE id=?').get(Number(id));
-  const roleOf = req => { const e = String(who(req) || '').toLowerCase(); if (!adminEmail || e === adminEmail.toLowerCase()) return 'owner'; const r = db.prepare('SELECT role FROM admin_users WHERE lower(email)=?').get(e); return r ? r.role : 'staff'; };
+  const roleOf = req => { const e = String(who(req) || '').toLowerCase(); if (adminEmail && e === adminEmail.toLowerCase()) return 'owner'; const r = db.prepare('SELECT role FROM admin_users WHERE lower(email)=?').get(e); return r ? r.role : 'staff'; };
 
   function profile(c) {
     ensureContact(c);

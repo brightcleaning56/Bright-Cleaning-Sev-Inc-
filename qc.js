@@ -29,7 +29,7 @@ module.exports = function mountQC(app, ctx) {
   const now = () => new Date().toISOString(), today = () => require('./bizdate').today();
   for (const [name, [service, items]] of Object.entries(BUILTIN)) if (!db.prepare('SELECT 1 FROM qc_templates WHERE name=?').get(name)) db.prepare('INSERT INTO qc_templates(name,service,items,builtin,updated_at) VALUES(?,?,?,1,?)').run(name, service, JSON.stringify(items), now());
   const who = req => (req.user && req.user.email) || null;
-  const roleOf = req => { const e = String(who(req) || '').toLowerCase(); if (!adminEmail || e === adminEmail.toLowerCase()) return 'owner'; const r = db.prepare('SELECT role FROM admin_users WHERE lower(email)=?').get(e); return (r && r.role) || 'staff'; };
+  const roleOf = req => { const e = String(who(req) || '').toLowerCase(); if (adminEmail && e === adminEmail.toLowerCase()) return 'owner'; const r = db.prepare('SELECT role FROM admin_users WHERE lower(email)=?').get(e); return (r && r.role) || 'staff'; };
   const J = (s, d) => { try { return JSON.parse(s || '') || d; } catch { return d; } };
   const tpl = id => { const t = db.prepare('SELECT * FROM qc_templates WHERE id=?').get(Number(id)); return t && { ...t, items: J(t.items, []) }; };
   const number = r => `QC-${String(r.date || '').slice(0, 4) || '2026'}-${1000 + r.id}`;

@@ -13,7 +13,7 @@ module.exports = function mountDocs(app, ctx) {
   try { if (!db.prepare('PRAGMA table_info(takeoffs)').all().some(c => c.name === 'stale_note')) db.exec('ALTER TABLE takeoffs ADD COLUMN stale_note TEXT'); } catch { /* takeoffs absent */ }
   const now = () => new Date().toISOString();
   const who = req => (req.user && req.user.email) || null;
-  const roleOf = req => { const e = String(who(req) || '').toLowerCase(); if (!adminEmail || e === adminEmail.toLowerCase()) return 'owner'; const r = db.prepare('SELECT role FROM admin_users WHERE lower(email)=?').get(e); return (r && r.role) || 'staff'; };
+  const roleOf = req => { const e = String(who(req) || '').toLowerCase(); if (adminEmail && e === adminEmail.toLowerCase()) return 'owner'; const r = db.prepare('SELECT role FROM admin_users WHERE lower(email)=?').get(e); return (r && r.role) || 'staff'; };
   const J = (s, d) => { try { return JSON.parse(s || '') || d; } catch { return d; } };
   const get = id => { const d = db.prepare(`SELECT d.*, p.name project_name, c.company customer_company, c.name customer_name FROM documents d LEFT JOIN projects p ON p.id=d.project_id LEFT JOIN customers c ON c.id=d.customer_id WHERE d.id=?`).get(Number(id)); return d && { ...d, sheets: J(d.sheets, []), blueprint: J(d.blueprint, null), analysis: J(d.analysis, null) }; };
   const chain = d => { const list = []; let cur = d, guard = 0; while (cur && cur.supersedes_id && guard++ < 50) { cur = db.prepare('SELECT id,title,revision,version,status,file_name,created_at,uploaded_by FROM documents WHERE id=?').get(cur.supersedes_id); if (cur) list.push(cur); } return list; };

@@ -9,7 +9,7 @@ module.exports = function mountInsights(app, ctx) {
 
   const roleOf = req => {
     const e = String((req.user && req.user.email) || '').toLowerCase();
-    if (!adminEmail || e === adminEmail.toLowerCase()) return 'owner';
+    if (adminEmail && e === adminEmail.toLowerCase()) return 'owner';
     const r = db.prepare('SELECT role FROM admin_users WHERE lower(email)=?').get(e);
     return (r && r.role) || 'staff';
   };

@@ -186,6 +186,7 @@ module.exports = function mountAdminExt(app, ctx) {
     if (req.params.table === 'invoices' && keys.includes('issue_date')) { const cur = db.prepare('SELECT * FROM invoices WHERE id=?').get(id(req)); if (cur && String(req.body.issue_date || '').slice(0, 10) !== require('./bizdate').invoiceDay(cur) && (cur.sent_at || cur.status !== 'Draft')) return res.status(409).json({ error: 'The issue date is locked once an invoice is sent, because it sets the business day its revenue is reported in. Void it and issue a new invoice instead.' }); }
     if (!db.prepare(`SELECT 1 FROM ${req.params.table} WHERE id=?`).get(id(req))) return res.status(404).json({ error: 'Not found' });
     db.prepare(`UPDATE ${req.params.table} SET ${keys.map(k => k + '=?').join(',')} WHERE id=?`).run(...keys.map(k => clean(req.body[k], 10000)), id(req));
+    logAction(req, `edited ${req.params.table} fields`, req.params.table, id(req), `${keys.join(', ')}${keys.includes('issue_date') ? ` → ${clean(req.body.issue_date, 10)}` : ''}`);
     res.json({ ok: true });
   });
 

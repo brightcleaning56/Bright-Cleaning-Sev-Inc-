@@ -63,7 +63,7 @@ module.exports = function mountApprovals(app, ctx) {
     CREATE TABLE IF NOT EXISTS estimate_approvals(id INTEGER PRIMARY KEY AUTOINCREMENT, estimate_id INTEGER NOT NULL, fingerprint TEXT NOT NULL,
       reasons TEXT, note TEXT, approved_by TEXT, created_at TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS approvals_est ON estimate_approvals(estimate_id);`);
-  const roleOf = req => { const e = String((req.user && req.user.email) || '').toLowerCase(); if (!adminEmail || e === adminEmail.toLowerCase()) return 'owner'; try { const r = db.prepare('SELECT role FROM admin_users WHERE lower(email)=?').get(e); return r ? r.role : 'staff'; } catch { return 'staff'; } };
+  const roleOf = req => { const e = String((req.user && req.user.email) || '').toLowerCase(); if (adminEmail && e === adminEmail.toLowerCase()) return 'owner'; try { const r = db.prepare('SELECT role FROM admin_users WHERE lower(email)=?').get(e); return r ? r.role : 'staff'; } catch { return 'staff'; } };
   const isOwner = req => roleOf(req) === 'owner';
   const canApprove = req => ['owner', 'manager'].includes(roleOf(req));
 

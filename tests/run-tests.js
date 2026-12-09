@@ -4364,6 +4364,9 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     assert(again.status === 409 && /Possible duplicate/.test(again.data.error || ''), 'same vendor, amount and date should be flagged, got ' + again.status);
     assert(sameRef.status === 409, 'same receipt reference should be flagged, got ' + sameRef.status);
     assert(confirmed.status === 201, 'confirmed duplicate should save, got ' + confirmed.status);
+    // Money writes leave an audit row: creating a bill is recorded in the accounting audit trail.
+    const billAudit = ((await req('GET', '/api/admin/ledger/audit?limit=500', { token: T })).data.events || []).filter(e => e.action === 'created bill');
+    assert(billAudit.length >= 2, 'each saved bill should be in the audit trail, got ' + billAudit.length);
     return 'duplicates flagged by vendor/amount/date and by receipt reference; confirmation saves';
   });
 

@@ -486,9 +486,10 @@ function mount(app, ctx) {
     const startMonth = /^\d{4}-\d{2}$/.test(String(b.last_month || '')) ? b.last_month : (Number(today.slice(8, 10)) >= day ? today.slice(0, 7) : null);
     const info = db.prepare('INSERT INTO recurring_bills(vendor,description,category,amount,day_of_month,project_id,active,last_month,created_by,created_at) VALUES(?,?,?,?,?,?,1,?,?,?)')
       .run(vendor.slice(0, 200), String(b.description || '').slice(0, 300), String(b.category || '').slice(0, 80), amount, day, b.project_id ? Number(b.project_id) : null, startMonth, req.user && req.user.email, new Date().toISOString());
+    require('./audit').record(db, { actor: req.user && req.user.email, action: 'created recurring bill', entity: 'recurring_bill', entityId: info.lastInsertRowid, detail: `${vendor} $${amount} on day ${day}` });
     res.status(201).json({ ok: true, id: info.lastInsertRowid });
   });
-  app.post('/api/admin/recurring-bills/:id/stop', auth, (req, res) => { ensureRecurring(db); db.prepare('UPDATE recurring_bills SET active=0 WHERE id=?').run(Number(req.params.id)); res.json({ ok: true }); });
+  app.post('/api/admin/recurring-bills/:id/stop', auth, (req, res) => { ensureRecurring(db); db.prepare('UPDATE recurring_bills SET active=0 WHERE id=?').run(Number(req.params.id)); require('./audit').record(db, { actor: req.user && req.user.email, action: 'stopped recurring bill', entity: 'recurring_bill', entityId: req.params.id }); res.json({ ok: true }); });
   app.get('/api/admin/expenses', auth, (req, res) => {
     runMonthly();
     const bills = db.prepare('SELECT * FROM expense_bills ORDER BY id DESC LIMIT 300').all();
@@ -510,7 +511,7 @@ function mount(app, ctx) {
       const dups = findDuplicates(db, b);
       if (dups.length) return res.status(409).json({ error: 'Possible duplicate: bill ' + dups.map(d => '#' + d.id + ' (' + d.vendor + ', ' + Number(d.amount).toFixed(2) + ', ' + d.bill_date + ')').join('; ') + '. Save anyway only if this is a different bill.', duplicates: dups });
     }
-    try { const id = createBill(db, req.body || {}, req.user && req.user.email); res.status(201).json({ ok: true, id }); }
+    try { const id = createBill(db, req.body || {}, req.user && req.user.email); require('./audit').record(db, { actor: req.user && req.user.email, action: 'created bill', entity: 'bill', entityId: id, detail: `${b.vendor || ''} $${b.amount || ''}` }); res.status(201).json({ ok: true, id }); }
     catch (e) { res.status(400).json({ error: e.message }); }
   });
   app.patch('/api/admin/expenses/:id', auth, (req, res) => {
@@ -527,12 +528,12 @@ function mount(app, ctx) {
     catch (e) { res.status(400).json({ error: e.message }); }
   });
   app.post('/api/admin/expenses/:id/pay', auth, (req, res) => {
-    try { payBill(db, req.params.id, { date: (req.body || {}).date, by: req.user && req.user.email }); res.json({ ok: true }); }
+    try { payBill(db, req.params.id, { date: (req.body || {}).date, by: req.user && req.user.email }); require('./audit').record(db, { actor: req.user && req.user.email, action: 'paid bill', entity: 'bill', entityId: req.params.id, detail: `date ${(req.body || {}).date || 'today'}` }); res.json({ ok: true }); }
     catch (e) { res.status(400).json({ error: e.message }); }
   });
   app.get('/api/admin/ledger/cost-drift', auth, (req, res) => res.json({ drift: costDrift(db) }));
   app.post('/api/admin/ledger/payroll-payment', auth, (req, res) => {
-    try { const b = req.body || {}; const id = recordPayrollPayment(db, { kind: b.kind, amount: b.amount, date: b.date, memo: b.memo, by: req.user && req.user.email }); res.status(201).json({ ok: true, entry: id }); }
+    try { const b = req.body || {}; const id = recordPayrollPayment(db, { kind: b.kind, amount: b.amount, date: b.date, memo: b.memo, by: req.user && req.user.email }); require('./audit').record(db, { actor: req.user && req.user.email, action: 'recorded payroll payment', entity: 'ledger', entityId: id, detail: `${b.kind || ''} $${b.amount || ''} ${b.memo || ''}` }); res.status(201).json({ ok: true, entry: id }); }
     catch (e) { res.status(400).json({ error: e.message }); }
   });
 }

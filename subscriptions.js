@@ -19,7 +19,7 @@ module.exports = function mountSubscriptions(app, ctx) {
 
   const now = () => new Date().toISOString(), today = () => require('./bizdate').today();
   const who = req => (req.user && req.user.email) || null;
-  const roleOf = req => { const e = String(who(req) || '').toLowerCase(); if (!adminEmail || e === adminEmail.toLowerCase()) return 'owner'; const r = db.prepare('SELECT role FROM admin_users WHERE lower(email)=?').get(e); return (r && r.role) || 'staff'; };
+  const roleOf = req => { const e = String(who(req) || '').toLowerCase(); if (adminEmail && e === adminEmail.toLowerCase()) return 'owner'; const r = db.prepare('SELECT role FROM admin_users WHERE lower(email)=?').get(e); return (r && r.role) || 'staff'; };
   const canBill = req => ['owner', 'manager'].includes(roleOf(req));
   const FREQ = ['Monthly', 'Biweekly', 'Weekly'];
   const PLANS = ['Home', 'Apartment', 'Office'];
