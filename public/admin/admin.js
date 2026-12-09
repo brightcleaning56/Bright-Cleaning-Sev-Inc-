@@ -5455,7 +5455,7 @@
     // Whole project on this job: one step to put every unit of the project on it, for the crew already on the job
     const canAssignUnits = !!v.project_id && !['Cancelled', 'Skipped', 'Done'].includes(v.status) && ['owner', 'manager', 'supervisor'].includes(state.me && state.me.role);
     // Pick the units for this job's crew from the project's units; the list loads after the drawer opens
-    const addAllBlock = canAssignUnits ? `<div id="unitPick" style="margin:8px 0"><h3 class="secth">Add units to this job</h3><p class="muted" style="margin:4px 0">Tick the units the crew on this job will clean. Each ticked unit is given to the crew already on the job.</p><p class="muted">Loading the project's units…</p></div>` : '';
+    const addAllBlock = canAssignUnits ? `<div id="unitPick" style="margin:8px 0"><h3 class="secth">Add units to this job</h3><p class="muted" style="margin:4px 0">Tick the units the crew on this job will clean. Each ticked unit is given to the crew already on the job.</p><p class="muted">Loading the project's units…</p></div><div id="unitAdd"></div>` : '';
     // Client tracking: a private link for the client to follow this job, no sign-up needed
     const trackBlock = `<h3 class="secth">Client tracking</h3><p class="muted" style="margin:4px 0">The client follows this job at the link below. No sign-up needed.</p><div style="word-break:break-all;font-size:13px">${esc(trackLink)}</div><div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0"><button class="btn small ghost" id="jCopyTrack" type="button">Copy link</button><button class="btn small" id="jSendTrack" type="button">Email link to client</button></div><p class="muted" style="margin:0 0 8px">${clientEmail ? 'Client email: ' + esc(clientEmail) : 'No client email on this job. Copy the link and send it yourself.'}</p>`;
     // Notes the crew wrote on this job: what was done, or anything that happened
@@ -5475,6 +5475,30 @@
     const loadJobPhotos = async () => { for (const img of $$('#drawerRoot img[data-photo-src]')) { try { const r = await fetch(img.dataset.photoSrc, { headers: { 'X-BC-CSRF': '1' } }); if (!r.ok) throw new Error('photo'); img.src = URL.createObjectURL(await r.blob()); } catch { img.alt = 'Photo could not load'; } } };
     loadJobPhotos();
     $$('#drawerRoot [data-open-photo]').forEach(b => b.onclick = () => { const img = b.querySelector('img'); if (img && img.src.startsWith('blob:')) window.open(img.src, '_blank'); });
+    // Add a unit typed in by the office: saved to the project's units, then given to the crew on this job
+    if (canAssignUnits) {
+      const addBox = $('#unitAdd');
+      if (addBox) {
+        addBox.innerHTML = `<h3 class="secth">Add a unit yourself</h3><p class="muted" style="margin:4px 0">For a unit that is not on the project list yet. It is saved to the project's units and given to the crew on this job.</p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
+            <div><label class="muted" style="font-size:12px">Unit number *</label><input id="uNum" placeholder="e.g. 201"></div>
+            <div><label class="muted" style="font-size:12px">Building</label><input id="uBld" placeholder="optional"></div>
+            <div><label class="muted" style="font-size:12px">Area or room</label><input id="uArea" placeholder="optional"></div>
+            <div><label class="muted" style="font-size:12px">Detail</label><input id="uDet" placeholder="optional"></div>
+            <button class="btn small" type="button" id="uAddGo">Add unit to this job</button>
+          </div>`;
+        $('#uAddGo').onclick = async () => {
+          const num = ($('#uNum').value || '').trim();
+          if (!num) return toast('Type the unit number first.', true);
+          if (!crew.length) return toast('Put crew on this job first, then add the unit.', true);
+          try {
+            const made = await api(`/api/admin/pm/projects/${v.project_id}/units`, { method: 'POST', json: { unit_number: num, building: $('#uBld').value.trim(), area: $('#uArea').value.trim(), unit_detail: $('#uDet').value.trim() } });
+            const out = await api(`/api/admin/pm/projects/${v.project_id}/units/assign`, { method: 'POST', json: { visit_id: id, employee_ids: crew.map(x => x.id), unit_ids: [made.unit.id] } });
+            toast(`Unit ${num} added and given to the crew${(out.skipped || []).length ? ' (not added: ' + out.skipped[0].reason + ')' : ''}`); re();
+          } catch (e) { toast(e.message, true); }
+        };
+      }
+    }
     if (canAssignUnits) (async () => {
       const box = $('#unitPick'); if (!box) return;
       let r; try { r = await api(`/api/admin/pm/projects/${v.project_id}/units`); } catch (e) { box.innerHTML = `<h3 class="secth">Add units to this job</h3><p class="muted">${esc(e.message)}</p>`; return; }
