@@ -5454,7 +5454,8 @@
     const unitBlock = units.length ? `<h3 class="secth">Units (${units.length})</h3>${units.map(u => `<div style="padding:8px 10px;border-radius:10px;background:#f1f5f9;margin:6px 0"><div><b>Unit ${esc(u.unit_number)}</b> <small class="muted">${esc([u.building, floorTxt(u.floor), u.phase].filter(Boolean).join(' · '))}</small> <span class="badge">${esc(unitLabel(u.status))}</span></div><small class="muted">Before ${unitPhotos(u, 'Before')}/4 · After ${unitPhotos(u, 'After')}/4 · ${u.progress.checklist_total ? 'Checklist ' + (u.progress.checklist_total - u.progress.checklist_open) + '/' + u.progress.checklist_total : 'No checklist items on this job'}${u.submitted_at ? ' · sent ' + fmtWhen(u.submitted_at) : ''}</small>${u.review_note ? `<div class="why wrn">${esc(u.review_note)}</div>` : ''}${u.notes ? `<div class="why">Crew note: ${esc(u.notes)}</div>` : ''}${(u.history || []).length ? `<details style="margin-top:4px"><summary>History (${u.history.length})</summary>${u.history.map(h => `<div><small class="muted">${fmtWhen(h.at)}${h.actor ? ' · ' + esc(h.actor) : ''}</small> ${esc(h.action)}${h.detail ? ': ' + esc(h.detail) : ''}</div>`).join('')}</details>` : ''}${u.status !== 'Done' ? `<div style="margin-top:6px"><button class="btn small ghost danger" data-unit-remove="${u.id}" type="button">Remove unit from job</button></div>` : ''}${u.status === 'Submitted' ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px"><button class="btn small" data-unit-approve="${u.id}" type="button">Approve unit</button><button class="btn small ghost danger" data-unit-return="${u.id}" type="button">Send unit back</button></div>` : ''}</div>`).join('')}` : '';
     // Whole project on this job: one step to put every unit of the project on it, for the crew already on the job
     const canAssignUnits = !!v.project_id && !['Cancelled', 'Skipped', 'Done'].includes(v.status) && ['owner', 'manager', 'supervisor'].includes(state.me && state.me.role);
-    const addAllBlock = canAssignUnits ? `<div style="margin:8px 0"><button class="btn small" id="jAddAllUnits" type="button">Put every unit on this project on this job</button> <small class="muted">The crew on this job share them. Units already on the job are kept as they are.</small></div>` : '';
+    // Pick the units for this job's crew from the project's units; the list loads after the drawer opens
+    const addAllBlock = canAssignUnits ? `<div id="unitPick" style="margin:8px 0"><h3 class="secth">Add units to this job</h3><p class="muted" style="margin:4px 0">Tick the units the crew on this job will clean. Each ticked unit is given to the crew already on the job.</p><p class="muted">Loading the project's units…</p></div>` : '';
     // Client tracking: a private link for the client to follow this job, no sign-up needed
     const trackBlock = `<h3 class="secth">Client tracking</h3><p class="muted" style="margin:4px 0">The client follows this job at the link below. No sign-up needed.</p><div style="word-break:break-all;font-size:13px">${esc(trackLink)}</div><div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0"><button class="btn small ghost" id="jCopyTrack" type="button">Copy link</button><button class="btn small" id="jSendTrack" type="button">Email link to client</button></div><p class="muted" style="margin:0 0 8px">${clientEmail ? 'Client email: ' + esc(clientEmail) : 'No client email on this job. Copy the link and send it yourself.'}</p>`;
     // Notes the crew wrote on this job: what was done, or anything that happened
@@ -5474,10 +5475,31 @@
     const loadJobPhotos = async () => { for (const img of $$('#drawerRoot img[data-photo-src]')) { try { const r = await fetch(img.dataset.photoSrc, { headers: { 'X-BC-CSRF': '1' } }); if (!r.ok) throw new Error('photo'); img.src = URL.createObjectURL(await r.blob()); } catch { img.alt = 'Photo could not load'; } } };
     loadJobPhotos();
     $$('#drawerRoot [data-open-photo]').forEach(b => b.onclick = () => { const img = b.querySelector('img'); if (img && img.src.startsWith('blob:')) window.open(img.src, '_blank'); });
-    if ($('#jAddAllUnits')) $('#jAddAllUnits').onclick = async () => {
-      try { const r = await api(`/api/admin/visits/${id}/units/all`, { method: 'POST' }); const n = (r.added || []).length, u = (r.updated || []).length, s = (r.skipped || []).length; toast(`${n} unit${n === 1 ? '' : 's'} added${u ? ', ' + u + ' updated' : ''}${s ? ', ' + s + ' skipped (already approved)' : ''}`); re(); }
-      catch (e) { toast(e.message, true); }
-    };
+    if (canAssignUnits) (async () => {
+      const box = $('#unitPick'); if (!box) return;
+      let r; try { r = await api(`/api/admin/pm/projects/${v.project_id}/units`); } catch (e) { box.innerHTML = `<h3 class="secth">Add units to this job</h3><p class="muted">${esc(e.message)}</p>`; return; }
+      const onJob = new Set(units.map(u => u.project_unit_id).filter(Boolean));
+      const avail = (r.units || []).filter(u => u.active && !onJob.has(u.id));
+      const head = '<h3 class="secth">Add units to this job</h3>';
+      if (!crew.length) { box.innerHTML = head + '<p class="muted">Put crew on this job first (above), then tick the units they will clean.</p>'; return; }
+      if (!(r.units || []).length) { box.innerHTML = head + '<p class="muted">This project has no units yet. Add them on the project Units tab first.</p>'; return; }
+      if (!avail.length) { box.innerHTML = head + '<p class="muted">Every unit on this project is already on this job.</p>'; return; }
+      box.innerHTML = head + `<p class="muted" style="margin:4px 0">Tick the units the crew on this job will clean. Each ticked unit is given to the crew already on the job.</p>
+        <div style="display:flex;gap:8px;margin-bottom:6px"><button class="btn small ghost" type="button" id="upAll">Select all</button><button class="btn small ghost" type="button" id="upNone">Clear</button></div>
+        <div style="max-height:260px;overflow:auto;border:1px solid #e2e8f0;border-radius:10px;padding:6px">${avail.map(u => `<label style="display:flex;gap:8px;align-items:center;padding:4px 2px;cursor:pointer"><input type="checkbox" data-pick="${u.id}"><span><b>${esc(u.unit_type || 'Unit')} ${esc(u.unit_number)}</b> <small class="muted">${esc([u.building, floorTxt(u.floor), u.area, u.room].filter(Boolean).join(' · '))}</small></span></label>`).join('')}</div>
+        <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn small" type="button" id="upGo">Add selected units to this job</button><small class="muted" id="upCount">0 selected</small></div>`;
+      const boxes = () => [...box.querySelectorAll('[data-pick]')];
+      const count = () => { const n = boxes().filter(b => b.checked).length; $('#upCount').textContent = n + ' selected'; };
+      boxes().forEach(b => b.onchange = count);
+      $('#upAll').onclick = () => { boxes().forEach(b => b.checked = true); count(); };
+      $('#upNone').onclick = () => { boxes().forEach(b => b.checked = false); count(); };
+      $('#upGo').onclick = async () => {
+        const ids = boxes().filter(b => b.checked).map(b => Number(b.dataset.pick));
+        if (!ids.length) return toast('Tick at least one unit first.', true);
+        try { const out = await api(`/api/admin/pm/projects/${v.project_id}/units/assign`, { method: 'POST', json: { visit_id: id, employee_ids: crew.map(x => x.id), unit_ids: ids } }); const n = (out.added || []).length + (out.updated || []).length, s = (out.skipped || []).length; toast(`${n} unit${n === 1 ? '' : 's'} given to the crew${s ? ', ' + s + ' skipped' : ''}`); re(); }
+        catch (e) { toast(e.message, true); }
+      };
+    })();
     if ($('#jCopyTrack')) $('#jCopyTrack').onclick = async () => { try { await navigator.clipboard.writeText(trackLink); toast('Link copied'); } catch { await askText('Client tracking link:', trackLink); } };
     if ($('#jSendTrack')) $('#jSendTrack').onclick = async () => { try { const r = await api(`/api/admin/visits/${id}/send-tracking`, { method: 'POST' }); toast(r.sent ? 'Link emailed to the client' : 'Could not send the email'); } catch (e) { toast(e.message, true); } };
     const re = () => { loadSchedule(); openJob(id); };
