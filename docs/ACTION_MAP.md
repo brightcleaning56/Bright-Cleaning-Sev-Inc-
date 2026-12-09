@@ -1,6 +1,6 @@
 # Admin action → destination map
 
-Generated from the code by `node tools/action-map.js` (2026-12-08). Do not edit by hand.
+Generated from the code by `node tools/action-map.js` (2026-12-09). Do not edit by hand.
 
 **379** button/form handlers that call the server or move the user somewhere · **527** server calls · **0** dangling (no matching route) · 541 admin API routes exist.
 
