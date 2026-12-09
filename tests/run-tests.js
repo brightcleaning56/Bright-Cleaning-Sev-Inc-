@@ -5087,6 +5087,33 @@ await check('Proposals', 'Customer view carries every line item (description, qu
       assert(te && te.break_minutes >= 0 && te.minutes >= 0, 'closed entry keeps its break minutes');
       const raw = Math.round((Date.parse(te.clock_out) - Date.parse(te.clock_in)) / 60000);
       assert(Math.abs(te.minutes + te.break_minutes - raw) <= 1, `paid + breaks = clocked (${te.minutes} + ${te.break_minutes} vs ${raw})`); }
+    // Restating break time on approved entries: preview, post, and a second run changes nothing.
+    let rid;
+    { const dbx = new Database(path.join(dataDir, 'brightclean.db'));
+      const te = dbx.prepare('SELECT id, employee_id, clock_in, clock_out FROM time_entries WHERE visit_id=? AND clock_out IS NOT NULL ORDER BY id DESC LIMIT 1').get(vid);
+      // A one-hour shift, so a 30-minute break fits inside it.
+      const inMs = Date.now() - 120 * 60000, outIso = new Date(Date.now() - 60 * 60000).toISOString(), inIso = new Date(inMs).toISOString();
+      const raw = 60;
+      // Make it an approved legacy entry: full clocked minutes, no stored break, and a 30-minute break inside the shift.
+      dbx.prepare('UPDATE employees SET hourly_rate=20 WHERE id=?').run(te.employee_id);
+      dbx.prepare("UPDATE time_entries SET clock_in=?, clock_out=?, approved_by='test', approved_at=?, labor_cost=NULL, break_minutes=NULL, minutes=?, overtime_minutes=0 WHERE id=?").run(inIso, outIso, new Date().toISOString(), raw, te.id);
+      dbx.prepare('DELETE FROM visit_breaks WHERE visit_id=? AND employee_id=?').run(vid, te.employee_id);
+      dbx.prepare('INSERT INTO visit_breaks(visit_id,employee_id,start_at,end_at) VALUES(?,?,?,?)').run(vid, te.employee_id, new Date(inMs + 10 * 60000).toISOString(), new Date(inMs + 40 * 60000).toISOString());
+      rid = te.id; dbx.close(); }
+    const pv = await req('GET', '/api/admin/time/restate-breaks', { token: T });
+    const pe = pv.status === 200 && (pv.data.entries || []).find(x => x.id === rid);
+    assert(pe && pe.break_minutes === 30 && pe.delta < 0, 'restatement preview shows the 30 minute break and a lower cost');
+    const ap = await req('POST', '/api/admin/time/restate-breaks', { token: T, json: { confirm: true } });
+    assert(ap.status === 200 && ap.data.restated >= 1, 'restatement posts the change');
+    { const dbx = new Database(path.join(dataDir, 'brightclean.db'));
+      const after = dbx.prepare('SELECT minutes, break_minutes, labor_cost FROM time_entries WHERE id=?').get(rid);
+      const led = dbx.prepare("SELECT COUNT(*) n FROM ledger_entries WHERE source='break-restatement' AND source_ref=?").get('break-restate:' + rid);
+      dbx.close();
+      assert(after.break_minutes === 30 && Math.abs(after.labor_cost - 20 * after.minutes / 60) < 0.02, `entry keeps the 30 minute break and its cost is on paid minutes (${after.labor_cost} for ${after.minutes} min at $20)`);
+      assert(led.n === 1, 'one ledger adjustment posted for the entry');
+    }
+    const again = await req('POST', '/api/admin/time/restate-breaks', { token: T, json: { confirm: true } });
+    assert(again.status === 200 && again.data.restated === 0, 'a second restatement changes nothing');
     // Crew hours report: every person's entries add up to their clocked hours, and weeks add up too.
     const chr = await req('GET', '/api/admin/reports/crew-hours?from=2020-01-01&to=2030-01-01', { token: T });
     assert(chr.status === 200 && Array.isArray(chr.data.employees) && chr.data.employees.length > 0, 'crew hours report lists people');

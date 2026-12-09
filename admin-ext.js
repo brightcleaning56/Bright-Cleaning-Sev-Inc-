@@ -308,6 +308,19 @@ module.exports = function mountAdminExt(app, ctx) {
   // labor rates until these are wired in as a separate, previewed change.
   const LABOR_DEFAULTS = { base_wage_per_hour: 20, payroll_burden_pct: 20, loaded_paid_hour_cost: 24, productive_utilization_pct: 80, productive_labor_hour_cost: 30, target_contribution_margin_pct: 30 };
   const laborGet = () => { try { const r = db.prepare("SELECT value FROM settings WHERE key='labor_assumptions'").get(); return { ...LABOR_DEFAULTS, ...(r ? JSON.parse(r.value) : {}) }; } catch { return { ...LABOR_DEFAULTS }; } };
+  // Unpaid breaks restated on approved time (owner only). GET previews the change; POST with {confirm:true} posts it.
+  // Each change is an adjusting ledger entry in the current period. Pay already sent out is not changed here.
+  app.get('/api/admin/time/restate-breaks', auth, (req, res) => {
+    if (roleOf(req.user && req.user.email) !== 'owner') return res.status(403).json({ error: 'Only the owner can restate break time.' });
+    res.json(require('./restate-breaks').restate(db, { dryRun: true }));
+  });
+  app.post('/api/admin/time/restate-breaks', auth, (req, res) => {
+    if (roleOf(req.user && req.user.email) !== 'owner') return res.status(403).json({ error: 'Only the owner can restate break time.' });
+    if (!(req.body || {}).confirm) return res.status(400).json({ error: 'Preview first, then confirm the restatement.' });
+    const out = require('./restate-breaks').restate(db, { dryRun: false, by: (req.user && req.user.email) || 'owner' });
+    logAction(req, 'restated break time', 'time', 0, `${out.restated} entries; cost down $${out.totals.cost_reduction}; paid hours down ${out.totals.paid_hours_removed}`);
+    res.json(out);
+  });
   app.get('/api/admin/labor-assumptions', auth, (req, res) => res.json({ labor: laborGet(), defaults: LABOR_DEFAULTS, can_change: ['owner', 'manager'].includes(roleOf(req.user && req.user.email)) }));
   app.put('/api/admin/labor-assumptions', auth, (req, res) => {
     if (!['owner', 'manager'].includes(roleOf(req.user && req.user.email))) return res.status(403).json({ error: 'Only an owner or manager can change labor assumptions.' });
