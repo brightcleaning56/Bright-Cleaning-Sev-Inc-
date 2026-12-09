@@ -159,7 +159,9 @@ module.exports = function mountPM(app, ctx) {
       tasks: db.prepare('SELECT * FROM project_tasks WHERE project_id=? ORDER BY approved DESC, sort, id').all(p.id), costs: db.prepare('SELECT * FROM project_costs WHERE project_id=? ORDER BY cost_date DESC, id DESC').all(p.id),
       updates: db.prepare('SELECT * FROM project_updates WHERE project_id=? ORDER BY id DESC').all(p.id), visits: q('SELECT * FROM visits WHERE project_id=? ORDER BY date, start_time', p.id).map(v => ({ ...v,
         // Each unit on the job with the crew it is given to, so the schedule shows who is working which unit.
-        units_now: db.prepare(`SELECT vu.unit_number, vu.status, (SELECT GROUP_CONCAT(e.name, ', ') FROM visit_unit_crew c JOIN employees e ON e.id=c.employee_id WHERE c.visit_unit_id=vu.id) AS crew FROM visit_units vu WHERE vu.visit_id=? ORDER BY vu.unit_number`).all(v.id) })),
+        units_now: db.prepare(`SELECT vu.unit_number, vu.status, (SELECT GROUP_CONCAT(e.name, ', ') FROM visit_unit_crew c JOIN employees e ON e.id=c.employee_id WHERE c.visit_unit_id=vu.id) AS crew FROM visit_units vu WHERE vu.visit_id=? ORDER BY vu.unit_number`).all(v.id),
+        // Crew actually on the job (dispatch). assigned_to is the work-order text, which defaults to the project manager, not the crew.
+        crew_now: db.prepare('SELECT e.name FROM visit_crew vc JOIN employees e ON e.id=vc.employee_id WHERE vc.visit_id=? ORDER BY e.name').all(v.id).map(r => r.name) })),
       // Messages about this project's jobs (crew and office), oldest first. Includes older messages tied only to a job on the project.
       messages: !canSeeCrewMsgs ? [] : q(`SELECT m.id, m.sender_role, m.body, m.visit_id, m.created_at, c.employee_id, e.name AS employee_name, v.title AS visit_title
         FROM conversation_messages m JOIN conversations c ON c.id=m.conversation_id LEFT JOIN employees e ON e.id=c.employee_id LEFT JOIN visits v ON v.id=m.visit_id
