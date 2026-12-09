@@ -14,7 +14,9 @@ function mondayOf(day) {
 }
 
 // shifts: [{ employee_id, name, payroll_id, rate, day, minutes, approved }]
-function totals(shifts) {
+// weekHours: the overtime threshold from settings (labor.thresholdHours). Defaults to 40 so the old call still works.
+function totals(shifts, weekHours) {
+  const WEEK = Number(weekHours) > 0 ? Number(weekHours) : WEEK_HOURS;
   const byWeek = {}, unapproved = {};
   for (const s of shifts) {
     if (!s.approved) { unapproved[s.employee_id] = (unapproved[s.employee_id] || 0) + 1; continue; }
@@ -26,8 +28,8 @@ function totals(shifts) {
   for (const w of Object.values(byWeek)) {
     const hours = w.minutes / 60;
     const r = out[w.employee_id] || (out[w.employee_id] = { employee_id: w.employee_id, name: w.name, payroll_id: w.payroll_id || '', rate: Number(w.rate) || 0, reg: 0, ot: 0 });
-    r.reg += Math.min(hours, WEEK_HOURS);
-    r.ot += Math.max(0, hours - WEEK_HOURS);
+    r.reg += Math.min(hours, WEEK);
+    r.ot += Math.max(0, hours - WEEK);
   }
   // A person with only unapproved shifts still gets a row, so the gap is visible.
   for (const id of Object.keys(unapproved)) if (!out[id]) {

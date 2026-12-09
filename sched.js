@@ -803,13 +803,18 @@ module.exports = function mountSched(app, ctx) {
   };
   // Labor cost of a job from the same time entries and hourly rates payroll uses, plus what the project has invoiced.
   const jobMoney = v => {
-    const rows = db.prepare('SELECT t.id, t.employee_id, t.clock_in, t.clock_out, t.minutes, t.labor_cost, COALESCE(t.labor_rate, e.hourly_rate) AS hourly_rate FROM time_entries t JOIN employees e ON e.id=t.employee_id WHERE t.visit_id=?').all(v.id);
-    let mins = 0, cost = 0, unpaidRate = 0;
+    const rows = db.prepare('SELECT t.id, t.employee_id, t.clock_in, t.clock_out, t.minutes, t.labor_cost, t.approved_by, COALESCE(t.labor_rate, e.hourly_rate) AS hourly_rate FROM time_entries t JOIN employees e ON e.id=t.employee_id WHERE t.visit_id=?').all(v.id);
+    let mins = 0, cost = 0, pendingMins = 0, pendingCost = 0, unpaidRate = 0;
     for (const r of rows) {
       const m = r.clock_out ? minutesBetween(r.clock_in, r.clock_out) : Number(r.minutes || 0);
-      mins += m;
-      const c = r.labor_cost != null ? Number(r.labor_cost) : require('./labor').costOf(db, { id: r.id, employee_id: r.employee_id, clock_in: r.clock_in, minutes: m, rate: r.hourly_rate }).cost;
-      cost += c;
+      // Approved time is the job's labor (same figure as the ledger). Unapproved time is shown on its own, not in the approved total.
+      if (r.approved_by) {
+        mins += m;
+        cost += r.labor_cost != null ? Number(r.labor_cost) : require('./labor').costOf(db, { id: r.id, employee_id: r.employee_id, clock_in: r.clock_in, minutes: m, rate: r.hourly_rate }).cost;
+      } else {
+        pendingMins += m;
+        pendingCost += require('./labor').costOf(db, { id: r.id, employee_id: r.employee_id, clock_in: r.clock_in, minutes: m, rate: r.hourly_rate }).cost;
+      }
       // Time with no hourly rate on the employee costs $0 here, so flag it rather than let it pass as free labor.
       if (m > 0 && !(Number(r.hourly_rate) > 0)) unpaidRate++;
     }
@@ -826,6 +831,7 @@ module.exports = function mountSched(app, ctx) {
     const unitValueR = Math.round(unitValue * 100) / 100;
     return {
       hours: Math.round(mins / 6) / 10, labor_cost: laborCost, project_invoiced: Math.round(invoiced * 100) / 100, has_project: !!v.project_id,
+      pending_hours: Math.round(pendingMins / 6) / 10, pending_labor_cost: Math.round(pendingCost * 100) / 100,
       unit_value: unitValueR, units_done: unitsDone, units_unpriced: unitsUnpriced,
       // Labor only: payroll burden is not in this figure yet (set on the Accounting page).
       profit_before_burden: Math.round((unitValueR - laborCost) * 100) / 100,

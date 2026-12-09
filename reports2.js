@@ -90,18 +90,25 @@ module.exports = function mountReports2(app, ctx) {
     const rows = db.prepare(`SELECT t.*, e.name, COALESCE(t.labor_rate, e.hourly_rate) AS hourly_rate, e.max_week_hours, p.name project_name FROM time_entries t JOIN employees e ON e.id=t.employee_id LEFT JOIN projects p ON p.id=t.project_id WHERE t.clock_out IS NOT NULL AND t.clock_in >= ? AND t.clock_in < ?`).all(...require('./bizdate').window(from, to));
     const wk = d => { const x = new Date(d.slice(0, 10) + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() - ((x.getUTCDay() + 6) % 7)); return x.toISOString().slice(0, 10); };
     const emp = {}, proj = {}, weeks = {};
+    // Cost counts approved time only, priced the same way the ledger prices it (stored cost, with the overtime premium).
+    // Pending time is shown as hours so it can be seen, but it is not in any cost.
+    const LB = require('./labor'), WEEK = LB.thresholdHours(db);
     for (const t of rows) {
-      const h = (t.minutes || 0) / 60, c = h * (t.hourly_rate || 0);
+      const h = (t.minutes || 0) / 60;
       const e = emp[t.employee_id] = emp[t.employee_id] || { name: t.name, hours: 0, cost: 0, approved_hours: 0, pending_hours: 0, overtime_hours: 0 };
-      e.hours += h; e.cost += c; if (t.approved_by) e.approved_hours += h; else e.pending_hours += h;
-      const k = `${t.employee_id}|${wk(t.clock_in)}`; weeks[k] = weeks[k] || { emp: t.employee_id, h: 0, max: t.max_week_hours || 40 }; weeks[k].h += h;
-      const pk = t.project_name || 'Not tied to a project'; const p = proj[pk] = proj[pk] || { project: pk, hours: 0, cost: 0 }; p.hours += h; p.cost += c;
+      e.hours += h; if (t.approved_by) e.approved_hours += h; else e.pending_hours += h;
+      const k = `${t.employee_id}|${wk(t.clock_in)}`; weeks[k] = weeks[k] || { emp: t.employee_id, h: 0 }; weeks[k].h += h;
+      const pk = t.project_name || 'Not tied to a project'; const p = proj[pk] = proj[pk] || { project: pk, hours: 0, cost: 0 }; p.hours += h;
+      if (t.approved_by) {
+        const c = t.labor_cost != null ? Number(t.labor_cost) : LB.costOf(db, { id: t.id, employee_id: t.employee_id, clock_in: t.clock_in, minutes: t.minutes, rate: t.hourly_rate }).cost;
+        e.cost += c; p.cost += c;
+      }
     }
-    for (const w of Object.values(weeks)) if (w.h > w.max) emp[w.emp].overtime_hours += w.h - w.max;
+    for (const w of Object.values(weeks)) if (w.h > WEEK) emp[w.emp].overtime_hours += w.h - WEEK;
     const E = Object.values(emp).map(e => ({ ...e, hours: r2(e.hours), cost: r2(e.cost), approved_hours: r2(e.approved_hours), pending_hours: r2(e.pending_hours), overtime_hours: r2(e.overtime_hours) })).sort((a, b) => b.hours - a.hours);
     return { from, to, employees: E, projects: Object.values(proj).map(p => ({ ...p, hours: r2(p.hours), cost: r2(p.cost) })).sort((a, b) => b.hours - a.hours),
       totals: { hours: r2(E.reduce((s, e) => s + e.hours, 0)), cost: r2(E.reduce((s, e) => s + e.cost, 0)), pending_hours: r2(E.reduce((s, e) => s + e.pending_hours, 0)), overtime_hours: r2(E.reduce((s, e) => s + e.overtime_hours, 0)) },
-      basis: 'From crew check-in/out and manager time entries. Cost = hours × each employee\'s hourly rate. Overtime = hours above each employee\'s weekly limit, per week.' };
+      basis: 'From crew check-in/out and manager time entries. Cost counts approved time only, at each employee\'s rate in force, with the overtime premium (the same figure the ledger uses). Pending hours are shown but not costed. Overtime = hours above the company weekly threshold (Accounting settings), per week.' };
   }
 
   // Revenue and costs by month, using the same rules as finance(). The period totals are returned too, so the
