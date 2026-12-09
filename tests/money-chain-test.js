@@ -103,7 +103,8 @@ const check = (what, ok, detail = '') => { results.push(ok); console.log(`${ok ?
 
     // 6. Job cost: invoiced, collected and contract-basis figures on the project.
     const jc = (await api('GET', `/api/admin/projects/${proj.id}/job-cost`, null, T)).d;
-    check('Job cost shows invoiced as 402.80 (tax included)', cents(jc.actual && jc.actual.invoiced) === billed, JSON.stringify(jc.actual && jc.actual.invoiced));
+    // Revenue excludes sales tax; the tax is shown separately, and together they make the billed amount.
+    check('Job cost shows invoiced as revenue without sales tax, tax shown separately', cents(jc.actual && jc.actual.invoiced) + cents(jc.actual && jc.actual.sales_tax_invoiced) === billed && cents(jc.actual && jc.actual.sales_tax_invoiced) > 0, JSON.stringify({ invoiced: jc.actual && jc.actual.invoiced, tax: jc.actual && jc.actual.sales_tax_invoiced }));
     check('Job cost shows collected as 302.80 after the refund', cents(jc.actual && jc.actual.collected) === paidNow, JSON.stringify(jc.actual && jc.actual.collected));
     check('Job cost contract-basis value equals the proposal total', cents(jc.actual && jc.actual.contract_basis_value) === priceCents, JSON.stringify(jc.actual && jc.actual.contract_basis_value));
     check('Job cost does not present contract-basis profit as earned profit', jc.actual && jc.actual.earned_revenue === null);

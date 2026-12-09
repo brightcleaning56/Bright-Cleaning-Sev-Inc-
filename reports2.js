@@ -105,10 +105,15 @@ module.exports = function mountReports2(app, ctx) {
       }
     }
     for (const w of Object.values(weeks)) if (w.h > WEEK) emp[w.emp].overtime_hours += w.h - WEEK;
-    const E = Object.values(emp).map(e => ({ ...e, hours: r2(e.hours), cost: r2(e.cost), approved_hours: r2(e.approved_hours), pending_hours: r2(e.pending_hours), overtime_hours: r2(e.overtime_hours) })).sort((a, b) => b.hours - a.hours);
+    // Burden is what the ledger actually posted for each approved entry (a job cost or unassigned time), so a later rate change cannot restate it.
+    const burdenRefs = {};
+    for (const t of rows) if (t.approved_by) { const ref = t.cost_id ? 'burden:project-cost:' + t.cost_id : (!t.project_id ? 'burden:time:' + t.id : null); if (ref) { burdenRefs[ref] = t.employee_id; } }
+    const posted = require('./job-cost').burdenNetByRef(db, Object.keys(burdenRefs));
+    for (const [ref, empId] of Object.entries(burdenRefs)) if (posted[ref]) emp[empId].burden_posted = (emp[empId].burden_posted || 0) + posted[ref];
+    const E = Object.values(emp).map(e => ({ ...e, hours: r2(e.hours), cost: r2(e.cost), burden_posted: r2(e.burden_posted || 0), approved_hours: r2(e.approved_hours), pending_hours: r2(e.pending_hours), overtime_hours: r2(e.overtime_hours) })).sort((a, b) => b.hours - a.hours);
     return { from, to, employees: E, projects: Object.values(proj).map(p => ({ ...p, hours: r2(p.hours), cost: r2(p.cost) })).sort((a, b) => b.hours - a.hours),
-      totals: { hours: r2(E.reduce((s, e) => s + e.hours, 0)), cost: r2(E.reduce((s, e) => s + e.cost, 0)), pending_hours: r2(E.reduce((s, e) => s + e.pending_hours, 0)), overtime_hours: r2(E.reduce((s, e) => s + e.overtime_hours, 0)) },
-      basis: 'From crew check-in/out and manager time entries. Cost counts approved time only, at each employee\'s rate in force, with the overtime premium (the same figure the ledger uses). Pending hours are shown but not costed. Overtime = hours above the company weekly threshold (Accounting settings), per week.' };
+      totals: { hours: r2(E.reduce((s, e) => s + e.hours, 0)), cost: r2(E.reduce((s, e) => s + e.cost, 0)), burden_posted: r2(E.reduce((s, e) => s + e.burden_posted, 0)), pending_hours: r2(E.reduce((s, e) => s + e.pending_hours, 0)), overtime_hours: r2(E.reduce((s, e) => s + e.overtime_hours, 0)) },
+      basis: 'From crew check-in/out and manager time entries. Cost counts approved time only, at each employee\'s rate in force, with the overtime premium (the same figure the ledger uses). Burden is the amount posted to the ledger for that time, not the current rate. Pending hours are shown but not costed. Overtime = hours above the company weekly threshold (Accounting settings), per week.' };
   }
 
   // Revenue and costs by month, using the same rules as finance(). The period totals are returned too, so the

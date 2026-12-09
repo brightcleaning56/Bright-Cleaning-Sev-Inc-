@@ -43,6 +43,29 @@ function pendingFor(db, projectId) {
   return { bills: r2(bills), labor: r2(laborCost), labor_hours: r2(laborMinutes / 60), total: r2(bills + laborCost) };
 }
 
+// Labor burden actually posted to the ledger for this job's labor (Dr 5000 on each burden entry, reversals included).
+// Read from the ledger, not from the current rate, so a later rate change cannot restate past job cost.
+// Net labor burden on the ledger for each burden reference (e.g. 'burden:project-cost:12'), reversals included, in dollars.
+function burdenNetByRef(db, refs) {
+  const out = {};
+  if (!refs.length || !hasTable(db, 'ledger_entries') || !hasTable(db, 'ledger_lines')) return out;
+  const orig = db.prepare(`SELECT id, source_ref FROM ledger_entries WHERE source='burden' AND source_ref IN (${refs.map(() => '?').join(',')})`).all(...refs);
+  if (!orig.length) return out;
+  const refOf = new Map(orig.map(r => [r.id, r.source_ref]));
+  const rev = db.prepare(`SELECT id, reverses_id FROM ledger_entries WHERE reverses_id IN (${orig.map(() => '?').join(',')})`).all(...orig.map(r => r.id));
+  for (const r of rev) refOf.set(r.id, refOf.get(r.reverses_id));
+  const ids = [...refOf.keys()];
+  const lines = db.prepare(`SELECT entry_id, debit_cents, credit_cents FROM ledger_lines WHERE account_code IN ('5000','6100') AND entry_id IN (${ids.map(() => '?').join(',')})`).all(...ids);
+  for (const l of lines) { const ref = refOf.get(l.entry_id); out[ref] = (out[ref] || 0) + (Number(l.debit_cents) || 0) - (Number(l.credit_cents) || 0); }
+  for (const k of Object.keys(out)) out[k] = r2(out[k] / 100);
+  return out;
+}
+function burdenPostedFor(db, projectId) {
+  if (!hasTable(db, 'project_costs')) return 0;
+  const refs = db.prepare('SELECT id FROM project_costs WHERE project_id=?').all(Number(projectId)).map(r => 'burden:project-cost:' + r.id);
+  return r2(Object.values(burdenNetByRef(db, refs)).reduce((s, v) => s + v, 0));
+}
+
 function jobCostReport(db, projectId) {
   const p = db.prepare('SELECT * FROM projects WHERE id=?').get(Number(projectId));
   if (!p) return null;
@@ -67,6 +90,9 @@ function jobCostReport(db, projectId) {
     byAccount['5000'].amount += unposted;
   }
   const lines = Object.values(byAccount).map(l => ({ ...l, amount: r2(l.amount) })).sort((a, b) => a.code.localeCompare(b.code));
+  // Burden as posted: it sits in the job cost only where the ledger has it, so job cost agrees with the ledger.
+  const burdenPosted = burdenPostedFor(db, p.id);
+  if (burdenPosted) lines.push({ code: '5000', name: 'Labor burden (as posted)', amount: burdenPosted, burden: true });
   const actualCost = r2(lines.reduce((s, l) => s + l.amount, 0));
 
   // Contract value: the contract on the project, when one is linked.
@@ -92,11 +118,12 @@ function jobCostReport(db, projectId) {
   // Burden rate (zero until the owner sets it), and what the project has invoiced and collected (issued invoices only, not drafts or voids).
   let burdenRate = 0;
   try { const r = db.prepare("SELECT value FROM settings WHERE key='ledger_burden_pct'").get(); burdenRate = Number(r && r.value) || 0; } catch { /* no settings yet */ }
-  let invoicedTotal = null, collectedTotal = null;
+  // Invoiced is revenue: the invoice amount without sales tax (the ledger posts tax to 2100, not revenue). Sales tax is shown beside it.
+  let invoicedTotal = null, collectedTotal = null, salesTaxTotal = null;
   if (hasTable(db, 'invoices')) {
-    const t = db.prepare(`SELECT COALESCE(SUM(amount + COALESCE(tax_amount,0)),0) inv, COALESCE(SUM(COALESCE(paid_amount,0)),0) paid
+    const t = db.prepare(`SELECT COALESCE(SUM(amount),0) inv, COALESCE(SUM(COALESCE(tax_amount,0)),0) tax, COALESCE(SUM(COALESCE(paid_amount,0)),0) paid
       FROM invoices WHERE project_id=? AND status NOT IN ('Draft','Void')`).get(p.id);
-    invoicedTotal = r2(t.inv); collectedTotal = r2(t.paid);
+    invoicedTotal = r2(t.inv); salesTaxTotal = r2(t.tax); collectedTotal = r2(t.paid);
   }
   const price = contractValue != null ? contractValue : budgetPrice;
   const priceSource = contractValue != null ? 'contract' : (budgetPrice != null ? 'estimate (no contract linked)' : null);
@@ -111,12 +138,13 @@ function jobCostReport(db, projectId) {
       contract_basis_margin_pct: price > 0 ? r2((price - actualCost) / price * 100) : null,
       overhead_rate_pct: overheadPct, allocated_overhead: allocatedOverhead, contract_basis_profit_after_overhead: price != null ? r2(price - actualCost - allocatedOverhead) : null,
       earned_revenue: null, earned_revenue_note: 'Not calculated: the revenue-recognition policy (percent complete or milestone) is not approved yet.',
-      invoiced: invoicedTotal, collected: collectedTotal,
+      invoiced: invoicedTotal, sales_tax_invoiced: salesTaxTotal, invoiced_note: 'Revenue: invoice amounts without sales tax. Sales tax is owed to the state, not earned.', collected: collectedTotal,
       pending: { ...pendingFor(db, p.id), note: 'Waiting for approval. Not in the cost above until approved.' },
       unposted_labor: r2(unposted), unposted_labor_hours: r2(unpostedMinutes / 60), contract_note: contractNote },
     cost_by_account: lines,
     gaps: [
       burdenRate > 0 ? null : 'Labor burden is not added: the owner has not set a burden rate (Rates and thresholds).',
+      burdenRate > 0 && unposted ? 'Burden on approved time not yet posted to a job cost is added when that cost posts.' : null,
       'Overtime is included: approved hours over the weekly threshold are costed at 1.5 times the rate when the time is approved.',
       'Task-level budgets and cost are on the task costs report for this project.',
       'Overhead is allocated at the estimate rate on actual cost, shown separately, and is not posted.',
@@ -134,4 +162,4 @@ function mount(app, ctx) {
   });
 }
 
-module.exports = { jobCostReport, pendingFor, accountFor, CATEGORY_ACCOUNT, mount };
+module.exports = { jobCostReport, pendingFor, accountFor, burdenNetByRef, CATEGORY_ACCOUNT, mount };

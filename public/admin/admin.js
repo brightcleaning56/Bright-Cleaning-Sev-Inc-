@@ -3079,13 +3079,13 @@
   async function rpPayroll(from, to) {
     const [lab, rates, ch] = await Promise.all([api(`/api/admin/reports/labor?from=${from}&to=${to}`), api('/api/admin/ledger/rates'), api(`/api/admin/reports/crew-hours?from=${from}&to=${to}`)]);
     const burden = Number((rates.rates || []).find(r => r.key === 'ledger_burden_pct')?.value) || 0;
-    // Cost is approved time only, with the overtime premium. The rate is that cost over the approved hours it covers.
+    // Cost is approved time only, with the overtime premium. Burden is what the ledger posted for that time, so a later rate change does not restate it.
     const emps = (lab.employees || []).map(e => {
-      const appr = Number(e.approved_hours) || 0, ot = Number(e.overtime_hours) || 0, direct = Number(e.cost) || 0;
-      return { name: e.name, reg: Math.max(0, Math.round((appr - ot) * 100) / 100), ot, rate: appr > 0 ? Math.round(direct / appr * 100) / 100 : 0, direct, burden: Math.round(direct * burden) / 100, total: Math.round((direct + direct * burden / 100) * 100) / 100 };
+      const appr = Number(e.approved_hours) || 0, ot = Number(e.overtime_hours) || 0, direct = Number(e.cost) || 0, bur = Number(e.burden_posted) || 0;
+      return { name: e.name, reg: Math.max(0, Math.round((appr - ot) * 100) / 100), ot, rate: appr > 0 ? Math.round(direct / appr * 100) / 100 : 0, direct, burden: Math.round(bur * 100) / 100, total: Math.round((direct + bur) * 100) / 100 };
     });
     const direct = rpSum(emps, 'direct'), bur = rpSum(emps, 'burden'), total = direct + bur, otHrs = rpSum(emps, 'ot');
-    const kpis = rpKpi('team', 'green', 'Total payroll', money(direct), 'approved hours at each rate, overtime at 1.5×') + rpKpi('percent', 'amber', 'Labor burden', money(bur), `${burden}% of payroll`) + rpKpi('clock', 'blue', 'Overtime hours', String(Math.round(otHrs * 100) / 100), `over ${ch.threshold_hours || 40} hours a week`) + rpKpi('layers', 'navy', 'Total labor cost', money(total), '');
+    const kpis = rpKpi('team', 'green', 'Total payroll', money(direct), 'approved hours at each rate, overtime at 1.5×') + rpKpi('percent', 'amber', 'Labor burden', money(bur), burden ? `posted to the ledger (rate now ${burden}%)` : 'posted to the ledger') + rpKpi('clock', 'blue', 'Overtime hours', String(Math.round(otHrs * 100) / 100), `over ${ch.threshold_hours || 40} hours a week`) + rpKpi('layers', 'navy', 'Total labor cost', money(total), '');
     // Each crew member's hours, with the weeks and every entry behind them. Breaks are shown, not deducted, until the owner decides.
     const crewRows = (ch.employees || []).map(e => {
       const weeks = (e.weeks || []).map(w => `<tr class="sub"><td>Week of ${esc(w.week_start)}</td><td class="num">${esc(w.hours)}</td><td class="num">${esc(w.approved_hours)}</td><td class="num">${esc(w.pending_hours)}</td><td class="num">${esc(w.overtime_hours)}</td><td></td><td></td><td></td></tr>`).join('');
@@ -3102,7 +3102,7 @@
       <div class="card"><div class="rpsec"><h3>Crew hours by person</h3><span class="muted">Each person's weeks and entries are listed under their name. Breaks are unpaid and come off paid hours. Overtime is over ${esc(ch.threshold_hours || 40)} hours a week.</span></div>
         ${rpTable(['Person', 'Clocked hrs', 'Approved hrs', 'Not approved hrs', 'Overtime hrs', 'Breaks hrs', 'Jobs', 'Approved cost'], crewRows || '<tr><td colspan="8" class="muted">No time entries in this period.</td></tr>', 'crew')}
       </div>
-      <p class="muted rpnote">${esc(lab.basis || '')}${burden ? '' : ' Labor burden is 0% in Settings, so no burden is added.'}</p>`;
+      <p class="muted rpnote">${esc(lab.basis || '')}${bur ? '' : ' No labor burden is posted to the ledger for this period.'}</p>`;
     const csv = [['Employee', 'Regular hours', 'OT hours', 'Pay rate', 'Direct cost', 'Burden', 'Total cost']];
     emps.forEach(e => csv.push([e.name, e.reg, e.ot, e.rate, e.direct, e.burden, e.total]));
     return { title: 'Financial Reports', sub: 'Labor costs, burden, and overtime', kpis, body, csv, file: `payroll-${from}-${to}.csv` };
