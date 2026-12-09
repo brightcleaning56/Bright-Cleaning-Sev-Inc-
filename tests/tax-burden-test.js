@@ -12,7 +12,7 @@ db.exec(`
   CREATE TABLE payments(id INTEGER PRIMARY KEY, invoice_id INTEGER, amount REAL, received_at TEXT);
   CREATE TABLE project_costs(id INTEGER PRIMARY KEY, project_id INTEGER, category TEXT, description TEXT, amount REAL, cost_date TEXT, created_at TEXT);
   CREATE TABLE employees(id INTEGER PRIMARY KEY, name TEXT, hourly_rate REAL);
-  CREATE TABLE time_entries(id INTEGER PRIMARY KEY, employee_id INTEGER, project_id INTEGER, clock_in TEXT, minutes INTEGER, approved_by TEXT, cost_id INTEGER);
+  CREATE TABLE time_entries(id INTEGER PRIMARY KEY, employee_id INTEGER, project_id INTEGER, clock_in TEXT, minutes INTEGER, approved_by TEXT, cost_id INTEGER, approved_at TEXT);
   CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
 `);
 L.seedChart(db);
@@ -51,13 +51,15 @@ assert.strictEqual(setTax(1, 9999).code, 409, 'tax refused after the invoice is 
 console.log('ok - tax is refused once the invoice is on the ledger');
 
 // Labor burden: off by default, then 10% of the labor posted.
-db.prepare("INSERT INTO project_costs VALUES(1,1,'Labor','Crew',12000,'2026-11-22',NULL)").run();
-db.prepare("INSERT INTO project_costs VALUES(2,1,'Materials','Supplies',2000,'2026-11-22',NULL)").run();
+db.prepare("INSERT INTO project_costs VALUES(1,1,'Labor','Crew',12000,'2026-11-22','2026-11-22T12:00:00Z')").run();
+db.prepare("INSERT INTO project_costs VALUES(2,1,'Materials','Supplies',2000,'2026-11-22','2026-11-22T12:00:00Z')").run();
 db.prepare("INSERT INTO employees VALUES(1,'Pat',20)").run();
-db.prepare("INSERT INTO time_entries VALUES(1,1,NULL,'2026-11-23T08:00:00Z',600,'owner',NULL)").run();
+db.prepare("INSERT INTO time_entries VALUES(1,1,NULL,'2026-11-23T08:00:00Z',600,'owner',NULL,'2026-11-23T09:00:00Z')").run();
 const off = E.syncRecorded(db);
 assert.strictEqual(off.burden_posted, 0, 'no burden while the setting is absent');
 db.prepare("INSERT INTO settings VALUES('ledger_burden_pct','10',NULL)").run();
+// Burden applies only to labor posted from the moment the rate was saved; this rate was saved before the labor above.
+db.prepare("INSERT INTO settings VALUES('ledger_burden_from','2026-01-01T00:00:00.000Z',NULL)").run();
 const on = E.syncRecorded(db);
 assert.strictEqual(on.burden_posted, 2, 'burden posts for job labor and unassigned time');
 tb = L.trialBalance(db);
