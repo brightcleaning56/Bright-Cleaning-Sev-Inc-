@@ -424,7 +424,8 @@ module.exports = function mountPM(app, ctx) {
     if (p.billing_invoice_id && db.prepare("SELECT 1 FROM invoices WHERE id=? AND status<>'Void'").get(p.billing_invoice_id)) return { existed: true, id: p.billing_invoice_id };
     const k = contractOf(p);
     // Everything billed against this contract across all its projects (drafts included), so two projects cannot each bill the full value.
-    const billed = k ? db.prepare("SELECT COALESCE(SUM(i.amount+COALESCE(i.tax_amount,0)),0) v FROM invoices i JOIN projects pj ON pj.id=i.project_id WHERE pj.contract_id=? AND i.status<>'Void'").get(k.id).v : db.prepare("SELECT COALESCE(SUM(amount),0) v FROM invoices WHERE project_id=? AND status<>'Void'").get(p.id).v;
+    // The contract value is the services price, so sales tax is not counted against it.
+    const billed = k ? db.prepare("SELECT COALESCE(SUM(i.amount),0) v FROM invoices i JOIN projects pj ON pj.id=i.project_id WHERE pj.contract_id=? AND i.status<>'Void'").get(k.id).v : db.prepare("SELECT COALESCE(SUM(amount),0) v FROM invoices WHERE project_id=? AND status<>'Void'").get(p.id).v;
     const due = Math.round(((k ? Number(k.value) : 0) - billed) * 100) / 100;
     if (!(due > 0)) return { none: true, reason: k ? 'The contract value is already fully invoiced.' : 'There is no contract value to bill. Create the invoice manually.' };
     const y = new Date().getFullYear(), mx = db.prepare('SELECT invoice_number FROM invoices WHERE invoice_number LIKE ?').all(`BC-${y}-%`).reduce((m, r) => Math.max(m, Number(String(r.invoice_number).split('-')[2]) || 0), 0);

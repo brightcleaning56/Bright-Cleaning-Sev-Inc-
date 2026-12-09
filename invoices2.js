@@ -24,9 +24,9 @@ module.exports = function mountInvoices(app, ctx) {
   function contractCheck(inv) {
     const k = contractFor(inv); if (!k || !(k.value > 0)) return { contract: k, ok: true };
     // Only invoices that have gone out (or been paid) count against the contract. Drafts do not block each other; each send is checked against what is already sent.
-    const billed = db.prepare("SELECT COALESCE(SUM(i.amount+COALESCE(i.tax_amount,0)),0) v FROM invoices i JOIN projects p ON p.id=i.project_id WHERE p.contract_id=? AND i.status NOT IN ('Void','Draft') AND i.id<>?").get(k.id, inv.id).v;
-    // This invoice's own tax counts too, the same way the other invoices' tax does above.
-    const total = Math.round((billed + Number(inv.amount || 0) + Number(inv.tax_amount || 0)) * 100) / 100;
+    // The contract value is the services price: sales tax is not counted against it, on this invoice or the others.
+    const billed = db.prepare("SELECT COALESCE(SUM(i.amount),0) v FROM invoices i JOIN projects p ON p.id=i.project_id WHERE p.contract_id=? AND i.status NOT IN ('Void','Draft') AND i.id<>?").get(k.id, inv.id).v;
+    const total = Math.round((billed + Number(inv.amount || 0)) * 100) / 100;
     return { contract: k, billed_other: billed, total, ok: total <= k.value + 0.005 };
   }
   // Services billed: one row per service line; falls back to the description for older invoices.
