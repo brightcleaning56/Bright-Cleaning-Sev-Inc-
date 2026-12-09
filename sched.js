@@ -363,7 +363,9 @@ module.exports = function mountSched(app, ctx) {
     const [winStart, winEnd] = require('./bizdate').window(from, to);
     const rows = db.prepare(`SELECT t.*, e.name, COALESCE(t.labor_rate, e.hourly_rate) AS hourly_rate, v.title visit_title, p.name project_name FROM time_entries t JOIN employees e ON e.id=t.employee_id LEFT JOIN visits v ON v.id=t.visit_id LEFT JOIN projects p ON p.id=t.project_id
       WHERE t.clock_in >= ? AND t.clock_in < ? ORDER BY t.clock_in DESC`).all(winStart, winEnd).map(t => ({ ...t, cost: Math.round(require('./labor').storedCost(t) * 100) / 100 }));
-    res.json({ entries: rows, totals: { minutes: rows.reduce((s, t) => s + (t.minutes || 0), 0), cost: Math.round(rows.reduce((s, t) => s + t.cost, 0) * 100) / 100, open: rows.filter(t => !t.clock_out).length, unapproved: rows.filter(t => t.clock_out && !t.approved_by).length } });
+    // Labor cost counts approved time only, the same rule as the Labor report and the ledger; unapproved cost is shown separately.
+    const approvedCost = rows.filter(t => t.approved_by).reduce((s, t) => s + t.cost, 0), pendingCost = rows.filter(t => t.clock_out && !t.approved_by).reduce((s, t) => s + t.cost, 0);
+    res.json({ entries: rows, totals: { minutes: rows.reduce((s, t) => s + (t.minutes || 0), 0), cost: Math.round(approvedCost * 100) / 100, pending_cost: Math.round(pendingCost * 100) / 100, open: rows.filter(t => !t.clock_out).length, unapproved: rows.filter(t => t.clock_out && !t.approved_by).length } });
   });
   app.post('/api/admin/time', auth, (req, res) => {
     const b = req.body || {}, e = getEmp(b.employee_id); if (!e) return res.status(400).json({ error: 'Choose an employee.' });
