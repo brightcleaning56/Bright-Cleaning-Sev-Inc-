@@ -435,6 +435,15 @@ module.exports = function mountSched(app, ctx) {
     logAction(req, 'corrected time', 'employee', t.employee_id, `entry ${t.id}: ${t.clock_in} – ${t.clock_out} → ${sIso} – ${eIso} (${reason})`);
     res.json({ ok: true, minutes });
   });
+  // Correct APPROVED time (owner only): the entry is not reopened; the cost change is posted to the ledger in the current period.
+  app.post('/api/admin/time/:id/adjust', auth, (req, res) => {
+    if (roleOf(req) !== 'owner') return res.status(403).json({ error: 'Only the owner can correct approved time.' });
+    const b = req.body || {}, reason = clean(b.reason, 300);
+    const out = require('./adjust-time').correctApproved(db, { id: req.params.id, clock_in: b.clock_in, clock_out: b.clock_out, reason, by: who(req) });
+    if (out.error) return res.status(out.status).json({ error: out.error });
+    logAction(req, 'corrected approved time', 'employee', null, `entry ${req.params.id}: cost ${out.old_cost} → ${out.new_cost} (${reason})`);
+    res.json(out);
+  });
 
   // ---------- Crew page (per-employee private link) ----------
   const crewAuth = (req, res) => {
