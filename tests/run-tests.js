@@ -5078,6 +5078,8 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     assert(tm && typeof tm.on_site_minutes === 'number' && tm.break_minutes >= 0, 'office should see time on site and breaks');
     const mo = (await req('GET', `/api/admin/visits/${vid}/photos`, { token: T })).data.money;
     assert(mo && typeof mo.labor_cost === 'number' && typeof mo.hours === 'number' && mo.has_project === false, 'office should see labor cost for the job');
+    assert(typeof mo.unit_value === 'number' && typeof mo.units_done === 'number' && typeof mo.entries_without_rate === 'number', 'job money shows approved unit value and missing-rate count');
+    assert(Math.abs(mo.profit_before_burden - (mo.unit_value - mo.labor_cost)) < 0.01, 'job result is approved unit value minus labor');
     assert(s3.data.photos.length === 0, 'no photos before approval');
     assert((await req('GET', `/api/track/${tok}/photos/1`)).status === 404, 'photos stay hidden before approval');
   });

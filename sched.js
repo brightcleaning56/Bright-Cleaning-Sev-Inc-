@@ -804,11 +804,33 @@ module.exports = function mountSched(app, ctx) {
   // Labor cost of a job from the same time entries and hourly rates payroll uses, plus what the project has invoiced.
   const jobMoney = v => {
     const rows = db.prepare('SELECT t.id, t.employee_id, t.clock_in, t.clock_out, t.minutes, t.labor_cost, COALESCE(t.labor_rate, e.hourly_rate) AS hourly_rate FROM time_entries t JOIN employees e ON e.id=t.employee_id WHERE t.visit_id=?').all(v.id);
-    let mins = 0, cost = 0;
-    for (const r of rows) { const m = r.clock_out ? minutesBetween(r.clock_in, r.clock_out) : Number(r.minutes || 0); mins += m; cost += r.labor_cost != null ? Number(r.labor_cost) : require('./labor').costOf(db, { id: r.id, employee_id: r.employee_id, clock_in: r.clock_in, minutes: m, rate: r.hourly_rate }).cost; }
+    let mins = 0, cost = 0, unpaidRate = 0;
+    for (const r of rows) {
+      const m = r.clock_out ? minutesBetween(r.clock_in, r.clock_out) : Number(r.minutes || 0);
+      mins += m;
+      const c = r.labor_cost != null ? Number(r.labor_cost) : require('./labor').costOf(db, { id: r.id, employee_id: r.employee_id, clock_in: r.clock_in, minutes: m, rate: r.hourly_rate }).cost;
+      cost += c;
+      // Time with no hourly rate on the employee costs $0 here, so flag it rather than let it pass as free labor.
+      if (m > 0 && !(Number(r.hourly_rate) > 0)) unpaidRate++;
+    }
     let invoiced = 0;
     if (v.project_id) { try { invoiced = db.prepare("SELECT COALESCE(SUM(amount),0) s FROM invoices WHERE project_id=? AND status NOT IN ('Draft','Void')").get(v.project_id).s || 0; } catch { invoiced = 0; } }
-    return { hours: Math.round(mins / 6) / 10, labor_cost: Math.round(cost * 100) / 100, project_invoiced: Math.round(invoiced * 100) / 100, has_project: !!v.project_id };
+    // What this job's finished units are worth at their prices (approved units only). Per job, unlike the project invoices.
+    let unitValue = 0, unitsDone = 0, unitsUnpriced = 0;
+    try {
+      const u = db.prepare("SELECT vu.status, COALESCE(vu.price, pu.price) AS price FROM visit_units vu LEFT JOIN project_units pu ON pu.id=vu.project_unit_id WHERE vu.visit_id=? AND vu.status='Done'").all(v.id);
+      unitsDone = u.length;
+      for (const x of u) { if (x.price != null) unitValue += Number(x.price) || 0; else unitsUnpriced++; }
+    } catch { unitValue = 0; }
+    const laborCost = Math.round(cost * 100) / 100;
+    const unitValueR = Math.round(unitValue * 100) / 100;
+    return {
+      hours: Math.round(mins / 6) / 10, labor_cost: laborCost, project_invoiced: Math.round(invoiced * 100) / 100, has_project: !!v.project_id,
+      unit_value: unitValueR, units_done: unitsDone, units_unpriced: unitsUnpriced,
+      // Labor only: payroll burden is not in this figure yet (set on the Accounting page).
+      profit_before_burden: Math.round((unitValueR - laborCost) * 100) / 100,
+      entries_without_rate: unpaidRate
+    };
   };
   // Remove one photo from a job (office only). Only photos attached to that job can be removed.
   app.delete('/api/admin/visits/:id/photos/:photoId', auth, (req, res) => {
