@@ -375,6 +375,22 @@ async function check(name, fn) {
     return `whole project (${activeUnits} units) on job 1 in one step; again adds nothing; no-crew job refused`;
   });
 
+  await check('A unit marked done by the crew shows as done to them and to the office, and is not approved until the office checks it', async () => {
+    const row = db.prepare("SELECT vu.id FROM visit_units vu JOIN project_units pu ON pu.id=vu.project_unit_id WHERE vu.visit_id=1 AND pu.unit_number='910'").get();
+    db.prepare("UPDATE visit_units SET status='Submitted', submitted_at=? WHERE id=?").run(new Date().toISOString(), row.id);
+    const seen = C.crewViewOf(1, 7, 1).units.find(u => u.id === row.id);
+    assert.strictEqual(seen.display_status, 'Done, waiting for check', 'the crew sees it as done, waiting for the check');
+    assert.strictEqual(seen.status, 'Submitted', 'it is not approved');
+    const adminView = (await call('GET', '/api/admin/visits/1/units', undefined)).data.units.find(u => u.id === row.id);
+    assert.strictEqual(adminView.status, 'Submitted', 'the office sees it waiting for the check');
+    const approve = await call('POST', `/api/admin/visits/1/units/${row.id}/review`, { decision: 'approve' });
+    assert.strictEqual(approve.status, 200, 'the office can approve it: ' + approve.status);
+    assert.strictEqual(db.prepare('SELECT status FROM visit_units WHERE id=?').get(row.id).status, 'Done', 'approval makes it Done');
+    // Put it back to in progress so the billing checks below still see an unapproved unit.
+    db.prepare("UPDATE visit_units SET status='In progress', submitted_at=NULL, completed_at=NULL WHERE id=?").run(row.id);
+    return 'crew sees Done, waiting for check; office sees it to check; approval makes it Done';
+  });
+
   await check('Finished units are billed on a draft invoice, once; the invoice is not sent', async () => {
     db.exec("INSERT OR IGNORE INTO projects(id,name) VALUES(1,'Test project')");
     const pu = db.prepare("SELECT vu.id FROM visit_units vu JOIN project_units pu ON pu.id=vu.project_unit_id WHERE vu.visit_id=1 AND pu.unit_number='910'").get();
@@ -419,18 +435,19 @@ async function check(name, fn) {
     return 'other crew refused (404); assigned crew member allowed';
   });
 
-  await check('A crew member sees only the units given to them; a unit they add is theirs', async () => {
+  await check('A crew member sees every unit on the job, marks their own, and a unit they add is theirs', async () => {
     const row = db.prepare("SELECT vu.id, vu.project_unit_id FROM visit_units vu JOIN project_units pu ON pu.id=vu.project_unit_id WHERE vu.visit_id=1 AND pu.unit_number='910'").get();
     db.prepare('DELETE FROM visit_unit_crew WHERE visit_unit_id=?').run(row.id); db.prepare('INSERT INTO visit_unit_crew(visit_unit_id,employee_id) VALUES(?,?)').run(row.id, 7);
     const mine = C.crewViewOf(1, 7, 1);
     assert.ok(mine.units.find(u => u.id === row.id), 'unit 910 is in the crew member\'s list');
     assert.strictEqual(mine.counts.total, mine.units.length, 'counts cover only their units');
     assert.ok(mine.project_units.find(p => p.id === row.project_unit_id), 'their register unit is listed');
-    assert.ok(mine.units.every(u => u.assigned_ids.includes(7)), 'only units given to them');
+    assert.ok(mine.units.find(u => u.id === row.id).is_mine === true, 'unit 910 is marked as theirs');
+    assert.ok(mine.units.every(u => u.is_mine === u.assigned_ids.includes(7)), 'is_mine matches who the unit is given to');
     const others = C.crewViewOf(1, 8, 1);
-    assert.ok(!others.units.find(u => u.id === row.id), 'another crew member does not see it');
-    assert.ok(!others.project_units.find(p => p.id === row.project_unit_id), 'nor its register unit');
-    assert.ok(!mine.units.some(u => !u.assigned_ids.includes(7)), 'only units given to them are shown');
+    const seen = others.units.find(u => u.id === row.id);
+    assert.ok(seen && seen.is_mine === false, 'another crew member sees the job unit, not marked as theirs');
+    assert.ok(!others.project_units.find(p => p.id === row.project_unit_id), 'their register list does not include its register unit');
     const add = await call('POST', '/api/crew/me/jobs/1/units', { unit_number: '915', unit_type: 'Apartment' });
     assert.strictEqual(add.status, 201, 'crew can add a unit: ' + add.status);
     const made = db.prepare('SELECT employee_id FROM visit_unit_crew WHERE visit_unit_id=?').all(add.data.unit.id).map(r => r.employee_id);

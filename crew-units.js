@@ -87,14 +87,16 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
     } catch (e) { if (!/no such table/.test(String(e.message))) throw e; }
   }
   const countsFor = vid => countsOfUnits(unitsForVisit(vid));
-  // What one crew member sees on a job: only the units given to them, their counts, and only the project's units they hold on this job.
+  // What one crew member sees on a job: every unit on the job (number and location, so they know what to clean), each marked
+  // is_mine when it is given to them. Only their own units can be opened and worked on; the server enforces that on each action.
+  // Their project register units are listed as before.
   function crewViewOf(vid, eid, projectId) {
-    const units = unitsForVisit(vid).filter(u => u.assigned_ids.includes(Number(eid)));
-    const mine = new Set(units.map(u => u.project_unit_id).filter(Boolean));
+    const units = unitsForVisit(vid).map(u => ({ ...u, is_mine: u.assigned_ids.includes(Number(eid)) }));
+    const mine = new Set(units.filter(u => u.is_mine).map(u => u.project_unit_id).filter(Boolean));
     return { units, counts: countsOfUnits(units), project_units: projectId ? projectUnitsFor(projectId).filter(p => mine.has(p.id)) : [] };
   }
   // The office and crew see one word per unit.
-  const displayStatus = (u, p) => ({ Submitted: 'With office', Correction: 'Sent back', Done: 'Approved' }[u.status] || (p && !p.photo_total ? 'Not started' : 'In progress'));
+  const displayStatus = (u, p) => ({ Submitted: 'Done, waiting for check', Correction: 'Sent back', Done: 'Approved' }[u.status] || (p && !p.photo_total ? 'Not started' : 'In progress'));
   function unitView(u) {
     const p = progressOf(u);
     return { id: u.id, unit_number: u.unit_number, building: u.building || '', floor: u.floor || '', area: u.area || '', room: u.room || '',

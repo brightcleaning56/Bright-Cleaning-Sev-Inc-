@@ -433,7 +433,11 @@
   let scrollUnitNext = false; // after a unit opens, the page moves to its photo boxes // the unit open on screen; kept across refreshes so the crew resumes where they were
   let openJobId = null; // the job opened full screen from its card; null shows the job list
   let pendingMsgJob = null; // set by Contact office: the messages screen opens with this job selected
-  const unitStatus = s => ({ 'In progress': 'In progress', Submitted: 'With office', Correction: 'Sent back', Done: 'Approved' }[s] || s);
+  const unitStatus = s => ({ 'In progress': 'In progress', Submitted: 'Done, waiting for check', Correction: 'Sent back', Done: 'Approved' }[s] || s);
+  // Your units on this job, in unit-number order, and the next one still to do after the unit just marked done.
+  const byUnitNumber = (a, b) => String(a.unit_number).localeCompare(String(b.unit_number), undefined, { numeric: true });
+  const mineOpen = units => units.filter(u => u.is_mine !== false && !['Submitted', 'Done'].includes(u.status)).sort(byUnitNumber);
+  let advanceAfterSubmit = false; // set when a unit is marked done: the page opens the next unit still to do
   const photoCount = (u, stage, area) => { const r = (u.progress.photos || []).find(p => p.stage === stage && p.area === area); return r ? r.count : 0; };
   const reqDone = (u, stage) => UNIT_REQ.filter(a => photoCount(u, stage, a) > 0).length;
   function unitTile(u, stage, area, req, locked) {
@@ -472,11 +476,18 @@
       ${(!ro && u.status === 'In progress' && !(u.progress.photos || []).some(x => x.count > 0) && (u.progress.checklist_total - u.progress.checklist_open) === 0 && !(u.notes || '').trim()) ? `<button class="ghost" type="button" data-unit-delete="${u.id}">Remove this unit (added by mistake)</button>` : ''}
       <details class="uphotos"><summary>Photos on this unit (${(u.photos || []).length})</summary>${(u.photos || []).length ? u.photos.map(p => `<div class="urow"><div class="ucell">${esc(p.unit_stage || '')} · ${esc(p.unit_area || '')}<div class="meta">${esc(String(p.created_at || '').slice(0, 16).replace('T', ' '))}</div></div>${ro ? '' : `<button class="ghost" type="button" data-unit-delphoto="${u.id}:${p.id}">Remove</button>`}</div>`).join('') : '<p class="muted">No photos yet.</p>'}</details>
       <div class="sec">5. Send to office</div>
-      ${ro ? '' : `<p class="muted">${ready ? 'Everything is in. Send this unit to the office.' : 'Still needed: ' + esc(why.join(', ')) + '.'}</p><button class="ok big" type="button" data-unit-submit="${u.id}" ${ready ? '' : 'disabled'}>Send unit to office<small>Office reviews it next</small></button>`}
+      ${u.status === 'Submitted' ? `<div class="msg ok">Done. The office checks it next. You will see it as Approved when it passes.</div>` : ''}
+      ${u.status === 'Done' ? `<div class="msg ok">Approved by the office.</div>` : ''}
+      ${ro ? '' : `<p class="muted">${ready ? 'Everything is in. Mark this unit done when you have finished it.' : 'Still needed: ' + esc(why.join(', ')) + '.'}</p><button class="ok big" type="button" data-unit-submit="${u.id}" ${ready ? '' : 'disabled'}>Mark unit done<small>Sends it to the office to check</small></button>`}
     </div>`;
   }
   function unitsSection(j, done) {
-    const units = j.units || [], open = units.find(u => u.id === openUnitId) || null, uc = j.unit_counts || {};
+    const units = j.units || [], uc = j.unit_counts || {};
+    if (advanceAfterSubmit) { advanceAfterSubmit = false; const nxt = mineOpen(units)[0]; openUnitId = nxt ? nxt.id : null; scrollUnitNext = !!nxt; }
+    const open = units.find(u => u.id === openUnitId && u.is_mine !== false) || null;
+    const mine = units.filter(u => u.is_mine !== false), mineDone = mine.filter(u => ['Submitted', 'Done'].includes(u.status)).length;
+    const nextLeft = mineOpen(units).filter(u => !open || u.id !== open.id);
+    const mineBanner = mine.length > 1 ? `<div class="msg ${mineDone === mine.length ? 'ok' : ''}" style="margin:8px 0"><b>Your units: ${mineDone} of ${mine.length} done.</b>${nextLeft.length && !open ? ` Next: Unit ${esc(nextLeft[0].unit_number)}.` : ''}${mineDone === mine.length ? ' All your units are done.' : ''}</div>` : '';
     const tile = (n, label) => `<div class="stile"><b>${n}</b><small>${label}</small></div>`;
     const stats = units.length ? `<div class="ustats">${tile(uc.total || units.length, 'Total units')}${tile(uc.approved || 0, 'Completed')}${tile(uc.in_progress || 0, 'In progress')}${tile(uc.not_started || 0, 'Not started')}</div>` : '';
     const phases = [...new Set(units.map(u => u.phase).filter(Boolean))], areas = [...new Set(units.map(u => u.area).filter(Boolean))];
@@ -485,7 +496,7 @@
     const list = units.map(u => {
       const st = u.display_status || unitStatus(u.status);
       const where = [u.building, u.floor ? 'Floor ' + u.floor : '', u.phase].filter(Boolean).join(' · ') || 'No location details';
-      return `<div class="urow${open && open.id === u.id ? ' on' : ''}" data-uid="${u.id}" data-status="${esc(st)}" data-phase="${esc(u.phase || '')}" data-area="${esc(u.area || '')}"><div class="ucell"><b>Unit ${esc(u.unit_number)}</b><div class="meta">${esc(where)}</div></div><div class="ucell"><span class="pill${u.status === 'Done' ? ' done' : ''}">${esc(st)}</span></div><div class="ucell">Checklist ${u.progress.checklist_total - u.progress.checklist_open}/${u.progress.checklist_total}</div><div class="ucell">Before ${reqDone(u, 'Before')}/4 · After ${reqDone(u, 'After')}/4</div><button class="ghost" type="button" data-unit-open="${u.id}">${open && open.id === u.id ? 'Close' : 'Open'}</button></div>`;
+      return `<div class="urow${open && open.id === u.id ? ' on' : ''}" data-uid="${u.id}" data-status="${esc(st)}" data-phase="${esc(u.phase || '')}" data-area="${esc(u.area || '')}"><div class="ucell"><b>Unit ${esc(u.unit_number)}</b><div class="meta">${esc(where)}</div></div><div class="ucell"><span class="pill${u.status === 'Done' ? ' done' : ''}">${esc(st)}</span></div><div class="ucell">Checklist ${u.progress.checklist_total - u.progress.checklist_open}/${u.progress.checklist_total}</div><div class="ucell">Before ${reqDone(u, 'Before')}/4 · After ${reqDone(u, 'After')}/4</div>${u.is_mine === false ? `<div class="ucell meta">${u.assignees && u.assignees.length ? 'Given to ' + esc(u.assignees.map(a => a.name).join(', ')) : 'Not given to a crew member yet'}</div>` : `<button class="ghost" type="button" data-unit-open="${u.id}">${open && open.id === u.id ? 'Close' : 'Open'}</button>`}</div>`;
     }).join('');
     const addForm = done ? '' : `<details class="uadd"><summary>Add a unit</summary><form data-unit-add class="uform">
         <div class="ugrid"><label>Unit number<input name="unit_number" required maxlength="20" placeholder="e.g. 102"></label><label>Building<input name="building" maxlength="60" placeholder="Optional"></label>
@@ -498,7 +509,7 @@
     const working = open ? `<div class="workingon"><span>Working on <b>Unit ${esc(open.unit_number)}</b> · ${esc(open.display_status || unitStatus(open.status))}</span><button class="ghost" type="button" data-unit-open="${open.id}">Close unit</button></div>` : '';
     // While a unit is open, the list folds away so its photo boxes are right under the bar
     return `<details class="uwrap" open data-open-uid="${open ? open.id : ''}"><summary>Units${units.length ? ' (' + units.length + ')' : ''}</summary>
-      ${working}${stats}
+      ${mineBanner}${working}${stats}
       <details class="ulist"${open ? '' : ' open'}><summary>${open ? 'All units (tap to show)' : 'Units to work on'}</summary>${tools}${head}${list || (done ? '<p class="muted">This job is complete. No units were recorded on it.</p>' : '<p class="muted">No units yet. Add the first unit to start.</p>')}</details>
       ${addForm}${open ? unitWork(open, done) : ''}</details>`;
   }
@@ -559,7 +570,7 @@
     card.querySelectorAll('[data-unit-submit]').forEach(b => b.onclick = async () => {
       if (!navigator.onLine) return say('Sending a unit needs signal. Try again when you are connected.');
       b.disabled = true;
-      try { await post(`/api/crew/${token}/jobs/${id}/units/${b.dataset.unitSubmit}/submit`, {}); openUnitId = null; say('Unit sent to the office.', true); await refresh(); }
+      try { await post(`/api/crew/${token}/jobs/${id}/units/${b.dataset.unitSubmit}/submit`, {}); openUnitId = null; advanceAfterSubmit = true; say('Unit marked done. Office checks it next.', true); await refresh(); }
       catch (e) { say(isOffline(e) ? 'Sending a unit needs signal. Try again when you are connected.' : e.message); b.disabled = false; }
     });
     card.querySelectorAll('[data-unit-photo]').forEach(inp => inp.onchange = async () => {
