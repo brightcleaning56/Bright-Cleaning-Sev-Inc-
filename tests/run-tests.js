@@ -4175,6 +4175,13 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     await req('PATCH', `/api/admin/employees/${sid}`, { token: T, json: { active: true } });
     const afterReactivate = (await me(s3)).status;
     assert(afterPin === 401 && afterLink === 401 && afterDeact === 401 && afterReactivate === 401, `old sessions must end: pin ${afterPin}, link ${afterLink}, deactivated ${afterDeact}, reactivated ${afterReactivate}`);
+    // New crew link: the old link stops working, the new one opens the crew page
+    const rotId = await mkEmp('Link Rotate', '5155550196', 'link.rotate@t.test');
+    const oldTk = (await req('GET', `/api/admin/employees/${rotId}/link`, { token: T })).data.url.split('/').pop();
+    const rot = await req('PATCH', `/api/admin/employees/${rotId}`, { token: T, json: { new_link: true } });
+    const newTk = (await req('GET', `/api/admin/employees/${rotId}/link`, { token: T })).data.url.split('/').pop();
+    const oldOpen = await req('GET', `/api/crew/${oldTk}`), newOpen = await req('GET', `/api/crew/${newTk}`);
+    assert(rot.status === 200 && newTk !== oldTk && newOpen.status === 200 && oldOpen.status !== 200, `new link should replace the old one: rotate ${rot.status}, new ${newOpen.status}, old ${oldOpen.status}`);
     return 'PIN under 6 refused; 5 tries lock all four spellings (429); session 7 days; PIN reset, link reset and deactivation each end the session';
   });
   await check('Crew controls', 'Offline check-in and check-out keep the time the phone recorded; a time outside the window or in the future is flagged and the server time used; closed jobs refuse field actions but accept an incident', async () => {
@@ -5143,6 +5150,8 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     // Unpaid breaks: when the crew member checks out, the break comes off paid minutes and is kept on the entry.
     const coB = await req('POST', `/api/crew/${tk}/jobs/${vid}/checkout`, { json: {} });
     assert(coB.status === 200, 'checkout after a break should work');
+    const breakNoCheckin = await req('POST', `/api/crew/${tk}/jobs/${vid}/break`, { json: {} });
+    assert(breakNoCheckin.status === 409 && /Check in to this job before taking a break/.test(breakNoCheckin.data.error || ''), 'a break without checking in to this job should be refused with 409, got ' + breakNoCheckin.status);
     { const dbx = new Database(path.join(dataDir, 'brightclean.db')); const te = dbx.prepare('SELECT clock_in, clock_out, minutes, break_minutes FROM time_entries WHERE visit_id=? AND clock_out IS NOT NULL ORDER BY id DESC LIMIT 1').get(vid); dbx.close();
       assert(te && te.break_minutes >= 0 && te.minutes >= 0, 'closed entry keeps its break minutes');
       const raw = Math.round((Date.parse(te.clock_out) - Date.parse(te.clock_in)) / 60000);

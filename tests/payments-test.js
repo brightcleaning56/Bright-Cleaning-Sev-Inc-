@@ -1,14 +1,14 @@
 // Tests online invoice payments against an in-memory database. No real Stripe calls are made.
 const path = require('path');
 const crypto = require('crypto');
-const root = process.argv[2];
+const root = path.resolve(process.argv[2] || path.join(__dirname, '..'));
 process.env.JWT_SECRET = 'test-secret-for-payments-tests-0123456789';
 process.env.STRIPE_WEBHOOK_SECRET = 'whsec_test_123';
 delete process.env.STRIPE_SECRET_KEY;
 const Database = require(path.join(root, 'node_modules', 'better-sqlite3'));
 const db = new Database(':memory:');
 db.exec(`
-CREATE TABLE invoices(id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT, invoice_number TEXT, amount REAL, paid_amount REAL DEFAULT 0, due_date TEXT, status TEXT, created_at TEXT);
+CREATE TABLE invoices(id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT, invoice_number TEXT, amount REAL, paid_amount REAL DEFAULT 0, due_date TEXT, status TEXT, created_at TEXT, project_id INTEGER);
 CREATE TABLE estimates(id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT, project_name TEXT, status TEXT, proposal_total REAL, public_token TEXT, created_at TEXT);
 CREATE TABLE contracts(id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT, title TEXT, value REAL, status TEXT, signature_status TEXT, public_token TEXT, created_at TEXT, signed_at TEXT);
 CREATE TABLE customers(id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT);
@@ -96,6 +96,11 @@ function check(name, cond, detail) { if (cond) { pass++; console.log('PASS ' + n
   check('webhook: overpayment is flagged Needs refund', flagged && flagged.status === 'Needs refund', flagged);
   const overLedger = db.prepare("SELECT COUNT(*) n FROM payments WHERE invoice_id=? AND note LIKE '%cs_test_3%'").get(inv).n;
   check('webhook: overpayment is not written to the payments ledger', overLedger === 0, overLedger);
+  // A repeat delivery of the same flagged overpayment must not add another "needs refund" log line
+  const refundLogs = () => db.prepare("SELECT COUNT(*) n FROM audit_log WHERE action='online payment needs refund' AND entity_id=?").get(inv).n;
+  const logsBefore = refundLogs();
+  const overAgain = await hook(stripeSig(rawO), rawO);
+  check('webhook: repeat delivery of a flagged overpayment is not logged again', overAgain.code === 200 && refundLogs() === logsBefore && db.prepare("SELECT COUNT(*) n FROM online_payments WHERE stripe_session_id='cs_test_3'").get().n === 1, { overAgain, logsBefore, after: refundLogs() });
 
   // Sales tax: a card payment must clear amount + tax, not the amount alone
   db.exec('ALTER TABLE invoices ADD COLUMN tax_amount REAL DEFAULT 0');
