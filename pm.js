@@ -570,12 +570,16 @@ module.exports = function mountPM(app, ctx) {
     if (!m.done_at) return res.status(409).json({ error: 'Mark the milestone done before billing it.' });
     const p = get(m.project_id), k = contractOf(p), amount = milestoneAmount(k, m.percent);
     if (!(amount > 0)) return res.status(409).json({ error: 'There is no contract value to bill. Check the contract first.' });
+    // Sales tax at the configured rate, added to the milestone invoice unless it is marked tax exempt later.
+    const ledgerTax = require('./invoice-ledger'); ledgerTax.ensureTaxColumn(db);
+    const milestoneTax = Math.round(amount * ledgerTax.taxRatePct(db)) / 100;
     // The milestone may not bill more than the contract still has left (across all its projects, drafts included).
-    if (k) { const billedSoFar = db.prepare("SELECT COALESCE(SUM(i.amount+COALESCE(i.tax_amount,0)),0) v FROM invoices i JOIN projects pj ON pj.id=i.project_id WHERE pj.contract_id=? AND i.status<>'Void'").get(k.id).v; const left = Math.round((Number(k.value || 0) - billedSoFar) * 100) / 100; if (amount > left + 0.005) return res.status(409).json({ error: `This milestone is $${amount.toFixed(2)}, but the contract has only $${Math.max(0, left).toFixed(2)} left to bill. Bill an approved change order first.` }); }
+    if (k) { const billedSoFar = db.prepare("SELECT COALESCE(SUM(i.amount+COALESCE(i.tax_amount,0)),0) v FROM invoices i JOIN projects pj ON pj.id=i.project_id WHERE pj.contract_id=? AND i.status<>'Void'").get(k.id).v; const left = Math.round((Number(k.value || 0) - billedSoFar) * 100) / 100; if (amount + milestoneTax > left + 0.005) return res.status(409).json({ error: `This milestone is $${amount.toFixed(2)} plus $${milestoneTax.toFixed(2)} tax, but the contract has only $${Math.max(0, left).toFixed(2)} left to bill. Bill an approved change order first.` }); }
     const y = new Date().getFullYear(), mx = db.prepare('SELECT invoice_number FROM invoices WHERE invoice_number LIKE ?').all(`BC-${y}-%`).reduce((acc, r) => Math.max(acc, Number(String(r.invoice_number).split('-')[2]) || 0), 0);
     const cust = p.customer_id ? db.prepare('SELECT * FROM customers WHERE id=?').get(p.customer_id) : null;
     const invId = db.prepare("INSERT INTO invoices(invoice_number,project_id,customer_name,company,email,amount,paid_amount,due_date,status,created_at,terms) VALUES(?,?,?,?,?,?,0,?,'Draft',?,?)")
       .run(`BC-${y}-${String(mx + 1).padStart(4, '0')}`, p.id, p.customer_name || (cust && cust.name) || (k && k.customer_name) || '', p.company || (cust && cust.company) || (k && k.company) || '', (cust && cust.email) || (k && k.email) || '', amount, require('./bizdate').today(new Date(Date.now() + 30 * 864e5)), now(), `Milestone:${m.name} (${m.percent}% of the contract)`).lastInsertRowid;
+    db.prepare('UPDATE invoices SET tax_amount=? WHERE id=?').run(milestoneTax, invId);
     db.prepare('UPDATE project_milestones SET billed_invoice_id=? WHERE id=?').run(invId, m.id);
     logAction(req, 'billed milestone', 'project', p.id, `${number(p)}: ${m.name} → draft invoice #${invId} for $${amount.toFixed(2)} (not sent)`);
     res.status(201).json({ invoice_id: invId, amount });
