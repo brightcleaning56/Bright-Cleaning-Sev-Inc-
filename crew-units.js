@@ -593,6 +593,30 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
       ORDER BY v.date, vu.id`).all();
     res.json({ count: units.length, units });
   });
+  // Owner or manager: move an unsent unit draft to the job its units belong to, optionally voiding a duplicate draft for that job.
+  // Refused unless every unit on the draft already belongs to the target job, so no unit is moved by this route.
+  app.post('/api/admin/invoices/:id/move-project', auth, (req, res) => {
+    if (!billRole(req)) return res.status(403).json({ error: 'Only an owner or manager can move an invoice.' });
+    ensureBillingCols();
+    const inv = db.prepare('SELECT * FROM invoices WHERE id=?').get(Number(req.params.id));
+    if (!inv) return res.status(404).json({ error: 'Invoice not found.' });
+    if (inv.status !== 'Draft' || !inv.unit_billing) return res.status(409).json({ error: 'Only an unsent unit draft can be moved to another job.' });
+    const body = req.body || {};
+    const pid = Number(body.project_id);
+    if (!db.prepare('SELECT id FROM projects WHERE id=?').get(pid)) return res.status(400).json({ error: 'Pick the job to move this draft to.' });
+    const strays = db.prepare(`SELECT COUNT(*) n FROM visit_units vu JOIN visits v ON v.id=vu.visit_id WHERE vu.invoice_id=? AND (v.project_id IS NULL OR v.project_id<>?)`).get(inv.id, pid).n;
+    if (strays) return res.status(409).json({ error: `${strays} unit(s) on this draft belong to another job, so the draft cannot move.` });
+    const voidId = Number(body.void_invoice_id) || 0;
+    const dup = voidId ? db.prepare('SELECT * FROM invoices WHERE id=?').get(voidId) : null;
+    if (voidId && (!dup || dup.id === inv.id || dup.status !== 'Draft' || !dup.unit_billing || dup.project_id !== pid)) return res.status(409).json({ error: 'The draft to void must be an unsent unit draft for the same job.' });
+    db.transaction(() => {
+      if (dup) db.prepare("UPDATE invoices SET status='Void' WHERE id=?").run(dup.id);
+      db.prepare('UPDATE invoices SET project_id=? WHERE id=?').run(pid, inv.id);
+    })();
+    logAction(req, 'moved unit draft', 'invoice', inv.id, `${inv.invoice_number} moved to job ${pid}${dup ? `; duplicate draft ${dup.invoice_number} voided` : ''} (draft, not sent)`);
+    const draft = syncUnitDraft(pid, req);
+    res.json({ ok: true, draft, voided: dup ? dup.invoice_number : null });
+  });
   app.get('/api/admin/pm/projects/:pid/unit-billing', auth, (req, res) => {
     ensureBillingCols();
     if (!billRole(req)) return res.status(403).json({ error: 'Only an owner or manager can bill units.' });
