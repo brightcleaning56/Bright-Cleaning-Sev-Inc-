@@ -5440,7 +5440,7 @@
     const rv = v.review_status || '';
     const reviewBlock = rv === 'Submitted' ? `<div style="padding:10px;border:1px solid #f5c26b;border-radius:10px;background:#fff8e6;margin:10px 0"><b>Waiting for your review</b><p class="muted" style="margin:4px 0">Check the Before and After photos and the checklist, then approve or send it back.</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="jApprove" type="button">Approve</button><button class="btn ghost danger" id="jReturn" type="button">Send back</button></div></div>`
       : rv === 'Returned' ? `<p class="muted">Sent back to the crew${v.review_note ? ': ' + esc(v.review_note) : ''}. Waiting for them to fix it and submit again.</p>`
-      : rv === 'Approved' ? `<p class="muted">Approved${v.reviewed_by ? ' by ' + esc(v.reviewed_by) : ''}. The crew can mark it complete.</p>` : '';
+      : rv === 'Approved' ? `<p class="muted">Approved${v.reviewed_by ? ' by ' + esc(v.reviewed_by) : ''}${v.status === 'Done' ? ' and complete.' : '. It completes once the crew has checked out.'}</p>` : '';
     // Photos taken on this job, shown above the review buttons so the office can check them
     let photos = [], units = [], notes = [], trackLink = '', clientEmail = null, timeInfo = null, moneyInfo = null, arrivalInfo = null; try { const pj = await api(`/api/admin/visits/${id}/photos`); photos = pj.photos || []; units = pj.units || []; notes = pj.notes || []; trackLink = pj.track_url || ''; clientEmail = pj.client_email || null; timeInfo = pj.time || null; moneyInfo = pj.money || null; arrivalInfo = pj.arrival || null; } catch { photos = []; notes = []; }
     const fmtMins = m => { m = Math.max(0, Math.round(m || 0)); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; };
@@ -5534,7 +5534,7 @@
     $$('#drawerRoot [data-un]').forEach(b => b.onclick = async () => { if (!confirm('Take this person off the visit?')) return; try { await api(`/api/admin/dispatch/visits/${id}/crew`, { method: 'POST', json: { employee_id: Number(b.dataset.un), remove: true } }); re(); } catch (e) { toast(e.message, true); } });
     const rvDo = async decision => {
       let note = ''; if (decision === 'return') { note = await askText('What needs fixing? The crew will see this.'); if (!note) return; }
-      try { await api(`/api/admin/visits/${id}/review`, { method: 'POST', json: { decision, note } }); toast(decision === 'approve' ? 'Approved. The crew can complete the job now.' : 'Sent back to the crew.'); re(); }
+      try { const r = await api(`/api/admin/visits/${id}/review`, { method: 'POST', json: { decision, note } }); toast(decision === 'approve' ? (r.completed ? 'Approved and marked complete.' : 'Approved. The crew completes the job once they have checked out.') : 'Sent back to the crew.'); re(); }
       catch (e) { toast(e.message, true); }
     };
     $$('#drawerRoot [data-unit-remove]').forEach(b => b.onclick = async () => { if (!confirm('Remove this unit from the job? Its photos and history are deleted too. This cannot be undone.')) return; try { const r = await api(`/api/admin/visits/${id}/units/${b.dataset.unitRemove}`, { method: 'DELETE' }); toast(`Unit removed${r.photos_removed ? ' with ' + r.photos_removed + ' photo(s)' : ''}`); re(); } catch (e) { toast(e.message, true); } });

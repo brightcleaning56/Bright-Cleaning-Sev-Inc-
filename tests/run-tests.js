@@ -1881,8 +1881,12 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     await req('POST', `/api/crew/${tk}/jobs/${vid}/submit`, { json: {} });
     const appr = await req('POST', `/api/admin/visits/${vid}/review`, { token: T, json: { decision: 'approve' } });
     assert(appr.status === 200, 'approve should work: ' + appr.status);
+    assert(appr.data.completed === true, 'approving with nobody checked in completes the job: ' + JSON.stringify(appr.data));
+    const dbApr = new Database(require('path').join(globalThis.__dataDir, 'brightclean.db'), { readonly: true });
+    const doneRow = dbApr.prepare('SELECT status FROM visits WHERE id=?').get(vid); dbApr.close();
+    assert(doneRow && doneRow.status === 'Done', 'the job is Done after approval');
     const comp = await req('POST', `/api/crew/${tk}/jobs/${vid}/complete`, { json: {} });
-    assert(comp.status === 200, 'complete after approval should work, got ' + comp.status + ' ' + JSON.stringify(comp.data));
+    assert(comp.status === 409 && /already complete/.test(comp.data.error || ''), 'a second complete is refused as already complete, got ' + comp.status + ' ' + JSON.stringify(comp.data));
     const sent = await req('POST', `/api/crew/${tk}/messages`, { json: { body: 'Running 10 minutes late', visit_id: vid } });
     assert(sent.status === 201, 'crew message should send: ' + sent.status);
     const threads = (await req('GET', '/api/admin/crew-messages', { token: T })).data.threads || [];
@@ -2596,9 +2600,10 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     await req('POST', `/api/crew/${tok}/jobs/${v1}/photos`, { body: phB }); await req('POST', `/api/crew/${tok}/jobs/${v1}/photos`, { body: phA });
     const notReviewed = await req('POST', `/api/crew/${tok}/jobs/${v1}/complete`, { json: {} });
     const subm = await req('POST', `/api/crew/${tok}/jobs/${v1}/submit`, { json: {} });
-    await req('POST', `/api/admin/visits/${v1}/review`, { token: T, json: { decision: 'approve' } });
+    const apprV1 = await req('POST', `/api/admin/visits/${v1}/review`, { token: T, json: { decision: 'approve' } });
+    // Approval completes a job nobody is checked in to; a later Complete is refused as already complete (nothing is recorded twice).
     const comp = await req('POST', `/api/crew/${tok}/jobs/${v1}/complete`, { json: {} });
-    globalThis.__reviewChk = { refused: notReviewed.status === 409, submitted: subm.status === 200, completed: comp.status === 200 };
+    globalThis.__reviewChk = { refused: notReviewed.status === 409, submitted: subm.status === 200, completed: apprV1.data.completed === true && comp.status === 409 };
     const iss = (await req('GET', '/api/admin/issues?status=open&q=Broken%20lobby', { token: T })).data.issues[0];
     const te = (await req('GET', '/api/admin/time?from=2026-01-01&to=2030-01-01', { token: T })).data.entries.find(x => x.visit_id === v1);
     const man = await req('POST', '/api/admin/time', { token: T, json: { employee_id: a.id, visit_id: v1, clock_in: '2026-12-07T08:00:00Z', clock_out: '2026-12-07T12:30:00Z' } });
@@ -2624,7 +2629,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     const bback = await req('POST', '/api/admin/ledger/rates', { token: T, json: { key: 'ledger_burden_pct', value: 0 } });
     assert(bset.status === 200 && bsync.status === 200 && (bsync.data.burden_posted ?? 0) === 0 && bback.status === 200, JSON.stringify({ bset: bset.status, bsync: bsync.status, burden: bsync.data && bsync.data.burden_posted, bback: bback.status }));
     const job = me.jobs.find(j => j.id === v1);
-    assert(link.startsWith('/crew/') && staffLink.status === 403 && page.status === 200 && /My Job/.test(html) && me.employee.name === 'Ana Crew' && job && !JSON.stringify(me).match(/proposal_total|amount|hourly_rate|price/i) && bad.status === 404 && other.status === 404 && ci.status === 200 && ci2.status === 409 && inc.status === 201 && co.status === 200 && comp.status === 200 && iss && iss.type === 'incident' && iss.source === 'Employee' && te && te.clock_out && man.status === 201 && bad16.status === 400 && ap.status === 200 && ap.data.cost === 99 && again.status === 409 && Math.abs(after - before - 99) < 0.01, JSON.stringify({ staffLink: staffLink.status, me: me.jobs.length, other: other.status, ci2: ci2.data, comp: comp.data, iss: !!iss, ap: ap.data, before, after }));
+    assert(link.startsWith('/crew/') && staffLink.status === 403 && page.status === 200 && /My Job/.test(html) && me.employee.name === 'Ana Crew' && job && !JSON.stringify(me).match(/proposal_total|amount|hourly_rate|price/i) && bad.status === 404 && other.status === 404 && ci.status === 200 && ci2.status === 409 && inc.status === 201 && co.status === 200 && comp.status === 409 && /already complete/.test(comp.data.error || '') && iss && iss.type === 'incident' && iss.source === 'Employee' && te && te.clock_out && man.status === 201 && bad16.status === 400 && ap.status === 200 && ap.data.cost === 99 && again.status === 409 && Math.abs(after - before - 99) < 0.01, JSON.stringify({ staffLink: staffLink.status, me: me.jobs.length, other: other.status, ci2: ci2.data, comp: comp.data, iss: !!iss, ap: ap.data, before, after }));
     return `crew page loads; only own jobs, no prices; someone else's job 404; double check-in 409; incident → ${iss.number}; check-out/complete recorded; manual 4.5 h × $22 = $${ap.data.cost} approved → project actual cost $${before} → $${after}; >16 h entry 400; staff cannot see crew links`;
   });
 
@@ -4684,7 +4689,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     const mgrMail = mail.slice(before2).find(m => /Reinspect now/.test(m.subject));
     const act = det.actions.find(a => a.action_type === 'corrective_visit');
     const chk = { scheduled: cor.status === 201 && cor.data.notified === 1, crewMail: !!crewMail && /Before and after photos/.test(crewMail.raw) && mailTk === tk, sees: !!job && job.checklist.length >= 5 && /Take AFTER photos/.test(JSON.stringify(job.checklist)) && /Re-scrub lobby/.test(JSON.stringify(job.checklist)),
-      noPrice: job && !/\$\s?\d/.test(JSON.stringify(job)), refused1: noPhoto1.status === 409, refused2: noPhoto2.status === 409 && /AFTER photo/.test(noPhoto2.data.error), photo: up.status === 201, done: done.status === 200,
+      noPrice: job && !/\$\s?\d/.test(JSON.stringify(job)), refused1: noPhoto1.status === 409, refused2: noPhoto2.status === 409 && /AFTER photo/.test(noPhoto2.data.error), photo: up.status === 201, done: done.status === 200 || (done.status === 409 && /already complete/.test(done.data.error || '')),
       advanced: det.complaint.status === 'REINSPECTION' && act && act.status === 'Completed' && /[1-9]\d* photo/.test(act.notes || ''), mgr: !!mgrMail, timeline: det.autopilot.some(a => /Corrective cleaning completed/.test(a.step)) };
     const failed = Object.entries(chk).filter(([, v]) => !v).map(([k]) => k);
     assert(!failed.length, 'failed: ' + failed.join(', ') + ' | ' + JSON.stringify({ cor: cor.data && { s: cor.status, n: cor.data.notified, e: cor.data.error }, tk: !!tk, job: job && job.checklist, n1: noPhoto1.data, n2: noPhoto2.data, up: up.status + ' ' + upBody.slice(0, 200), done: done.data, st: det.complaint.status, act }).slice(0, 1500));

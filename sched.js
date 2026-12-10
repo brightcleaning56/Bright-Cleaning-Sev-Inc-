@@ -636,20 +636,11 @@ module.exports = function mountSched(app, ctx) {
       return res.json({ ok: true, review_status: 'Submitted' });
     }
     if (a === 'complete') {
-      if (crewUnits.hasUnits(v.id)) { const ub = crewUnits.visitUnitsBlock(v.id, 'complete'); if (ub) return res.status(409).json({ error: ub }); }
-      const list = J(v.checklist, []), left = list.filter(x => !x.done).length;
-      if (left && !crewUnits.hasUnits(v.id)) return res.status(409).json({ error: `${left} checklist item(s) are not done yet.` });
-      if (v.type === 'Corrective work') { let n = 0; try { n = db.prepare("SELECT COUNT(*) n FROM documents WHERE visit_id=? AND kind='Photos' AND title LIKE 'After –%'").get(v.id).n; } catch { n = 0; } if (!n) return res.status(409).json({ error: 'Take at least one AFTER photo of the corrected area before completing this job.' }); }
+      if (v.status === 'Done') return res.json({ ok: true }); // already complete (the office approval can complete it)
+      const block = jobCompletionBlock(v, e.id); if (block) return res.status(409).json({ error: block });
       if (v.review_status !== 'Approved') return res.status(409).json({ error: v.review_status === 'Submitted' ? 'Waiting for the office to approve this job.' : 'Submit the job for review before completing it.' });
       const open = db.prepare('SELECT * FROM time_entries WHERE employee_id=? AND visit_id=? AND clock_out IS NULL').get(e.id, v.id);
-      const others = db.prepare('SELECT COUNT(*) n FROM time_entries WHERE visit_id=? AND clock_out IS NULL AND employee_id<>?').get(v.id, e.id).n;
-      if (others) return res.status(409).json({ error: 'Another crew member is still checked in to this job. They need to check out first.' });
-      const doneAt = open ? closeAt(open).when : et;
-      db.prepare('UPDATE visit_breaks SET end_at=? WHERE visit_id=? AND end_at IS NULL').run(doneAt, v.id);
-      db.prepare("UPDATE visits SET status='Done', completed_at=?, departed_at=COALESCE(departed_at,?), updated_at=? WHERE id=?").run(doneAt, doneAt, t, v.id);
-      db.prepare("INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)").run(e.name, 'completed', 'visit', v.id, v.title, t);
-      await clientNote(v, `${v.title}: complete`, 'The job is complete. Photos and the completion record are on your tracking page.');
-      try { if (app.locals.onVisitDone) app.locals.onVisitDone(v.id, e.name); } catch (err) { console.error('visit done hook:', err.message); }
+      await finishJob(v, e.name, open ? closeAt(open).when : et, t);
       return res.json({ ok: true });
     }
     if (a === 'notes') return noteAdd(req, res);
@@ -744,6 +735,26 @@ module.exports = function mountSched(app, ctx) {
   });
 
   // Office review of a submitted job: approve (crew may then complete it) or return it with what to fix
+  // The rules for marking a job Done, shared by the crew's Complete and the office's approval. Returns the reason it cannot be done yet, or null.
+  // exceptEmployeeId: the crew member completing it (their own open clock-in is closed by the caller); null means nobody may still be clocked in.
+  function jobCompletionBlock(v, exceptEmployeeId) {
+    if (crewUnits.hasUnits(v.id)) { const ub = crewUnits.visitUnitsBlock(v.id, 'complete'); if (ub) return ub; }
+    const left = J(v.checklist, []).filter(x => !x.done).length;
+    if (left && !crewUnits.hasUnits(v.id)) return `${left} checklist item(s) are not done yet.`;
+    if (v.type === 'Corrective work') { let n = 0; try { n = db.prepare("SELECT COUNT(*) n FROM documents WHERE visit_id=? AND kind='Photos' AND title LIKE 'After –%'").get(v.id).n; } catch { n = 0; } if (!n) return 'Take at least one AFTER photo of the corrected area before completing this job.'; }
+    const others = db.prepare('SELECT COUNT(*) n FROM time_entries WHERE visit_id=? AND clock_out IS NULL AND employee_id<>?').get(v.id, exceptEmployeeId == null ? -1 : exceptEmployeeId).n;
+    if (others) return 'Another crew member is still checked in to this job. They need to check out first.';
+    return null;
+  }
+  // Marks the job Done: breaks end, the audit log records it, the client is told, and the completion hook runs (the same for crew and office).
+  async function finishJob(v, byName, doneAt, t) {
+    db.prepare('UPDATE visit_breaks SET end_at=? WHERE visit_id=? AND end_at IS NULL').run(doneAt, v.id);
+    db.prepare("UPDATE visits SET status='Done', completed_at=?, departed_at=COALESCE(departed_at,?), updated_at=? WHERE id=?").run(doneAt, doneAt, t, v.id);
+    db.prepare("INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)").run(byName, 'completed', 'visit', v.id, v.title, t);
+    await clientNote(v, `${v.title}: complete`, 'The job is complete. Photos and the completion record are on your tracking page.');
+    try { if (app.locals.onVisitDone) app.locals.onVisitDone(v.id, byName); } catch (err) { console.error('visit done hook:', err.message); }
+  }
+
   app.post('/api/admin/visits/:id/review', auth, async (req, res) => {
     if (!require('./roles').canRunOperations(roleOf(req))) return res.status(403).json({ error: 'Only owners, managers and supervisors can review jobs.' });
     const v = getVisit(req.params.id); if (!v) return res.status(404).json({ error: 'Job not found.' });
@@ -757,9 +768,12 @@ module.exports = function mountSched(app, ctx) {
     const t = now(), status = decision === 'approve' ? 'Approved' : 'Returned';
     db.prepare('UPDATE visits SET review_status=?, review_note=?, reviewed_by=?, reviewed_at=?, updated_at=? WHERE id=?').run(status, decision === 'approve' ? null : note, who(req), t, t, v.id);
     logAction(req, decision === 'approve' ? 'approved job' : 'returned job', 'visit', v.id, `${v.title}${note ? ': ' + note : ''}`);
-    const text = decision === 'approve' ? `${v.title} (${v.date}) was approved. You can mark it complete now.` : `${v.title} (${v.date}) needs changes before it can be approved: ${note}`;
+    // Approval completes the job when nothing still blocks it; otherwise it stays approved and the crew completes it when they can.
+    let completed = false;
+    if (decision === 'approve' && !jobCompletionBlock({ ...v, review_status: 'Approved' }, null)) { await finishJob(v, who(req), t, t); completed = true; }
+    const text = decision === 'approve' ? (completed ? `${v.title} (${v.date}) was approved and marked complete.` : `${v.title} (${v.date}) was approved. You can mark it complete now.`) : `${v.title} (${v.date}) needs changes before it can be approved: ${note}`;
     for (const c of crewOf(v.id)) await reachCrew(getEmp(c.id), `Job ${decision === 'approve' ? 'approved' : 'returned'}: ${v.title} ${v.date}`, `${text}\nOpen your job: ${SIGNIN_URL}`, text.slice(0, 300));
-    res.json({ ok: true, review_status: status });
+    res.json({ ok: true, review_status: status, completed });
   });
   // Photos taken on a job (Before / After / Issue), so the office can check them before approving
   app.get('/api/admin/visits/:id/photos', auth, (req, res) => {
