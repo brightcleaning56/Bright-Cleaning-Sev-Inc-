@@ -5433,7 +5433,7 @@
 
   async function openJob(id) {
     let c, v;
-    try { [c] = await Promise.all([api(`/api/admin/dispatch/visits/${id}/candidates`)]); if (!disp.board) disp.board = await api('/api/admin/dispatch/board?date=' + todayISO()); v = disp.board.visits.find(x => x.id === id) || (schedState.visits || []).find(x => x.id === id); } catch (e) { return toast(e.message, true); }
+    try { [c] = await Promise.all([api(`/api/admin/dispatch/visits/${id}/candidates`)]); disp.board = await api('/api/admin/dispatch/board?date=' + todayISO()); v = disp.board.visits.find(x => x.id === id) || (schedState.visits || []).find(x => x.id === id); } catch (e) { return toast(e.message, true); }
     if (!v) { const r = await api('/api/admin/dispatch/board?date=' + (schedState.visits.find(x => x.id === id) || {}).date); v = r.visits.find(x => x.id === id); }
     const crew = c.candidates.filter(x => x.assigned), list = (v.checklist || []);
     // Review: a submitted job waits for the office; a returned one shows what to fix
@@ -5535,7 +5535,7 @@
     const rvDo = async decision => {
       let note = ''; if (decision === 'return') { note = await askText('What needs fixing? The crew will see this.'); if (!note) return; }
       try { const r = await api(`/api/admin/visits/${id}/review`, { method: 'POST', json: { decision, note } }); toast(decision === 'approve' ? (r.completed ? 'Approved and marked complete.' : 'Approved. The crew completes the job once they have checked out.') : 'Sent back to the crew.'); re(); }
-      catch (e) { toast(e.message, true); }
+      catch (e) { toast(e.message, true); re(); }
     };
     $$('#drawerRoot [data-unit-remove]').forEach(b => b.onclick = async () => { if (!confirm('Remove this unit from the job? Its photos and history are deleted too. This cannot be undone.')) return; try { const r = await api(`/api/admin/visits/${id}/units/${b.dataset.unitRemove}`, { method: 'DELETE' }); toast(`Unit removed${r.photos_removed ? ' with ' + r.photos_removed + ' photo(s)' : ''}`); re(); } catch (e) { toast(e.message, true); } });
     $$('#drawerRoot [data-unit-approve]').forEach(b => b.onclick = async () => { try { await api(`/api/admin/visits/${id}/units/${b.dataset.unitApprove}/review`, { method: 'POST', json: { decision: 'approve' } }); toast('Unit approved'); re(); } catch (e) { toast(e.message, true); } });
