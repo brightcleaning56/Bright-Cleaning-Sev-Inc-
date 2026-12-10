@@ -651,6 +651,10 @@ module.exports = function mountSched(app, ctx) {
     }
     if (a === 'notes') return noteAdd(req, res);
     if (a === 'break') {
+      // Breaks are part of time on site: a break can only start or end while the crew member is checked in to this job.
+      const inHere = db.prepare('SELECT 1 FROM time_entries WHERE employee_id=? AND visit_id=? AND clock_out IS NULL').get(e.id, v.id);
+      const runningBreak = db.prepare('SELECT 1 FROM visit_breaks WHERE visit_id=? AND employee_id=? AND end_at IS NULL').get(v.id, e.id);
+      if (!inHere && !runningBreak) return res.status(409).json({ error: 'Check in to this job before taking a break.' });
       const open = db.prepare('SELECT * FROM visit_breaks WHERE visit_id=? AND employee_id=? AND end_at IS NULL').get(v.id, e.id);
       if (open) db.prepare('UPDATE visit_breaks SET end_at=? WHERE id=?').run(et, open.id);
       else db.prepare('INSERT INTO visit_breaks(visit_id,employee_id,start_at) VALUES(?,?,?)').run(v.id, e.id, et);

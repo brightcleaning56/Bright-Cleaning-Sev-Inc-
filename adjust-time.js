@@ -1,4 +1,4 @@
-// Corrects APPROVED time (owner only). The approved entry is not reopened: the change is posted to the ledger as an
+// Corrects APPROVED time (owner or manager; the route in sched.js enforces this). The approved entry is not reopened: the change is posted to the ledger as an
 // adjusting entry dated today (the current period), and the job's labor cost moves by the same amount.
 //   cost goes down: Dr 2300 accrued payroll / Cr job labor account (or 6100 when not on a job)
 //   cost goes up:   Dr job labor account (or 6100) / Cr 2300 accrued payroll

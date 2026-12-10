@@ -583,16 +583,6 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
     const draft = syncUnitDraft(pu.project_id, req);
     res.json({ ok: true, price, draft });
   });
-  // Approved units with no price: they are on no invoice until the owner enters a price. Shown on Invoices so nothing is missed.
-  app.get('/api/admin/units/waiting-price', auth, (req, res) => {
-    if (!billRole(req)) return res.status(403).json({ error: 'Only an owner or manager can bill units.' });
-    ensureBillingCols();
-    const units = db.prepare(`SELECT vu.id, vu.unit_number, vu.unit_type, v.id AS job_id, v.title AS job_title, v.date AS job_date, v.project_id, p.name AS project_name
-      FROM visit_units vu JOIN visits v ON v.id=vu.visit_id LEFT JOIN project_units pu ON pu.id=vu.project_unit_id LEFT JOIN projects p ON p.id=v.project_id
-      WHERE vu.status='Done' AND v.project_id IS NOT NULL AND COALESCE(vu.price, pu.price, 0) <= 0 AND (vu.invoice_id IS NULL OR vu.invoice_id IN (SELECT id FROM invoices WHERE status='Void'))
-      ORDER BY v.date, vu.id`).all();
-    res.json({ count: units.length, units });
-  });
   // Owner or manager: correct the title of a Done job (a done job is otherwise locked). The unit draft is rebuilt so its lines show the new title.
   app.post('/api/admin/visits/:id/correct-title', auth, (req, res) => {
     if (!billRole(req)) return res.status(403).json({ error: 'Only an owner or manager can correct a done job.' });

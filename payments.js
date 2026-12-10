@@ -87,6 +87,8 @@ module.exports = function mountPayments(app, ctx) {
       const balanceNow = money2(require('./receivables').invoiceBalance(db, inv.id).owed);
       if (amount > balanceNow + 0.005 || ['Void', 'Draft'].includes(inv.status)) {
         // Two payment pages were paid, or the invoice was paid another way first. Do not apply it; the owner refunds the extra.
+        // A repeat delivery of a payment already flagged is not logged or written again.
+        if (prev && prev.status === 'Needs refund') return 'needs-refund';
         if (prev) db.prepare("UPDATE online_payments SET status='Needs refund', paid_at=? WHERE stripe_session_id=?").run(now(), s.id);
         else db.prepare("INSERT INTO online_payments(invoice_id,stripe_session_id,amount,email,status,created_at,paid_at) VALUES(?,?,?,?,?,?,?)").run(inv.id, s.id, amount, s.customer_email || inv.email || '', 'Needs refund', now(), now());
         try { logAction({ user: { email: 'stripe' } }, 'online payment needs refund', 'invoice', inv.id, `${inv.invoice_number}: ${amount.toFixed(2)} received but the balance was ${balanceNow.toFixed(2)}`); } catch { /* */ }

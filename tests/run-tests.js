@@ -3810,7 +3810,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
   });
 
   await check('Action map', 'Every admin button/form that calls the server reaches a route that exists (generated from the code: 0 dangling); staff cannot read financial totals or trigger reminder runs (gaps found by the map)', async () => {
-    const out = require('child_process').spawnSync(process.execPath, [require('path').join(__dirname, '..', 'tools', 'action-map.js')], { encoding: 'utf8' });
+    const out = require('child_process').spawnSync(process.execPath, [require('path').join(__dirname, '..', 'tools', 'action-map.js')], { encoding: 'utf8', env: { ...process.env, ACTION_MAP_NO_DOC: '1' } });
     const map = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, 'action-map.json'), 'utf8'));
     const fin = await req('GET', '/api/admin/financial-summary', { token: globalThis.__st }), finOwner = await req('GET', '/api/admin/financial-summary', { token: T });
     const rem = await req('POST', '/api/admin/issues/run-reminders', { token: globalThis.__st, json: {} });

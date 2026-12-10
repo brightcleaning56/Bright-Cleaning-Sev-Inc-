@@ -148,6 +148,7 @@ const md = [`# Admin action → destination map`, '', `Generated from the code b
   '| Control (label) | Event | Server call(s) → module · permission | Goes to / result | Confirms | Observed in click audit |', '|---|---|---|---|---|---|',
   ...rows.map(r => `| ${r.label.replace(/\|/g, '/')} | ${r.event} | ${r.calls.map(c => `${c.method} \`${c.path}\`${c.via ? ' (via ' + c.via + ')' : ''} → ${c.route || '**MISSING**'}${c.permission ? ' · ' + c.permission : ''}`).join('<br>') || '—'} | ${r.destinations.join('<br>') || 'stays on page (message)'} | ${r.confirm ? 'yes' : ''} | ${r.observed} |`),
   '', `## Server routes with no admin control (${unusedRoutes.length})`, 'Not necessarily dead: some serve the public site, crews, webhooks, exports or scheduled jobs. Review before removing anything.', '', ...unusedRoutes.map(u => '- ' + u), '', dangling.length ? `## Dangling calls\n${dangling.map(d => '- ' + d).join('\n')}` : '## Dangling calls\nNone — every button calls a route that exists.', ''].join('\n');
-fs.writeFileSync(path.join(ROOT, 'docs/ACTION_MAP.md'), md);
+// The test run checks the map but must not rewrite the tracked doc: it sets ACTION_MAP_NO_DOC=1. Regenerate the doc on purpose with a plain `node tools/action-map.js`.
+if (!process.env.ACTION_MAP_NO_DOC) fs.writeFileSync(path.join(ROOT, 'docs/ACTION_MAP.md'), md);
 console.log(`${rows.length} handlers, ${rows.reduce((s, r) => s + r.calls.length, 0)} calls, ${dangling.length} dangling`);
 if (dangling.length) { console.log(dangling.join('\n')); process.exit(1); }
