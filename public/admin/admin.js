@@ -2865,6 +2865,144 @@
       </div>`;
   }
   // Shows one tab of the Accounting page (cards carry data-accg) and marks the matching sidebar item.
+  // ---------- Accounting: bank connections (Plaid) and the review of bank transactions ----------
+  // The owner connects through Plaid Link, the bank's own sign-in window. Bright Clean never sees the bank password,
+  // and the access token stays on the server (encrypted). Nothing posts to the ledger without an owner's approval here.
+  const BANK_STATES = [['Staged', 'To review'], ['Pending', 'Pending at bank'], ['Posted', 'Posted'], ['Linked', 'Matched to ledger'], ['Ignored', 'Ignored'], ['Removed', 'Removed by bank']];
+  const BANK_CATEGORIES = [['4000', '4000 Cleaning service revenue'], ['2200', '2200 Customer deposits'], ['1100', '1100 Accounts receivable'], ['5100', '5100 Materials and supplies'], ['5200', '5200 Equipment and rentals'], ['5300', '5300 Subcontractors'], ['5400', '5400 Travel and disposal'], ['5900', '5900 Other job costs'], ['6000', '6000 Operating expenses'], ['6100', '6100 Payroll not assigned to a job'], ['2000', '2000 Accounts payable']];
+  let bankState = 'Staged';
+  let plaidReady = null;
+  const bankDate = s => esc(String(s || '').slice(0, 16).replace('T', ' '));
+  const loadPlaidLink = () => plaidReady || (plaidReady = new Promise((resolve, reject) => {
+    if (window.Plaid) return resolve(window.Plaid);
+    const s = document.createElement('script');
+    s.src = 'https://cdn.plaid.com/link/v2/stable/link-initialize.js';
+    s.onload = () => resolve(window.Plaid);
+    s.onerror = () => { plaidReady = null; reject(new Error('Plaid could not load. Check the connection and try again.')); };
+    document.head.appendChild(s);
+  }));
+  async function connectBank(host, reconnectId) {
+    const tok = reconnectId
+      ? await api(`/api/admin/bank/connections/${reconnectId}/reconnect-token`, { method: 'POST', json: {} })
+      : await api('/api/admin/bank/connections/link-token', { method: 'POST', json: {} });
+    const Plaid = await loadPlaidLink();
+    Plaid.create({
+      token: tok.link_token,
+      onSuccess: async (publicToken, meta) => {
+        try {
+          if (reconnectId) { await api(`/api/admin/bank/connections/${reconnectId}/sync`, { method: 'POST', json: {} }); toast('Reconnected and synced'); }
+          else { await api('/api/admin/bank/connections/exchange', { method: 'POST', json: { public_token: publicToken, institution_name: meta && meta.institution ? meta.institution.name : '' } }); toast('Bank connected. Choose the accounts to import.'); }
+          renderBankConnections(host);
+        } catch (err) { toast(err.message, true); }
+      },
+      onExit: err => { if (err) toast(err.display_message || err.error_message || 'The bank connection was not completed.', true); },
+    }).open();
+  }
+  function bankConnCard(c, refreshEnabled) {
+    const off = c.status === 'Disconnected';
+    const accts = c.accounts.length ? `<div class="tablewrap"><table class="t"><thead><tr><th>Import</th><th>Account</th><th>Type</th><th class="num">Available</th><th class="num">Current</th></tr></thead><tbody>${c.accounts.map(a => `<tr><td><input type="checkbox" data-bank-acct="${a.id}" aria-label="Import ${esc(a.name)}" ${a.selected ? 'checked' : ''}></td><td>${esc(a.name)}${a.mask ? ' ····' + esc(a.mask) : ''}</td><td>${esc(a.subtype || a.type || '')}</td><td class="num">${a.balance_available == null ? '—' : money(a.balance_available)}</td><td class="num">${a.balance_current == null ? '—' : money(a.balance_current)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">No accounts found on this connection.</p>';
+    const hist = c.history.length ? '<ul>' + c.history.map(h => `<li>${bankDate(h.at)} · ${esc(h.source)} · ${h.ok ? 'ok' : 'failed'} · +${h.added} new, ${h.modified} updated, ${h.removed} removed${h.message ? ' · ' + esc(h.message) : ''}</li>`).join('') + '</ul>' : '<p class="muted">No syncs yet.</p>';
+    return `<div class="card" style="margin:10px 0" data-bank-conn="${c.id}">
+      <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center"><b>${esc(c.institution_name || 'Bank')}</b><span class="pill ${c.status === 'Connected' ? 'st-Approved' : 'st-Declined'}">${esc(c.status)}</span></div>
+      ${c.error_message ? `<p class="msg err">${esc(c.error_message)}</p>` : ''}
+      <p class="muted">Last synced: ${c.last_synced_at ? bankDate(c.last_synced_at) : 'never'}${off ? ' · Disconnected ' + bankDate(c.disconnected_at) : ''}</p>
+      ${off ? '' : accts}
+      ${off ? '' : `<div class="filt">
+        <button class="btn small" type="button" data-bank-save="${c.id}">Save account choice</button>
+        <button class="btn small ghost" type="button" data-bank-sync="${c.id}">Sync now</button>
+        ${refreshEnabled ? `<button class="btn small ghost" type="button" data-bank-refresh="${c.id}">Refresh from bank</button>` : ''}
+        ${c.status === 'Needs reconnect' ? `<button class="btn small" type="button" data-bank-reconnect="${c.id}">Reconnect</button>` : ''}
+        <button class="btn small ghost" type="button" data-bank-disconnect="${c.id}">Disconnect</button></div>`}
+      <details><summary class="muted">Sync history</summary>${hist}</details>
+    </div>`;
+  }
+  async function renderBankConnections(host) {
+    if (!host) return;
+    let d;
+    try { d = await api('/api/admin/bank/connections'); }
+    catch (err) { host.innerHTML = `<h2 class="secth" style="margin-top:0">Bank connections</h2><p class="msg err">${esc(err.message)}</p>`; return; }
+    const conns = d.connections || [];
+    host.innerHTML = `<h2 class="secth" style="margin-top:0">Bank connections</h2>
+      <p class="muted">Connect business checking, savings and eligible credit cards through the bank's own sign-in window (Plaid). Bright Clean never sees the bank password. Only the accounts you choose are imported, and nothing posts to the books until it is approved on the Reconciliation screen.</p>
+      ${d.configured ? `<p class="muted">Environment: <b>${esc(d.environment)}</b>${d.environment === 'production' ? '' : ' (test data only: use sandbox accounts)'}</p>` : '<p class="msg">Bank connections are not set up yet. Plaid keys for this environment are needed. Until then no bank is connected and no bank data is pulled.</p>'}
+      <div class="filt"><button class="btn small" id="bankConnect" type="button" ${d.configured ? '' : 'disabled'}>Connect a bank</button></div>
+      ${conns.length ? conns.map(c => bankConnCard(c, d.refresh_enabled)).join('') : '<p class="muted">No bank is connected.</p>'}`;
+    const act = async (fn, okMsg) => { try { const r = await fn(); if (okMsg) toast(okMsg(r)); } catch (err) { toast(err.message, true); } renderBankConnections(host); };
+    host.querySelector('#bankConnect').onclick = () => connectBank(host, null).catch(err => toast(err.message, true));
+    host.querySelectorAll('[data-bank-save]').forEach(b => b.onclick = () => {
+      const card = host.querySelector(`[data-bank-conn="${b.dataset.bankSave}"]`);
+      const ids = [...card.querySelectorAll('[data-bank-acct]:checked')].map(i => Number(i.dataset.bankAcct));
+      act(() => api(`/api/admin/bank/connections/${b.dataset.bankSave}/accounts`, { method: 'POST', json: { account_ids: ids } }), () => 'Account choice saved. History for new accounts is fetched on the next sync.');
+    });
+    host.querySelectorAll('[data-bank-sync]').forEach(b => b.onclick = () => act(() => api(`/api/admin/bank/connections/${b.dataset.bankSync}/sync`, { method: 'POST', json: {} }), r => r.busy ? 'A sync is already running' : `Synced: ${r.added} new, ${r.modified} updated, ${r.removed} removed`));
+    host.querySelectorAll('[data-bank-refresh]').forEach(b => b.onclick = () => act(() => api(`/api/admin/bank/connections/${b.dataset.bankRefresh}/refresh`, { method: 'POST', json: {} }), () => 'Refreshed from the bank'));
+    host.querySelectorAll('[data-bank-reconnect]').forEach(b => b.onclick = () => connectBank(host, b.dataset.bankReconnect).catch(err => toast(err.message, true)));
+    host.querySelectorAll('[data-bank-disconnect]').forEach(b => b.onclick = async () => {
+      const ok = await askText('Disconnect this bank? Import stops and the bank access is removed. Imported history is kept. Type DISCONNECT to confirm.');
+      if (ok !== 'DISCONNECT') return toast('Not disconnected.', true);
+      act(() => api(`/api/admin/bank/connections/${b.dataset.bankDisconnect}/disconnect`, { method: 'POST', json: {} }), () => 'Bank disconnected');
+    });
+  }
+  // The review table: each row is one bank transaction with its suggestion. Approve posts; Link matches a ledger entry
+  // that already exists; Split posts several categories; Undo reverses the entry; Ignore needs a reason.
+  async function renderBankStaging(host, kpiHost) {
+    if (!host) return;
+    let d;
+    try { d = await api('/api/admin/bank/staging?state=' + encodeURIComponent(bankState)); }
+    catch (err) { host.innerHTML = `<p class="msg err">${esc(err.message)}</p>`; return; }
+    const chips = BANK_STATES.map(([k, l]) => `<button type="button" class="btn small ${k === bankState ? '' : 'ghost'}" data-bank-state="${k}">${esc(l)}${d.counts[k] != null ? ' (' + d.counts[k] + ')' : ''}</button>`).join(' ');
+    const rows = d.transactions.map(t => {
+      const s = t.suggestion;
+      const link = s.link_candidates.length ? `<div class="muted">Ledger: entry #${s.link_candidates[0].entry_id} (${esc(s.link_candidates[0].memo)})</div>` : '';
+      const transfer = s.transfer_to ? `<div class="muted">Possible transfer to ${esc(s.transfer_to.account)} on ${esc(s.transfer_to.date)}</div>` : '';
+      const note = t.review_note ? `<div class="msg err">${esc(t.review_note)}</div>` : '';
+      const pend = t.pending ? ' <span class="pill">Pending</span>' : '';
+      const cat = `<select data-bank-cat="${t.id}" aria-label="Category">${BANK_CATEGORIES.map(([v, l]) => `<option value="${v}" ${v === s.category ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+      let acts = '';
+      if (t.state === 'Staged') acts = `<button class="btn small" type="button" data-bank-approve="${t.id}" ${t.pending || t.review_note ? 'disabled' : ''}>Approve</button>
+        ${s.link_candidates.length ? `<button class="btn small ghost" type="button" data-bank-link="${t.id}" data-entry="${s.link_candidates[0].entry_id}">Link</button>` : ''}
+        <button class="btn small ghost" type="button" data-bank-split="${t.id}">Split</button>
+        <button class="btn small ghost" type="button" data-bank-ignore="${t.id}">Ignore</button>`;
+      else if (t.state === 'Posted' || t.state === 'Linked') acts = `<button class="btn small ghost" type="button" data-bank-undo="${t.id}">Undo</button>`;
+      return `<tr><td>${esc(t.txn_date)}${pend}</td><td>${esc(t.account_name)}${t.account_mask ? ' ····' + esc(t.account_mask) : ''}</td><td>${esc(t.description)}${link}${transfer}${note}</td>
+        <td class="num" style="color:${t.amount < 0 ? '#b91c1c' : 'inherit'}">${money(t.amount)}</td><td>${t.state === 'Staged' ? cat : esc(t.state)}</td><td>${acts}</td></tr>`;
+    }).join('');
+    host.innerHTML = `<h2 class="secth" style="margin-top:0">Recent bank activity</h2>
+      <div class="filt">${chips}</div>
+      <div class="tablewrap"><table class="t"><thead><tr><th>Date</th><th>Account</th><th>Description</th><th class="num">Amount</th><th>Category / status</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="6" class="muted">Nothing in this group.</td></tr>'}</tbody></table></div>
+      <p class="muted">Money in is positive, money out is negative. Approving posts to the ledger; each approval, link, ignore and undo is recorded in the audit log.</p>`;
+    host.querySelectorAll('[data-bank-state]').forEach(b => b.onclick = () => { bankState = b.dataset.bankState; renderBankStaging(host, kpiHost); });
+    const run = (fn, msg) => async () => { try { const r = await fn(); toast(msg(r)); } catch (err) { toast(err.message, true); } renderBankStaging(host, kpiHost); };
+    host.querySelectorAll('[data-bank-approve]').forEach(b => b.onclick = run(() => api(`/api/admin/bank/staging/${b.dataset.bankApprove}/approve`, { method: 'POST', json: { account: host.querySelector(`[data-bank-cat="${b.dataset.bankApprove}"]`).value } }), r => 'Posted to the ledger as entry #' + r.posted));
+    host.querySelectorAll('[data-bank-link]').forEach(b => b.onclick = run(() => api(`/api/admin/bank/staging/${b.dataset.bankLink}/approve`, { method: 'POST', json: { entry_id: Number(b.dataset.entry) } }), r => 'Linked to ledger entry #' + r.linked));
+    host.querySelectorAll('[data-bank-split]').forEach(b => b.onclick = async () => {
+      const txt = await askText('Split this transaction. Enter account:amount pairs that add up exactly, for example 5100:50, 5400:30');
+      if (!txt) return;
+      const splits = txt.split(',').map(p => p.trim()).filter(Boolean).map(p => { const [account, amount] = p.split(':').map(x => x.trim()); return { account, amount: Number(amount) }; });
+      run(() => api(`/api/admin/bank/staging/${b.dataset.bankSplit}/approve`, { method: 'POST', json: { splits } }), r => 'Split and posted as entry #' + r.posted)();
+    });
+    host.querySelectorAll('[data-bank-ignore]').forEach(b => b.onclick = async () => {
+      const reason = await askText('Why is this ignored? For example: transfer between own accounts, duplicate of a line already recorded.');
+      if (!reason || !reason.trim()) return toast('A reason is needed to ignore a transaction.', true);
+      run(() => api(`/api/admin/bank/staging/${b.dataset.bankIgnore}/ignore`, { method: 'POST', json: { reason } }), () => 'Ignored')();
+    });
+    host.querySelectorAll('[data-bank-undo]').forEach(b => b.onclick = async () => {
+      const reason = await askText('Why undo this approval? The posted entry is reversed; the original stays on the ledger.');
+      if (!reason || !reason.trim()) return toast('A reason is needed to undo.', true);
+      run(() => api(`/api/admin/bank/staging/${b.dataset.bankUndo}/unapprove`, { method: 'POST', json: { reason } }), () => 'Undone. The reversal is on the ledger.')();
+    });
+    if (kpiHost) {
+      const staged = d.counts.Staged || 0, pending = d.counts.Pending || 0;
+      const reviewNotes = d.transactions.filter(t => t.review_note).length;
+      const stepDone = [true, staged === 0, reviewNotes === 0 && staged === 0, staged === 0 && pending === 0 && reviewNotes === 0];
+      kpiHost.innerHTML = `<div class="filt" style="gap:8px;flex-wrap:wrap">
+          <div class="card"><b>Unreconciled</b><div>${staged} to review</div><div class="muted">${pending} pending at bank</div></div>
+          <div class="card"><b>Flagged after approval</b><div>${reviewNotes}</div><div class="muted">${reviewNotes ? 'Review before posting more' : 'None'}</div></div>
+        </div>
+        <div class="filt" aria-label="Reconciliation steps">${['Import', 'Match', 'Adjust', 'Complete'].map((l, i) => `<span class="pill ${stepDone[i] ? 'st-Approved' : ''}">${i + 1}. ${l}${stepDone[i] ? ' ✓' : ''}</span>`).join(' ')}</div>`;
+    }
+  }
+
   function showAccTab(name) {
     accTab = name;
     const b = $('#accBody'); if (!b) return;
@@ -3320,6 +3458,9 @@
       <div class="accg accov" data-accg="overview">${overviewHtml}</div>
       <div class="accg" data-accg="reports" id="accReportsHost" hidden></div>
       <div class="accg" data-accg="settings" id="accRatesHost" hidden></div>
+      <div class="card accg" data-accg="settings" id="bankConnHost" hidden></div>
+      <div class="card accg" data-accg="reconciliation" style="margin:12px 0"><div id="bankKpiHost"></div></div>
+      <div class="card accg" data-accg="reconciliation" id="bankStageHost" style="margin:12px 0"></div>
       <div class="card accg" data-accg="reconciliation" style="margin:12px 0"><h2 class="secth" style="margin-top:0">Receivables tie-out ${tieBadge}</h2>
         <p class="muted">Difference between what customers owe and the ledger's receivable: <b>${money(tie.difference)}</b>. Unposted invoices: ${tie.unposted_invoices}. Unposted payments: ${tie.unposted_payments}.</p>
         <p class="muted">${esc(tie.gap)}</p></div>
@@ -3468,6 +3609,8 @@
     });
     showAccTab(accTab);
     loadRatesCard(body.querySelector('#accRatesHost'));
+    renderBankConnections(body.querySelector('#bankConnHost'));
+    renderBankStaging(body.querySelector('#bankStageHost'), body.querySelector('#bankKpiHost'));
     const traceTable = (heads, rows) => `<div class="tablewrap"><table class="t"><thead><tr>${heads.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.length ? rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('') : `<tr><td colspan="${heads.length}" class="muted">None in this chain.</td></tr>`}</tbody></table></div>`;
     const renderTrace = t => {
       const e = v => esc(v == null ? '' : v);
