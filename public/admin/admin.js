@@ -3970,7 +3970,20 @@
     if (t === 'projects') return loadProjects();
     state[t] = (await api('/api/admin/' + t))[t] || [];
     renderRegister(t);
-    if (t === 'invoices') renderFinance();
+    if (t === 'invoices') { renderFinance(); renderWaitingPriceNotice(); }
+  }
+
+  // Approved units with no price are on no invoice. Say so on the Invoices page, with a link to the project to enter the price.
+  async function renderWaitingPriceNotice() {
+    const anchor = $('[data-search="invoices"]'); if (!anchor) return;
+    const host = anchor.closest('.card') || anchor.parentElement;
+    let box = document.getElementById('waitPriceNotice');
+    if (!box) { box = document.createElement('div'); box.id = 'waitPriceNotice'; host.insertBefore(box, host.firstChild); }
+    let w; try { w = await api('/api/admin/units/waiting-price'); } catch { box.innerHTML = ''; return; }
+    if (!w.count) { box.innerHTML = ''; return; }
+    box.innerHTML = `<div class="msg" style="margin:8px 0;border:1px solid #f5c26b;background:#fff8e6;padding:10px;border-radius:10px"><b>${w.count} approved unit${w.count === 1 ? '' : 's'} waiting for a price</b> <span class="muted">Not on any invoice until a price is entered.</span>
+      <ul style="margin:6px 0 0 18px">${w.units.map(u => `<li>${esc(u.unit_type || 'Unit')} ${esc(u.unit_number)} · ${esc(u.job_title || 'Job')}${u.job_date ? ' (' + esc(fmtDate(u.job_date)) + ')' : ''} · <button class="linklike" data-wp-proj="${u.project_id}">${esc(u.project_name || 'Project')}: enter price</button></li>`).join('')}</ul></div>`;
+    box.querySelectorAll('[data-wp-proj]').forEach(b => b.onclick = () => openProject(Number(b.dataset.wpProj), 'units'));
   }
 
   function renderRegister(t) {
