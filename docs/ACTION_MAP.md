@@ -1,8 +1,8 @@
 # Admin action → destination map
 
-Generated from the code by `node tools/action-map.js` (2026-12-09). Do not edit by hand.
+Generated from the code by `node tools/action-map.js` (2026-12-10). Do not edit by hand.
 
-**381** button/form handlers that call the server or move the user somewhere · **565** server calls · **0** dangling (no matching route) · 546 admin API routes exist.
+**384** button/form handlers that call the server or move the user somewhere · **569** server calls · **0** dangling (no matching route) · 548 admin API routes exist.
 
 | Control (label) | Event | Server call(s) → module · permission | Goes to / result | Confirms | Observed in click audit |
 |---|---|---|---|---|---|
@@ -166,8 +166,11 @@ Generated from the code by `node tools/action-map.js` (2026-12-09). Do not edit 
 | Message | onclick | — | opens: CrewMessages |  |  |
 | All messages | onclick | — | opens: CrewMessages |  |  |
 | ' + (cm.channel === 'portal' ? 'Send portal reply' : 'Send S | onclick | POST `/api/admin/crew-messages/:p` → sched.js · module check (owner/manager) | opens: CrewMessages |  |  |
+| Add unit to this job | onclick | POST `/api/admin/pm/projects/:p/units` → crew-units.js · any signed-in user<br>POST `/api/admin/pm/projects/:p/units/assign` → crew-units.js · any signed-in user | stays on page (message) |  |  |
+| Add selected units to this job | onclick | POST `/api/admin/pm/projects/:p/units/assign` → crew-units.js · any signed-in user | stays on page (message) |  |  |
 | Email link to client | onclick | POST `/api/admin/visits/:p/send-tracking` → sched.js · any signed-in user | stays on page (message) |  |  |
 | Approve | onclick | POST `/api/admin/visits/:p/review` (via rvDo) → sched.js · module check (owner/manager) | stays on page (message) |  |  |
+| Mark job complete | onclick | POST `/api/admin/visits/:p/complete` → sched.js · module check (owner/manager) | stays on page (message) |  |  |
 | Send back | onclick | POST `/api/admin/visits/:p/review` (via rvDo) → sched.js · module check (owner/manager) | stays on page (message) |  |  |
 | Save | onclick | PATCH `/api/admin/visits/:p` → suite.js · any signed-in user | stays on page (message) |  |  |
 | Edit details | onclick | GET `/api/admin/dispatch/visits/:p/candidates` (via scheduleVisit) → sched.js · any signed-in user<br>PATCH `/api/admin/visits/:p` (via scheduleVisit) → suite.js · any signed-in user<br>POST `/api/admin/visits` (via scheduleVisit) → suite.js · any signed-in user<br>POST `/api/admin/dispatch/visits/:p/crew` (via scheduleVisit) → sched.js · module check (owner/manager) | stays on page (message) |  |  |

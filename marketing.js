@@ -178,9 +178,44 @@ function emitLifecycle(db, eventType, { leadId = null, sourceModule, sourceRecor
   }
 }
 
+// ---------- Visit-record retention and campaign money ----------
+// Visit records (touchpoints, and a lead's first/latest campaign) are deleted after 12 months without a visit (owner decision, 2026-12-09).
+// Leads and lifecycle events are kept.
+const VISIT_RETENTION_DAYS = 365;
+function purgeVisitRecords(db, now = new Date()) {
+  const cutoff = new Date(now.getTime() - VISIT_RETENTION_DAYS * 86400000).toISOString();
+  const touchpoints = db.prepare('DELETE FROM marketing_touchpoints WHERE occurred_at < ?').run(cutoff).changes;
+  const attributions = db.prepare('DELETE FROM marketing_attribution WHERE latest_touch_at < ?').run(cutoff).changes;
+  return { touchpoints, attributions };
+}
+
+// Cash received and direct job cost, by campaign. Revenue is payments received on invoices for a lead from that campaign.
+// Direct cost is the costs recorded on the projects of those leads. Leads with no campaign are not counted.
+function financialsByCampaign(db) {
+  const out = new Map();
+  const slot = id => { if (!out.has(id)) out.set(id, { revenue_paid: 0, direct_cost: 0 }); return out.get(id); };
+  for (const r of db.prepare(`SELECT campaign_id, COALESCE(SUM(value_amount),0) s FROM marketing_events
+      WHERE event_type='payment_received' AND campaign_id IS NOT NULL GROUP BY campaign_id`).all()) slot(r.campaign_id).revenue_paid = Math.round(r.s * 100) / 100;
+  for (const p of db.prepare('SELECT id FROM projects').all()) {
+    const lead = leadForProject(db, p.id);
+    if (!lead) continue;
+    const a = db.prepare('SELECT first_campaign_id c FROM marketing_attribution WHERE lead_id=?').get(lead);
+    if (!a || !a.c) continue;
+    slot(a.c).direct_cost += db.prepare('SELECT COALESCE(SUM(amount),0) s FROM project_costs WHERE project_id=?').get(p.id).s;
+  }
+  for (const v of out.values()) v.direct_cost = Math.round(v.direct_cost * 100) / 100;
+  return out;
+}
+
 // ---------- Routes ----------
 function mount(app, ctx) {
   const { db, auth, logAction, clean = (v, n = 500) => String(v == null ? '' : v).slice(0, n) } = ctx;
+  // Visit records older than the retention period are removed at start-up and then daily.
+  if (!process.env.DISABLE_SCHEDULER) {
+    const run = () => { try { purgeVisitRecords(db); } catch (e) { console.error('marketing retention skipped:', e.message); } };
+    setTimeout(run, 5000).unref();
+    setInterval(run, 24 * 3600 * 1000).unref();
+  }
   const now = () => new Date().toISOString();
   // Role limits (owner-only actions and the owner/manager group) are enforced once, in server.js ROLE_RULES.
   const audit = (req, action, entity, id, details = {}) => {
@@ -413,18 +448,37 @@ function mount(app, ctx) {
         (SELECT COUNT(DISTINCT a.lead_id) FROM marketing_attribution a JOIN leads l ON l.id=a.lead_id WHERE a.first_campaign_id=c.id AND l.status='Won') won
       FROM marketing_campaigns c ORDER BY c.id DESC`).all(...QUALIFIED_STATUSES);
     const per = (n, s) => (n > 0 ? Math.round((s / n) * 100) / 100 : null);
-    const campaigns = rows.map(r => ({ ...r, cost_per_attributed_lead: per(r.attributed, r.spend), cost_per_qualified_lead: per(r.qualified, r.spend) }));
-    const sum = campaigns.reduce((t, c) => ({ spend: t.spend + c.spend, attributed: t.attributed + c.attributed, qualified: t.qualified + c.qualified, won: t.won + c.won }), { spend: 0, attributed: 0, qualified: 0, won: 0 });
+    // Revenue is cash received. Gross profit and ROI show only when the campaign has both spend and payments received.
+    const fin = financialsByCampaign(db);
+    const roiOf = (spend, revenue, cost) => (spend > 0 && revenue > 0 ? Math.round((((revenue - cost) - spend) / spend) * 1000) / 10 : null);
+    const campaigns = rows.map(r => {
+      const f = fin.get(r.id) || { revenue_paid: 0, direct_cost: 0 };
+      const reconciled = r.spend > 0 && f.revenue_paid > 0;
+      return { ...r, cost_per_attributed_lead: per(r.attributed, r.spend), cost_per_qualified_lead: per(r.qualified, r.spend),
+        revenue_paid: f.revenue_paid, direct_cost: f.direct_cost,
+        gross_profit: reconciled ? Math.round((f.revenue_paid - f.direct_cost) * 100) / 100 : null,
+        roi_pct: roiOf(r.spend, f.revenue_paid, f.direct_cost) };
+    });
+    const sum = campaigns.reduce((t, c) => ({ spend: t.spend + c.spend, attributed: t.attributed + c.attributed, qualified: t.qualified + c.qualified, won: t.won + c.won,
+      revenue_paid: t.revenue_paid + c.revenue_paid, direct_cost: t.direct_cost + c.direct_cost }), { spend: 0, attributed: 0, qualified: 0, won: 0, revenue_paid: 0, direct_cost: 0 });
+    sum.revenue_paid = Math.round(sum.revenue_paid * 100) / 100;
+    sum.direct_cost = Math.round(sum.direct_cost * 100) / 100;
     res.json({
       campaigns,
-      total: { ...sum, cost_per_attributed_lead: per(sum.attributed, sum.spend), cost_per_qualified_lead: per(sum.qualified, sum.spend) },
+      total: { ...sum, cost_per_attributed_lead: per(sum.attributed, sum.spend), cost_per_qualified_lead: per(sum.qualified, sum.spend),
+        gross_profit: sum.revenue_paid > 0 && sum.spend > 0 ? Math.round((sum.revenue_paid - sum.direct_cost) * 100) / 100 : null,
+        roi_pct: roiOf(sum.spend, sum.revenue_paid, sum.direct_cost) },
       definitions: {
         spend: 'Imported provider spend recorded against the campaign.',
         attributed: 'Leads whose first touch carries this campaign.',
         qualified: 'Attributed leads whose lead status is ' + QUALIFIED_STATUSES.join(', ') + '.',
         cost_per_lead: 'Spend divided by the lead count. Null when there is nothing to divide by.',
+        revenue_paid: 'Payments received on invoices for leads from this campaign (cash collected).',
+        direct_cost: 'Costs recorded on the projects of those leads.',
+        gross_profit: 'Revenue paid minus direct cost. Shown only when the campaign has spend and payments.',
+        roi_pct: '(Gross profit minus spend) divided by spend, as a percentage. Shown only when the campaign has spend and payments.',
       },
-      attribution_model: 'first_touch', attribution_window_days: ATTRIBUTION_WINDOW_DAYS, financials: 'not_reconciled',
+      attribution_model: 'first_touch', attribution_window_days: ATTRIBUTION_WINDOW_DAYS, financials: 'paid_basis',
     });
   }));
 
@@ -587,3 +641,5 @@ module.exports.leadForInvoice = leadForInvoice;
 module.exports.leadForProject = leadForProject;
 module.exports.CHANNELS = CHANNELS;
 module.exports.EVENT_TYPES = EVENT_TYPES;
+module.exports.purgeVisitRecords = purgeVisitRecords;
+module.exports.financialsByCampaign = financialsByCampaign;

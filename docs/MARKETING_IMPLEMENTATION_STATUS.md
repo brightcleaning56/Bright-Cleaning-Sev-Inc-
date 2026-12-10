@@ -19,7 +19,7 @@ and `expenses.js` differs by about 785 lines. Do not build from them. Build from
 | 4 Lifecycle feedback | Done | Wired: `contract_created` (create-contract route), `payment_received` (manual payment and Stripe). Joins resolve lead through estimate → contract → project → invoice. Unresolved chains are stored with no lead and shown only to the owner. Also wired: proposal sent, approved and declined; lead lost and qualified; project completed; invoice issued; refund issued. Estimate creation is not a lifecycle event. |
 | 5 UI | Partial | 12 screens in the nav. 6 are wired to the API (dashboard, campaigns, attribution, content, ROI spend and leads, settings). 6 say **Not built yet** and show no numbers (studio, keywords, publishing, Google Ads, Meta Ads, local SEO). The demo-data fallback is removed. Uses the cookie session and CSRF header. **Not done:** a nav link from the admin shell (the page is at `/admin/marketing`). |
 | 6 Providers | Not started | No OAuth, no sync, no publishing, no webhooks. Needs owner-side app approvals first. |
-| 7 Finance / ROI | Not started | Revenue, cash, direct cost and gross profit are not reconciled. The UI and API say so. Needs an Accounting definition sign-off. |
+| 7 Finance / ROI | Built, paid basis | Revenue is cash received; gross profit is revenue minus recorded job cost; ROI shows once a campaign has spend and payments. The accountant still needs to confirm the definitions. |
 | 8 Release | Not started | No staging deploy, no user acceptance, no rollback drill for this module. |
 
 ## Verified (local, real server on a temporary database)
@@ -30,11 +30,11 @@ and `expenses.js` differs by about 785 lines. Do not build from them. Build from
 - Not verified in a browser: a real signed-in admin session on the marketing page. Owner and manager accounts require MFA, and I did not enroll MFA on the test server.
 
 ## Decisions the owner or counsel must make
-1. **Consent and tracking.** Attribution uses UTM parameters and a campaign ID from the page URL. No click IDs (gclid, fbclid) are read or stored. Visitors with Do Not Track are not tracked. Whether a consent banner is required, and what it covers, needs counsel. The server records `consent_state='unknown'` until a consent source exists.
-2. **Retention.** Attribution and touchpoints are deleted with the lead (`ON DELETE CASCADE`). Lifecycle events are kept with no lead. A retention period for touchpoints has not been set.
+1. **Consent and tracking.** Attribution uses UTM parameters and a campaign ID from the page URL. No click IDs (gclid, fbclid) are read or stored. Visitors with Do Not Track are not tracked. Whether a consent banner is required, and what it covers, needs counsel. The server records `consent_state='unknown'` until a consent source exists. Owner chose to keep this as it is until counsel answers (2026-12-09).
+2. **Retention.** Attribution and touchpoints are deleted with the lead (`ON DELETE CASCADE`). Lifecycle events are kept with no lead. Owner chose 12 months (2026-12-09): visit records (touchpoints, and a lead's first and latest campaign) are deleted after 12 months without a visit. Leads and lifecycle events are kept. Reports stop counting a lead once its visit record is deleted.
 3. **"Qualified lead".** Defined as a lead status of Site Walkthrough, Proposal in Progress, Proposal Sent or Won. Owner approved this definition on 2026-12-08.
 4. **Attribution model and window.** First touch is shown on reports; latest touch is kept alongside it. Owner set the window to 30 days (2026-12-09): a campaign's first touch counts only if it was seen within 30 days before the lead came in. Otherwise the page where the lead was submitted is used. Undated first touches are not used.
-5. **Revenue and profit definitions.** Accounting owns these. Nothing is reported until they are signed off.
+5. **Revenue and profit definitions.** Accounting owns these. Owner chose (2026-12-09): revenue is cash received on invoices. Gross profit is revenue minus job costs recorded on the projects. ROI shows once a campaign has spend and payments. The accountant still needs to confirm these.
 6. **Activation.** Activating a campaign changes only Bright Clean's internal status. No ad account is touched, because no provider is connected.
 
 ## Known limits in this build

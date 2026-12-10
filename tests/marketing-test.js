@@ -18,6 +18,8 @@ function inProcess() {
     CREATE TABLE projects(id INTEGER PRIMARY KEY AUTOINCREMENT, contract_id INTEGER);
     CREATE TABLE invoices(id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER);`);
   mk.migrate(db);
+  // Same columns as the job-cost table in pm.js (the app creates it; this test needs it for campaign costs).
+  db.exec("CREATE TABLE IF NOT EXISTS project_costs(id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL, category TEXT NOT NULL, description TEXT, amount REAL NOT NULL, cost_date TEXT, created_at TEXT)");
   const t = new Date().toISOString();
   db.prepare("INSERT INTO leads(id,kind,contact_name,status,created_at) VALUES(1,'bid','Pat','New',?)").run(t);
   db.prepare("INSERT INTO leads(id,kind,contact_name,status,created_at) VALUES(2,'bid','Sam','New',?)").run(t);
@@ -62,6 +64,18 @@ function inProcess() {
   const r1 = mk.emitLifecycle(db, 'payment_received', { leadId: mk.leadForInvoice(db, 40), sourceModule: 'payments', sourceRecordId: 'stripe:cs_1', valueAmount: 500, occurredAt: t });
   assert(r1.ok && r1.inserted && !r1.unresolved, 'linked payment not stored');
   assert(mk.leadForContract(db, 20) === 1 && mk.leadForEstimate(db, 10) === 1, 'contract and estimate should resolve to lead 1');
+  // Campaign money: the 500 payment on lead 1 (first touch: Spring, campaign 1) is revenue paid for campaign 1.
+  const fin = mk.financialsByCampaign(db);
+  assert(fin.get(1) && fin.get(1).revenue_paid === 500, 'revenue paid for campaign 1 should be 500, got ' + JSON.stringify(fin.get(1)));
+  // Visit retention: a visit record older than 12 months is removed; recent visits and lifecycle events stay.
+  winLead.run(6, 'New', t);
+  mk.recordTouch(db, 6, { utm_source: 'google', campaign_id: 1 }, '2025-01-01T00:00:00.000Z');
+  const purged = mk.purgeVisitRecords(db, new Date('2026-12-09T00:00:00.000Z'));
+  assert(db.prepare('SELECT COUNT(*) n FROM marketing_attribution WHERE lead_id=6').get().n === 0, 'a visit record older than 12 months was kept');
+  assert(db.prepare('SELECT COUNT(*) n FROM marketing_touchpoints WHERE lead_id=6').get().n === 0, 'an old touchpoint was kept');
+  assert(db.prepare('SELECT COUNT(*) n FROM marketing_attribution WHERE lead_id=1').get().n === 1, 'a recent visit record was removed');
+  assert(db.prepare("SELECT COUNT(*) n FROM marketing_events WHERE lead_id=1 AND event_type='payment_received'").get().n === 1, 'a lifecycle event was removed');
+  assert(purged.attributions >= 1 && purged.touchpoints >= 1, 'purge reported nothing: ' + JSON.stringify(purged));
   const rc = mk.emitLifecycle(db, 'contract_created', { leadId: mk.leadForEstimate(db, 10), sourceModule: 'contracts', sourceRecordId: 'contract:20', occurredAt: t });
   assert(rc.ok && rc.inserted && !rc.unresolved, 'contract_created not stored');
   const r2 = mk.emitLifecycle(db, 'payment_received', { leadId: mk.leadForInvoice(db, 40), sourceModule: 'payments', sourceRecordId: 'stripe:cs_1', valueAmount: 500, occurredAt: t });
