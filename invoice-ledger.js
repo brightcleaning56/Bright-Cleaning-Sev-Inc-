@@ -224,4 +224,4 @@ function mount(app, ctx) {
   app.get('/api/admin/receivables/tie-out', auth, (req, res) => res.json(tieOut(db)));
 }
 
-module.exports = { postInvoice, postPayment, syncAll, runSync, tieOut, depositOf, earnDeposit, mount };
+module.exports = { postInvoice, postPayment, syncAll, runSync, tieOut, depositOf, earnDeposit, mount, taxRatePct, ensureTaxColumn };

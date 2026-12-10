@@ -526,7 +526,14 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
       const lines = priced.map(r => ({ service: unitLine(r), amount: Math.round(Number(r.price_now) * 100) / 100 }));
       const total = Math.round(lines.reduce((s, l) => s + l.amount, 0) * 100) / 100;
       if (!lines.length) db.prepare('DELETE FROM invoices WHERE id=? AND status=?').run(id, 'Draft');
-      else db.prepare('UPDATE invoices SET line_items=?, amount=? WHERE id=?').run(JSON.stringify(lines), total, id);
+      else {
+        // Sales tax is added automatically at the configured rate, unless the invoice is marked tax exempt (with a reason).
+        const ledger = require('./invoice-ledger');
+        ledger.ensureTaxColumn(db);
+        const ex = db.prepare('SELECT tax_exempt_reason FROM invoices WHERE id=?').get(id);
+        const tax = ex && ex.tax_exempt_reason ? 0 : Math.round(total * ledger.taxRatePct(db)) / 100;
+        db.prepare('UPDATE invoices SET line_items=?, amount=?, tax_amount=? WHERE id=?').run(JSON.stringify(lines), total, tax, id);
+      }
       if (req) logAction(req, 'updated unit draft', 'invoice', id, `${p.name || 'Project'}: ${lines.length} unit line(s), $${total.toFixed(2)} (draft, not sent)`);
     })();
     return draftSummary(id);

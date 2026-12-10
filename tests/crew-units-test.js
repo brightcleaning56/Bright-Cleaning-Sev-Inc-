@@ -489,6 +489,7 @@ async function check(name, fn) {
     assert.strictEqual(JSON.parse(inv.line_items).length, 1, 'the draft has the unit as one line');
     const again = await call('PATCH', `/api/admin/pm/projects/1/units/${uid}/price`, { price: 300 });
     assert.strictEqual(again.data.draft.amount, 300, 'the draft follows the new price before it is sent');
+    assert.strictEqual(db.prepare('SELECT tax_amount FROM invoices WHERE id=?').get(inv.id).tax_amount, 18, 'sales tax at 6% is added to the draft automatically');
     assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM invoices WHERE unit_billing=1 AND status=?').get('Draft').n, 1, 'still one unit draft');
     db.prepare("UPDATE invoices SET status='Sent' WHERE id=?").run(inv.id);
     const locked = await call('PATCH', `/api/admin/pm/projects/1/units/${uid}/price`, { price: 400 });
