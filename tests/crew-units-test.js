@@ -391,6 +391,15 @@ async function check(name, fn) {
     return 'crew sees Done, waiting for check; office sees it to check; approval makes it Done';
   });
 
+  await check('A done job title can be corrected; an open job or an empty title is refused', async () => {
+    const ok = await call('POST', '/api/admin/visits/2/correct-title', { title: 'Touch up & move-in clean' });
+    assert.strictEqual(ok.status, 200, 'the done job is renamed: ' + JSON.stringify(ok.data));
+    assert.strictEqual(db.prepare('SELECT title FROM visits WHERE id=2').get().title, 'Touch up & move-in clean', 'the new title is saved');
+    const open = await call('POST', '/api/admin/visits/1/correct-title', { title: 'Nope' });
+    assert.strictEqual(open.status, 409, 'an open job is not corrected this way');
+    const blank = await call('POST', '/api/admin/visits/2/correct-title', { title: '   ' });
+    assert.strictEqual(blank.status, 400, 'an empty title is refused');
+  });
   await check('Finished units are billed on a draft invoice, once; the invoice is not sent', async () => {
     db.exec("INSERT OR IGNORE INTO projects(id,name) VALUES(1,'Test project')");
     const pu = db.prepare("SELECT vu.id FROM visit_units vu JOIN project_units pu ON pu.id=vu.project_unit_id WHERE vu.visit_id=1 AND pu.unit_number='910'").get();
