@@ -514,7 +514,12 @@
       ${addForm}${open ? unitWork(open, done) : ''}</details>`;
   }
   function wireUnits(card, id) {
-    const applyUnitFilter = () => { const val = sel => ((card.querySelector(sel) || {}).value || ''); const q = val('[data-unit-search]').trim().toLowerCase(), fv = val('[data-unit-filter]'), pv = val('[data-unit-phase]'), av = val('[data-unit-area]'); const ou = String(((card.querySelector('[data-open-uid]') || { dataset: {} }).dataset || {}).openUid || ''); card.querySelectorAll('.urow').forEach(r => { const statusOk = !fv || (fv === 'needs' ? ['In progress', 'Sent back'].includes(r.dataset.status) : r.dataset.status === fv); r.hidden = r.dataset.uid !== ou && ((!!q && !r.textContent.toLowerCase().includes(q)) || !statusOk || (!!pv && r.dataset.phase !== pv) || (!!av && r.dataset.area !== av)); }); };
+    const applyUnitFilter = () => { const val = sel => ((card.querySelector(sel) || {}).value || ''); const q = val('[data-unit-search]').trim().toLowerCase(), fv = val('[data-unit-filter]'), pv = val('[data-unit-phase]'), av = val('[data-unit-area]'); const ou = String(((card.querySelector('[data-open-uid]') || { dataset: {} }).dataset || {}).openUid || ''); card.querySelectorAll('.urow').forEach(r => { const statusOk = !fv || (fv === 'needs' ? ['In progress', 'Sent back'].includes(r.dataset.status) : r.dataset.status === fv); r.hidden = r.dataset.uid !== ou && ((!!q && !r.textContent.toLowerCase().includes(q)) || !statusOk || (!!pv && r.dataset.phase !== pv) || (!!av && r.dataset.area !== av)); });
+      // When the filter hides every unit, say why, instead of showing an empty list.
+      const rows = card.querySelectorAll('.urow'), shown = [...rows].filter(r => !r.hidden).length;
+      let note = card.querySelector('.unit-empty');
+      if (!note) { note = document.createElement('p'); note.className = 'unit-empty muted'; note.textContent = 'Nothing matches this filter. Choose All statuses to see every unit.'; const bar = card.querySelector('.utools'); if (bar) bar.after(note); }
+      note.hidden = !rows.length || shown > 0; };
     card.querySelectorAll('[data-unit-takeback]').forEach(b => b.onclick = async () => {
       if (!navigator.onLine) return say('Taking a unit back needs signal. Connect and try again.');
       b.disabled = true;
