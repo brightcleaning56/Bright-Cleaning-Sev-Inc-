@@ -593,6 +593,20 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
       ORDER BY v.date, vu.id`).all();
     res.json({ count: units.length, units });
   });
+  // Owner or manager: correct the title of a Done job (a done job is otherwise locked). The unit draft is rebuilt so its lines show the new title.
+  app.post('/api/admin/visits/:id/correct-title', auth, (req, res) => {
+    if (!billRole(req)) return res.status(403).json({ error: 'Only an owner or manager can correct a done job.' });
+    const v = db.prepare('SELECT * FROM visits WHERE id=?').get(Number(req.params.id));
+    if (!v) return res.status(404).json({ error: 'Job not found.' });
+    if (v.status !== 'Done') return res.status(409).json({ error: 'Only a done job is corrected this way. Edit an open job normally.' });
+    const title = String((req.body || {}).title || '').trim().slice(0, 200);
+    if (!title) return res.status(400).json({ error: 'Enter the corrected job title.' });
+    if (title === v.title) return res.json({ ok: true, title, draft: null, unchanged: true });
+    db.prepare('UPDATE visits SET title=? WHERE id=?').run(title, v.id);
+    logAction(req, 'corrected job title', 'visit', v.id, `"${v.title}" → "${title}"`);
+    const draft = v.project_id ? syncUnitDraft(v.project_id, req) : null;
+    res.json({ ok: true, title, draft });
+  });
   // Owner or manager: move an unsent unit draft to the job its units belong to, optionally voiding a duplicate draft for that job.
   // Refused unless every unit on the draft already belongs to the target job, so no unit is moved by this route.
   app.post('/api/admin/invoices/:id/move-project', auth, (req, res) => {
