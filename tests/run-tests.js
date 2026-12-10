@@ -1899,6 +1899,8 @@ await check('Proposals', 'Customer view carries every line item (description, qu
       const doneRow = dbA.prepare('SELECT status FROM visits WHERE id=?').get(vid);
       dbA.close();
       assert(doneRow.status === 'Done', 'the job shows Done after the office marks it complete');
+      const phOpen = await req('GET', `/api/admin/visits/${vid}/photos`, { token: T });
+      assert(phOpen.status === 200 && Array.isArray(phOpen.data.open_entries) && phOpen.data.open_entries.length === 0, 'the job lists who is still clocked in (none now): ' + JSON.stringify(phOpen.data.open_entries));
     }
     const sent = await req('POST', `/api/crew/${tk}/messages`, { json: { body: 'Running 10 minutes late', visit_id: vid } });
     assert(sent.status === 201, 'crew message should send: ' + sent.status);
