@@ -2994,7 +2994,9 @@
     if (kpiHost) {
       const staged = d.counts.Staged || 0, pending = d.counts.Pending || 0;
       const reviewNotes = d.transactions.filter(t => t.review_note).length;
-      const stepDone = [true, staged === 0, reviewNotes === 0 && staged === 0, staged === 0 && pending === 0 && reviewNotes === 0];
+      const total = Object.values(d.counts).reduce((a, n) => a + (n || 0), 0);
+      // A step is done only when there is something to reconcile and it is cleared; nothing imported means nothing is done.
+      const stepDone = [total > 0, total > 0 && staged === 0, total > 0 && reviewNotes === 0 && staged === 0, total > 0 && staged === 0 && pending === 0 && reviewNotes === 0];
       kpiHost.innerHTML = `<div class="filt" style="gap:8px;flex-wrap:wrap">
           <div class="card"><b>Unreconciled</b><div>${staged} to review</div><div class="muted">${pending} pending at bank</div></div>
           <div class="card"><b>Flagged after approval</b><div>${reviewNotes}</div><div class="muted">${reviewNotes ? 'Review before posting more' : 'None'}</div></div>
