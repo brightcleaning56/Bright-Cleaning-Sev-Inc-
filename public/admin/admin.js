@@ -274,6 +274,10 @@
     'Partially Paid': 'amber', Paid: 'green', Overdue: 'red', Void: ''
   };
   const badge = s => `<span class="badge ${TONE[s] || ''}">${esc(s || '—')}</span>`;
+  // A job's status as the office sees it: while it is not complete, the review state shows (the crew still has to mark it complete after approval)
+  const jobBadge = x => x && x.status !== 'Done' && x.review_status === 'Approved' ? `<span class="badge">Approved · crew to complete</span>`
+    : x && x.status !== 'Done' && x.review_status === 'Submitted' ? `<span class="badge">Waiting for your review</span>`
+    : badge(x && x.status);
   const options = (list, selected) => list.map(s => `<option${s === selected ? ' selected' : ''}>${esc(s)}</option>`).join('');
   const KIND_LABEL = { bid: 'Bid request', inquiry: 'Contact message', career: 'Job application' };
 
@@ -5305,7 +5309,7 @@
     }
     $('#scheduleRows').innerHTML = items.length ? items.map(x => x.kind === 'due'
       ? `<tr class="click" data-due="${x.id}"><td>${fmtDate(x.date)}</td><td>—</td><td><b>${esc(x.title)}</b><small>Project due date</small></td><td>—</td><td>—</td><td>${badge(x.status)}</td></tr>`
-      : `<tr class="click" data-visit="${x.id}"><td>${fmtDate(x.date)}</td><td>${esc([x.start_time, x.end_time].filter(Boolean).join('–') || 'Any time')}</td><td><b>${esc(x.title)}</b><small>${esc(x.type)}${x.address ? ' · ' + esc(x.address) : ''}</small></td><td>${esc(x.project_name || x.customer_company || x.customer_name || '—')}</td><td>${esc(x.assigned_to || '—')}${x.crew_size ? `<small>crew ${x.crew_size}</small>` : ''}</td><td>${badge(x.status)}</td></tr>`).join('')
+      : `<tr class="click" data-visit="${x.id}"><td>${fmtDate(x.date)}</td><td>${esc([x.start_time, x.end_time].filter(Boolean).join('–') || 'Any time')}</td><td><b>${esc(x.title)}</b><small>${esc(x.type)}${x.address ? ' · ' + esc(x.address) : ''}</small></td><td>${esc(x.project_name || x.customer_company || x.customer_name || '—')}</td><td>${esc(x.assigned_to || '—')}${x.crew_size ? `<small>crew ${x.crew_size}</small>` : ''}</td><td>${jobBadge(x)}</td></tr>`).join('')
       : '<tr><td class="emptyrow" colspan="6">Nothing scheduled in this range.</td></tr>';
     $$('#v-schedule [data-visit]').forEach(r => r.onclick = () => openJob(Number(r.dataset.visit)));
     $$('#v-schedule [data-due]').forEach(r => r.onclick = () => { go('projects'); openRecord('projects', Number(r.dataset.due)); });
@@ -7247,7 +7251,7 @@
       B.innerHTML = `<div class="ov3"><div><div class="card"><h2>${ic('check')} Readiness before dispatch</h2><ul class="rdy">${d.readiness.items.map(r => `<li><input type="checkbox" data-rk="${r.key}" ${r.by ? 'checked' : ''} aria-label="${esc(r.label)}"><span><b>${esc(r.label)}</b>${r.by ? `<small> · ${esc(r.by)} ${fmtWhen(r.at)}</small>` : ''}</span></li>`).join('')}</ul>
           <p class="muted">${p.contract ? `Contract: ${esc(p.contract.signature_status || 'Not sent')}` : 'No contract linked'}${p.contract_waiver ? ` · <b>Started without a signed contract:</b> ${esc(p.contract_waiver)}` : ''}</p>
           ${p.dispatch_approved_by ? `<p>✅ Dispatch approved by <b>${esc(p.dispatch_approved_by)}</b> ${fmtWhen(p.dispatch_approved_at)}</p>` : `<button class="btn" id="pjApprove">Approve dispatch</button>`}</div></div>
-        <div><div class="card"><h2>${ic('cal')} Upcoming work</h2>${d.visits.filter(v => v.date >= todayISO()).slice(0, 5).map(v => `<p>${fmtDate(v.date)} · ${esc(v.title)} ${badge(v.status)}</p>`).join('') || '<p class="muted">Nothing scheduled.</p>'}</div>
+        <div><div class="card"><h2>${ic('cal')} Upcoming work</h2>${d.visits.filter(v => v.date >= todayISO()).slice(0, 5).map(v => `<p>${fmtDate(v.date)} · ${esc(v.title)} ${jobBadge(v)}</p>`).join('') || '<p class="muted">Nothing scheduled.</p>'}</div>
           <div class="card"><h2>${ic('home')} Property at the time of the bid</h2>${d.estimate && (d.estimate.property_type || d.estimate.dwelling_units || d.estimate.offices || d.estimate.office_rooms || d.estimate.rooms || d.estimate.bathrooms) ? `<dl class="stat"><dt>Type</dt><dd>${esc(d.estimate.property_type || 'Not stated')}</dd><dt>Dwelling units</dt><dd>${Number(d.estimate.dwelling_units || 0)}</dd><dt>Offices</dt><dd>${Number(d.estimate.offices || 0)}</dd><dt>Office rooms</dt><dd>${Number(d.estimate.office_rooms || 0)}</dd><dt>Rooms</dt><dd>${Number(d.estimate.rooms || 0)}</dd><dt>Bathrooms</dt><dd>${Number(d.estimate.bathrooms || 0)}</dd></dl>` : '<p class="muted">No property details on the bid.</p>'}</div>
           <div class="card"><h2>${ic('activity')} Latest updates</h2>${d.updates.slice(0, 4).map(u => `<p><b>${esc(u.kind)}</b> <small class="muted">${esc(u.author || '')} ${fmtWhen(u.created_at)}</small><br>${esc(u.body.slice(0, 200))}</p>`).join('') || '<p class="muted">No updates yet.</p>'}</div></div>
         <div><div class="card"><h2>${ic('check')} Completion</h2>${p.signoff_name ? `<p>Customer sign-off: <b>${esc(p.signoff_name)}</b>${p.signoff_title ? ', ' + esc(p.signoff_title) : ''} · ${fmtWhen(p.signoff_at)}</p>` : '<button class="btn ghost" id="pjSign">Record customer sign-off</button>'}
