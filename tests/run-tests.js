@@ -1901,6 +1901,13 @@ await check('Proposals', 'Customer view carries every line item (description, qu
       assert(doneRow.status === 'Done', 'the job shows Done after the office marks it complete');
       const phOpen = await req('GET', `/api/admin/visits/${vid}/photos`, { token: T });
       assert(phOpen.status === 200 && Array.isArray(phOpen.data.open_entries) && phOpen.data.open_entries.length === 0, 'the job lists who is still clocked in (none now): ' + JSON.stringify(phOpen.data.open_entries));
+      // A done job is final: crew cannot be removed, the job cannot be moved or dispatched, and its details cannot be edited.
+      const rmCrew = await req('POST', `/api/admin/dispatch/visits/${vid}/crew`, { token: T, json: { employee_id: eid, remove: true } });
+      const mvDone = await req('POST', `/api/admin/dispatch/visits/${vid}/move`, { token: T, json: { date: '2026-12-20' } });
+      const dispDone = await req('POST', `/api/admin/dispatch/visits/${vid}/dispatch`, { token: T, json: {} });
+      const editDone = await req('PATCH', `/api/admin/visits/${vid}`, { token: T, json: { instructions: 'changed after done' } });
+      assert(rmCrew.status === 409 && mvDone.status === 409 && dispDone.status === 409 && editDone.status === 409, 'a done job is locked: remove ' + rmCrew.status + ', move ' + mvDone.status + ', dispatch ' + dispDone.status + ', edit ' + editDone.status);
+      assert(new Database(require('path').join(globalThis.__dataDir, 'brightclean.db'), { readonly: true }).prepare('SELECT COUNT(*) n FROM visit_crew WHERE visit_id=? AND employee_id=?').get(vid, eid).n >= 1, 'the crew member was not removed from the done job');
     }
     const sent = await req('POST', `/api/crew/${tk}/messages`, { json: { body: 'Running 10 minutes late', visit_id: vid } });
     assert(sent.status === 201, 'crew message should send: ' + sent.status);

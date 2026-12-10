@@ -167,6 +167,8 @@ module.exports = function mountSuite(app, ctx) {
   });
   app.patch('/api/admin/visits/:id', auth, (req, res) => {
     const cur = db.prepare('SELECT * FROM visits WHERE id=?').get(Number(req.params.id)); if (!cur) return res.status(404).json({ error: 'Not found.' });
+    // A done job is final: its details, date, crew and status are locked (the record of the work it shows is kept as it was done).
+    if (cur.status === 'Done') return res.status(409).json({ error: 'This job is done, so its details are locked. Ask an owner or manager to correct it.' });
     // A done job is a record of work that happened: it is not reopened here, and only the listed statuses are accepted (anything else used to save quietly as Scheduled).
     if (req.body && 'status' in req.body) {
       const want = String(req.body.status || '').trim().toLowerCase();

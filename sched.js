@@ -225,7 +225,8 @@ module.exports = function mountSched(app, ctx) {
   app.post('/api/admin/dispatch/visits/:id/crew', auth, async (req, res) => {
     const v = getVisit(req.params.id); if (!v) return res.status(404).json({ error: 'Job not found.' });
     const b = req.body || {}, e = getEmp(b.employee_id); if (!e) return res.status(400).json({ error: 'Choose an employee.' });
-    if (['Cancelled', 'Skipped', 'Done'].includes(v.status) && !b.remove) return res.status(409).json({ error: 'This job is closed, so crew cannot be added to it.' });
+    // A closed job (done, cancelled or skipped) is final: its crew cannot be added to or removed from.
+    if (['Cancelled', 'Skipped', 'Done'].includes(v.status)) return res.status(409).json({ error: b.remove ? 'This job is closed, so crew cannot be removed from it.' : 'This job is closed, so crew cannot be added to it.' });
     if (b.remove) {
       db.prepare('DELETE FROM visit_crew WHERE visit_id=? AND employee_id=?').run(v.id, e.id);
       db.prepare('UPDATE visits SET assigned_to=?, updated_at=? WHERE id=?').run(crewOf(v.id).map(x => x.name).join(', '), now(), v.id);
@@ -262,6 +263,7 @@ module.exports = function mountSched(app, ctx) {
   };
   app.post('/api/admin/dispatch/visits/:id/move', auth, async (req, res) => {
     const v = getVisit(req.params.id); if (!v) return res.status(404).json({ error: 'Job not found.' });
+    if (['Cancelled', 'Skipped', 'Done'].includes(v.status)) return res.status(409).json({ error: `This job is ${String(v.status).toLowerCase()}, so it cannot be moved.` });
     const b = req.body || {}, d = clean(b.date, 10) || v.date;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return res.status(400).json({ error: 'Enter a valid date.' });
     if (db.prepare('SELECT 1 FROM company_holidays WHERE date=?').get(d) && !b.allow_holiday) return res.status(409).json({ error: `${d} is a company holiday. Confirm to schedule anyway.`, holiday: true });
@@ -285,6 +287,7 @@ module.exports = function mountSched(app, ctx) {
   });
   app.post('/api/admin/dispatch/visits/:id/dispatch', auth, async (req, res) => {
     const v = getVisit(req.params.id); if (!v) return res.status(404).json({ error: 'Job not found.' });
+    if (['Cancelled', 'Skipped', 'Done'].includes(v.status)) return res.status(409).json({ error: `This job is ${String(v.status).toLowerCase()}, so it cannot be dispatched.` });
     if (!require('./roles').canRunOperations(roleOf(req))) return res.status(403).json({ error: 'Only an owner, manager or supervisor can dispatch crews.' });
     const crew = crewOf(v.id); if (!crew.length) return res.status(409).json({ error: 'Assign at least one crew member before dispatching.' });
     if (v.status === 'Tentative') return res.status(409).json({ error: 'This work order is still tentative: the project needs dispatch approval first.' });
