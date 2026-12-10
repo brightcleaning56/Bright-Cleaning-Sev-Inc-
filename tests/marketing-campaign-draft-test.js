@@ -154,7 +154,9 @@ const base = { service_label: 'Move-out cleaning', service_key: 'move_out', chan
     assert(empty.spend === 0 && empty.cost_per_attributed_lead === null, 'empty campaign ' + JSON.stringify(empty));
     assert(b.total.spend === 300 && b.total.attributed === 4 && b.total.qualified === 2, 'totals ' + JSON.stringify(b.total));
     assert(b.total.cost_per_attributed_lead === 75, 'total cost per lead ' + b.total.cost_per_attributed_lead);
-    assert(b.financials === 'not_reconciled', 'financials flag');
+    assert(b.financials === 'paid_basis', 'financials flag');
+    // No payments in this fixture: revenue is zero, and gross profit and ROI are not shown.
+    assert(spring.revenue_paid === 0 && spring.gross_profit === null && spring.roi_pct === null, 'money without payments ' + JSON.stringify(spring));
   });
 
   await check('AI draft with a price, percentage, discount or guarantee is discarded for the template', async () => {
