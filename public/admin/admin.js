@@ -4128,7 +4128,7 @@
     const rows = state[t].filter(r => !st || (t === 'invoices' ? invoiceState(r) === st : r.status === st))
       .filter(r => !q || cfg.search(r).join(' ').toLowerCase().includes(q));
     $('#rows-' + t).innerHTML = rows.length ? rows.map(r => `<tr class="click" data-rec="${t}:${r.id}">${cfg.row(r)}</tr>`).join('')
-      : `<tr><td class="emptyrow" colspan="${cfg.cols}">${q || st ? `No ${cfg.label}s match your search.` : `No ${cfg.label}s yet.`}</td></tr>`;
+      : `<tr><td class="emptyrow" colspan="${cfg.cols}">${q || st ? `No ${esc(cfg.label)}s match your search.` : `No ${esc(cfg.label)}s yet.`}</td></tr>`;
     $$(`#rows-${t} [data-rec]`).forEach(el => el.onclick = e => {
       const pay = e.target.closest('[data-pay]');
       if (pay) return recordPayment(Number(pay.dataset.pay));
@@ -5064,15 +5064,15 @@
     const field = (d, i) => {
       const id = 'ff' + i, wide = d.wide || ['textarea', 'checkbox', 'file'].includes(d.type) ? ' wide' : '';
       let ctl;
-      if (d.type === 'textarea') ctl = `<textarea id="${id}" name="${d.name}">${esc(v(d.name))}</textarea>`;
-      else if (d.type === 'select') ctl = `<select id="${id}" name="${d.name}">${opt(d.options, v(d.name))}</select>`;
-      else if (d.type === 'customer') ctl = `<select id="${id}" name="${d.name}"><option value="">None</option>${opt((r.customers || []).map(c => [c.id, c.company || c.name || c.email]), v(d.name))}</select>`;
-      else if (d.type === 'project') ctl = `<select id="${id}" name="${d.name}"><option value="">None</option>${opt((r.projects || []).map(p => [p.id, p.name || p.customer_name]), v(d.name))}</select>`;
-      else if (d.type === 'user') ctl = `<select id="${id}" name="${d.name}"><option value="">Unassigned</option>${opt(r.users || [], v(d.name))}</select>`;
-      else if (d.type === 'crew') { const picked = (values[d.name] || []).map(String); ctl = `<select id="${id}" name="${d.name}" multiple size="${Math.min(6, Math.max(3, (r.employees || []).length))}">${(r.employees || []).map(e => `<option value="${e.id}"${picked.includes(String(e.id)) ? ' selected' : ''}>${esc(e.name)}${e.role ? ' · ' + esc(e.role) : ''}</option>`).join('')}</select>`; }
-      else if (d.type === 'checkbox') return `<div class="f wide"><label class="chk"><input type="checkbox" id="${id}" name="${d.name}" value="1"${values[d.name] ? ' checked' : ''}> ${esc(d.label)}</label>${d.hint ? `<span class="hint">${esc(d.hint)}</span>` : ''}</div>`;
-      else if (d.type === 'file') ctl = `<input id="${id}" name="${d.name}" type="file"${d.single ? '' : ' multiple'} accept="${d.accept || '.pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg,.zip'}">`;
-      else ctl = `<input id="${id}" name="${d.name}" type="${d.type === 'number' ? 'text" inputmode="decimal' : d.type || 'text'}" value="${esc(v(d.name))}"${d.placeholder ? ` placeholder="${esc(d.placeholder)}"` : ''}>`;
+      if (d.type === 'textarea') ctl = `<textarea id="${id}" name="${esc(d.name)}">${esc(v(d.name))}</textarea>`;
+      else if (d.type === 'select') ctl = `<select id="${id}" name="${esc(d.name)}">${opt(d.options, v(d.name))}</select>`;
+      else if (d.type === 'customer') ctl = `<select id="${id}" name="${esc(d.name)}"><option value="">None</option>${opt((r.customers || []).map(c => [c.id, c.company || c.name || c.email]), v(d.name))}</select>`;
+      else if (d.type === 'project') ctl = `<select id="${id}" name="${esc(d.name)}"><option value="">None</option>${opt((r.projects || []).map(p => [p.id, p.name || p.customer_name]), v(d.name))}</select>`;
+      else if (d.type === 'user') ctl = `<select id="${id}" name="${esc(d.name)}"><option value="">Unassigned</option>${opt(r.users || [], v(d.name))}</select>`;
+      else if (d.type === 'crew') { const picked = (values[d.name] || []).map(String); ctl = `<select id="${id}" name="${esc(d.name)}" multiple size="${Math.min(6, Math.max(3, (r.employees || []).length))}">${(r.employees || []).map(e => `<option value="${e.id}"${picked.includes(String(e.id)) ? ' selected' : ''}>${esc(e.name)}${e.role ? ' · ' + esc(e.role) : ''}</option>`).join('')}</select>`; }
+      else if (d.type === 'checkbox') return `<div class="f wide"><label class="chk"><input type="checkbox" id="${id}" name="${esc(d.name)}" value="1"${values[d.name] ? ' checked' : ''}> ${esc(d.label)}</label>${d.hint ? `<span class="hint">${esc(d.hint)}</span>` : ''}</div>`;
+      else if (d.type === 'file') ctl = `<input id="${id}" name="${esc(d.name)}" type="file"${d.single ? '' : ' multiple'} accept="${d.accept || '.pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg,.zip'}">`;
+      else ctl = `<input id="${id}" name="${esc(d.name)}" type="${d.type === 'number' ? 'text" inputmode="decimal' : d.type || 'text'}" value="${esc(v(d.name))}"${d.placeholder ? ` placeholder="${esc(d.placeholder)}"` : ''}>`;
       return `<div class="f${wide}"><label for="${id}">${esc(d.label)}</label>${ctl}${d.hint ? `<span class="hint">${esc(d.hint)}</span>` : ''}</div>`;
     };
     openDrawer({ title, sub: sub || '', body: `<form id="genForm" class="grid" novalidate>${defs.map(field).join('')}</form><div id="genExtra"></div><p class="msg" id="genMsg" role="status"></p>`,
@@ -6360,9 +6360,9 @@
     openDrawer({
       title: 'Link this email',
       sub: 'Choose the lead, customer or project this email belongs to. Leave a box on "Leave unchanged" to skip it.',
-      body: `<label>Lead<select id="lkLead">${opts(leads, l => `#${l.id} ${l.contact_name || l.company || l.email || ''}`)}</select></label>
-        <label>Customer<select id="lkCust">${opts(customers, c => `#${c.id} ${c.name || c.company || c.email || ''}`)}</select></label>
-        <label>Project<select id="lkProj">${opts(projects, p => `#${p.id} ${p.name || p.number || ''}`)}</select></label>`,
+      body: `<label>Lead<select id="lkLead">${opts(leads, l => `#${l.id} ${esc(l.contact_name || l.company || l.email || '')}`)}</select></label>
+        <label>Customer<select id="lkCust">${opts(customers, c => `#${c.id} ${esc(c.name || c.company || c.email || '')}`)}</select></label>
+        <label>Project<select id="lkProj">${opts(projects, p => `#${p.id} ${esc(p.name || p.number || '')}`)}</select></label>`,
       footer: '<button class="btn" id="lkSave" type="button">Link</button>'
     });
     $('#lkSave').onclick = async () => {

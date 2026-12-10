@@ -95,7 +95,7 @@ async function startServer(env, dataDir) {
   await new Promise(r => twMock.listen(0, '127.0.0.1', r)); const TW_API = 'http://127.0.0.1:' + twMock.address().port; globalThis.__twBase = TW_API;
   const OWNER = 'owner@brightclean.test', OWNER_PW = 'owner-password-1234';
   const env = {
-    NODE_ENV: 'staging', JWT_SECRET: (globalThis.__jwtSecret = crypto.randomBytes(40).toString('hex')), ADMIN_EMAIL: OWNER,
+    NODE_ENV: 'staging', POSTMARK_WEBHOOK_TOKEN: 'pm-test-token-123', JWT_SECRET: (globalThis.__jwtSecret = crypto.randomBytes(40).toString('hex')), ADMIN_EMAIL: OWNER,
     ADMIN_PASSWORD_HASH: await bcrypt.hash(OWNER_PW, 10), RATE_LIMIT_PUBLIC: '5000', INTAKE_RATE_LIMIT: '5000', TWILIO_AUTH_TOKEN: 'tw-test-token', SMTP_HOST: '127.0.0.1', SMTP_PORT: String(SMTP_PORT), SMTP_SECURE: 'false',
     SMTP_USER: 'info@brightclean.net', SMTP_PASS: 'test', FROM_EMAIL: 'info@brightclean.net', NOTIFY_EMAIL: 'info@brightclean.net', AUTOBID_SWEEP_MS: '500',
     PUBLIC_BASE_URL: 'https://brightclean.net', MONITORING_TEST_ROUTE: '1', PRICEBOOK_IMPORT: 'on', ONBOARD_FROM: '2099-01-01T00:00:00.000Z', MS365_CLIENT_ID: 'test-client', MS365_CLIENT_SECRET: 'test-secret', MS365_TENANT_ID: 'tenant1', MS365_LOGIN_BASE: TW_API, MS365_GRAPH_BASE: TW_API, TWILIO_API_BASE: TW_API, TWILIO_API_KEY: 'SK' + 'b'.repeat(32), TWILIO_API_SECRET: 'test-api-secret', DISABLE_SCHEDULER: '1', DOTENV_CONFIG_PATH: '/nonexistent'
@@ -1673,6 +1673,13 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     assert(chelp.status === 404, 'assist on an unknown conversation should be 404, got ' + chelp.status);
     const hook = await req('POST', '/api/webhooks/postmark?token=anything', { json: { RecordType: 'Delivery', MessageID: 'x' } });
     assert(hook.status === 503 || hook.status === 403, 'postmark events should be refused until configured, got ' + hook.status);
+    // Once configured: Basic auth (password = token) is accepted; a wrong password is refused; the token is not needed in the URL
+    const basicOk = Buffer.from('postmark:pm-test-token-123').toString('base64');
+    const basicBad = Buffer.from('postmark:nope').toString('base64');
+    const okB = await req('POST', '/api/webhooks/postmark', { headers: { Authorization: 'Basic ' + basicOk }, json: { RecordType: 'Delivery', MessageID: 'pm-x' } });
+    const badB = await req('POST', '/api/webhooks/postmark', { headers: { Authorization: 'Basic ' + basicBad }, json: { RecordType: 'Delivery', MessageID: 'pm-x' } });
+    const noAuth = await req('POST', '/api/webhooks/postmark', { json: { RecordType: 'Delivery', MessageID: 'pm-x' } });
+    assert(okB.status === 200 && badB.status === 403 && noAuth.status === 403, `postmark basic auth: ok ${okB.status}, wrong ${badB.status}, none ${noAuth.status}`);
     return 'empty draft refused; draft saved, edited, listed and discarded; archive keeps the email; assist refuses unknown items; delivery events refused until configured';
   });
   await check('Command Center figures', 'The attention total equals the sum of its parts (a complaint is counted once); the attention wording matches the records', async () => {
@@ -1745,6 +1752,11 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     assert(none.status === 401, 'jobs without signing in should be refused, got ' + none.status);
     const mine = await req('GET', '/api/crew/me', { headers: { Cookie: cookieOf(byEmail) } });
     assert(mine.status === 200 && mine.data.employee && mine.data.employee.name === 'Crew Login Test', 'signed-in crew should see their jobs: ' + mine.status);
+    // Sign out: the server clears the session cookie, and the crew page can sign in again with the same PIN
+    const out = await req('POST', '/api/crew/logout');
+    assert(out.status === 200 && /bc_crew=;/.test(out.headers.get('set-cookie') || '') && /Max-Age=0/.test(out.headers.get('set-cookie') || ''), 'sign out should clear the session cookie, got ' + out.status);
+    const again = await req('POST', '/api/crew/login', { json: { login: 'crewlogin@t.test', pin: '482159' } });
+    assert(again.status === 200 && cookieOf(again), 'the same crew member can sign in again after signing out, got ' + again.status);
     const list = await req('GET', '/api/admin/employees', { token: T });
     const row = (list.data.employees || []).find(x => x.id === eid);
     assert(row && row.pin_hash === undefined && !JSON.stringify(list.data).includes('$2'), 'the PIN must never appear in the employee list');
