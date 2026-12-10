@@ -1700,6 +1700,15 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     assert(bad.status === 400, 'drafts cannot be flagged this way, got ' + bad.status);
     return 'flags save and show on reload; drafts refused';
   });
+  await check('Dispatch', 'Board refuses a date that is not a real day (400), instead of failing (500)', async () => {
+    for (const bad of ['2026-13-45', 'not-a-date', '2026-02-30x']) {
+      const r = await req('GET', '/api/admin/dispatch/board?date=' + encodeURIComponent(bad), { token: T });
+      assert(r.status === 400, 'bad date ' + bad + ' returned ' + r.status);
+    }
+    const ok = await req('GET', '/api/admin/dispatch/board?date=2026-12-09', { token: T });
+    assert(ok.status === 200, 'valid date returned ' + ok.status);
+    return 'bad dates refused with 400; a valid date loads';
+  });
   await check('Follow-ups', 'Sending a proposal schedules its follow-up two days later, automatically', async () => {
     const e = await est({ margin_pct: 40 });
     const sent = await req('POST', '/api/admin/estimates/' + e.id + '/send', { token: T });

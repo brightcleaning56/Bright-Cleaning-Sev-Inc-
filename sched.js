@@ -311,7 +311,10 @@ module.exports = function mountSched(app, ctx) {
 
   // ---------- Board / dashboard ----------
   app.get('/api/admin/dispatch/board', auth, (req, res) => {
-    const d = clean(req.query.date, 10) || today(), ws = weekStart(d), we = addDays(ws, 6);
+    const dRaw = clean(req.query.date, 10);
+    // A date that is not a real YYYY-MM-DD day is refused, not turned into a server error.
+    if (dRaw && (!/^\d{4}-\d{2}-\d{2}$/.test(dRaw) || isNaN(Date.parse(dRaw + 'T12:00:00Z')))) return res.status(400).json({ error: 'Choose a valid date.' });
+    const d = dRaw || today(), ws = weekStart(d), we = addDays(ws, 6);
     const rows = db.prepare(`SELECT v.*, c.company customer_company, c.name customer_name, p.name project_name FROM visits v LEFT JOIN customers c ON c.id=v.customer_id LEFT JOIN projects p ON p.id=v.project_id WHERE v.date BETWEEN ? AND ? ORDER BY v.date, v.start_time`).all(addDays(ws, -7), addDays(we, 35));
     const withCrew = rows.map(v => ({ ...v, crew: crewOf(v.id), checklist: J(v.checklist, []) }));
     const live = x => !['Cancelled', 'Skipped'].includes(x.status);
