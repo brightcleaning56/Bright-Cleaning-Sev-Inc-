@@ -96,14 +96,12 @@ module.exports = function (app, { db, auth }) {
     const want = process.env.POSTMARK_WEBHOOK_TOKEN || '';
     if (!want) return res.status(503).type('text/plain').send('Postmark events are not set up (POSTMARK_WEBHOOK_TOKEN missing).');
     // Preferred: HTTP Basic auth (the secret travels in the Authorization header, not the URL, so it is not written to access logs).
-    // Legacy: ?token= in the URL, still accepted until the Postmark webhook URL is switched over.
     const same = (a, b) => a.length === b.length && require('crypto').timingSafeEqual(Buffer.from(a), Buffer.from(b));
     const auth = String(req.headers.authorization || '');
     const basic = /^Basic /i.test(auth) ? Buffer.from(auth.slice(6).trim(), 'base64').toString('utf8') : '';
     const basicPass = basic.includes(':') ? basic.slice(basic.indexOf(':') + 1) : '';
     const okBasic = !!basicPass && same(basicPass, want);
-    const okQuery = !!req.query.token && same(String(req.query.token), want);
-    if (!okBasic && !okQuery) return res.status(403).type('text/plain').send('Forbidden.');
+    if (!okBasic) return res.status(403).type('text/plain').send('Forbidden.');
     const b = req.body || {}, id = String(b.MessageID || '');
     const t = new Date().toISOString();
     if (b.RecordType === 'SpamComplaint') { const sa = String(b.Email || b.Recipient || '').toLowerCase(); if (sa) { try { ES.suppress(db, sa, 'spam complaint', 'postmark', 'Marked as spam', 'system'); } catch { /* best effort */ } } }

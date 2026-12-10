@@ -1671,7 +1671,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     assert(help.status === 404, 'assist on an unknown email should be 404, got ' + help.status);
     const chelp = await req('POST', '/api/admin/conversations/lead:999999/assist', { token: T, json: {} });
     assert(chelp.status === 404, 'assist on an unknown conversation should be 404, got ' + chelp.status);
-    const hook = await req('POST', '/api/webhooks/postmark?token=anything', { json: { RecordType: 'Delivery', MessageID: 'x' } });
+    const hook = await req('POST', '/api/webhooks/postmark', { json: { RecordType: 'Delivery', MessageID: 'x' } });
     assert(hook.status === 503 || hook.status === 403, 'postmark events should be refused until configured, got ' + hook.status);
     // Once configured: Basic auth (password = token) is accepted; a wrong password is refused; the token is not needed in the URL
     const basicOk = Buffer.from('postmark:pm-test-token-123').toString('base64');
