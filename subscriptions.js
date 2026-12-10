@@ -108,6 +108,9 @@ module.exports = function mountSubscriptions(app, ctx) {
         const number = nextInvoiceNumber();
         const id = db.prepare(`INSERT INTO invoices(project_id,customer_name,company,email,invoice_number,amount,due_date,status,paid_amount,subscription_id,billing_period,created_at,terms)
           VALUES(?,?,?,?,?,?,?,'Draft',0,?,?,?,?)`).run(s.project_id, s.customer_name, s.company, s.email, number, billed, due, s.id, period, now(), `${s.plan_type ? s.plan_type + ' plan' : (s.service || 'Cleaning service')} · ${s.visits_per_month ? s.visits_per_month + ' visits a month' : s.frequency} · ${period}${extra ? ' · ' + extra + ' extra visit' + (extra === 1 ? '' : 's') + (extraCharge ? ' at ' + s.extra_visit_price + ' each' : ' (not billed)') : ''}`).lastInsertRowid;
+        // Sales tax at the configured rate, added automatically unless the invoice is marked tax exempt later.
+        const ledger = require('./invoice-ledger'); ledger.ensureTaxColumn(db);
+        db.prepare('UPDATE invoices SET tax_amount=? WHERE id=?').run(Math.round(billed * ledger.taxRatePct(db)) / 100, id);
         created.push({ subscription_id: s.id, invoice_id: id, invoice_number: number, customer: s.customer_name, amount: billed, extra_visits: extra, extra_charge: extraCharge });
       }
     })();

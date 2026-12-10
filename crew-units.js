@@ -661,6 +661,9 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
       invId = db.prepare("INSERT INTO invoices(invoice_number,project_id,customer_id,customer_name,company,email,amount,paid_amount,due_date,status,created_at,line_items,recipients) VALUES(?,?,?,?,?,?,?,0,?,'Draft',?,?,?)")
         .run(number, pid, p.customer_id || null, (cust && cust.name) || p.customer_name || '', (cust && cust.company) || p.company || '', (cust && cust.email) || '',
           total, dueDateOf(t), t, JSON.stringify(lines), (cust && cust.billing_emails) || '').lastInsertRowid;
+      // Sales tax at the configured rate, added automatically unless the invoice is marked tax exempt later.
+      const ledger = require('./invoice-ledger'); ledger.ensureTaxColumn(db);
+      db.prepare('UPDATE invoices SET tax_amount=? WHERE id=?').run(Math.round(total * ledger.taxRatePct(db)) / 100, invId);
       const up = db.prepare('UPDATE visit_units SET invoice_id=?, price=?, updated_at=? WHERE id=?');
       for (const x of billIds) { up.run(invId, x.amount, t, x.id); logEvent(x.id, who(req), 'billed', `invoice ${number}: $${x.amount.toFixed(2)}`); }
     })();

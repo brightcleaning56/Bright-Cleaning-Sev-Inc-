@@ -76,7 +76,10 @@ module.exports = function mountUnitRequests(app, ctx) {
     const mx = db.prepare('SELECT invoice_number FROM invoices WHERE invoice_number LIKE ?').all(`BC-${y}-%`).reduce((m, r) => Math.max(m, Number(String(r.invoice_number).split('-')[2]) || 0), 0);
     const id = db.prepare("INSERT INTO invoices(invoice_number,project_id,customer_id,customer_name,company,email,amount,paid_amount,due_date,status,created_at,line_items,recipients) VALUES(?,?,?,?,?,?,?,0,?,'Draft',?,?,?)")
       .run(`BC-${y}-${String(mx + 1).padStart(4, '0')}`, pid, proj.customer_id || null, (cust && cust.name) || proj.customer_name || '', (cust && cust.company) || proj.company || '', (cust && cust.email) || '', total, dueDateFor(t), t, JSON.stringify(lines), (cust && cust.billing_emails) || '').lastInsertRowid;
-    db.prepare('UPDATE unit_requests SET invoice_id=? WHERE id IN (' + unbilled.map(() => '?').join(',') + ')').run(id, ...unbilled.map(r => r.id));
+    // Sales tax at the configured rate, added automatically unless the invoice is marked tax exempt later.
+    const ledger = require('./invoice-ledger'); ledger.ensureTaxColumn(db);
+    db.prepare('UPDATE invoices SET tax_amount=? WHERE id=?').run(Math.round(total * ledger.taxRatePct(db)) / 100, id);
+    db.prepare('UPDATE unit_requests SET invoice_id=? WHERE id IN ('+ unbilled.map(() => '?').join(',') + ')').run(id, ...unbilled.map(r => r.id));
     db.prepare('UPDATE projects SET billing_invoice_id=? WHERE id=?').run(id, pid);
     logAction(actor, 'created invoice', 'invoice', id, `${proj.name}: ${lines.length} unit line(s), $${total.toFixed(2)}`);
     return id;
