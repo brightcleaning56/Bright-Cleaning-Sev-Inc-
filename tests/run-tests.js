@@ -1887,6 +1887,19 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     assert(doneRow && doneRow.status === 'Done', 'the job is Done after approval');
     const comp = await req('POST', `/api/crew/${tk}/jobs/${vid}/complete`, { json: {} });
     assert(comp.status === 409 && /already complete/.test(comp.data.error || ''), 'a second complete is refused as already complete, got ' + comp.status + ' ' + JSON.stringify(comp.data));
+    // The office can mark an approved job complete: refused while it is only submitted, then done once approved.
+    {
+      const dbA = new Database(require('path').join(globalThis.__dataDir, 'brightclean.db'));
+      dbA.prepare("UPDATE visits SET status='Scheduled', completed_at=NULL, departed_at=NULL, review_status='Submitted' WHERE id=?").run(vid);
+      const early = await req('POST', `/api/admin/visits/${vid}/complete`, { token: T, json: {} });
+      assert(early.status === 409 && /Approve the job first/.test(early.data.error || ''), 'a submitted job cannot be marked complete: ' + early.status + ' ' + JSON.stringify(early.data));
+      dbA.prepare("UPDATE visits SET review_status='Approved' WHERE id=?").run(vid);
+      const mk = await req('POST', `/api/admin/visits/${vid}/complete`, { token: T, json: {} });
+      assert(mk.status === 200, 'the office can mark an approved job complete: ' + mk.status + ' ' + JSON.stringify(mk.data));
+      const doneRow = dbA.prepare('SELECT status FROM visits WHERE id=?').get(vid);
+      dbA.close();
+      assert(doneRow.status === 'Done', 'the job shows Done after the office marks it complete');
+    }
     const sent = await req('POST', `/api/crew/${tk}/messages`, { json: { body: 'Running 10 minutes late', visit_id: vid } });
     assert(sent.status === 201, 'crew message should send: ' + sent.status);
     const threads = (await req('GET', '/api/admin/crew-messages', { token: T })).data.threads || [];

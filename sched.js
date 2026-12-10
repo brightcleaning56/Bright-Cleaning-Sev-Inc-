@@ -775,6 +775,20 @@ module.exports = function mountSched(app, ctx) {
     for (const c of crewOf(v.id)) await reachCrew(getEmp(c.id), `Job ${decision === 'approve' ? 'approved' : 'returned'}: ${v.title} ${v.date}`, `${text}\nOpen your job: ${SIGNIN_URL}`, text.slice(0, 300));
     res.json({ ok: true, review_status: status, completed });
   });
+  // The office marks an approved job complete (for when approval did not complete it, e.g. the crew checked out later).
+  // Same rules as the crew's Complete; a blocked job says why, and nothing is recorded.
+  app.post('/api/admin/visits/:id/complete', auth, async (req, res) => {
+    if (!require('./roles').canRunOperations(roleOf(req))) return res.status(403).json({ error: 'Only owners, managers and supervisors can mark a job complete.' });
+    const v = getVisit(req.params.id); if (!v) return res.status(404).json({ error: 'Job not found.' });
+    if (v.status === 'Done') return res.json({ ok: true, already: true });
+    if (v.status === 'Cancelled' || v.status === 'Skipped') return res.status(409).json({ error: `This job is ${String(v.status).toLowerCase()}, so it cannot be completed.` });
+    if (v.review_status !== 'Approved') return res.status(409).json({ error: v.review_status === 'Submitted' ? 'Approve the job first.' : 'The crew has to submit the job, and the office approve it, before it can be marked complete.' });
+    const block = jobCompletionBlock(v, null); if (block) return res.status(409).json({ error: block });
+    const t = now();
+    await finishJob(v, who(req), t, t);
+    res.json({ ok: true });
+  });
+
   // Photos taken on a job (Before / After / Issue), so the office can check them before approving
   app.get('/api/admin/visits/:id/photos', auth, (req, res) => {
     const v = getVisit(req.params.id); if (!v) return res.status(404).json({ error: 'Job not found.' });
