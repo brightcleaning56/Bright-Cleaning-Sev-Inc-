@@ -144,7 +144,8 @@ const INTRO_WINDOW_DAYS = 14, INTRO_MAX_PER_RUN = 10;
 const introAlready = (db, id) => !!db.prepare("SELECT 1 FROM audit_log WHERE entity='lead' AND entity_id=? AND action='sent introduction email'").get(id);
 // Which leads may get an automatic introduction. Only leads that came to us directly, and never private individuals
 // named from fire or public-record reports, or contacts pulled from public listings.
-const AUTO_INTRO_ORIGINS = ['website', 'portal', 'inbound_call'];
+// 'api' is the marketing and API feed (owner approved including it). Private-person and public-listing exclusions still apply below.
+const AUTO_INTRO_ORIGINS = ['website', 'portal', 'inbound_call', 'api'];
 const NO_AUTO_INTRO = /public record|house fire|garage fire|smoke damage|fire incident|source:\s*(public|listing|directory|weichert|re\/max|keller|iowa realty|exp realty|terrus|blue sky)/i;
 function autoIntroAllowed(l) {
   const text = [l.details, l.project_name, l.project_type, l.service, l.contact_name, l.company].map(v => String(v || '')).join(' ');
