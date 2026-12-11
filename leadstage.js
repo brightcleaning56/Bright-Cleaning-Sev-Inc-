@@ -307,6 +307,29 @@ module.exports = function (app, { db, auth, logAction, clean, roleOf, ops }) {
       if (rows.length) console.log(`Bunched follow-ups spread across business days: ${rows.length}.`);
     }
   } catch (e) { console.error('follow-up spread failed:', e.message); }
+  // Once: the 64-a-day block (Dec 15 to 22, 2026) from the first spread is spread over 10 business days (3 to 12; urgent 2 to 11).
+  try {
+    const name = 'followups_spread_dec2026_v2';
+    if (!db.prepare('SELECT 1 FROM app_migrations WHERE name=?').get(name)) {
+      const lp = require('./leadlog'), today = require('./bizdate').today(), t = new Date().toISOString();
+      const rows = db.prepare(`SELECT id, ai, follow_up_date, follow_up_note FROM leads
+        WHERE customer_id IS NULL AND status NOT IN ('Won','Lost','Archived') AND stage NOT IN ('done','converted')
+          AND follow_up_date BETWEEN '2026-12-15' AND '2026-12-22' AND COALESCE(follow_up_note,'') NOT LIKE 'Waiting on:%'`).all();
+      const load = d => db.prepare("SELECT COUNT(*) n FROM leads WHERE follow_up_date=? AND status NOT IN ('Won','Lost','Archived')").get(d).n;
+      for (const r of rows) {
+        let urgent = false;
+        try { urgent = /^high$/i.test(String((JSON.parse(r.ai || '{}') || {}).priority || '')); } catch { urgent = false; }
+        const days = []; for (let k = urgent ? 2 : 3; k <= (urgent ? 11 : 12); k++) days.push(lp.addBusinessDays(today, k));
+        let best = days[0], bestN = Infinity;
+        for (const d of days) { const n = load(d); if (n < bestN) { best = d; bestN = n; } }
+        WE.leadSchedule(db, r.id, best, 'system');
+        db.prepare('UPDATE leads SET follow_up_date=?, updated_at=? WHERE id=?').run(best, t, r.id);
+        recompute(r.id);
+      }
+      db.prepare('INSERT INTO app_migrations(name,at) VALUES(?,?)').run(name, t);
+      if (rows.length) console.log(`Follow-ups re-spread over 10 business days: ${rows.length}.`);
+    }
+  } catch (e) { console.error('follow-up re-spread failed:', e.message); }
 
   // Runs the follow-up pass now (the same pass the daily job runs). Returns how many leads were given a date.
   app.post('/api/admin/leads/follow-ups/run', auth, (req, res) => {
