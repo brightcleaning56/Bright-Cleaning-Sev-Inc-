@@ -30,8 +30,9 @@ console.log('PASS  normal New leads due 3 to 5 business days out, spread across 
 assert.ok([d2, d3b].includes(st(8).follow_up_date), 'urgent lead due 2 or 3 business days out: ' + st(8).follow_up_date);
 console.log('PASS  urgent New lead due 2 business days out');
 
-assert.strictEqual(st(3).follow_up_date, null, 'leads that are not New are left alone');
-assert.strictEqual(st(4).follow_up_date, null);
+// Open leads that are not New (In Review) also get a date from the daily follow-up pass; Won leads are left alone.
+assert.ok(st(3).follow_up_date >= d3 && st(3).follow_up_date <= d5, 'an open In Review lead gets a date 3 to 5 business days out: ' + st(3).follow_up_date);
+assert.strictEqual(st(4).follow_up_date, null, 'a Won lead is left alone');
 assert.strictEqual(st(9).follow_up_date, '2027-02-01', 'an existing follow-up date is kept');
 assert.strictEqual(st(10).follow_up_date, '2027-03-01', 'a date a person set is kept, even on a lead with the First contact note');
 console.log('PASS  other leads untouched');
