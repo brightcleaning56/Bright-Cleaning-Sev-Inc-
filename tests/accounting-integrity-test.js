@@ -172,4 +172,21 @@ const acct = (db, code) => L.trialBalance(db).accounts.find(a => a.code === code
   console.log('ok - payment windows follow the business day');
 }
 
+// 12. Pay run: gross wages clear accrued payroll, net pay goes to cash, withholdings are owed until remitted.
+{
+  const db = fresh();
+  const E = require('../expenses');
+  // Work accrued first: 1,000 of wages earned (labor expense, accrued payroll).
+  L.postEntry(db, { date: '2026-11-05', memo: 'Wages earned', source: 'payroll', sourceRef: 'time:1', lines: [{ account: '6100', debit: 1000 }, { account: '2300', credit: 1000 }] });
+  E.recordPayRun(db, { gross: 1000, net: 760, withholding: 240, date: '2026-11-07', memo: 'Pay period Nov 1-7' });
+  assert.strictEqual(acct(db, '2300'), 0, 'accrued payroll cleared by the gross');
+  assert.strictEqual(acct(db, '1000'), -760, 'cash paid out is net pay only');
+  assert.strictEqual(acct(db, '2400'), 240, 'withholdings owed until remitted');
+  E.recordPayrollPayment(db, { kind: 'taxes', amount: 240, date: '2026-11-15', memo: 'Nov 1-7 withholdings' });
+  assert.strictEqual(acct(db, '2400'), 0, 'remitting clears payroll taxes payable');
+  assert.strictEqual(L.trialBalance(db).balanced, true, 'books balance after the pay run');
+  assert.throws(() => E.recordPayRun(db, { gross: 1000, net: 700, withholding: 240, date: '2026-11-07', memo: 'x' }), /must equal/);
+  console.log('ok - pay run clears gross accrual; withholdings are owed until remitted');
+}
+
 console.log('accounting-integrity: all checks passed');

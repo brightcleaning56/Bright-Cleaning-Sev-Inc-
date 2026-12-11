@@ -346,8 +346,9 @@ function syncBurden(db) {
 //  - Net pay paid to employees: Dr 2300 accrued payroll / Cr 1000 cash.
 //  - Payroll taxes remitted: Dr 2400 payroll taxes payable / Cr 1000 cash.
 // Each payment is an entry of its own; it cannot be edited (reverse it instead).
-function recordPayrollPayment(db, { kind, amount, date, memo, by }) {
+function recordPayrollPayment(db, { kind, amount, date, memo, by, gross, net, withholding }) {
   ensureSchema(db); L.seedChart(db);
+  if (kind === 'run') return recordPayRun(db, { gross, net, withholding, date, memo, by });
   const amt = r2(amount);
   if (!(amt > 0)) throw new Error('A payroll payment needs an amount above zero.');
   if (!isDate(date)) throw new Error('A payroll payment needs a real date (YYYY-MM-DD).');
@@ -357,6 +358,22 @@ function recordPayrollPayment(db, { kind, amount, date, memo, by }) {
   const debit = k === 'taxes' ? '2400' : '2300';
   return L.postEntry(db, { date, memo: (k === 'taxes' ? 'Payroll taxes remitted: ' : 'Net pay paid: ') + String(memo).trim().slice(0, 200), source: 'payroll-payment', sourceRef: 'payroll-payment:' + Date.now() + ':' + Math.random().toString(36).slice(2, 8), by: by || 'payroll',
     lines: [{ account: debit, debit: amt }, { account: '1000', credit: amt }] });
+}
+
+// A whole pay run in one entry (the recommended way): gross wages come off accrued payroll, net pay goes to cash, and the
+// withholdings are owed to the government until they are remitted (payroll taxes payable).
+//   Dr 2300 accrued payroll (gross) / Cr 1000 cash (net) / Cr 2400 payroll taxes payable (withholdings)
+function recordPayRun(db, { gross, net, withholding, date, memo, by }) {
+  const g = r2(gross), n = r2(net), w = r2(withholding || 0);
+  if (!(g > 0)) throw new Error('A pay run needs gross wages above zero.');
+  if (!(n >= 0) || !(w >= 0)) throw new Error('Net pay and withholdings cannot be negative.');
+  if (Math.abs(g - n - w) >= 0.005) throw new Error(`Gross ${g.toFixed(2)} must equal net pay ${n.toFixed(2)} plus withholdings ${w.toFixed(2)}.`);
+  if (!isDate(date)) throw new Error('A pay run needs a real pay date (YYYY-MM-DD).');
+  if (!String(memo || '').trim()) throw new Error('Describe the pay run (for example the pay period).');
+  const lines = [{ account: '2300', debit: g }];
+  if (n > 0) lines.push({ account: '1000', credit: n });
+  if (w > 0) lines.push({ account: '2400', credit: w });
+  return L.postEntry(db, { date, memo: 'Pay run: ' + String(memo).trim().slice(0, 200), source: 'payroll-payment', sourceRef: 'payroll-run:' + Date.now() + ':' + Math.random().toString(36).slice(2, 8), by: by || 'payroll', lines });
 }
 
 // Recorded costs that changed or disappeared after they posted. Shown for review, never silently re-posted.
@@ -533,9 +550,9 @@ function mount(app, ctx) {
   });
   app.get('/api/admin/ledger/cost-drift', auth, (req, res) => res.json({ drift: costDrift(db) }));
   app.post('/api/admin/ledger/payroll-payment', auth, (req, res) => {
-    try { const b = req.body || {}; const id = recordPayrollPayment(db, { kind: b.kind, amount: b.amount, date: b.date, memo: b.memo, by: req.user && req.user.email }); require('./audit').record(db, { actor: req.user && req.user.email, action: 'recorded payroll payment', entity: 'ledger', entityId: id, detail: `${b.kind || ''} $${b.amount || ''} ${b.memo || ''}` }); res.status(201).json({ ok: true, entry: id }); }
+    try { const b = req.body || {}; const id = recordPayrollPayment(db, { kind: b.kind, amount: b.amount, gross: b.gross, net: b.net, withholding: b.withholding, date: b.date, memo: b.memo, by: req.user && req.user.email }); require('./audit').record(db, { actor: req.user && req.user.email, action: 'recorded payroll payment', entity: 'ledger', entityId: id, detail: `${b.kind || ''} $${b.amount || ''} ${b.memo || ''}` }); res.status(201).json({ ok: true, entry: id }); }
     catch (e) { res.status(400).json({ error: e.message }); }
   });
 }
 
-module.exports = { ensureSchema, closeList, approveBatch, setSplits, allocationsOf, createBill, updateBill, voidBill, approveBill, payBill, syncRecorded, costDrift, recordPayrollPayment, attachReceipt, receiptPath, createCrewReceipt, burdenPct, findDuplicates, createDueRecurring, ensureRecurring, mount };
+module.exports = { recordPayRun, ensureSchema, closeList, approveBatch, setSplits, allocationsOf, createBill, updateBill, voidBill, approveBill, payBill, syncRecorded, costDrift, recordPayrollPayment, attachReceipt, receiptPath, createCrewReceipt, burdenPct, findDuplicates, createDueRecurring, ensureRecurring, mount };
