@@ -3562,6 +3562,13 @@
         <p class="muted">Reverse an entry (the reversal is a new entry; the original stays):</p>
         <div class="filt"><input id="accRevId" type="number" min="1" placeholder="Entry number"><input id="accRevReason" placeholder="Reason" style="flex:1"><button class="btn small ghost" id="accRevGo" type="button">Reverse</button></div>
       </div>
+      <div class="card accg" data-accg="ledger" style="margin:12px 0"><h2 class="secth" style="margin-top:0">Payroll</h2>
+        <p class="muted">Owner only. Record each pay run from your payroll provider's report: gross wages must equal net pay plus withholdings. The withholdings stay owed until you remit them.</p>
+        <div class="filt"><input id="accPayDate" type="date" aria-label="Pay date"><input id="accPayMemo" placeholder="Pay period (for example Nov 1-7)" style="flex:1"></div>
+        <div class="filt"><input id="accPayGross" type="number" min="0" step="0.01" placeholder="Gross wages"><input id="accPayNet" type="number" min="0" step="0.01" placeholder="Net pay"><input id="accPayWh" type="number" min="0" step="0.01" placeholder="Withholdings"><button class="btn small" id="accPayGo" type="button">Record pay run</button></div>
+        <p class="muted">Remit withholdings to the government:</p>
+        <div class="filt"><input id="accRemitDate" type="date" aria-label="Remittance date"><input id="accRemitAmt" type="number" min="0" step="0.01" placeholder="Amount remitted"><input id="accRemitMemo" placeholder="Pay period covered" style="flex:1"><button class="btn small ghost" id="accRemitGo" type="button">Record remittance</button></div>
+      </div>
       <div class="card accg" data-accg="ledger" style="margin:12px 0"><h2 class="secth" style="margin-top:0">Trace a document</h2>
         <p class="muted">Start from an estimate, contract, project, invoice or subscription number to see the whole chain, the money at each step, and where it sits on the ledger.</p>
         <div class="filt"><select id="accTKind"><option value="estimate">Estimate</option><option value="contract">Contract</option><option value="project">Project</option><option value="invoice">Invoice</option><option value="subscription">Subscription</option></select><input id="accTId" type="number" min="1" placeholder="Number"><button class="btn small" id="accTGo" type="button">Trace</button></div>
@@ -3685,6 +3692,24 @@
       try {
         await api('/api/admin/ledger/adjustments', { method: 'POST', json: { date: $('#accAdjDate').value, memo: $('#accAdjMemo').value, lines } });
         toast('Adjustment posted'); loadAccounting();
+      } catch (err) { toast(err.message, true); }
+    };
+    $('#accPayGo').onclick = async () => {
+      const gross = $('#accPayGross').value, net = $('#accPayNet').value, withholding = $('#accPayWh').value || 0;
+      if (!$('#accPayDate').value || !gross || net === '') return toast('Enter the pay date, gross wages and net pay.', true);
+      if (!confirm('Record this pay run? It cannot be edited afterwards, only reversed.')) return;
+      try {
+        await api('/api/admin/ledger/payroll-payment', { method: 'POST', json: { kind: 'run', date: $('#accPayDate').value, memo: $('#accPayMemo').value, gross, net, withholding } });
+        toast('Pay run recorded'); loadAccounting();
+      } catch (err) { toast(err.message, true); }
+    };
+    $('#accRemitGo').onclick = async () => {
+      const amount = $('#accRemitAmt').value;
+      if (!$('#accRemitDate').value || !amount) return toast('Enter the remittance date and amount.', true);
+      if (!confirm('Record this remittance of payroll taxes? It cannot be edited afterwards, only reversed.')) return;
+      try {
+        await api('/api/admin/ledger/payroll-payment', { method: 'POST', json: { kind: 'taxes', date: $('#accRemitDate').value, memo: $('#accRemitMemo').value, amount } });
+        toast('Remittance recorded'); loadAccounting();
       } catch (err) { toast(err.message, true); }
     };
     $('#accRevGo').onclick = async () => {
