@@ -1,7 +1,7 @@
 # Owner action list
 
 Items that need the owner before the system can move forward. Everything else is built and tested locally and listed in git history.
-Last updated: 2026-12-07.
+Last updated: 2026-12-10.
 
 ## Access and retention decisions, 2026-12-10 (live, owner to confirm)
 

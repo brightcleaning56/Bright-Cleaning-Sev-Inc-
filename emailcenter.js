@@ -91,7 +91,7 @@ module.exports = function (app, { db, auth }) {
 
   app.get('/api/admin/email-center', auth, (req, res) => res.json(build()));
 
-  // Postmark sends delivery and bounce events here. Set POSTMARK_WEBHOOK_TOKEN in Render and use the same token in the URL.
+  // Postmark sends delivery and bounce events here. Set POSTMARK_WEBHOOK_TOKEN in Render and give it to Postmark as the HTTP Basic auth password (never in the URL).
   app.post('/api/webhooks/postmark', (req, res) => {
     const want = process.env.POSTMARK_WEBHOOK_TOKEN || '';
     if (!want) return res.status(503).type('text/plain').send('Postmark events are not set up (POSTMARK_WEBHOOK_TOKEN missing).');
