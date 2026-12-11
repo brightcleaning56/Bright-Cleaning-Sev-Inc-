@@ -39,7 +39,9 @@ R.recordCredit(db, { invoiceId: 1, amount: 800, date: '2026-11-23', reason: 'Mis
 b = R.invoiceBalance(db, 1);
 assert.strictEqual(b.owed, 5000, 'credit reduces the owed amount');
 tb = L.trialBalance(db);
-assert.strictEqual(tb.accounts.find(a => a.code === '4900').balance, -800, 'credit is contra revenue (shows as a debit balance)');
+// The credit's sales-tax share (800 of 10,800 billed, so 800 x 800 / 10,800 = 59.26) reduces sales tax payable, and the rest is contra revenue.
+assert.strictEqual(tb.accounts.find(a => a.code === '4900').balance, -740.74, 'credit net of its sales tax share is contra revenue');
+assert.strictEqual(tb.accounts.find(a => a.code === '2100').balance, 800 - 59.26, 'sales tax share of the credit reduces sales tax payable');
 assert.strictEqual(tb.accounts.find(a => a.code === '1100').balance, 5000);
 assert.strictEqual(tb.balanced, true);
 console.log('ok - credit note reduces the balance and posts to discounts; over-credits are refused');

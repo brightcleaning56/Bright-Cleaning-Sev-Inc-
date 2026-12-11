@@ -155,4 +155,4 @@ function mount(app, ctx) {
   app.get('/api/admin/reports/tax', auth, (req, res) => ok(res, () => taxReport(db, { from: req.query.from || null, to: req.query.to || null })));
 }
 
-module.exports = { profitAndLoss, balanceSheet, cashMovements, mount };
+module.exports = { profitAndLoss, balanceSheet, cashMovements, cashFlowStatement, taxReport, mount };

@@ -12,6 +12,9 @@ const r2 = n => Math.round((Number(n) || 0) * 100) / 100;
 
 const ISSUED_SKIP = ['Draft'];
 const dateOf = s => String(s || new Date().toISOString()).slice(0, 10);
+// A payment is dated on the business calendar (Central by default). Stripe stores a full UTC timestamp, so an evening
+// payment would otherwise land on tomorrow's date. Manual payments are stored at noon UTC, which gives the same day.
+const paymentDay = s => { const t = s ? new Date(s) : null; return t && !isNaN(t) ? require('./bizdate').today(t) : dateOf(s); };
 
 // Iowa state sales tax on janitorial and building cleaning for nonresidential customers is 6% (Iowa Code 423.2). Cleaning tied to new
 // construction or remodeling, and residential cleaning paid by the occupant, are exempt. The rate is a setting; local option taxes are not included.
@@ -77,7 +80,7 @@ function postPayment(db, pay) {
   const amount = Math.round((Number(pay.amount) || 0) * 100) / 100;
   if (!(amount > 0)) return { action: 'none' };
   const id = L.postEntry(db, {
-    date: dateOf(pay.received_at), memo: 'Payment on invoice ' + pay.invoice_id, source: 'payment', sourceRef: ref, by: 'invoice-sync',
+    date: paymentDay(pay.received_at), memo: 'Payment on invoice ' + pay.invoice_id, source: 'payment', sourceRef: ref, by: 'invoice-sync',
     lines: [{ account: '1000', debit: amount }, { account: '1100', credit: amount }]
   });
   return { action: 'posted', entry: id };

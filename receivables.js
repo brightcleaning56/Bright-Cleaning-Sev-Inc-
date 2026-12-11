@@ -63,8 +63,15 @@ function recordCredit(db, { invoiceId, amount, date, reason, by }) {
   return db.transaction(() => {
     const id = db.prepare('INSERT INTO credit_notes(invoice_id,amount,credit_date,reason,recorded_by,created_at) VALUES(?,?,?,?,?,?)')
       .run(b.invoice_id, amt, date, String(reason).trim().slice(0, 300), by || null, at).lastInsertRowid;
+    // The part of the credit that is sales tax reduces sales tax payable (2100); the rest reduces revenue (4900).
+    // The tax share is the invoice's tax over its total, so a credit on a taxed invoice gives back its tax in proportion.
+    const taxRow = db.prepare('SELECT COALESCE(tax_amount,0) tax, amount FROM invoices WHERE id=?').get(b.invoice_id);
+    const taxShare = taxRow && taxRow.tax > 0 && (taxRow.amount + taxRow.tax) > 0 ? r2(Math.min(amt, amt * taxRow.tax / (taxRow.amount + taxRow.tax))) : 0;
+    const netShare = r2(amt - taxShare);
+    const creditLines = [{ account: '4900', debit: netShare }, { account: '1100', credit: amt }];
+    if (taxShare > 0) creditLines.unshift({ account: '2100', debit: taxShare });
     L.postEntry(db, { date, memo: 'Credit note ' + id + ' on invoice ' + b.invoice_id + ': ' + String(reason).trim().slice(0, 120), source: 'credit-note', sourceRef: 'credit-note:' + id, by: by || 'receivables',
-      lines: [{ account: '4900', debit: amt }, { account: '1100', credit: amt }] });
+      lines: creditLines.filter(l => (l.debit || 0) > 0 || l.credit > 0) });
     return id;
   })();
 }

@@ -113,7 +113,7 @@ function payBill(db, id, { date, by } = {}) {
   if (b.status === 'Void') throw new Error('A void bill cannot be paid.');
   if (billRule(db, 'bill_receipt_required') && !b.receipt_ref) throw new Error('This bill needs a receipt reference before it is paid.');
   if (!b.approved_by) throw new Error('Approve this bill before it is paid. Approval puts it on the books.');
-  const d = date || new Date().toISOString().slice(0, 10);
+  const d = date || bizdate.today();
   if (!isDate(d)) throw new Error('Payment date must be a real date.');
   postBill(db, b.id);
   L.postEntry(db, {
