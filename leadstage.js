@@ -283,6 +283,31 @@ module.exports = function (app, { db, auth, logAction, clean, roleOf, ops }) {
   const followUpTimer = setInterval(() => { try { dailyFollowUps(); } catch (e) { console.error('daily follow-ups failed:', e.message); } }, 60 * 60e3);
   followUpTimer.unref();
 
+  // Once: the two bunched days (Dec 11 and Dec 14, 2026: 89 leads each) are spread over the next 3 to 7 business days.
+  // Each lead goes to the least-loaded of those days. A lead with a "Waiting on" note keeps its date.
+  try {
+    const name = 'followups_spread_dec2026_v1';
+    if (!db.prepare('SELECT 1 FROM app_migrations WHERE name=?').get(name)) {
+      const lp = require('./leadlog'), today = require('./bizdate').today(), t = new Date().toISOString();
+      const rows = db.prepare(`SELECT id, ai, follow_up_date, follow_up_note FROM leads
+        WHERE customer_id IS NULL AND status NOT IN ('Won','Lost','Archived') AND stage NOT IN ('done','converted')
+          AND follow_up_date IN ('2026-12-11','2026-12-14') AND COALESCE(follow_up_note,'') NOT LIKE 'Waiting on:%'`).all();
+      const load = d => db.prepare("SELECT COUNT(*) n FROM leads WHERE follow_up_date=? AND status NOT IN ('Won','Lost','Archived')").get(d).n;
+      for (const r of rows) {
+        let urgent = false;
+        try { urgent = /^high$/i.test(String((JSON.parse(r.ai || '{}') || {}).priority || '')); } catch { urgent = false; }
+        const days = []; for (let k = urgent ? 2 : 3; k <= (urgent ? 4 : 7); k++) days.push(lp.addBusinessDays(today, k));
+        let best = days[0], bestN = Infinity;
+        for (const d of days) { const n = load(d); if (n < bestN) { best = d; bestN = n; } }
+        WE.leadSchedule(db, r.id, best, 'system');
+        db.prepare('UPDATE leads SET follow_up_date=?, follow_up_note=?, updated_at=? WHERE id=?').run(best, r.follow_up_note && r.follow_up_note.trim() ? r.follow_up_note : 'Follow-up spread', t, r.id);
+        recompute(r.id);
+      }
+      db.prepare('INSERT INTO app_migrations(name,at) VALUES(?,?)').run(name, t);
+      if (rows.length) console.log(`Bunched follow-ups spread across business days: ${rows.length}.`);
+    }
+  } catch (e) { console.error('follow-up spread failed:', e.message); }
+
   // Runs the follow-up pass now (the same pass the daily job runs). Returns how many leads were given a date.
   app.post('/api/admin/leads/follow-ups/run', auth, (req, res) => {
     if (!FOLLOW_ROLES.includes(roleOf(req.user && req.user.email))) return res.status(403).json({ error: 'Your role cannot change follow-ups.' });
