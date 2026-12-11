@@ -1,6 +1,8 @@
 // Checks the contact check and the one-click introduction email (no server needed).
 // Run: node tests/intro-email-test.js
 const assert = require('assert');
+// Business hours are checked by the send rules; this test checks the intro logic, so it runs outside them.
+process.env.AUTO_EMAIL_ANYTIME = '1';
 const Database = require('better-sqlite3');
 const lc = require('../leadclass');
 

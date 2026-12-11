@@ -13,6 +13,10 @@ const DAILY_CAP = () => Number(process.env.AUTO_EMAIL_DAILY_CAP) || 40;
 const GENERIC = /^(info|office|sales|admin|hello|contact|support|noreply|no-reply|donotreply|billing|accounts?|accounting|mail|team|hr|jobs?|careers|bids?|estimates?|service|help|webmaster)@/i;
 
 function ensure(db) {
+  // Same table emailsuppress.js creates, so the check works even before that module has run.
+  db.exec(`CREATE TABLE IF NOT EXISTS email_suppression(
+    address TEXT PRIMARY KEY, reason TEXT NOT NULL, source TEXT, detail TEXT,
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL, created_by TEXT)`);
   db.exec(`CREATE TABLE IF NOT EXISTS automation_sends(id INTEGER PRIMARY KEY AUTOINCREMENT, address TEXT NOT NULL, kind TEXT NOT NULL, ref_id INTEGER, created_at TEXT NOT NULL)`);
   db.exec('CREATE INDEX IF NOT EXISTS automation_sends_addr ON automation_sends(address, created_at)');
 }
