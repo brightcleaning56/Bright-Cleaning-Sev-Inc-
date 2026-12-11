@@ -406,11 +406,11 @@ module.exports = function mountSched(app, ctx) {
     res.json({ ok: true, cost, posted: !!costId });
   };
   // Weekly close for labor: finished time that is not approved yet, and a batch approval that runs the same approval for each entry.
-  const closeRange = q => { const ok = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')); return { from: ok(q.from) ? q.from : '0000-00-00', to: ok(q.to) ? q.to : '9999-12-31' }; };
+  const closeRange = q => { const ok = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')); return { from: ok(q.from) ? q.from : '2000-01-01', to: ok(q.to) ? q.to : '2099-12-31' }; };
   app.get('/api/admin/time/close', auth, (req, res) => {
     if (!['owner', 'manager'].includes(roleOf(req))) return res.status(403).json({ error: 'Only an owner or manager can approve time.' });
     const r = closeRange(req.query || {});
-    const entries = db.prepare(`SELECT t.id, t.employee_id, e.name AS employee_name, t.project_id, t.clock_in, t.minutes FROM time_entries t JOIN employees e ON e.id=t.employee_id WHERE t.approved_by IS NULL AND t.clock_out IS NOT NULL AND substr(t.clock_in,1,10) BETWEEN ? AND ? ORDER BY t.clock_in, t.id`).all(r.from, r.to);
+    const entries = db.prepare(`SELECT t.id, t.employee_id, e.name AS employee_name, t.project_id, t.clock_in, t.minutes FROM time_entries t JOIN employees e ON e.id=t.employee_id WHERE t.approved_by IS NULL AND t.clock_out IS NOT NULL AND t.clock_in >= ? AND t.clock_in < ? ORDER BY t.clock_in, t.id`).all(...require('./bizdate').window(r.from, r.to));
     res.json({ from: r.from, to: r.to, count: entries.length, minutes: entries.reduce((s, t) => s + (t.minutes || 0), 0), entries });
   });
   app.post('/api/admin/time/close/approve', auth, (req, res) => {

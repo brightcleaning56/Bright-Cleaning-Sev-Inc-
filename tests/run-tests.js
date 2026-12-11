@@ -4839,6 +4839,20 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     return 'owner sees the labor cost; supervisor and sales see time without cost or pay rates';
   });
 
+  await check('Time sheets', 'Weekly close uses the business day: a Sunday evening shift is in Sunday\'s close, not Monday\'s', async () => {
+    const emp = await req('POST', '/api/admin/employees', { token: T, json: { name: 'Close Week Test', email: 'close.week@t.test', phone: '5155550166', role: 'Cleaner' } });
+    const empId = emp.data && emp.data.employee && emp.data.employee.id;
+    assert(emp.status === 201 && empId, 'employee created: ' + JSON.stringify(emp.data));
+    // Sunday 2026-12-06, 9:00 to 11:30 pm Central (UTC-6 in December) = 03:00 to 05:30 UTC on 2026-12-07.
+    const mk = await req('POST', '/api/admin/time', { token: T, json: { employee_id: empId, clock_in: '2026-12-07T03:00:00Z', clock_out: '2026-12-07T05:30:00Z' } });
+    assert(mk.status === 201, 'entry created: ' + JSON.stringify(mk.data));
+    const sun = await req('GET', '/api/admin/time/close?from=2026-12-06&to=2026-12-06', { token: T });
+    const mon = await req('GET', '/api/admin/time/close?from=2026-12-07&to=2026-12-07', { token: T });
+    const inSun = (sun.data.entries || []).some(e => e.id === mk.data.id), inMon = (mon.data.entries || []).some(e => e.id === mk.data.id);
+    assert(inSun && !inMon, JSON.stringify({ inSun, inMon }));
+    return 'a Sunday evening Central shift is in Sunday\'s weekly close and not Monday\'s';
+  });
+
   await check('Website', 'Website photos & video: the public gallery shows the shipped photos and page video; admin uploads, hide/show, reorder, replace and delete work; only registered files are served; upload content is checked; only owner, manager and office staff can change it', async () => {
     const jwt = require('../node_modules/jsonwebtoken'), mint = em => jwt.sign({ role: 'admin', email: em, tv: 0, mfa: true }, globalThis.__jwtSecret, { expiresIn: '1h' });
     const up = async (tok, method, path, parts) => { const fd = new FormData(); for (const [k, v] of Object.entries(parts || {})) { if (v && v.blob) fd.append(k, new Blob([v.bytes], { type: v.type || 'application/octet-stream' }), v.name); else fd.append(k, v); } const r = await fetch(B + path, { method, headers: tok ? { Authorization: 'Bearer ' + tok } : {}, body: fd }); let j = {}; try { j = await r.json(); } catch { /* none */ } return { status: r.status, data: j }; };
