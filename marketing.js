@@ -590,7 +590,8 @@ function mount(app, ctx) {
     });
   }));
 
-  app.post('/api/admin/marketing/autopilot/run', auth, (req, res) => handle(res, () => {
+  // One review run: the owner's button and the daily job both use this. It only creates review tasks; it sends and spends nothing.
+  const runAnalysis = (req) => {
     const t = now();
     const crm = db.prepare('SELECT COUNT(*) n FROM leads').get().n;
     const attributed = db.prepare('SELECT COUNT(*) n FROM marketing_attribution WHERE first_campaign_id IS NOT NULL').get().n;
@@ -622,8 +623,20 @@ function mount(app, ctx) {
       for (const type of ALL_TYPES) if (!wanted.has(type)) resolved += resolve.run(t, 'autopilot:'+type).changes;
     })();
     audit(req, 'analysis run', 'autopilot', null, { recommendations:recommendations.length, tasks_created:created, tasks_resolved:resolved });
-    res.status(201).json({ analyzed_at:t, recommendations, tasks_created:created, tasks_resolved:resolved, note:'This run analyzed existing Bright Clean marketing records. It did not send messages, publish content, alter ad accounts or spend money.' });
-  }));
+    return { analyzed_at:t, recommendations, tasks_created:created, tasks_resolved:resolved, note:'This run analyzed existing Bright Clean marketing records. It did not send messages, publish content, alter ad accounts or spend money.' };
+  };
+  app.post('/api/admin/marketing/autopilot/run', auth, (req, res) => handle(res, () => res.status(201).json(runAnalysis(req))));
+  // Once per business day, the same review runs by itself, so the suggestions are waiting for the owner each morning.
+  // Starts at 6am Central, after the overnight work. Runs only if today's run has not happened yet.
+  const dailyAnalysis = () => {
+    const bizdate = require('./bizdate'), today = bizdate.today();
+    const hourCentral = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', hour: 'numeric', hour12: false }).format(new Date())) % 24;
+    if (hourCentral < 6) return;
+    if (db.prepare('SELECT 1 FROM marketing_audit WHERE action=? AND details_json LIKE ?').get('daily review', '%' + today + '%')) return;
+    try { runAnalysis({ user: { email: 'system (daily review)' } }); db.prepare('INSERT INTO marketing_audit(actor,action,entity_type,entity_id,details_json,created_at) VALUES(?,?,?,?,?,?)').run('system', 'daily review', 'autopilot', null, JSON.stringify({ day: today }), now()); }
+    catch (e) { console.error('marketing daily review failed:', e.message); }
+  };
+  const dailyTimer = setInterval(dailyAnalysis, 30 * 60e3); dailyTimer.unref();
 
   app.post('/api/admin/marketing/autopilot/tasks/:id/complete', auth, (req, res) => handle(res, () => {
     const id=positiveId(req.params.id);
