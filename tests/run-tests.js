@@ -95,7 +95,7 @@ async function startServer(env, dataDir) {
   await new Promise(r => twMock.listen(0, '127.0.0.1', r)); const TW_API = 'http://127.0.0.1:' + twMock.address().port; globalThis.__twBase = TW_API;
   const OWNER = 'owner@brightclean.test', OWNER_PW = 'owner-password-1234';
   const env = {
-    NODE_ENV: 'staging', POSTMARK_WEBHOOK_TOKEN: 'pm-test-token-123', JWT_SECRET: (globalThis.__jwtSecret = crypto.randomBytes(40).toString('hex')), ADMIN_EMAIL: OWNER,
+    NODE_ENV: 'staging', AUTO_EMAIL_ANYTIME: '1', POSTMARK_WEBHOOK_TOKEN: 'pm-test-token-123', JWT_SECRET: (globalThis.__jwtSecret = crypto.randomBytes(40).toString('hex')), ADMIN_EMAIL: OWNER,
     ADMIN_PASSWORD_HASH: await bcrypt.hash(OWNER_PW, 10), RATE_LIMIT_PUBLIC: '5000', INTAKE_RATE_LIMIT: '5000', TWILIO_AUTH_TOKEN: 'tw-test-token', SMTP_HOST: '127.0.0.1', SMTP_PORT: String(SMTP_PORT), SMTP_SECURE: 'false',
     SMTP_USER: 'info@brightclean.net', SMTP_PASS: 'test', FROM_EMAIL: 'info@brightclean.net', NOTIFY_EMAIL: 'info@brightclean.net', AUTOBID_SWEEP_MS: '500',
     PUBLIC_BASE_URL: 'https://brightclean.net', MONITORING_TEST_ROUTE: '1', PRICEBOOK_IMPORT: 'on', ONBOARD_FROM: '2099-01-01T00:00:00.000Z', MS365_CLIENT_ID: 'test-client', MS365_CLIENT_SECRET: 'test-secret', MS365_TENANT_ID: 'tenant1', MS365_LOGIN_BASE: TW_API, MS365_GRAPH_BASE: TW_API, TWILIO_API_BASE: TW_API, TWILIO_API_KEY: 'SK' + 'b'.repeat(32), TWILIO_API_SECRET: 'test-api-secret', DISABLE_SCHEDULER: '1', DOTENV_CONFIG_PATH: '/nonexistent'
@@ -3430,9 +3430,11 @@ await check('Proposals', 'Customer view carries every line item (description, qu
       ok('5 Billing above the contract value is stopped; staff cannot override; owner can with a recorded reason', over.status === 409 && /above the contract value/.test(over.data.error) && staffOver.status === 403 && ownerOver.status === 200, JSON.stringify([over.status, staffOver.status, ownerOver.status]));
       await req('PUT', '/api/admin/settings', { token: T, json: { auto_invoice_reminders: true } });
       await req('PATCH', '/api/admin/invoices/' + id1, { token: T, json: { email: 'ap@collect.test' } });
-      const m1 = mail.length; await req('POST', '/api/admin/automation/run', { token: T }); await sleep(300);
+      // The invoice went to this address today, so the reminder waits for the next day (one automated email per address per day).
+      const nextDay = new Date(Date.now() + 2 * 864e5).toISOString();
+      const m1 = mail.length; await req('POST', '/api/admin/automation/run', { token: T, json: { at: nextDay } }); await sleep(300);
       const rem1 = mail.slice(m1).filter(m => m.to.includes('ap@collect.test') && /WFG-1/.test(m.subject + m.raw));
-      const m2 = mail.length; await req('POST', '/api/admin/automation/run', { token: T }); await sleep(300);
+      const m2 = mail.length; await req('POST', '/api/admin/automation/run', { token: T, json: { at: nextDay } }); await sleep(300);
       const rem2 = mail.slice(m2).filter(m => m.to.includes('ap@collect.test') && /WFG-1/.test(m.subject + m.raw));
       await req('PUT', '/api/admin/settings', { token: T, json: { auto_invoice_reminders: false } });
       ok('6 Overdue reminder sent once; running again does not duplicate', rem1.length === 1 && /Past due/i.test(rem1[0].subject) && rem2.length === 0, JSON.stringify({ first: rem1.map(m => m.subject), second: rem2.length }));

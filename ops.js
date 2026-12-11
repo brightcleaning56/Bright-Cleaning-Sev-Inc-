@@ -266,14 +266,26 @@ module.exports = function mountOps(app, ctx) {
   const log = (kind, ref, stage, to, status, detail) => db.prepare('INSERT INTO automation_log(kind,ref_id,stage,sent_to,status,detail,created_at) VALUES(?,?,?,?,?,?,?)').run(kind, ref, stage, to, status, clean(detail, 1000), now());
   const days = ms => ms / 864e5;
   const money = v => '$' + Number(v || 0).toFixed(2);
-  let lastRun = null, running = false;
+  let lastRun = null, running = false, guardAt = null;
 
   async function send(kind, ref, stage, to, subject, text) {
     const mailer = getMailer();
     if (!mailer) { log(kind, ref, stage, to, 'skipped', 'Email is not configured'); return false; }
+    // Customer reminders follow the shared send rules: business hours, one automated email per address per day,
+    // the daily cap, and no generic company inboxes. A wait is retried by a later run; a refusal that will not change is logged once.
+    const customerReminder = kind === 'proposal_reminder' || kind === 'invoice_reminder';
+    const at = guardAt || new Date(); // the run's own time, so a catch-up run is judged by its day
+    if (customerReminder) {
+      const g = require('./automation-guard').check(db, { address: to }, at);
+      if (!g.ok) {
+        if (g.permanent && !db.prepare("SELECT 1 FROM automation_log WHERE kind=? AND ref_id=? AND stage=? AND status='skipped'").get(kind, ref, stage)) log(kind, ref, stage, to, 'skipped', g.reason);
+        return false;
+      }
+    }
     try {
       const r = await mailer.sendMail({ from: process.env.FROM_EMAIL || process.env.SMTP_USER, to, subject, text, automated: true });
       if (r && r.suppressed) { log(kind, ref, stage, to, 'suppressed', 'Recipient asked not to receive automated email (' + r.reason + ')'); return false; }
+      if (customerReminder) require('./automation-guard').record(db, to, kind, ref, at);
       log(kind, ref, stage, to, 'sent', subject);
       return true;
     } catch (e) { log(kind, ref, stage, to, 'failed', e.message); return false; }
@@ -283,6 +295,7 @@ module.exports = function mountOps(app, ctx) {
     if (running) return { skipped: 'already running' };
     running = true;
     const t = atTime ? new Date(atTime) : new Date();
+    guardAt = t;
     const today = require('./bizdate').today(t); // business (Central) date — UTC would age reminders a day early every evening
     const result = { proposal_reminders: 0, invoice_reminders: 0, bid_deadline_alerts: 0, backup: null };
     try {
@@ -342,7 +355,7 @@ module.exports = function mountOps(app, ctx) {
         const latest = listBackups()[0];
         if (!latest || days(t - new Date(latest.created_at)) >= 0.95) result.backup = await runBackup('daily');
       }
-    } finally { running = false; lastRun = { at: t.toISOString(), ...result }; }
+    } finally { running = false; guardAt = null; lastRun = { at: t.toISOString(), ...result }; }
     return result;
   }
 

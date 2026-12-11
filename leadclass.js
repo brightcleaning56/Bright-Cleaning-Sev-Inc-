@@ -166,9 +166,12 @@ async function sendIntro(db, mailer, l, afterSend) {
   if (reading.error || !reading.reply_subject || !reply_body_ok(reading.reply_body)) return { sent: false, reason: 'waiting for a reading of their message' };
   const draft = { subject: String(reading.reply_subject).slice(0, 200), body: String(reading.reply_body).trim() + '\n\n' + COMPANY.name };
   if (!introIsSafe(draft)) return { sent: false, reason: 'price guard' };
+  const guard = require('./automation-guard').check(db, { address: l.email });
+  if (!guard.ok) return { sent: false, reason: guard.reason };
   try {
     const r = await mailer.sendMail({ from: process.env.FROM_EMAIL || process.env.SMTP_USER || 'info@brightclean.net', to: l.email, subject: draft.subject, text: draft.body, automated: true });
     if (r && r.suppressed) return { sent: false, reason: 'blocked: ' + r.reason };
+    require('./automation-guard').record(db, l.email, 'lead_intro', l.id);
     try { db.prepare('INSERT INTO ai_outcomes(created_at,kind,ref_id,outcome,draft,final) VALUES(?,?,?,?,?,?)').run(new Date().toISOString(), 'intro', l.id, 'auto_sent', draft.body, draft.body); } catch { /* outcome log is optional */ }
     db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run('automation', 'sent introduction email', 'lead', l.id, draft.subject, new Date().toISOString());
     if (afterSend) afterSend(l, draft.subject); else require('./leadlog').advanceOnOutreach(db, l.id);
@@ -225,9 +228,12 @@ async function sendFollowUp(db, mailer, l, touch) {
   if (last && Date.now() - new Date(last).getTime() < FOLLOWUP_MIN_GAP_HOURS * 36e5) return { sent: false, reason: 'emailed too recently' };
   const draft = followUpDraft(l);
   if (!introIsSafe(draft)) return { sent: false, reason: 'price guard' };
+  const guard = require('./automation-guard').check(db, { address: l.email });
+  if (!guard.ok) return { sent: false, reason: guard.reason };
   try {
     const r = await mailer.sendMail({ from: process.env.FROM_EMAIL || process.env.SMTP_USER || 'info@brightclean.net', to: l.email, subject: draft.subject, text: draft.body, automated: true });
     if (r && r.suppressed) return { sent: false, reason: 'blocked: ' + r.reason };
+    require('./automation-guard').record(db, l.email, 'lead_followup', l.id);
     db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run('automation', 'sent follow-up email', 'lead', l.id, draft.subject, new Date().toISOString());
     // Schedule the next check (a new date, spread across days), so the lead comes back on its own.
     try { if (touch) { const plan = require('./leadlog').followUpPlan(db, l, require('./bizdate').today()); touch(l.id, plan.date, 'Follow-up email sent: ' + draft.subject, 'automation'); } }

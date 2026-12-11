@@ -146,6 +146,12 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
     if (f.channel === 'sms' && f.auto === 1 && by === 'system' && !smsAutoOn()) return done('Cancelled', 'Automatic texts are off (owner setting sms_auto_followups)');
     // An automatic text needs proof the customer opted in to texts. Without it, the text is not sent.
     if (f.channel === 'sms' && f.auto === 1 && by === 'system' && !hasSmsConsent(phoneOf(e))) return done('Cancelled', 'No text consent on file for this phone number');
+    // Automatic proposal follow-ups follow the shared send rules. A wait leaves it Scheduled, so a later run sends it.
+    const autoEmail = f.channel === 'email' && f.auto === 1 && by === 'system';
+    if (autoEmail && isEmail(e.email)) {
+      const g = require('./automation-guard').check(db, { address: e.email });
+      if (!g.ok) { if (g.permanent) return done('Cancelled', g.reason); return; }
+    }
     // Claim the follow-up before anything is sent, so two sends at once (a double click, or the scheduler and a click) cannot both send it.
     if (!db.prepare("UPDATE proposal_followups SET status='Sending' WHERE id=? AND status IN ('Scheduled','Failed')").run(f.id).changes) return;
     try {
@@ -153,6 +159,7 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
         if (!isEmail(e.email)) throw new Error('No email address on the proposal');
         if (ES.isSuppressed(db, e.email)) throw new Error('This address has opted out or could not be delivered to');
         await getMailer().sendMail({ from: process.env.FROM_EMAIL || process.env.SMTP_USER, to: e.email, subject: 'Following up: ' + (e.project_name || 'your Bright Cleaning Sev Inc. proposal'), text: f.message + '\n\nReview the proposal: ' + proposalUrl(e) + '\n\nClient portal (sign in, request services or manage your account): ' + require('./portal-link').portalUrl() + '\n', automated: true });
+        if (autoEmail) require('./automation-guard').record(db, e.email, 'proposal_followup', e.id);
       } else {
         await sendSms(phoneOf(e), f.message.slice(0, 480) + ' ' + proposalUrl(e));
       }
