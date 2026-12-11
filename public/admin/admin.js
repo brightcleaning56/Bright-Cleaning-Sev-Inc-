@@ -2001,8 +2001,8 @@
       $$('[data-prim]').forEach(b => b.onclick = async () => { try { await api(`/api/admin/customers/${c.id}/contacts/${b.dataset.prim}`, { method: 'PATCH', json: { is_primary: true } }); toast('Primary contact updated'); loadCustomerPage(); } catch (err) { toast(err.message, true); } });
       $$('[data-rmct]').forEach(b => b.onclick = async () => { if (!confirm('Remove this contact?')) return; try { await api(`/api/admin/customers/${c.id}/contacts/${b.dataset.rmct}`, { method: 'DELETE' }); toast('Contact removed'); loadCustomerPage(); } catch (err) { toast(err.message, true); } });
     } else if (t === 'properties') {
-      B.innerHTML = `<div class="card"><h2>Properties &amp; service locations</h2><form class="inl" id="prForm"><div><label>Name *</label><input name="name" placeholder="Main Campus – Bldg B" required></div><div><label>Type</label><select name="property_type">${o.property_types.map(x => `<option>${x}</option>`).join('')}</select></div><div><label>Address</label><input name="address"></div><div><label>Units</label><input name="units" inputmode="numeric"></div><div><label>Square feet</label><input name="square_feet" inputmode="decimal"></div><div class="wide"><label>Access instructions (internal)</label><textarea name="access_notes" rows="2" placeholder="Gate code, parking, key pickup, contact on site"></textarea></div><div class="wide"><button class="btn">Save property</button></div></form>
-        ${rowsOr(d.properties.map(p => `<tr class="click" data-prop="${p.id}"><td><b>${esc(p.name)}</b><small>${esc(p.property_type || '')}</small></td><td>${esc(p.address || '—')}</td><td>${p.units ?? '—'} units · ${p.square_feet ? Number(p.square_feet).toLocaleString() + ' SF' : '— SF'}</td><td><small>${esc(p.access_notes || '')}</small></td><td>${badge(p.status)} <button class="btn small ghost" data-pst="${p.id}" data-to="${p.status === 'Active' ? 'Inactive' : 'Active'}">${p.status === 'Active' ? 'Deactivate' : 'Activate'}</button></td></tr>`), ['Property', 'Address', 'Size', 'Access', 'Status'], 'No properties yet.')}</div><div id="propDetail"></div>`;
+      B.innerHTML = `<div class="card"><h2>Properties &amp; service locations</h2><form class="inl" id="prForm"><div><label>Name *</label><input name="name" placeholder="Main Campus – Bldg B" required></div><div><label>Type</label><select name="property_type">${o.property_types.map(x => `<option>${x}</option>`).join('')}</select></div><div><label>Address</label><input name="address"></div><div><label>Units</label><input name="units" inputmode="numeric"></div><div><label>Square feet</label><input name="square_feet" inputmode="decimal"></div><div class="wide"><label>Access instructions (internal)</label><textarea name="access_notes" rows="2" placeholder="Gate code, parking, key pickup, contact on site"></textarea></div><div class="wide"><button class="btn">Save property</button> <button type="button" class="btn ghost" id="prCancel" hidden>Cancel</button></div></form>
+        ${rowsOr(d.properties.map(p => `<tr class="click" data-prop="${p.id}"><td><b>${esc(p.name)}</b><small>${esc(p.property_type || '')}</small></td><td>${esc(p.address || '—')}</td><td>${p.units ?? '—'} units · ${p.square_feet ? Number(p.square_feet).toLocaleString() + ' SF' : '— SF'}</td><td><small>${esc(p.access_notes || '')}</small></td><td>${badge(p.status)} <button class="btn small ghost" data-pedit="${p.id}" type="button">Edit</button> <button class="btn small ghost" data-pst="${p.id}" data-to="${p.status === 'Active' ? 'Inactive' : 'Active'}">${p.status === 'Active' ? 'Deactivate' : 'Activate'}</button></td></tr>`), ['Property', 'Address', 'Size', 'Access', 'Status'], 'No properties yet.')}</div><div id="propDetail"></div>`;
       // One property in full: projects, units, photos, inspections and unit requests. Opening a project goes to it.
       const showProperty = async pid => {
         const box = $('#propDetail'); if (!box) return;
@@ -2023,7 +2023,25 @@
         box.scrollIntoView({ behavior: 'smooth', block: 'start' });
       };
       $$('[data-prop]').forEach(r => r.onclick = e => { if (e.target.closest('button')) return; showProperty(Number(r.dataset.prop)); });
-      $('#prForm').onsubmit = async e => { e.preventDefault(); if (e.target.dataset.busy) return; e.target.dataset.busy = '1'; setTimeout(() => { delete e.target.dataset.busy; }, 1500); try { await api(`/api/admin/customers/${c.id}/properties`, { method: 'POST', json: formObj(e.target) }); toast('Property saved'); loadCustomerPage(); } catch (err) { toast(err.message, true); } };
+      // Edit: the form loads the property and saves as an update (PATCH); Cancel or a saved change returns the form to "add a property".
+      let prEditing = null;
+      const prForm = $('#prForm'), prSave = prForm.querySelector('button.btn'), prCancel = $('#prCancel');
+      const prReset = () => { prEditing = null; prForm.reset(); prSave.textContent = 'Save property'; prCancel.hidden = true; };
+      prCancel.onclick = prReset;
+      $$('[data-pedit]').forEach(b => b.onclick = e => {
+        e.stopPropagation();
+        const p = d.properties.find(x => x.id === Number(b.dataset.pedit)); if (!p) return;
+        prEditing = p.id;
+        for (const k of ['name', 'property_type', 'address', 'units', 'square_feet', 'access_notes']) { const el = prForm.elements[k]; if (el) el.value = p[k] == null ? '' : String(p[k]); }
+        prSave.textContent = 'Save changes'; prCancel.hidden = false;
+        prForm.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+      prForm.onsubmit = async e => { e.preventDefault(); if (e.target.dataset.busy) return; e.target.dataset.busy = '1'; setTimeout(() => { delete e.target.dataset.busy; }, 1500);
+        try {
+          if (prEditing) { await api(`/api/admin/customers/${c.id}/properties/${prEditing}`, { method: 'PATCH', json: formObj(e.target) }); toast('Property updated'); }
+          else { await api(`/api/admin/customers/${c.id}/properties`, { method: 'POST', json: formObj(e.target) }); toast('Property saved'); }
+          loadCustomerPage();
+        } catch (err) { toast(err.message, true); } };
       $$('[data-pst]').forEach(b => b.onclick = async () => { try { await api(`/api/admin/customers/${c.id}/properties/${b.dataset.pst}`, { method: 'PATCH', json: { status: b.dataset.to } }); loadCustomerPage(); } catch (err) { toast(err.message, true); } });
     } else if (t === 'notes') {
       B.innerHTML = `<div class="card"><h2>Internal notes</h2><p class="muted">Visible to your team only. Notes never appear in customer emails or proposals.</p><form class="inl" id="ntForm"><div><label>Category</label><select name="category">${o.note_categories.map(x => `<option>${x}</option>`).join('')}</select></div><div><label class="chk"><input type="checkbox" name="pinned"> Pin to top</label></div><div></div><div class="wide"><label>Note *</label><textarea name="body" rows="3" required></textarea></div><div class="wide"><button class="btn">Save note</button></div></form>

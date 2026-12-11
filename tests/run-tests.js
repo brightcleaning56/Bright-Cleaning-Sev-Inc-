@@ -2307,6 +2307,15 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     assert(a1.status === 201 && a2.status === 201 && dup.status === 409 && bad.status === 400 && p.properties.length === 2 && p.properties.find(x => x.name === 'HQ').square_feet === 42000 && p.properties.find(x => x.name === 'Warehouse').status === 'Inactive', JSON.stringify(p.properties));
     return '2 properties (42,000 SF HQ with gate code); duplicate address 409; bad size 400; warehouse set Inactive';
   });
+  await check('CRM', 'Properties can be edited: name, address, type, units, size and access notes update; an edit cannot give two properties the same address', async () => {
+    const hq = (await req('GET', `/api/admin/customers/${crmId}/profile`, { token: T })).data.properties.find(x => x.name === 'HQ');
+    const ed = await req('PATCH', `/api/admin/customers/${crmId}/properties/${hq.id}`, { token: T, json: { name: 'HQ North', address: '2 Main St, Ankeny IA', property_type: 'Industrial', units: 3, square_feet: '50,000', access_notes: 'Ring the bell' } });
+    const clash = await req('PATCH', `/api/admin/customers/${crmId}/properties/${hq.id}`, { token: T, json: { address: '9 DOCK RD' } });
+    const after = (await req('GET', `/api/admin/customers/${crmId}/profile`, { token: T })).data.properties.find(x => x.id === hq.id);
+    assert(ed.status === 200 && clash.status === 409 && after.name === 'HQ North' && after.address === '2 Main St, Ankeny IA' && after.property_type === 'Industrial' && after.units === 3 && after.square_feet === 50000 && after.access_notes === 'Ring the bell',
+      JSON.stringify({ ed: ed.status, clash: clash.status, after }));
+    return 'property edited in full; an edit to another property\'s address is refused (409)';
+  });
   await check('CRM', 'Notes carry author and time; only the author or an owner can edit; edits are audited with the old text', async () => {
     const n = (await req('POST', `/api/admin/customers/${crmId}/notes`, { token: T, json: { category: 'Site access', body: 'Use the east entrance after 6pm.', pinned: true } })).data.note;
     const empty = await req('POST', `/api/admin/customers/${crmId}/notes`, { token: T, json: { body: '  ' } });

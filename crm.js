@@ -191,6 +191,8 @@ module.exports = function mountCRM(app, ctx) {
   app.patch('/api/admin/customers/:id/properties/:pid', auth, (req, res) => {
     const p = db.prepare('SELECT * FROM customer_properties WHERE id=? AND customer_id=?').get(Number(req.params.pid), Number(req.params.id)); if (!p) return res.status(404).json({ error: 'Property not found.' });
     const { out, errs } = propValidate(req.body || {}, p.id); if (errs.length) return res.status(400).json({ error: errs.join(' ') });
+    // Same rule as adding: no two properties of one customer share an address (checked on edit too).
+    if (out.address && db.prepare('SELECT 1 FROM customer_properties WHERE customer_id=? AND lower(address)=lower(?) AND id<>?').get(p.customer_id, out.address, p.id)) return res.status(409).json({ error: 'This customer already has a property at that address.' });
     const cols = Object.keys(out);
     if (cols.length) db.prepare(`UPDATE customer_properties SET ${cols.map(x => x + '=?').join(',')}, updated_at=? WHERE id=?`).run(...cols.map(x => out[x]), now(), p.id);
     logAction(req, 'updated', 'property', p.id, `${p.name} (customer #${p.customer_id}): ${cols.join(', ')}`);
