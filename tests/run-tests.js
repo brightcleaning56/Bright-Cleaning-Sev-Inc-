@@ -507,12 +507,12 @@ async function startServer(env, dataDir) {
   // ---------- Proposals ----------
   let E1, E2, tok1, tok2;
   await check('Proposals', 'Create estimate with expanded fields; stored values match calculation', async () => {
-    const body = { lead_id: bidId, customer_name: 'Dana Builder', company: 'Prairie Construction', email: 'dana@prairie.test', project_name: 'Ankeny Medical Office', site_address: '100 Main St', scope: 'Final clean', area_sqft: 24000, production_rate: 2000, labor_rate: 30, visits: 1, crew_size: 3, shift_hours: 8, mobilization_cost: 150, overhead_pct: 10, margin_pct: 25, template_key: 'post-construction-final', line_items: [{ description: 'Final clean', amount: 1500 }] };
+    const body = { tax_pct: 0, lead_id: bidId, customer_name: 'Dana Builder', company: 'Prairie Construction', email: 'dana@prairie.test', project_name: 'Ankeny Medical Office', site_address: '100 Main St', scope: 'Final clean', area_sqft: 24000, production_rate: 2000, labor_rate: 30, visits: 1, crew_size: 3, shift_hours: 8, mobilization_cost: 150, overhead_pct: 10, margin_pct: 25, template_key: 'post-construction-final', line_items: [{ description: 'Final clean', amount: 1500 }] };
     const r = await req('POST', '/api/admin/estimates', { token: T, json: body });
     const e = (await req('GET', '/api/admin/estimates/' + r.data.estimate.id, { token: T })).data.estimate;
     const m = estimateMath(body);
     E1 = e.id; tok1 = e.public_token;
-    assert(r.status === 201 && e.proposal_total === m.proposal_total && e.crew_days === 0.5 && e.mobilization_cost === 150 && e.template_key === 'post-construction-final', JSON.stringify(e).slice(0, 300));
+    assert(r.status === 201 && e.proposal_total === m.proposal_total && e.crew_days === 0.5 && e.mobilization_cost === 150 && e.template_key === 'post-construction-final', JSON.stringify({ status: r.status, stored: e.proposal_total, calc: m.proposal_total, tax: e.tax_pct, crew: e.crew_days, mob: e.mobilization_cost, tpl: e.template_key }));
     return `#${E1} total $${e.proposal_total} = calculated; 12 labor h / (3 x 8) = 0.5 crew days`;
   });
   await check('Accounting', 'Own ledger (Phase 1): the admin trial balance route answers, lists the starter chart, and balances', async () => {
@@ -523,7 +523,7 @@ async function startServer(env, dataDir) {
   });
 
   await check('Proposals', 'Options survive the estimator form: saving an estimate that has options from the Edit form keeps the option price and both options', async () => {
-    const r = await req('POST', '/api/admin/estimates', { token: T, json: { customer_name: 'Edit Keep Client', company: 'Jensen Test', email: 'editkeep@test.test', project_name: 'Edit keep test', scope: 'Final clean', labor_hours: 1, labor_rate: 10 } });
+    const r = await req('POST', '/api/admin/estimates', { token: T, json: { tax_pct: 0, customer_name: 'Edit Keep Client', company: 'Jensen Test', email: 'editkeep@test.test', project_name: 'Edit keep test', scope: 'Final clean', labor_hours: 1, labor_rate: 10 } });
     const id = r.data.estimate.id;
     const lines = (rates) => [{ description: 'Units', unit: 'unit', quantity: 264, unit_price: rates[0] }, { description: 'Stairways', unit: 'stairway', quantity: 12, unit_price: rates[1] }, { description: 'Windows', unit: 'window', quantity: 1200, unit_price: 10 }];
     await req('PUT', `/api/admin/estimates/${id}/options`, { token: T, json: { reason: 'Edit form check', options: [
@@ -531,14 +531,14 @@ async function startServer(env, dataDir) {
       { label: '2-week', duration_weeks: 2, scope_kind: 'Whole project', lines: lines([130, 100]) }] } });
     const lowest = 264 * 130 + 12 * 100 + 1200 * 10;
     // The estimator form sends its own fields, with no options and no typed total, the way the Edit screen does.
-    const save = await req('PUT', `/api/admin/estimates/${id}`, { token: T, json: { customer_name: 'Edit Keep Client', company: 'Jensen Test', email: 'editkeep@test.test', project_name: 'Edit keep test', scope: 'Final clean', labor_hours: 1, labor_rate: 10, area_sqft: 0, production_rate: 0, line_items: [] } });
+    const save = await req('PUT', `/api/admin/estimates/${id}`, { token: T, json: { tax_pct: 0, customer_name: 'Edit Keep Client', company: 'Jensen Test', email: 'editkeep@test.test', project_name: 'Edit keep test', scope: 'Final clean', labor_hours: 1, labor_rate: 10, area_sqft: 0, production_rate: 0, line_items: [] } });
     const after = (await req('GET', '/api/admin/estimates/' + id, { token: T })).data.estimate;
     const opts = (await req('GET', `/api/admin/estimates/${id}/options`, { token: T })).data.options;
     assert(save.status === 200 && after.proposal_total === lowest && opts.length === 2 && opts[0].total === 264 * 160 + 12 * 130 + 1200 * 10, JSON.stringify([save.status, after.proposal_total, lowest, opts.length]));
   });
 
   await check('Proposals', 'Options: each option has its own priced lines; the client sees them and approves one; the chosen total is used', async () => {
-    const r = await req('POST', '/api/admin/estimates', { token: T, json: { customer_name: 'Option Client', company: 'Jensen Test', email: 'options@test.test', project_name: 'Options test', scope: 'Final clean', labor_hours: 1, labor_rate: 10 } });
+    const r = await req('POST', '/api/admin/estimates', { token: T, json: { tax_pct: 0, customer_name: 'Option Client', company: 'Jensen Test', email: 'options@test.test', project_name: 'Options test', scope: 'Final clean', labor_hours: 1, labor_rate: 10 } });
     const id = r.data.estimate.id, tok = r.data.estimate.public_token;
     const lines = (rates) => [{ description: 'Units', unit: 'unit', quantity: 264, unit_price: rates[0] }, { description: 'Stairways', unit: 'stairway', quantity: 12, unit_price: rates[1] }, { description: 'Windows', unit: 'window', quantity: 1200, unit_price: 10 }];
     const put = await req('PUT', `/api/admin/estimates/${id}/options`, { token: T, json: { reason: 'Walkthrough', options: [
@@ -647,7 +647,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     return items.length + ' line items shown to the customer, no internal labor fields';
   });
   await check('Proposals', 'Window charge shows on the customer view as its own line, at the amount it adds to the total', async () => {
-    const made = await req('POST', '/api/admin/estimates', { token: T, json: { customer_name: 'Window Line Co', company: 'Window Line Co', scope: 'Final clean with windows', area_sqft: 2000, use_line_items: 1, windows_interior_panes: 10, windows_interior_rate: 10, windows_exterior_panes: 5, windows_exterior_rate: 20, line_items: [{ description: 'Final clean', amount: 1000 }] } });
+    const made = await req('POST', '/api/admin/estimates', { token: T, json: { tax_pct: 0, customer_name: 'Window Line Co', company: 'Window Line Co', scope: 'Final clean with windows', area_sqft: 2000, use_line_items: 1, windows_interior_panes: 10, windows_interior_rate: 10, windows_exterior_panes: 5, windows_exterior_rate: 20, line_items: [{ description: 'Final clean', amount: 1000 }] } });
     const est = made.data.estimate;
     const pub = (await req('GET', '/api/proposal/' + est.public_token, { token: T })).data.proposal;
     const win = (pub.line_items || []).find(i => /^Window cleaning/.test(i.description));
@@ -756,7 +756,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     return 'sent; line-item change saves as a new draft; sent version Superseded and unchanged; expiry edit on the draft 200; editing the superseded version 409';
   });
   await check('Proposals', 'A proposal with a price but no costs needs owner approval before it can be sent', async () => {
-    const r = await req('POST', '/api/admin/estimates', { token: T, json: { customer_name: 'No Cost', company: 'NoCost Co', email: 'nocost@test.test', scope: 'Lump sum clean', minimum_charge: 500 } });
+    const r = await req('POST', '/api/admin/estimates', { token: T, json: { tax_pct: 0, customer_name: 'No Cost', company: 'NoCost Co', email: 'nocost@test.test', scope: 'Lump sum clean', minimum_charge: 500 } });
     const id = r.data.estimate.id;
     const ap = await req('GET', `/api/admin/estimates/${id}/approval`, { token: T });
     const send = await req('POST', `/api/admin/estimates/${id}/send`, { token: T });
@@ -2071,7 +2071,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
   await check('Price book', 'Apartment and hallway bids price from the sheets (24 two-bed/two-bath move-outs + 30 standard hallways + 6 stairwells)', async () => {
     const items = (await req('GET', '/api/admin/scopes', { token: T })).data.items;
     const id = n => items.find(i => i.name === n).id;
-    const r = await req('POST', '/api/admin/estimates', { token: T, json: { customer_name: 'Valley Apartments', email: 'pm@valley.test', scope: 'Unit turns and hallways', scope_category: 'multifamily', use_line_items: 1, line_items: [
+    const r = await req('POST', '/api/admin/estimates', { token: T, json: { tax_pct: 0, customer_name: 'Valley Apartments', email: 'pm@valley.test', scope: 'Unit turns and hallways', scope_category: 'multifamily', use_line_items: 1, line_items: [
       { scope_id: id('Move-in / move-out clean – 2 Bed / 2 Bath'), quantity: 24 }, { scope_id: id('Hallway – Standard clean'), quantity: 30 }, { scope_id: id('Hallway add-on – Stairwell cleaning'), quantity: 6 }] } });
     const e = (await req('GET', '/api/admin/estimates/' + r.data.estimate.id, { token: T })).data.estimate;
     assert(e.proposal_total === 24 * 80 + 30 * 45 + 6 * 30, e.proposal_total);
@@ -2179,7 +2179,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     const lead = await (await fetch(B + '/api/quotes', { method: 'POST', body: fd })).json();
     const items = (await req('GET', '/api/admin/scopes', { token: T })).data.items;
     const mo = items.find(i => i.name === 'Move-in / move-out clean – 2 Bed / 2 Bath').id;
-    const est = (await req('POST', '/api/admin/estimates', { token: T, json: { lead_id: lead.id, customer_name: 'Erin Flow', company: 'Flow Apartments', email: 'erin@flow.test', project_name: 'Flow Apartments turns', scope: 'Monthly unit turns', scope_category: 'multifamily', use_line_items: 1, labor_rate: 20, labor_hours: 10, line_items: [{ scope_id: mo, quantity: 6 }] } })).data.estimate;
+    const est = (await req('POST', '/api/admin/estimates', { token: T, json: { tax_pct: 0, lead_id: lead.id, customer_name: 'Erin Flow', company: 'Flow Apartments', email: 'erin@flow.test', project_name: 'Flow Apartments turns', scope: 'Monthly unit turns', scope_category: 'multifamily', use_line_items: 1, labor_rate: 20, labor_hours: 10, line_items: [{ scope_id: mo, quantity: 6 }] } })).data.estimate;
     // Email delivery is covered by the Email and Postmark suites; the test server has no mail catcher at this stage, so mark Sent directly.
     const sent = await req('PATCH', `/api/admin/estimates/${est.id}`, { token: T, json: { status: 'Sent' } });
     const tok = (await req('GET', '/api/admin/estimates/' + est.id, { token: T })).data.estimate.public_token;
@@ -2338,6 +2338,19 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     assert(readS.status === 200 && addS.status === 403 && addI.status === 403 && editS.status === 403 && deacS.status === 403 && editI.status === 403 && editSales.status === 200 && blank.status === 400 && missing.status === 404 && wrongCust.status === 404 && after.status === 'Active' && after.address === '2 Main St, Ankeny IA' && noNope,
       JSON.stringify({ readS: readS.status, addS: addS.status, addI: addI.status, editS: editS.status, deacS: deacS.status, editI: editI.status, editSales: editSales.status, blank: blank.status, missing: missing.status, wrongCust: wrongCust.status, after }));
     return 'supervisor and inspector: read 200, add/edit/deactivate 403; sales edit 200; blank name 400; unknown property and wrong customer 404; no change applied';
+  });
+  await check('Estimates', 'A new estimate with no tax rate starts at the company sales tax rate; an explicit 0 is kept', async () => {
+    const rate = ((await req('GET', '/api/admin/ledger/rates', { token: T })).data.rates || []).find(x => x.key === 'sales_tax_rate_pct');
+    const dflt = await req('POST', '/api/admin/estimates', { token: T, json: { customer_name: 'Tax Default Person', company: 'Tax Default Co', scope: 'Tax default test', labor_hours: 1, labor_rate: 10 } });
+    const zero = await req('POST', '/api/admin/estimates', { token: T, json: { customer_name: 'Tax Zero Person', company: 'Tax Zero Co', scope: 'Tax zero test', labor_hours: 1, labor_rate: 10, tax_pct: 0 } });
+    const dId = dflt.data.estimate && dflt.data.estimate.id, zId = zero.data.estimate && zero.data.estimate.id;
+    // A draft saved with the tax field left out goes back to the company rate (tax is automatic on every draft).
+    const edited = zId ? await req('PUT', `/api/admin/estimates/${zId}`, { token: T, json: { customer_name: 'Tax Zero Person', company: 'Tax Zero Co', scope: 'Tax zero test', labor_hours: 2, labor_rate: 10 } }) : null;
+    const editedTax = edited && edited.data && edited.data.estimate ? Number(edited.data.estimate.tax_pct) : null;
+    if (rate && editedTax !== Number(rate.value)) throw new Error(`edited draft tax ${editedTax}, expected ${rate.value}`);
+    assert(rate && dflt.status === 201 && Number(dflt.data.estimate.tax_pct) === Number(rate.value) && zero.status === 201 && Number(zero.data.estimate.tax_pct) === 0 && dId && zId,
+      JSON.stringify({ rate: rate && rate.value, dflt: dflt.status, dTax: dflt.data.estimate && dflt.data.estimate.tax_pct, zTax: zero.data.estimate && zero.data.estimate.tax_pct }));
+    return `new estimate tax ${rate.value}% (company rate); explicit 0% kept`;
   });
   await check('CRM', 'Notes carry author and time; only the author or an owner can edit; edits are audited with the old text', async () => {
     const n = (await req('POST', `/api/admin/customers/${crmId}/notes`, { token: T, json: { category: 'Site access', body: 'Use the east entrance after 6pm.', pinned: true } })).data.note;
@@ -2505,7 +2518,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
 
   // ---------- Projects Management Center (#22) ----------
   await check('Projects', 'Auto-created project stays in Planning until contract executed + readiness + dispatch approval; staff cannot approve dispatch', async () => {
-    const e = (await req('POST', '/api/admin/estimates', { token: T, json: { customer_name: 'Proj Test', company: 'Proj Co', email: 'proj@projco.test', scope: 'Final clean', area_sqft: 20000, production_rate: 500, labor_rate: 30, margin_pct: 30 } })).data.estimate;
+    const e = (await req('POST', '/api/admin/estimates', { token: T, json: { tax_pct: 0, customer_name: 'Proj Test', company: 'Proj Co', email: 'proj@projco.test', scope: 'Final clean', area_sqft: 20000, production_rate: 500, labor_rate: 30, margin_pct: 30 } })).data.estimate;
     await req('PATCH', '/api/admin/estimates/' + e.id, { token: T, json: { status: 'Sent' } });
     await req('POST', `/api/proposal/${e.public_token}/respond`, { json: { decision: 'approve', signer_name: 'Pat Proj', agree: true } }); await sleep(300);
     const k = (await req('GET', '/api/admin/contracts', { token: T })).data.contracts.find(x => x.estimate_id === e.id);
@@ -3371,7 +3384,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     try {
       const bdate = require('../bizdate').today(), addD = (d, n) => { const x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
       await req('POST', '/api/admin/customers', { token: T, json: { company: 'Collect Co', name: 'Cora Lect', email: 'ap@collect.test' } });
-      const e = (await req('POST', '/api/admin/estimates', { token: T, json: { customer_name: 'Cora Lect', company: 'Collect Co', email: 'ap@collect.test', project_name: 'Collect job', scope: 'Janitorial', area_sqft: 8000, use_line_items: 1, line_items: [{ description: 'Monthly janitorial', amount: 5000 }] } })).data.estimate;
+      const e = (await req('POST', '/api/admin/estimates', { token: T, json: { tax_pct: 0, customer_name: 'Cora Lect', company: 'Collect Co', email: 'ap@collect.test', project_name: 'Collect job', scope: 'Janitorial', area_sqft: 8000, use_line_items: 1, line_items: [{ description: 'Monthly janitorial', amount: 5000 }] } })).data.estimate;
       await req('POST', `/api/admin/estimates/${e.id}/approve`, { token: T, json: { note: 'Owner approved: no costs entered' } });
       await req('PATCH', '/api/admin/estimates/' + e.id, { token: T, json: { status: 'Sent' } });
       await req('POST', `/api/proposal/${e.public_token}/respond`, { json: { decision: 'approve', signer_name: 'Cora Lect', signer_title: 'AP', agree: true } }); await sleep(300);

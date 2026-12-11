@@ -87,6 +87,9 @@ module.exports = function mountAdminExt(app, ctx) {
     const b = req.body || {};
     let e = db.prepare('SELECT * FROM estimates WHERE id=?').get(id(req));
     if (!e) return res.status(404).json({ error: 'Not found' });
+    // Tax is automatic on every draft: a draft with the rate left out or blank takes the company sales tax rate.
+    // A non-draft keeps its own rate when the field is left out (it is locked once sent anyway).
+    if (b.tax_pct === undefined || b.tax_pct === null || b.tax_pct === '') b.tax_pct = e.status === 'Draft' ? require('./invoice-ledger').taxRatePct(db) : e.tax_pct;
     if (['Approved'].includes(e.status)) return res.status(409).json({ error: 'This proposal was approved by the customer. Duplicate it to make changes.' });
     if (e.status === 'Superseded') return res.status(409).json({ error: 'This version was replaced by a newer one. Open the newest version to make changes.' });
     // Checked before any sent version is superseded: a save that fails these must not leave a new draft behind.

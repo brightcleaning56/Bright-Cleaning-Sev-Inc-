@@ -2546,6 +2546,8 @@
     pickerCustomers = null;
     ef.elements.id.value = '';
     Object.entries(DEFAULTS).forEach(([k, v]) => { ef.elements[k].value = v; });
+    // A new estimate starts at the company sales tax rate (Settings), the same rate invoices use.
+    if (!est) api('/api/admin/ledger/rates').then(j => { const r = ((j && j.rates) || []).find(x => x.key === 'sales_tax_rate_pct'); if (r && ef.elements.id.value === '') { ef.elements.tax_pct.value = r.value; calcEstimate(); } }).catch(() => {});
     if (!est) api('/api/admin/labor-assumptions').then(j => { if (ef.elements.id.value === '' && j && j.labor) ef.elements.labor_rate.value = j.labor.productive_labor_hour_cost; }).catch(() => {});
     const d = localISO(new Date(Date.now() + 30 * 864e5));
     ef.elements.expires_on.value = d;

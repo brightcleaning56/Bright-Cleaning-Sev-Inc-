@@ -46,7 +46,13 @@ module.exports = function mountEstimateOwner(app, { db, auth }) {
   // Edits go through the existing update handler (admin-ext), which saves lead_id from the request.
   app.put('/api/admin/estimates/:id', auth, ensureLead, (req, res, next) => next());
   // Runs before the create handler: once the proposal is saved, record who created it.
-  app.post('/api/admin/estimates', auth, ensureLead, (req, res, next) => {
+  // A new estimate with no tax rate given starts at the company sales tax rate (Settings), the same rate invoices use.
+  // An explicit 0 is kept (tax exempt). Existing estimates are never changed here.
+  const defaultTaxRate = (req, res, next) => {
+    if (req.body && (req.body.tax_pct === undefined || req.body.tax_pct === null || req.body.tax_pct === '')) req.body.tax_pct = require('./invoice-ledger').taxRatePct(db);
+    next();
+  };
+  app.post('/api/admin/estimates', auth, defaultTaxRate, ensureLead, (req, res, next) => {
     const email = String((req.user && req.user.email) || '').toLowerCase();
     const json = res.json.bind(res);
     res.json = body => {
