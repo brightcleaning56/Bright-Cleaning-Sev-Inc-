@@ -4606,7 +4606,8 @@
     });
     if ($('#recPrint')) $('#recPrint').onclick = () => printInvoice(rec);
     if ($('#recPdf')) $('#recPdf').onclick = () => downloadFile({ name: (rec.invoice_number || 'invoice') + '.pdf', url: `/api/admin/invoices/${id}/pdf` });
-    if ($('#recSend')) $('#recSend').onclick = async () => { const to = await askText('Send the invoice (PDF attached) to:', rec.email || ''); if (!to) return; let body = { to };
+    // The address box starts with the Billing email shown on this form (what the owner sees), then the saved invoice email.
+    if ($('#recSend')) $('#recSend').onclick = async () => { const shown = $('#recForm') && $('#recForm').elements.email ? $('#recForm').elements.email.value.trim() : ''; const to = await askText('Send the invoice (PDF attached) to:', shown || rec.email || ''); if (!to) return; let body = { to };
       try { let r; try { r = await api(`/api/admin/invoices/${id}/send`, { method: 'POST', json: body }); }
         catch (e) { if (/above the contract value/.test(e.message)) { const reason = await askText(e.message + '\n\nOwner/manager: give the reason to bill above the contract (e.g. approved change order #):'); if (!reason) return; r = await api(`/api/admin/invoices/${id}/send`, { method: 'POST', json: { ...body, over_contract_reason: reason } }); } else throw e; }
         toast(`Invoice ${r.resend ? 're-sent' : 'sent'} to ${r.to}`); closeDrawer(); loadRegister('invoices'); } catch (e) { toast(e.message, true); } };
