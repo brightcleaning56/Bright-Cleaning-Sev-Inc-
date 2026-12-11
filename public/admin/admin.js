@@ -1359,7 +1359,8 @@
   function renderLeads() {
     const vals = leadValues(), valOf = l => vals.get(l.id) || 0;
     const tab = state.leadTab || 'all';
-    const LB = state.leads.filter(l => (l.kind || 'bid') === 'bid');
+    // Converted leads (now customers) are not counted in the pipeline cards or the lead figures.
+    const LB = state.leads.filter(l => (l.kind || 'bid') === 'bid' && !l.customer_id);
     // The figures cover the period picked above the cards (last 7 days, last 30 days, or all time).
     const days = state.leadPeriod === 'all' ? null : Number(state.leadPeriod || 30);
     const inWin = l => !days || (Date.now() - Date.parse(l.created_at)) <= days * 864e5;
@@ -1404,7 +1405,7 @@
     // It can still be found with the "Converted to customers" filter.
     const rows = state.leads.filter(l => inKind(l, k))
       .filter(l => st === 'converted' ? !!l.customer_id : !l.customer_id)
-      .filter(l => st === 'open' ? (leadIsOpenStatus(l) && (!l.follow_up_date || l.follow_up_date <= todayISO())) : st === 'review' ? (l.review || 'unreviewed') === 'unreviewed' : st.startsWith('stage:') ? l.stage === st.slice(6) : !st || l.status === st)
+      .filter(l => st === 'open' ? (leadIsOpenStatus(l) && (!l.follow_up_date || l.follow_up_date <= todayISO())) : st === 'review' ? (l.review || 'unreviewed') === 'unreviewed' : st.startsWith('stage:') ? l.stage === st.slice(6) : st === 'converted' ? true : !st || l.status === st)
       .filter(l => tab === 'all' ? true : tab === 'mine' ? !!state.me && l.assigned_to === state.me.email : tab === 'overdue' ? (leadIsOpenStatus(l) && !!l.follow_up_date && l.follow_up_date < todayISO()) : l.stage === 'followup')
       .filter(l => !state.leadOrigin || (l.origin || 'website') === state.leadOrigin)
       .filter(l => !state.leadOwner || (state.leadOwner === 'mine' ? (!!state.me && l.assigned_to === state.me.email) : !l.assigned_to))
