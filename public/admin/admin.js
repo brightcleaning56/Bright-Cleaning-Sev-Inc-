@@ -2023,6 +2023,9 @@
         box.scrollIntoView({ behavior: 'smooth', block: 'start' });
       };
       $$('[data-prop]').forEach(r => r.onclick = e => { if (e.target.closest('button')) return; showProperty(Number(r.dataset.prop)); });
+      // Only sales, office staff and managers change property records (the server refuses the rest). Everyone else sees them read-only.
+      const canEditProp = ['owner', 'manager', 'staff', 'sales'].includes(state.me && state.me.role);
+      if (!canEditProp) { $('#prForm').style.display = 'none'; $$('[data-pedit],[data-pst]').forEach(b => b.remove()); }
       // Edit: the form loads the property and saves as an update (PATCH); Cancel or a saved change returns the form to "add a property".
       let prEditing = null;
       const prForm = $('#prForm'), prSave = prForm.querySelector('button.btn'), prCancel = $('#prCancel');

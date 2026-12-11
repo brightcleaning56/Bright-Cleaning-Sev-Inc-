@@ -2316,6 +2316,29 @@ await check('Proposals', 'Customer view carries every line item (description, qu
       JSON.stringify({ ed: ed.status, clash: clash.status, after }));
     return 'property edited in full; an edit to another property\'s address is refused (409)';
   });
+  await check('Security', 'Properties: supervisors and inspectors can read but not add or change a property (403); sales can change one; bad input and wrong-customer edits are refused', async () => {
+    const jwt = require('../node_modules/jsonwebtoken'), mint = em => jwt.sign({ role: 'admin', email: em, tv: 0, mfa: true }, globalThis.__jwtSecret, { expiresIn: '1h' });
+    for (const [em, role, name] of [['prop.sales@roles.test', 'sales', 'Pat Sales'], ['prop.sup@roles.test', 'supervisor', 'Pam Sup'], ['prop.insp@roles.test', 'inspector', 'Ivy Insp']])
+      await req('POST', '/api/admin/users', { token: T, json: { name, email: em, password: 'role-test-password-1', role } });
+    const SA = mint('prop.sales@roles.test'), SU = mint('prop.sup@roles.test'), IN = mint('prop.insp@roles.test');
+    const props =`/api/admin/customers/${crmId}/properties`;
+    const hq = (await req('GET', `/api/admin/customers/${crmId}/profile`, { token: T })).data.properties.find(x => x.name === 'HQ North');
+    const readS = await req('GET', `/api/admin/customers/${crmId}/profile`, { token: SU });
+    const addS = await req('POST', props, { token: SU, json: { name: 'Nope', address: '7 Nope Rd' } });
+    const addI = await req('POST', props, { token: IN, json: { name: 'Nope', address: '7 Nope Rd' } });
+    const editS = await req('PATCH', `${props}/${hq.id}`, { token: SU, json: { address: '8 Nope Rd' } });
+    const deacS = await req('PATCH', `${props}/${hq.id}`, { token: SU, json: { status: 'Inactive' } });
+    const editI = await req('PATCH', `${props}/${hq.id}`, { token: IN, json: { status: 'Inactive' } });
+    const editSales = await req('PATCH', `${props}/${hq.id}`, { token: SA, json: { units: 3 } });
+    const blank = await req('PATCH', `${props}/${hq.id}`, { token: T, json: { name: '   ' } });
+    const missing = await req('PATCH', `${props}/999999`, { token: T, json: { units: 2 } });
+    const wrongCust = await req('PATCH', `/api/admin/customers/999999/properties/${hq.id}`, { token: T, json: { units: 2 } });
+    const after = (await req('GET', `/api/admin/customers/${crmId}/profile`, { token: T })).data.properties.find(x => x.id === hq.id);
+    const noNope = !(await req('GET', `/api/admin/customers/${crmId}/profile`, { token: T })).data.properties.some(x => x.name === 'Nope');
+    assert(readS.status === 200 && addS.status === 403 && addI.status === 403 && editS.status === 403 && deacS.status === 403 && editI.status === 403 && editSales.status === 200 && blank.status === 400 && missing.status === 404 && wrongCust.status === 404 && after.status === 'Active' && after.address === '2 Main St, Ankeny IA' && noNope,
+      JSON.stringify({ readS: readS.status, addS: addS.status, addI: addI.status, editS: editS.status, deacS: deacS.status, editI: editI.status, editSales: editSales.status, blank: blank.status, missing: missing.status, wrongCust: wrongCust.status, after }));
+    return 'supervisor and inspector: read 200, add/edit/deactivate 403; sales edit 200; blank name 400; unknown property and wrong customer 404; no change applied';
+  });
   await check('CRM', 'Notes carry author and time; only the author or an owner can edit; edits are audited with the old text', async () => {
     const n = (await req('POST', `/api/admin/customers/${crmId}/notes`, { token: T, json: { category: 'Site access', body: 'Use the east entrance after 6pm.', pinned: true } })).data.note;
     const empty = await req('POST', `/api/admin/customers/${crmId}/notes`, { token: T, json: { body: '  ' } });
@@ -3377,6 +3400,12 @@ await check('Proposals', 'Customer view carries every line item (description, qu
       ok('3b A double click sends the invoice email once; the second request is refused while the first is in flight', [dA.status, dB.status].sort().join() === '200,409' && sentNow === 1, JSON.stringify({ codes: [dA.status, dB.status], sentNow }));
       const pdf = await fetch(B + `/api/admin/invoices/${id1}/pdf`, { headers: { Authorization: 'Bearer ' + T } }); const pt = Buffer.from(await pdf.arrayBuffer()).toString('latin1');
       ok('4 Invoice PDF downloads with balance due', pdf.status === 200 && pt.startsWith('%PDF') && pt.includes('WFG-1') && pt.includes('3,000.00'), pdf.status);
+      // A property on the invoice's project: the PDF names the property (not only the company), so invoices for one company's properties can be told apart.
+      { const dbx = new Database(path.join(dataDir, 'brightclean.db')); const pjId =dbx.prepare('SELECT project_id FROM invoices WHERE id=?').get(id1).project_id; const anyCust = dbx.prepare('SELECT id FROM customers ORDER BY id LIMIT 1').get();
+        const prop = dbx.prepare("INSERT INTO customer_properties(customer_id,name,address,property_type,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?)").run(anyCust.id, 'Harbor Court', '44 Harbor Ct', 'Office', 'Active', new Date().toISOString(), new Date().toISOString()).lastInsertRowid;
+        dbx.prepare('UPDATE projects SET property_id=? WHERE id=?').run(prop, pjId); dbx.close(); }
+      const pdfP = await fetch(B + `/api/admin/invoices/${id1}/pdf`, { headers: { Authorization: 'Bearer ' + T } }); const ptP = Buffer.from(await pdfP.arrayBuffer()).toString('latin1');
+      ok('4b Invoice PDF names the property and project it is for', pdfP.status === 200 && ptP.includes('Harbor Court') && ptP.includes('44 Harbor Ct'), pdfP.status);
       const i2 = (await req('POST', '/api/admin/invoices', { token: T, json: { invoice_number: 'WFG-2', project_id: p.id, customer_name: 'Cora Lect', company: 'Collect Co', email: 'ap@collect.test', amount: 2500, due_date: addD(bdate, 30), status: 'Draft' } })).data;
       const id2 = i2.id || (i2.invoice && i2.invoice.id);
       await markReviewed(id2, T);

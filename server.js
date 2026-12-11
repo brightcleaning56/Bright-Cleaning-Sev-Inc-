@@ -69,6 +69,9 @@ const monitoring={};require('./monitoring')(app,Object.assign(monitoring,{db,aut
 // ---- Central server-side permission gate (audit D-08). Roles: owner (main account or role=owner), manager, staff.
 // Sensitive actions are enforced here so no individual route can forget its check; the UI hiding a button is not security.
 const ROLE_RULES=[
+  // A customer's properties (addresses, access notes, sizes) are added and changed by sales, office staff and managers.
+  // Supervisors and inspectors can read them on the customer page but cannot add or change them.
+  {m:/^(POST|PATCH)$/,p:/^\/api\/admin\/customers\/\d+\/properties(\/\d+)?$/,roles:['owner','manager','staff','sales'],why:'Only sales, office staff and managers can add or change a property.'},
   {m:/^GET$/,p:/^\/api\/admin\/crew-metrics$/,roles:['owner'],why:'Crew performance facts are limited to the owner.'},
   {m:/^(POST|DELETE)$/,p:/^\/api\/admin\/users(\/\d+)?$/,roles:['owner'],why:'Only an owner can add or remove users.'},
   {m:/^(GET|POST)$/,p:/^\/api\/admin\/security(\/unblock)?$/,roles:['owner'],why:'Only an owner can see sign-in and security events or lift a block.'},

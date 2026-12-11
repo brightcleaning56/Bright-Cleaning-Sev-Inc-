@@ -39,6 +39,9 @@ module.exports = function mountInvoices(app, ctx) {
     d.text('Office +1 (515) 303-3024  |  Eric Moore, Owner: 469-267-8472  |  info@brightclean.net  |  brightclean.net', { size: 8, color: '0.8 0.88 0.95' }); d.y = 718;
     d.text(`Invoice ${inv.invoice_number}`, { size: 12, bold: true }); d.text(`Issued ${String(inv.issue_date || inv.sent_at || inv.created_at).slice(0, 10)}${inv.due_date ? '   Due ' + inv.due_date : ''}`, { size: 9, align: 'right' }); d.y -= 22;
     d.heading('Bill to', 11); d.para([inv.company, inv.customer_name, inv.email].filter(Boolean).join('\n') || '-');
+    // The property and project this invoice is for, so invoices for one company's properties can be told apart.
+    const pj = inv.project_id ? db.prepare('SELECT p.name project_name, p.site_address, cp.name property_name, cp.address property_address FROM projects p LEFT JOIN customer_properties cp ON cp.id=p.property_id WHERE p.id=?').get(inv.project_id) : null;
+    if (pj) { d.heading('Property', 11); d.para([pj.property_name || pj.project_name, pj.property_address || pj.site_address, pj.project_name && pj.property_name ? 'Project: ' + pj.project_name : ''].filter(Boolean).join('\n')); }
     if (k) { d.heading('For', 11); d.para(`${k.title || 'Contract #' + k.id}`); }
     d.heading('Amount', 11);
     const taxRows = tax > 0 ? [['Sales tax', money(tax)]] : [];
