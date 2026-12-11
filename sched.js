@@ -371,7 +371,10 @@ module.exports = function mountSched(app, ctx) {
       WHERE t.clock_in >= ? AND t.clock_in < ? ORDER BY t.clock_in DESC`).all(winStart, winEnd).map(t => ({ ...t, cost: Math.round(require('./labor').storedCost(t) * 100) / 100 }));
     // Labor cost counts approved time only, the same rule as the Labor report and the ledger; unapproved cost is shown separately.
     const approvedCost = rows.filter(t => t.approved_by).reduce((s, t) => s + t.cost, 0), pendingCost = rows.filter(t => t.clock_out && !t.approved_by).reduce((s, t) => s + t.cost, 0);
-    res.json({ entries: rows, totals: { minutes: rows.reduce((s, t) => s + (t.minutes || 0), 0), cost: Math.round(approvedCost * 100) / 100, pending_cost: Math.round(pendingCost * 100) / 100, open: rows.filter(t => !t.clock_out).length, unapproved: rows.filter(t => t.clock_out && !t.approved_by).length } });
+    const totals = { minutes: rows.reduce((s, t) => s + (t.minutes || 0), 0), cost: Math.round(approvedCost * 100) / 100, pending_cost: Math.round(pendingCost * 100) / 100, open: rows.filter(t => !t.clock_out).length, unapproved: rows.filter(t => t.clock_out && !t.approved_by).length };
+    // Pay rates and labor cost are money: only owner, manager and office staff see them (same rule as the Payroll and Labor screens).
+    if (!require('./roles').seesMoney(roleOf(req))) { for (const t of rows) { delete t.cost; delete t.hourly_rate; delete t.labor_rate; } delete totals.cost; delete totals.pending_cost; }
+    res.json({ entries: rows, totals });
   });
   app.post('/api/admin/time', auth, (req, res) => {
     const b = req.body || {}, e = getEmp(b.employee_id); if (!e) return res.status(400).json({ error: 'Choose an employee.' });
@@ -771,6 +774,8 @@ module.exports = function mountSched(app, ctx) {
     const decision = (req.body || {}).decision;
     if (!['approve', 'return'].includes(decision)) return res.status(400).json({ error: 'Choose approve or return.' });
     if (v.review_status !== 'Submitted') return res.status(409).json({ error: 'This job is not waiting for review.' });
+    // A cancelled or skipped job is never approved or completed (it would send a "complete" note to the client).
+    if (['Cancelled', 'Skipped'].includes(v.status)) return res.status(409).json({ error: `This job is ${String(v.status).toLowerCase()}, so it cannot be reviewed.` });
     // A job with units is approved only once every unit is approved on its own (approve each unit first).
     if (decision === 'approve') { const ub = crewUnits.visitUnitsBlock(v.id, 'complete'); if (ub) return res.status(409).json({ error: ub }); }
     const note = clean((req.body || {}).note, 500);
@@ -780,8 +785,9 @@ module.exports = function mountSched(app, ctx) {
     logAction(req, decision === 'approve' ? 'approved job' : 'returned job', 'visit', v.id, `${v.title}${note ? ': ' + note : ''}`);
     // Approval completes the job when nothing still blocks it; otherwise it stays approved and the crew completes it when they can.
     let completed = false;
-    if (decision === 'approve' && !jobCompletionBlock({ ...v, review_status: 'Approved' }, null)) { await finishJob(v, who(req), t, t); completed = true; }
-    const text = decision === 'approve' ? (completed ? `${v.title} (${v.date}) was approved and marked complete.` : `${v.title} (${v.date}) was approved. You can mark it complete now.`) : `${v.title} (${v.date}) needs changes before it can be approved: ${note}`;
+    // A job the crew already completed (status Done) is not completed again: no second client note or audit row.
+    if (decision === 'approve' && v.status !== 'Done' && !jobCompletionBlock({ ...v, review_status: 'Approved' }, null)) { await finishJob(v, who(req), t, t); completed = true; }
+    const text = decision === 'approve' ? (completed ? `${v.title} (${v.date}) was approved and marked complete.` : v.status === 'Done' ? `${v.title} (${v.date}) was approved.` : `${v.title} (${v.date}) was approved. You can mark it complete now.`) : `${v.title} (${v.date}) needs changes before it can be approved: ${note}`;
     for (const c of crewOf(v.id)) await reachCrew(getEmp(c.id), `Job ${decision === 'approve' ? 'approved' : 'returned'}: ${v.title} ${v.date}`, `${text}\nOpen your job: ${SIGNIN_URL}`, text.slice(0, 300));
     res.json({ ok: true, review_status: status, completed });
   });
@@ -807,7 +813,7 @@ module.exports = function mountSched(app, ctx) {
     const arrival = v.arrived_lat != null ? { lat: v.arrived_lat, lng: v.arrived_lng, accuracy: v.arrived_accuracy, map: `https://www.google.com/maps?q=${v.arrived_lat},${v.arrived_lng}` } : null;
     // Crew still clocked in to this job: the office can end these from the job (a job cannot be completed until they are out)
     const open_entries = db.prepare('SELECT t.id, t.clock_in, e.name FROM time_entries t JOIN employees e ON e.id=t.employee_id WHERE t.visit_id=? AND t.clock_out IS NULL ORDER BY t.clock_in').all(v.id);
-    res.json({ photos, open_entries, units: crewUnits.unitsForVisit(v.id), unit_counts: crewUnits.countsFor(v.id), notes, track_url: trackUrl(v), client_email: (clientOf(v) || {}).email || null, time: { ...siteTime(v, null), on_break_now: !!db.prepare('SELECT 1 FROM visit_breaks WHERE visit_id=? AND end_at IS NULL').get(v.id) }, money: jobMoney(v), arrival });
+    res.json({ photos, open_entries, units: crewUnits.unitsForVisit(v.id), unit_counts: crewUnits.countsFor(v.id), notes, track_url: trackUrl(v), client_email: (clientOf(v) || {}).email || null, time: { ...siteTime(v, null), on_break_now: !!db.prepare('SELECT 1 FROM visit_breaks WHERE visit_id=? AND end_at IS NULL').get(v.id) }, money: roleOf(req) && require('./roles').seesMoney(roleOf(req)) ? jobMoney(v) : null, arrival });
   });
   // ---------- Client job tracking: every job has a private link the client can follow, no sign-up needed ----------
   const trackToken = v => {

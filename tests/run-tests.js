@@ -4830,6 +4830,15 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     return 'sales and supervisor: no invoice or cost figures on the customer page or projects; owner unchanged';
   });
 
+  await check('Security', 'Time sheets: labor cost and pay rates are shown to owner, manager and office staff only; supervisor and sales get the entries without cost', async () => {
+    const jwt = require('../node_modules/jsonwebtoken'), mint = em => jwt.sign({ role: 'admin', email: em, tv: 0, mfa: true }, globalThis.__jwtSecret, { expiresIn: '1h' });
+    const SA = mint('sales@roles.test'), SU = mint('sup.money@roles.test');
+    const own = (await req('GET', '/api/admin/time', { token: T })).data, sup = (await req('GET', '/api/admin/time', { token: SU })).data, sal = (await req('GET', '/api/admin/time', { token: SA })).data;
+    const leaks = d => (d.entries || []).some(e => 'cost' in e || 'hourly_rate' in e || 'labor_rate' in e) || 'cost' in (d.totals || {}) || 'pending_cost' in (d.totals || {});
+    assert(own.totals && typeof own.totals.cost === 'number' && !leaks(sup) && !leaks(sal), JSON.stringify({ owner: own.totals, supervisor: sup.totals, sales: sal.totals }));
+    return 'owner sees the labor cost; supervisor and sales see time without cost or pay rates';
+  });
+
   await check('Website', 'Website photos & video: the public gallery shows the shipped photos and page video; admin uploads, hide/show, reorder, replace and delete work; only registered files are served; upload content is checked; only owner, manager and office staff can change it', async () => {
     const jwt = require('../node_modules/jsonwebtoken'), mint = em => jwt.sign({ role: 'admin', email: em, tv: 0, mfa: true }, globalThis.__jwtSecret, { expiresIn: '1h' });
     const up = async (tok, method, path, parts) => { const fd = new FormData(); for (const [k, v] of Object.entries(parts || {})) { if (v && v.blob) fd.append(k, new Blob([v.bytes], { type: v.type || 'application/octet-stream' }), v.name); else fd.append(k, v); } const r = await fetch(B + path, { method, headers: tok ? { Authorization: 'Bearer ' + tok } : {}, body: fd }); let j = {}; try { j = await r.json(); } catch { /* none */ } return { status: r.status, data: j }; };
@@ -5181,6 +5190,8 @@ await check('Proposals', 'Customer view carries every line item (description, qu
       dbx.prepare('DELETE FROM visit_breaks WHERE visit_id=? AND employee_id=?').run(vid, te.employee_id);
       dbx.prepare('INSERT INTO visit_breaks(visit_id,employee_id,start_at,end_at) VALUES(?,?,?,?)').run(vid, te.employee_id, new Date(inMs + 10 * 60000).toISOString(), new Date(inMs + 40 * 60000).toISOString());
       rid = te.id; dbx.close(); }
+    // Put the entry's original cost on the ledger first (the sync does this in production), so the restatement has something to correct.
+    { const dbx = new Database(path.join(dataDir, 'brightclean.db')); require('../expenses').syncRecorded(dbx); dbx.close(); }
     const pv = await req('GET', '/api/admin/time/restate-breaks', { token: T });
     const pe = pv.status === 200 && (pv.data.entries || []).find(x => x.id === rid);
     assert(pe && pe.break_minutes === 30 && pe.delta < 0, 'restatement preview shows the 30 minute break and a lower cost');

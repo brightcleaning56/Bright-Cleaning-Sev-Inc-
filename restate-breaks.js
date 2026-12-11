@@ -8,6 +8,7 @@ const bizdate = require('./bizdate');
 const LB = require('./labor');
 const L = require('./ledger');
 const { accountFor } = require('./job-cost');
+const { postedLabor } = require('./adjust-time');
 
 const r2 = n => Math.round((Number(n) || 0) * 100) / 100;
 
@@ -41,7 +42,9 @@ function restate(db, { dryRun = true, by = 'owner', today = bizdate.today() } = 
     const delta = r2(c.cost - oldCost); // negative: the cost goes down
     plan.push({ id: t.id, employee_id: t.employee_id, visit_id: t.visit_id, project_id: t.project_id || null, cost_id: t.cost_id || null,
       clock_in: t.clock_in, clock_out: t.clock_out, old_minutes: Number(t.minutes) || 0, new_minutes: newMinutes, break_minutes: brk,
-      old_cost: r2(oldCost), new_cost: r2(c.cost), delta, overtime_minutes: c.overtime_minutes });
+      old_cost: r2(oldCost), new_cost: r2(c.cost), delta, overtime_minutes: c.overtime_minutes,
+      // What the ledger holds for this entry (null when nothing is posted yet: the next sync posts the restated cost once).
+      ledger_cost: (() => { const lp = postedLabor(db, t); return lp.entries ? lp.amount : null; })() });
   }
   const totals = { entries: plan.length, paid_hours_removed: r2(plan.reduce((s, p) => s + (p.old_minutes - p.new_minutes), 0) / 60), cost_reduction: r2(-plan.reduce((s, p) => s + p.delta, 0)) };
   if (dryRun) return { dry_run: true, entries: plan, totals };
@@ -49,9 +52,10 @@ function restate(db, { dryRun = true, by = 'owner', today = bizdate.today() } = 
   db.exec('BEGIN');
   try {
     for (const p of plan) {
-      if (p.delta > 0) continue; // breaks only ever take time off; a rise is not expected and is left alone
-      if (p.delta < 0) {
-        const amount = -p.delta;
+      // Post the drop against what the ledger holds, never the stored difference (that would count the time twice).
+      // Breaks only ever take time off; a rise is not expected and is left alone.
+      const amount = p.ledger_cost == null ? 0 : r2(p.ledger_cost - p.new_cost);
+      if (amount > 0) {
         const credit = p.cost_id || p.project_id ? accountFor('Labor').code : '6100';
         L.postEntry(db, {
           date: today, memo: `Break restatement: time ${p.id}, ${(p.break_minutes / 60).toFixed(2)} h unpaid break taken off`,

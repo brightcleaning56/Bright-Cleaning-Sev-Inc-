@@ -10,6 +10,21 @@ const { accountFor } = require('./job-cost');
 
 const r2 = n => Math.round((Number(n) || 0) * 100) / 100;
 
+// What the ledger ALREADY holds for this time entry, in dollars. The labor is posted by the sync (unassigned time: "time:<id>";
+// job time: "project-cost:<cost_id>") and by later corrections or break restatements. Only the expense side counts (not the
+// 2300 accrued payroll or 2000 payable side). `entries` says whether anything is on the ledger yet: if it is not, the next
+// sync posts the current cost and a correction must not post a second amount.
+function postedLabor(db, t) {
+  const refs = ['time:' + t.id, 'break-restate:' + t.id];
+  if (t.cost_id) refs.push('project-cost:' + t.cost_id);
+  const qs = refs.map(() => '?').join(',');
+  const row = db.prepare(`SELECT COUNT(DISTINCT e.id) n, COALESCE(SUM(l.debit_cents - l.credit_cents), 0) net
+    FROM ledger_lines l JOIN ledger_entries e ON e.id = l.entry_id
+    WHERE (e.source_ref IN (${qs}) OR e.source_ref LIKE ?) AND e.reverses_id IS NULL AND l.account_code NOT IN ('2300', '2000')`)
+    .get(...refs, 'time-correct:' + t.id + ':%');
+  return { entries: row.n, amount: r2(row.net / 100) };
+}
+
 function correctApproved(db, { id, clock_in, clock_out, reason, by = 'owner', today = bizdate.today() }) {
   LB.ensureColumns(db);
   const t = db.prepare(`SELECT t.*, COALESCE(t.labor_rate, e.hourly_rate) AS rate FROM time_entries t JOIN employees e ON e.id=t.employee_id WHERE t.id=?`).get(Number(id));
@@ -28,8 +43,12 @@ function correctApproved(db, { id, clock_in, clock_out, reason, by = 'owner', to
   const newMinutes = raw - brk;
   const c = LB.costOf(db, { id: t.id, employee_id: t.employee_id, clock_in: sIso, minutes: newMinutes, rate: t.rate });
   const oldCost = t.labor_cost != null ? Number(t.labor_cost) : LB.costOf(db, { id: t.id, employee_id: t.employee_id, clock_in: t.clock_in, minutes: Number(t.minutes) || 0, rate: t.rate }).cost;
-  const newCost = r2(c.cost), delta = r2(newCost - oldCost);
+  const newCost = r2(c.cost);
   const labor = t.project_id ? accountFor('Labor').code : '6100';
+  // Post only the change against what the ledger already holds. If nothing is on the ledger yet, no adjusting entry is posted:
+  // the next sync posts the corrected cost once. (Posting the stored difference here would count the time twice.)
+  const onLedger = postedLabor(db, t);
+  const delta = onLedger.entries ? r2(newCost - onLedger.amount) : 0;
 
   db.exec('BEGIN');
   try {
@@ -46,7 +65,8 @@ function correctApproved(db, { id, clock_in, clock_out, reason, by = 'owner', to
     if (t.cost_id) db.prepare('UPDATE project_costs SET amount=? WHERE id=?').run(newCost, t.cost_id);
     db.exec('COMMIT');
   } catch (e) { db.exec('ROLLBACK'); throw e; }
-  return { status: 200, ok: true, minutes: newMinutes, old_cost: r2(oldCost), new_cost: newCost, delta };
+  // delta: the change to this entry's cost. ledger_delta: what was posted to the ledger now (0 when nothing was on it yet).
+  return { status: 200, ok: true, minutes: newMinutes, old_cost: r2(oldCost), new_cost: newCost, delta: r2(newCost - oldCost), ledger_delta: delta };
 }
 
-module.exports = { correctApproved };
+module.exports = { correctApproved, postedLabor };
