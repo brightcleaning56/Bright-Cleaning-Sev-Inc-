@@ -363,7 +363,7 @@ function recordPayrollPayment(db, { kind, amount, date, memo, by, gross, net, wi
 // A whole pay run in one entry (the recommended way): gross wages come off accrued payroll, net pay goes to cash, and the
 // withholdings are owed to the government until they are remitted (payroll taxes payable).
 //   Dr 2300 accrued payroll (gross) / Cr 1000 cash (net) / Cr 2400 payroll taxes payable (withholdings)
-function recordPayRun(db, { gross, net, withholding, date, memo, by }) {
+function recordPayRun(db, { gross, net, withholding, date, memo, by, sourceRef }) {
   const g = r2(gross), n = r2(net), w = r2(withholding || 0);
   if (!(g > 0)) throw new Error('A pay run needs gross wages above zero.');
   if (!(n >= 0) || !(w >= 0)) throw new Error('Net pay and withholdings cannot be negative.');
@@ -373,7 +373,7 @@ function recordPayRun(db, { gross, net, withholding, date, memo, by }) {
   const lines = [{ account: '2300', debit: g }];
   if (n > 0) lines.push({ account: '1000', credit: n });
   if (w > 0) lines.push({ account: '2400', credit: w });
-  return L.postEntry(db, { date, memo: 'Pay run: ' + String(memo).trim().slice(0, 200), source: 'payroll-payment', sourceRef: 'payroll-run:' + Date.now() + ':' + Math.random().toString(36).slice(2, 8), by: by || 'payroll', lines });
+  return L.postEntry(db, { date, memo: 'Pay run: ' + String(memo).trim().slice(0, 200), source: 'payroll-payment', sourceRef: sourceRef || ('payroll-run:' + Date.now() + ':' + Math.random().toString(36).slice(2, 8)), by: by || 'payroll', lines });
 }
 
 // Recorded costs that changed or disappeared after they posted. Shown for review, never silently re-posted.

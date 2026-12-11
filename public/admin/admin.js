@@ -3568,6 +3568,14 @@
         <div class="filt"><input id="accPayGross" type="number" min="0" step="0.01" placeholder="Gross wages"><input id="accPayNet" type="number" min="0" step="0.01" placeholder="Net pay"><input id="accPayWh" type="number" min="0" step="0.01" placeholder="Withholdings"><button class="btn small" id="accPayGo" type="button">Record pay run</button></div>
         <p class="muted">Remit withholdings to the government:</p>
         <div class="filt"><input id="accRemitDate" type="date" aria-label="Remittance date"><input id="accRemitAmt" type="number" min="0" step="0.01" placeholder="Amount remitted"><input id="accRemitMemo" placeholder="Pay period covered" style="flex:1"><button class="btn small ghost" id="accRemitGo" type="button">Record remittance</button></div>
+        <h3 class="secth" style="margin-top:14px">Import a pay register (any provider)</h3>
+        <p class="muted">Upload or paste the provider's pay register CSV (one row per employee, or with a total row). Map the columns, preview the totals, then post one pay run. Nothing posts until you confirm, and the same file cannot be posted twice.</p>
+        <div class="filt"><input id="accRegProvider" placeholder="Provider (for example ADP, Gusto, Paychex)"><input id="accRegDate" type="date" aria-label="Pay date"><input id="accRegMemo" placeholder="Pay period" style="flex:1"></div>
+        <div class="filt"><input id="accRegGross" placeholder="Gross column (header)" value="Gross"><input id="accRegNet" placeholder="Net column (header)" value="Net"><input id="accRegWh" placeholder="Withholding column (header)" value="Withholding"><input id="accRegEmp" placeholder="Employee column (optional)"></div>
+        <div class="filt"><input id="accRegFile" type="file" accept=".csv,text/csv" aria-label="Pay register CSV file"></div>
+        <textarea id="accRegText" rows="5" style="width:100%" placeholder="Or paste the CSV here"></textarea>
+        <div class="filt"><button class="btn small ghost" id="accRegPreview" type="button">Preview totals</button><button class="btn small" id="accRegPost" type="button" disabled>Post pay run</button></div>
+        <div id="accRegOut"></div>
       </div>
       <div class="card accg" data-accg="ledger" style="margin:12px 0"><h2 class="secth" style="margin-top:0">Trace a document</h2>
         <p class="muted">Start from an estimate, contract, project, invoice or subscription number to see the whole chain, the money at each step, and where it sits on the ledger.</p>
@@ -3701,6 +3709,35 @@
       try {
         await api('/api/admin/ledger/payroll-payment', { method: 'POST', json: { kind: 'run', date: $('#accPayDate').value, memo: $('#accPayMemo').value, gross, net, withholding } });
         toast('Pay run recorded'); loadAccounting();
+      } catch (err) { toast(err.message, true); }
+    };
+    // Pay register import: read the file into the box, preview the totals on the server, and post only after the preview is clean.
+    let regReady = null;
+    const regBody = () => ({ text: $('#accRegText').value, provider: $('#accRegProvider').value, date: $('#accRegDate').value, memo: $('#accRegMemo').value,
+      mapping: { gross: $('#accRegGross').value, net: $('#accRegNet').value, withholding: $('#accRegWh').value, employee: $('#accRegEmp').value } });
+    $('#accRegFile').onchange = async () => {
+      const f = $('#accRegFile').files[0]; if (!f) return;
+      $('#accRegText').value = await f.text(); regReady = null; $('#accRegPost').disabled = true;
+    };
+    $('#accRegText').oninput = () => { regReady = null; $('#accRegPost').disabled = true; };
+    $('#accRegPreview').onclick = async () => {
+      const b = regBody();
+      if (!b.text.trim()) return toast('Choose a file or paste the pay register first.', true);
+      try {
+        const r = await api('/api/admin/payroll/import/preview', { method: 'POST', json: b });
+        const money2 = v => '$' + Number(v).toFixed(2);
+        const errs = (r.errors || []).length ? `<p class="msg err">${(r.errors || []).map(e => esc(e)).join('<br>')}</p>` : '';
+        $('#accRegOut').innerHTML = `<p>${r.rows} employee row(s): gross ${money2(r.gross)} · net ${money2(r.net)} · withholdings ${money2(r.withholding)}${r.balanced ? '' : ' <strong>(does not add up)</strong>'}</p>${errs}`;
+        regReady = (r.errors || []).length === 0 && r.rows > 0 ? b : null;
+        $('#accRegPost').disabled = !regReady;
+      } catch (err) { $('#accRegOut').innerHTML = `<p class="msg err">${esc(err.message)}</p>`; regReady = null; $('#accRegPost').disabled = true; }
+    };
+    $('#accRegPost').onclick = async () => {
+      if (!regReady) return toast('Preview the totals first.', true);
+      if (!confirm('Post this pay run to the ledger? It cannot be edited afterwards, only reversed.')) return;
+      try {
+        const r = await api('/api/admin/payroll/import/commit', { method: 'POST', json: regReady });
+        toast('Pay run posted (entry ' + r.entry + ')'); regReady = null; $('#accRegPost').disabled = true; loadAccounting();
       } catch (err) { toast(err.message, true); }
     };
     $('#accRemitGo').onclick = async () => {
