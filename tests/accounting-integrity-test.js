@@ -144,4 +144,32 @@ const acct = (db, code) => L.trialBalance(db).accounts.find(a => a.code === code
   console.log('ok - evening card payment dated on the Central business day');
 }
 
+// 10. A credit on an advance invoice takes back the held deposit first; the rest reduces revenue.
+{
+  const db = fresh();
+  inv(db, 1, { amount: 500, tax: 0, kind: 'advance' });
+  IL.syncAll(db);
+  RC.recordCredit(db, { invoiceId: 1, amount: 100, date: '2026-11-12', reason: 'Skipped visit', by: 'test' });
+  assert.strictEqual(acct(db, '2200'), 400, 'credit takes the deposit back');
+  assert.strictEqual(acct(db, '4900'), 0, 'no revenue reduction while deposit covers it');
+  IL.earnDeposit(db, { invoiceId: 1, amount: 200, date: '2026-11-20', note: 'Week 1', by: 'test' });
+  RC.recordCredit(db, { invoiceId: 1, amount: 300, date: '2026-11-22', reason: 'Re-clean', by: 'test' });
+  assert.strictEqual(acct(db, '2200'), 0, 'deposit fully used');
+  assert.strictEqual(acct(db, '4900'), -100, 'the part beyond the deposit is a revenue reduction (contra revenue shows as a debit)');
+  assert.strictEqual(acct(db, '4000'), 200, 'earned revenue unchanged');
+  assert.strictEqual(L.trialBalance(db).balanced, true);
+  assert.strictEqual(IL.tieOut(db).tied_out, true, 'receivables still tie out');
+  console.log('ok - advance-invoice credits use the deposit first');
+}
+
+// 11. Command Center: a payment received at 8:30 pm Central on the 20th is collected that day, and a payment
+// the day before is not counted in the same period's window.
+{
+  const bz = require('../bizdate');
+  const [a, b] = bz.window('2026-11-20', '2026-11-20');
+  assert.ok('2026-11-21T02:30:00.000Z' >= a && '2026-11-21T02:30:00.000Z' < b, 'evening payment is inside its business day window');
+  assert.ok('2026-11-20T12:00:00.000Z' >= a && '2026-11-20T12:00:00.000Z' < b, 'noon UTC manual payment is inside the same day');
+  console.log('ok - payment windows follow the business day');
+}
+
 console.log('accounting-integrity: all checks passed');

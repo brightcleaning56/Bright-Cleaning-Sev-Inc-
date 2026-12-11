@@ -19,8 +19,13 @@ module.exports = function mountCommand(app, ctx) {
     const days = [7, 30, 90, 365].includes(Number(req.query.days)) ? Number(req.query.days) : 30;
     const now = new Date();
     const from = iso(new Date(now - days * 864e5)), prevFrom = iso(new Date(now - 2 * days * 864e5));
+    const bz = require('./bizdate');
     const monthStart = iso(new Date(now.getFullYear(), now.getMonth(), 1));
-    const today = require('./bizdate').today(now);
+    const today = bz.today(now);
+    // Business dates for the collected windows (Central by default), so a payment lands on the day it was received on the business clock.
+    const monthDay = today.slice(0, 7) + '-01';
+    const d30Day = bz.today(new Date(now - 30 * 864e5));
+    const fromDay = bz.today(new Date(now - days * 864e5)), prevFromDay = bz.today(new Date(now - 2 * days * 864e5));
 
     const leadsIn = (a, b) => one(`SELECT COUNT(*) n FROM leads WHERE kind IN ('bid','inquiry') AND created_at>=? AND created_at<?`, a, b).n;
     const sentIn = (a, b) => one(`SELECT COUNT(*) n, COALESCE(SUM(proposal_total),0) v FROM estimates WHERE sent_at>=? AND sent_at<?`, a, b);
@@ -31,13 +36,13 @@ module.exports = function mountCommand(app, ctx) {
     const won = wonIn(from, nowIso), wonPrev = wonIn(prevFrom, from);
     // Collected = payments received less refunds paid out (refunds live in their own table, dated by refund_date).
     const refundsIn = (a, b) => { try { return b ? one(`SELECT COALESCE(SUM(amount),0) v FROM refunds WHERE refund_date>=? AND refund_date<?`, a, b).v : one(`SELECT COALESCE(SUM(amount),0) v FROM refunds WHERE refund_date>=?`, a).v; } catch { return 0; } };
-    const collectedMonth = Math.round((one(`SELECT COALESCE(SUM(amount),0) v FROM payments WHERE invoice_id IN (SELECT id FROM invoices WHERE status<>'Void') AND received_at>=?`, monthStart).v - refundsIn(String(monthStart).slice(0, 10))) * 100) / 100;
+    const collectedMonth = Math.round((one(`SELECT COALESCE(SUM(amount),0) v FROM payments WHERE invoice_id IN (SELECT id FROM invoices WHERE status<>'Void') AND received_at>=?`, bz.startUTC(monthDay)).v - refundsIn(monthDay)) * 100) / 100;
     // Command Center invoice tile: money received in the last 30 days (fixed window, like the mockup's "Collected (30 days)")
-    const d30 = iso(new Date(now - 30 * 864e5)).slice(0, 10);
-    const collected30 = one(`SELECT COALESCE(SUM(amount),0) v FROM payments WHERE invoice_id IN (SELECT id FROM invoices WHERE status<>'Void') AND received_at>=?`, d30).v - refundsIn(d30);
+    const d30 = d30Day;
+    const collected30 = one(`SELECT COALESCE(SUM(amount),0) v FROM payments WHERE invoice_id IN (SELECT id FROM invoices WHERE status<>'Void') AND received_at>=?`, bz.startUTC(d30)).v - refundsIn(d30);
     // Revenue tile: money collected in the selected period, compared with the period before it
-    const collectedPeriod = one(`SELECT COALESCE(SUM(amount),0) v FROM payments WHERE invoice_id IN (SELECT id FROM invoices WHERE status<>'Void') AND received_at>=?`, from.slice(0, 10)).v - refundsIn(from.slice(0, 10));
-    const collectedPrev = one(`SELECT COALESCE(SUM(amount),0) v FROM payments WHERE invoice_id IN (SELECT id FROM invoices WHERE status<>'Void') AND received_at>=? AND received_at<?`, prevFrom.slice(0, 10), from.slice(0, 10)).v - refundsIn(prevFrom.slice(0, 10), from.slice(0, 10));
+    const collectedPeriod = one(`SELECT COALESCE(SUM(amount),0) v FROM payments WHERE invoice_id IN (SELECT id FROM invoices WHERE status<>'Void') AND received_at>=?`, bz.startUTC(fromDay)).v - refundsIn(fromDay);
+    const collectedPrev = one(`SELECT COALESCE(SUM(amount),0) v FROM payments WHERE invoice_id IN (SELECT id FROM invoices WHERE status<>'Void') AND received_at>=? AND received_at<?`, bz.startUTC(prevFromDay), bz.startUTC(fromDay)).v - refundsIn(prevFromDay, fromDay);
     const followUpsToday = one(`SELECT COUNT(*) n FROM calls WHERE follow_up_date = ? AND COALESCE(follow_up_done,0)=0`, today).n;
     const activeProjects = one(`SELECT COUNT(*) n FROM projects WHERE status NOT IN ('Completed','On Hold','Cancelled','Archived')`).n;
 
@@ -126,7 +131,7 @@ module.exports = function mountCommand(app, ctx) {
     // Finance
     { key: 'outstanding', group: 'Finance', label: 'Outstanding invoices', table: 'invoices', where: () => ["status NOT IN ('Paid','Void','Draft') AND COALESCE(paid_amount,0)<amount", []], title: "invoice_number||' · '||COALESCE(company,customer_name,'')", sub: "'Due '||COALESCE(due_date,'—')", amount: 'amount-COALESCE(paid_amount,0)', date: 'due_date', view: 'invoices', open: 'invoice' },
     { key: 'overdue_invoices', group: 'Finance', label: 'Overdue invoices', table: 'invoices', where: () => ["status NOT IN ('Paid','Void','Draft') AND COALESCE(paid_amount,0)<amount AND due_date IS NOT NULL AND due_date<>'' AND due_date<?", [bd()]], title: "invoice_number||' · '||COALESCE(company,customer_name,'')", sub: "'Due '||due_date", amount: 'amount-COALESCE(paid_amount,0)', date: 'due_date', view: 'invoices', open: 'invoice', alert: true },
-    { key: 'collected', group: 'Finance', label: 'Collected (period)', table: 'payments p JOIN invoices i ON i.id=p.invoice_id LEFT JOIN projects pr ON pr.id=i.project_id', where: (d, q) => q && q.service ? ["p.received_at>=? AND COALESCE(NULLIF(pr.service,''),'Unassigned')=?", [since(d).slice(0, 10), String(q.service).slice(0, 80)]] : ["p.received_at>=?", [since(d).slice(0, 10)]], title: "i.invoice_number||' · '||COALESCE(i.company,i.customer_name,'')", sub: "'Payment '||p.received_at", amount: 'p.amount', date: 'p.received_at', id: 'i.id', view: 'invoices', open: 'invoice', period: true },
+    { key: 'collected', group: 'Finance', label: 'Collected (period)', table: 'payments p JOIN invoices i ON i.id=p.invoice_id LEFT JOIN projects pr ON pr.id=i.project_id', where: (d, q) => q && q.service ? ["p.received_at>=? AND COALESCE(NULLIF(pr.service,''),'Unassigned')=?", [require('./bizdate').startUTC(require('./bizdate').today(new Date(since(d)))), String(q.service).slice(0, 80)]] : ["p.received_at>=?", [require('./bizdate').startUTC(require('./bizdate').today(new Date(since(d))))]], title: "i.invoice_number||' · '||COALESCE(i.company,i.customer_name,'')", sub: "'Payment '||p.received_at", amount: 'p.amount', date: 'p.received_at', id: 'i.id', view: 'invoices', open: 'invoice', period: true },
     { key: 'unbilled', group: 'Finance', label: 'Completed work not invoiced', table: 'projects', where: () => ["status='Completed' AND NOT EXISTS (SELECT 1 FROM invoices x WHERE x.project_id=projects.id AND x.status<>'Void')", []], title: "COALESCE(name,company)", sub: "'Completed · no invoice'", date: 'created_at', view: 'projects', open: 'project', alert: true },
     // Calls & AI
     // Management

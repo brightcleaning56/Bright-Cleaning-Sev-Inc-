@@ -372,7 +372,11 @@ module.exports = function mountAdminExt(app, ctx) {
         rows.map(r => [r.invoice_number, r.d, r.due_date || '', r.customer_name || '', r.company || '', r.email || '', (+r.amount).toFixed(2), (+r.paid_amount).toFixed(2), Math.max(0, +r.amount - +r.paid_amount).toFixed(2), r.status]));
     }
     if (req.params.kind === 'payments') {
-      const rows = db.prepare(`SELECT substr(p.received_at,1,10) d, i.invoice_number, COALESCE(NULLIF(i.customer_name,''), i.company, '') customer, p.amount, p.note, p.recorded_by FROM payments p LEFT JOIN invoices i ON i.id=p.invoice_id WHERE substr(p.received_at,1,10) BETWEEN ? AND ? ORDER BY p.received_at, p.id`).all(from, to);
+      // Payments are listed by their business day (Central), the same day the ledger and the Command Center use.
+      const bz = require('./bizdate');
+      const [wFrom, wTo] = bz.window(from, to);
+      const rows = db.prepare(`SELECT p.received_at, i.invoice_number, COALESCE(NULLIF(i.customer_name,''), i.company, '') customer, p.amount, p.note, p.recorded_by FROM payments p LEFT JOIN invoices i ON i.id=p.invoice_id WHERE p.received_at>=? AND p.received_at<? ORDER BY p.received_at, p.id`).all(wFrom, wTo)
+        .map(r => ({ ...r, d: bz.today(new Date(r.received_at)) }));
       return sendCsv(res, `payments-${from}-to-${to}.csv`, ['Payment Date', 'Invoice No', 'Customer', 'Amount', 'Note', 'Recorded By'],
         rows.map(r => [r.d, r.invoice_number || '', r.customer, (+r.amount).toFixed(2), r.note || '', r.recorded_by || '']));
     }

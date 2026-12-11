@@ -33,6 +33,21 @@ function invoiceBalance(db, invoiceId) {
   return { invoice_id: inv.id, billed, paid, refunded, credited, owed: r2(billed - paid + refunded - credited), paid_net: r2(paid - refunded) };
 }
 
+// Customer deposit still held for an advance invoice: what was posted to 2200 for it, less what was earned and less what
+// earlier credit notes took back. Zero for an arrears invoice.
+function advanceDepositLeft(db, invoiceId) {
+  const inv = db.prepare('SELECT billing_kind FROM invoices WHERE id=?').get(Number(invoiceId));
+  if (!inv || inv.billing_kind !== 'advance') return 0;
+  const creditRefs = db.prepare('SELECT id FROM credit_notes WHERE invoice_id=?').all(Number(invoiceId)).map(r => 'credit-note:' + r.id);
+  const refs = ['invoice:' + invoiceId, ...creditRefs];
+  const marks = refs.map(() => '?').join(',');
+  // Reversing entries count too (they point back at the entry they reverse), so a voided or reversed deposit nets to zero.
+  const linked = `SELECT id FROM ledger_entries WHERE source_ref IN (${marks}) OR source_ref LIKE ?`;
+  const v = db.prepare(`SELECT COALESCE(SUM(l.credit_cents - l.debit_cents),0) v FROM ledger_lines l JOIN ledger_entries e ON e.id=l.entry_id
+    WHERE l.account_code='2200' AND (e.id IN (${linked}) OR e.reverses_id IN (${linked}))`).get(...refs, 'earned:' + invoiceId + ':%', ...refs, 'earned:' + invoiceId + ':%').v;
+  return Math.max(0, Math.round(Number(v)) / 100);
+}
+
 function recordRefund(db, { invoiceId, amount, date, reason, by }) {
   ensureSchema(db);
   const amt = r2(amount);
@@ -68,7 +83,12 @@ function recordCredit(db, { invoiceId, amount, date, reason, by }) {
     const taxRow = db.prepare('SELECT COALESCE(tax_amount,0) tax, amount FROM invoices WHERE id=?').get(b.invoice_id);
     const taxShare = taxRow && taxRow.tax > 0 && (taxRow.amount + taxRow.tax) > 0 ? r2(Math.min(amt, amt * taxRow.tax / (taxRow.amount + taxRow.tax))) : 0;
     const netShare = r2(amt - taxShare);
-    const creditLines = [{ account: '4900', debit: netShare }, { account: '1100', credit: amt }];
+    // On an advance invoice the money is still held as a customer deposit (2200) until earned. A credit takes the deposit back
+    // first, and only the part of it that the deposit does not cover reduces revenue.
+    const deposit = advanceDepositLeft(db, b.invoice_id);
+    const depositPart = r2(Math.max(0, Math.min(netShare, deposit)));
+    const revenuePart = r2(netShare - depositPart);
+    const creditLines = [{ account: '4900', debit: revenuePart }, { account: '2200', debit: depositPart }, { account: '1100', credit: amt }];
     if (taxShare > 0) creditLines.unshift({ account: '2100', debit: taxShare });
     L.postEntry(db, { date, memo: 'Credit note ' + id + ' on invoice ' + b.invoice_id + ': ' + String(reason).trim().slice(0, 120), source: 'credit-note', sourceRef: 'credit-note:' + id, by: by || 'receivables',
       lines: creditLines.filter(l => (l.debit || 0) > 0 || l.credit > 0) });
