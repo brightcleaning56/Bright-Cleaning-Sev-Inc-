@@ -9,7 +9,10 @@ db.exec(`CREATE TABLE leads(id INTEGER PRIMARY KEY, kind TEXT, contact_name TEXT
   INSERT INTO leads(id,contact_name,company,status) VALUES (1,'A','A','New'), (2,'B','B','New'), (3,'C','C','In Review'), (4,'D','D','Won'), (5,'E','E','New'), (6,'F','F','New'), (7,'G','G','New');
   INSERT INTO leads(id,contact_name,company,status,ai) VALUES (8,'H','H','New','{"priority":"High"}');
   INSERT INTO leads(id,contact_name,company,status,follow_up_date) VALUES (9,'I','I','New','2027-02-01');
-  INSERT INTO leads(id,contact_name,company,status,follow_up_date,follow_up_note) VALUES (10,'J','J','New','2027-03-01','First contact');`);
+  INSERT INTO leads(id,contact_name,company,status,follow_up_date,follow_up_note) VALUES (10,'J','J','New','2027-03-01','First contact');
+  CREATE TABLE app_migrations(name TEXT PRIMARY KEY, at TEXT NOT NULL);
+  INSERT INTO app_migrations(name,at) VALUES ('followups_spread_dec2026_v1','test'), ('followups_spread_dec2026_v2','test');`);
+// The two one-time live re-spreads are marked done: this test checks the normal 3 to 5 day rule, not the live data fix.
 const app = { locals: {}, get() {}, post() {}, delete() {} };
 require('../leadstage')(app, { db, auth: (q, s, n) => n(), logAction() {}, clean: x => x, roleOf: () => 'owner', ops: {} });
 const st = id => db.prepare('SELECT status, follow_up_date FROM leads WHERE id=?').get(id);
