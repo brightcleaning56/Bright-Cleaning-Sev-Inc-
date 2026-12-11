@@ -4455,7 +4455,7 @@
     act('#cwFull', () => { const fr = $('#cwFrame'); if (fr && fr.requestFullscreen) fr.requestFullscreen(); });
     act('#cwStd', () => { const t = $('#cw_terms'); if (t) { t.value = d.default_terms; cwDirty = true; } });
     act('#kAmend', async () => { const reason = await askText('What does the amendment change?'); if (!reason) return; try { const r = await api(`/api/admin/contracts2/${id}/amend`, { method: 'POST', json: { reason } }); toast('Amendment drafted'); loadRegister('contracts'); await openContract(r.id); } catch (e) { toast(e.message, true); } });
-    act('#kRenew', async () => { const pct = await askText('Price change for the renewal term (%), e.g. 3 or 0:', '0'); if (pct === null) return; try { const r = await api(`/api/admin/contracts2/${id}/renew`, { method: 'POST', json: { increase_pct: Number(pct) || 0 } }); toast(`Renewal drafted: ${r.start_date} to ${r.end_date}`); loadRegister('contracts'); await openContract(r.id); } catch (e) { toast(e.message, true); } });
+    act('#kRenew', async () => { const pct = await askText('Price change for the renewal term (%), e.g. 3 or 0:', { value: '0' }); if (pct === null) return; try { const r = await api(`/api/admin/contracts2/${id}/renew`, { method: 'POST', json: { increase_pct: Number(pct) || 0 } }); toast(`Renewal drafted: ${r.start_date} to ${r.end_date}`); loadRegister('contracts'); await openContract(r.id); } catch (e) { toast(e.message, true); } });
     act('#kArch', async () => { const restore = !!k.archived_at; if (!restore && !confirm('Archive this contract? It stays on record, becomes read-only and leaves the totals. You can restore it later.')) return; try { await api(`/api/admin/contracts2/${id}/archive`, { method: 'POST', json: { archive: !restore } }); toast(restore ? 'Contract restored' : 'Contract archived'); await load(state.view); openContract(id); } catch (err) { toast(err.message, true); } });
     $$('#cwWrap [data-kv]').forEach(b => b.onclick = () => openContract(Number(b.dataset.kv)));
     loadContractPdf(id);
@@ -4607,7 +4607,7 @@
     if ($('#recPrint')) $('#recPrint').onclick = () => printInvoice(rec);
     if ($('#recPdf')) $('#recPdf').onclick = () => downloadFile({ name: (rec.invoice_number || 'invoice') + '.pdf', url: `/api/admin/invoices/${id}/pdf` });
     // The address box starts with the Billing email shown on this form (what the owner sees), then the saved invoice email.
-    if ($('#recSend')) $('#recSend').onclick = async () => { const shown = $('#recForm') && $('#recForm').elements.email ? $('#recForm').elements.email.value.trim() : ''; const to = await askText('Send the invoice (PDF attached) to:', shown || rec.email || ''); if (!to) return; let body = { to };
+    if ($('#recSend')) $('#recSend').onclick = async () => { const shown = $('#recForm') && $('#recForm').elements.email ? $('#recForm').elements.email.value.trim() : ''; const to = await askText('Send the invoice (PDF attached) to:', { value: shown || rec.email || '' }); if (!to) return; let body = { to };
       try { let r; try { r = await api(`/api/admin/invoices/${id}/send`, { method: 'POST', json: body }); }
         catch (e) { if (/above the contract value/.test(e.message)) { const reason = await askText(e.message + '\n\nOwner/manager: give the reason to bill above the contract (e.g. approved change order #):'); if (!reason) return; r = await api(`/api/admin/invoices/${id}/send`, { method: 'POST', json: { ...body, over_contract_reason: reason } }); } else throw e; }
         toast(`Invoice ${r.resend ? 're-sent' : 'sent'} to ${r.to}`); closeDrawer(); loadRegister('invoices'); } catch (e) { toast(e.message, true); } };
@@ -5768,7 +5768,7 @@
         catch (e) { toast(e.message, true); }
       };
     })();
-    if ($('#jCopyTrack')) $('#jCopyTrack').onclick = async () => { try { await navigator.clipboard.writeText(trackLink); toast('Link copied'); } catch { await askText('Client tracking link:', trackLink); } };
+    if ($('#jCopyTrack')) $('#jCopyTrack').onclick = async () => { try { await navigator.clipboard.writeText(trackLink); toast('Link copied'); } catch { await askText('Client tracking link:', { value: trackLink }); } };
     if ($('#jSendTrack')) $('#jSendTrack').onclick = async () => { try { const r = await api(`/api/admin/visits/${id}/send-tracking`, { method: 'POST' }); toast(r.sent ? 'Link emailed to the client' : 'Could not send the email'); } catch (e) { toast(e.message, true); } };
     const re = () => { loadSchedule(); openJob(id); };
     if (!['owner', 'manager', 'supervisor'].includes(state.me && state.me.role)) $$('#drawerRoot [data-as],#drawerRoot [data-un],#jMove,#jSkip,#jDispatch,#drawerRoot [data-unit-approve],#drawerRoot [data-unit-return],#drawerRoot [data-unit-remove],#jApprove,#jReturn').forEach(el => { el.style.display = 'none'; });
@@ -7091,9 +7091,9 @@
       openDrawer({ title: isNew ? 'Create new item' : it.title, body: body(), footer: footer() });
       if (keep) { const f = $('#issForm'); Object.entries(keep).forEach(([k, val]) => { if (f.elements[k] && k !== 'type') f.elements[k].value = val; }); }
       wire();
-      if ($('#iCustUpd')) $('#iCustUpd').onclick = async () => { const message = await askText('Message to the customer (only this text is sent — internal notes are never included):', `Thank you for letting us know about "${it.title}". `); if (!message) return;
+      if ($('#iCustUpd')) $('#iCustUpd').onclick = async () => { const message = await askText('Message to the customer (only this text is sent — internal notes are never included):', { value: `Thank you for letting us know about "${it.title}". ` }); if (!message) return;
         try { const r = await api(`/api/admin/issues/${it.id}/customer-update`, { method: 'POST', json: { message } }); toast('Update emailed to ' + r.to); closeDrawer(); openIssue(r.issue); if (typeof loadIssues === 'function') loadIssues(); } catch (e) { toast(e.message, true); } };
-      if ($('#iVisit')) $('#iVisit').onclick = async () => { const date = await askText('Date for the corrective visit (YYYY-MM-DD):', todayISO()); if (!date) return; const start_time = await askText('Start time (HH:MM, optional):', '08:00') || ''; const end_time = start_time ? (await askText('End time (HH:MM, optional):', '10:00') || '') : '';
+      if ($('#iVisit')) $('#iVisit').onclick = async () => { const date = await askText('Date for the corrective visit (YYYY-MM-DD):', { value: todayISO() }); if (!date) return; const start_time = await askText('Start time (HH:MM, optional):', '08:00') || ''; const end_time = start_time ? (await askText('End time (HH:MM, optional):', '10:00') || '') : '';
         try { const r = await api(`/api/admin/issues/${it.id}/schedule-visit`, { method: 'POST', json: { date, start_time, end_time } }); toast(`Corrective visit #${r.visit_id} scheduled for ${date} — assign the crew on the Schedule page`); closeDrawer(); openIssue(r.issue); } catch (e) { toast(e.message, true); } };
     };
     async function loadLinks() {
@@ -7371,10 +7371,10 @@
     box.querySelectorAll('[data-rproj]').forEach(b => b.onclick = () => openProject(Number(b.dataset.rproj), 'overview'));
     box.querySelectorAll('[data-rlink]').forEach(b => b.onclick = async () => {
       const url = location.origin + b.dataset.rlink;
-      try { await navigator.clipboard.writeText(url); toast('Approval link copied. Send it to the client.'); } catch { await askText('Copy this approval link and send it to the client:', url); }
+      try { await navigator.clipboard.writeText(url); toast('Approval link copied. Send it to the client.'); } catch { await askText('Copy this approval link and send it to the client:', { value: url }); }
     });
     box.querySelectorAll('[data-rprice]').forEach(b => b.onclick = async () => {
-      const amt = await askText('New price for this unit ($). The rate card price is kept if you leave it the same.', b.dataset.amt); if (amt === null) return;
+      const amt = await askText('New price for this unit ($). The rate card price is kept if you leave it the same.', { value: b.dataset.amt }); if (amt === null) return;
       const reason = Number(amt) === Number(b.dataset.amt) ? '' : (await askText('Why is the price different? The client sees this.') || '').trim();
       if (Number(amt) !== Number(b.dataset.amt) && !reason) return toast('Give a reason for a different price.', true);
       try { await api(`/api/admin/unit-requests/${b.dataset.rprice}`, { method: 'PATCH', json: { amount: Number(amt), reason } }); toast('Price changed'); openProject(p.id, 'units'); } catch (e) { toast(e.message, true); }
@@ -7404,7 +7404,7 @@
     if (coForm) coForm.onsubmit = async ev => { ev.preventDefault(); try { await api(`/api/admin/contracts/${p.contract.id}/change-orders`, { method: 'POST', json: formObj(coForm) }); toast('Change order created. Send the approval link to the client.'); openProject(p.id, 'contract'); } catch (e) { toast(e.message, true); } };
     box.querySelectorAll('[data-cocopy]').forEach(b => b.onclick = async () => {
       const url = location.origin + b.dataset.cocopy;
-      try { await navigator.clipboard.writeText(url); toast('Approval link copied.'); } catch { await askText('Copy this approval link and send it to the client:', url); }
+      try { await navigator.clipboard.writeText(url); toast('Approval link copied.'); } catch { await askText('Copy this approval link and send it to the client:', { value: url }); }
     });
     box.querySelectorAll('[data-coappr]').forEach(b => b.onclick = async () => {
       const method = (await askText('How was the approval given? Type: phone, email, or owner') || '').trim().toLowerCase();
