@@ -3,6 +3,12 @@
 Items that need the owner before the system can move forward. Everything else is built and tested locally and listed in git history.
 Last updated: 2026-12-07.
 
+## Access and retention decisions, 2026-12-10 (live, owner to confirm)
+
+- **Visit records after 12 months.** Visit details (landing page, referrer, content, term) are cleared after 12 months without a visit, as decided on 2026-12-09. A lead that became a project keeps its campaign link, so campaign cost and revenue still match. Leads without a project are deleted as before. **Owner step:** send this to counsel with the privacy notice (see "Counsel review" under "Needs your decision or access").
+- **Pricebook prices.** Supervisors and inspectors see pricebook items without unit prices. Owner, manager, office staff and sales keep prices. **Owner step:** reply "show prices to supervisors" if you want that changed; nothing else is needed.
+- **New crew link.** Only owner or manager can make a new crew link, since it signs the person out on every phone. The button is hidden from supervisors.
+
 ## Marketing prospects, 2026-12-07 (owner decisions still open)
 
 - **Built and live (build 614133e8a14e, dc524e9):** researched prospects with owner approval, outreach text that must be approved before use (no prices), and "Add to lead list" (owner only). A new lead is saved as origin `manual`, so automatic emails do not go to it. Nothing is sent from the marketing module.
