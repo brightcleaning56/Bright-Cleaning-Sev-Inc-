@@ -29,6 +29,14 @@ Status: draft for the owner to send to counsel. Nothing here has been reviewed b
 3. Should the privacy page name Google Ads if the Ads link is kept?
 4. Any other changes required before the Google Business Profile and Ads campaigns start?
 
+## Visit records retention (added 2026-12-10, live)
+- Owner decision 2026-12-09: marketing visit records (touchpoints and campaign attribution: landing page, referrer, campaign, content, term) are deleted 365 days after the last visit. The lead record and lifecycle events are kept.
+- Change made 2026-12-10: a lead that became a project keeps its campaign link (campaign ID and source name). Only the visit details (landing page, referrer, content, term) are cleared at 365 days. Campaign cost and revenue reports depend on that link. Leads with no project are deleted as before.
+- Code: `marketing.js` `purgeVisitRecords` (runs at start-up and daily).
+- Questions for counsel:
+  1. Is keeping the campaign link after visit details are cleared acceptable, given it ties a named lead to a campaign?
+  2. Does the privacy notice need to state the retention period for marketing visit data (365 days), and does it need to say that won leads keep their campaign link?
+
 ## Where to change the text once counsel responds
 - `public/privacy.html` (the "What we collect" paragraph, "Who can see it" paragraph)
 - Then push; Render deploys automatically.
