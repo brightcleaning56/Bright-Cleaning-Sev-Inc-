@@ -76,6 +76,13 @@ function inProcess() {
   assert(db.prepare('SELECT COUNT(*) n FROM marketing_attribution WHERE lead_id=1').get().n === 1, 'a recent visit record was removed');
   assert(db.prepare("SELECT COUNT(*) n FROM marketing_events WHERE lead_id=1 AND event_type='payment_received'").get().n === 1, 'a lifecycle event was removed');
   assert(purged.attributions >= 1 && purged.touchpoints >= 1, 'purge reported nothing: ' + JSON.stringify(purged));
+  // A lead that became a project (lead 1 → estimate 10 → contract 20 → project 30) keeps its campaign link once its visits are old;
+  // only the visit details (referrer, landing page) are cleared, so the campaign's cost and revenue still match.
+  db.prepare("UPDATE marketing_attribution SET first_touch_at='2025-01-01T00:00:00.000Z', latest_touch_at='2025-01-01T00:00:00.000Z' WHERE lead_id=1").run();
+  const kept = mk.purgeVisitRecords(db, new Date('2026-12-09T00:00:00.000Z'));
+  const a1 = db.prepare('SELECT first_campaign_id, first_source, first_referrer, first_landing_path FROM marketing_attribution WHERE lead_id=1').get();
+  assert(a1 && a1.first_campaign_id === 1 && a1.first_source === 'google' && a1.first_referrer === null && a1.first_landing_path === null, 'project lead lost its campaign link or kept visit details: ' + JSON.stringify(a1));
+  assert(kept.visit_details_cleared >= 1, 'nothing was reported as cleared: ' + JSON.stringify(kept));
   const rc = mk.emitLifecycle(db, 'contract_created', { leadId: mk.leadForEstimate(db, 10), sourceModule: 'contracts', sourceRecordId: 'contract:20', occurredAt: t });
   assert(rc.ok && rc.inserted && !rc.unresolved, 'contract_created not stored');
   const r2 = mk.emitLifecycle(db, 'payment_received', { leadId: mk.leadForInvoice(db, 40), sourceModule: 'payments', sourceRecordId: 'stripe:cs_1', valueAmount: 500, occurredAt: t });

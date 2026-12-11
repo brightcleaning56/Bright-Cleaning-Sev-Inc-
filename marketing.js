@@ -181,12 +181,28 @@ function emitLifecycle(db, eventType, { leadId = null, sourceModule, sourceRecor
 // ---------- Visit-record retention and campaign money ----------
 // Visit records (touchpoints, and a lead's first/latest campaign) are deleted after 12 months without a visit (owner decision, 2026-12-09).
 // Leads and lifecycle events are kept.
+// A lead that became a project keeps its campaign link (first_campaign_id), because campaign cost and revenue are matched through it.
+// For those leads only the visit details (landing page, referrer, content and term) are cleared; the rest of the row stays.
 const VISIT_RETENTION_DAYS = 365;
 function purgeVisitRecords(db, now = new Date()) {
   const cutoff = new Date(now.getTime() - VISIT_RETENTION_DAYS * 86400000).toISOString();
   const touchpoints = db.prepare('DELETE FROM marketing_touchpoints WHERE occurred_at < ?').run(cutoff).changes;
-  const attributions = db.prepare('DELETE FROM marketing_attribution WHERE latest_touch_at < ?').run(cutoff).changes;
-  return { touchpoints, attributions };
+  const withProjects = new Set();
+  for (const p of db.prepare('SELECT id FROM projects').all()) { const l = leadForProject(db, p.id); if (l) withProjects.add(l); }
+  const stale = db.prepare('SELECT lead_id FROM marketing_attribution WHERE latest_touch_at < ?').all(cutoff).map(r => r.lead_id);
+  let attributions = 0, cleared = 0;
+  db.transaction(() => {
+    for (const id of stale) {
+      if (withProjects.has(id)) {
+        db.prepare(`UPDATE marketing_attribution SET first_content=NULL, first_term=NULL, first_landing_path=NULL, first_referrer=NULL,
+          latest_content=NULL, latest_term=NULL, latest_landing_path=NULL, latest_referrer=NULL WHERE lead_id=?`).run(id);
+        cleared++;
+      } else {
+        attributions += db.prepare('DELETE FROM marketing_attribution WHERE lead_id=?').run(id).changes;
+      }
+    }
+  })();
+  return { touchpoints, attributions, visit_details_cleared: cleared };
 }
 
 // Cash received and direct job cost, by campaign. Revenue is payments received on invoices for a lead from that campaign.

@@ -4853,6 +4853,23 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     return 'a Sunday evening Central shift is in Sunday\'s weekly close and not Monday\'s';
   });
 
+  await check('Security', 'Supervisors cannot make a new crew link (owner and manager can); supervisors see the pricebook without prices; owner sees prices', async () => {
+    const jwt = require('../node_modules/jsonwebtoken'), mint = em => jwt.sign({ role: 'admin', email: em, tv: 0, mfa: true }, globalThis.__jwtSecret, { expiresIn: '1h' });
+    const SU = mint('sup.money@roles.test');
+    const emp = await req('POST', '/api/admin/employees', { token: T, json: { name: 'Link Rotation Test', email: 'link.rotation@t.test', phone: '5155550177', role: 'Cleaner' } });
+    const empId = emp.data && emp.data.employee && emp.data.employee.id;
+    assert(emp.status === 201 && empId, 'employee created: ' + JSON.stringify(emp.data));
+    const supLink = await req('PATCH', '/api/admin/employees/' + empId, { token: SU, json: { new_link: true } });
+    const ownLink = await req('PATCH', '/api/admin/employees/' + empId, { token: T, json: { new_link: true } });
+    const supScopes = await req('GET', '/api/admin/scopes', { token: SU });
+    const ownScopes = await req('GET', '/api/admin/scopes', { token: T });
+    const supHasPrice = (supScopes.data.items || []).some(i => 'unit_price' in i);
+    const ownHasPrice = (ownScopes.data.items || []).some(i => 'unit_price' in i);
+    assert(supLink.status === 403 && ownLink.status === 200 && !supHasPrice && ownHasPrice,
+      JSON.stringify({ supLink: supLink.status, ownLink: ownLink.status, supHasPrice, ownHasPrice }));
+    return 'supervisor link rotation refused (403); owner link rotation allowed; supervisor pricebook has no prices; owner has them';
+  });
+
   await check('Website', 'Website photos & video: the public gallery shows the shipped photos and page video; admin uploads, hide/show, reorder, replace and delete work; only registered files are served; upload content is checked; only owner, manager and office staff can change it', async () => {
     const jwt = require('../node_modules/jsonwebtoken'), mint = em => jwt.sign({ role: 'admin', email: em, tv: 0, mfa: true }, globalThis.__jwtSecret, { expiresIn: '1h' });
     const up = async (tok, method, path, parts) => { const fd = new FormData(); for (const [k, v] of Object.entries(parts || {})) { if (v && v.blob) fd.append(k, new Blob([v.bytes], { type: v.type || 'application/octet-stream' }), v.name); else fd.append(k, v); } const r = await fetch(B + path, { method, headers: tok ? { Authorization: 'Bearer ' + tok } : {}, body: fd }); let j = {}; try { j = await r.json(); } catch { /* none */ } return { status: r.status, data: j }; };

@@ -129,7 +129,9 @@ module.exports = function mountSched(app, ctx) {
     const e = getEmp(req.params.id); if (!e) return res.status(404).json({ error: 'Employee not found.' });
     const { out, errs } = empValidate(req.body || {}, e); if (errs.length) return res.status(400).json({ error: errs.join(' ') });
     // Crew access (a new link, or taking someone off the crew) is for operations managers only.
-    if (((req.body || {}).new_link || 'active' in out) && !require('./roles').canRunOperations(roleOf(req))) return res.status(403).json({ error: 'Only an operations manager can change crew access.' });
+    // A new crew link signs the person out on every phone, so only the owner or manager can make one (supervisors can still change active status).
+    if ((req.body || {}).new_link && !['owner', 'manager'].includes(roleOf(req))) return res.status(403).json({ error: 'Only an owner or manager can make a new crew link.' });
+    if ('active' in out && !require('./roles').canRunOperations(roleOf(req))) return res.status(403).json({ error: 'Only an operations manager can change crew access.' });
     const refused = payRefusal(req, out, e); if (refused) return res.status(403).json({ error: refused });
     if ((req.body || {}).new_link) out.token = crypto.randomBytes(18).toString('hex');
     // A new link, or taking the person off the crew, ends their signed-in crew sessions.

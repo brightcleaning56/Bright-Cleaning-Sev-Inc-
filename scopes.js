@@ -97,6 +97,11 @@ module.exports = function mountScopes(app, ctx) {
   app.get('/api/admin/scopes', auth, (req, res) => {
     const items = db.prepare('SELECT * FROM scope_items ORDER BY category, sort, name').all().map(decorate);
     const active = items.filter(i => i.active);
+    // Supervisors and inspectors read the pricebook for field work (what is included, equipment, checklists) but not its prices.
+    // Owner, manager, office staff and sales keep the prices (sales build proposals from them).
+    const em = String((req.user && req.user.email) || '').toLowerCase(), ow = String(process.env.ADMIN_EMAIL || '').toLowerCase();
+    const role = ow && em === ow ? 'owner' : ((db.prepare('SELECT role FROM admin_users WHERE lower(email)=?').get(em)) || {}).role || 'staff';
+    if (['supervisor', 'inspector'].includes(role)) for (const i of items) delete i.unit_price;
     res.json({ categories: CATEGORIES, pricing: PRICING, items,
       summary: { total: active.length, needs_rates: active.filter(i => i.missing.length).length } });
   });
