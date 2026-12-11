@@ -243,4 +243,50 @@ module.exports = function (app, { db, auth, logAction, clean, roleOf, ops }) {
     } catch (e) { return res.status(400).json({ error: e.message }); }
     res.json({ ok: true });
   });
+
+  // ---------- Follow-ups that keep moving ----------
+  // Every open lead should have a next step date. A lead with no date, or whose date has passed, gets a new date 3 to 5
+  // business days out (2 when the AI priority is High), spread across days so one day does not pile up. A note already
+  // on the lead (for example "Waiting on: ...") is kept. This only moves the lead to the day it is due for a person to act.
+  // It does not email the customer.
+  const runFollowUps = () => {
+    const today = require('./bizdate').today();
+    const lp = require('./leadlog');
+    const rows = db.prepare(`SELECT id, ai, follow_up_date, follow_up_note FROM leads
+      WHERE customer_id IS NULL AND status NOT IN ('Won','Lost','Archived') AND stage NOT IN ('done','converted')
+        AND (follow_up_date IS NULL OR follow_up_date = '' OR follow_up_date < ?)`).all(today);
+    const t = new Date().toISOString();
+    let done = 0;
+    for (const r of rows) {
+      try {
+        const plan = lp.followUpPlan(db, r, today);
+        const note = String(r.follow_up_note || '').trim() ? r.follow_up_note : (r.follow_up_date ? 'Follow-up due: rescheduled' : 'Follow-up scheduled');
+        WE.leadSchedule(db, r.id, plan.date, 'system');
+        db.prepare('UPDATE leads SET follow_up_date=?, follow_up_note=?, updated_at=? WHERE id=?').run(plan.date, note, t, r.id);
+        recompute(r.id);
+        done++;
+      } catch (e) { console.error('follow-up not scheduled for lead', r.id + ':', e.message); }
+    }
+    return done;
+  };
+  app.locals.runFollowUps = runFollowUps;
+  // Once a day (the first time the server sees a new business day), then hourly checks for the day change.
+  const dailyFollowUps = () => {
+    const name = 'followups_daily:' + require('./bizdate').today();
+    if (db.prepare('SELECT 1 FROM app_migrations WHERE name=?').get(name)) return 0;
+    const n = runFollowUps();
+    db.prepare('INSERT INTO app_migrations(name,at) VALUES(?,?)').run(name, new Date().toISOString());
+    if (n) console.log(`Follow-ups scheduled for open leads: ${n}.`);
+    return n;
+  };
+  try { dailyFollowUps(); } catch (e) { console.error('daily follow-ups failed:', e.message); }
+  const followUpTimer = setInterval(() => { try { dailyFollowUps(); } catch (e) { console.error('daily follow-ups failed:', e.message); } }, 60 * 60e3);
+  followUpTimer.unref();
+
+  // Runs the follow-up pass now (the same pass the daily job runs). Returns how many leads were given a date.
+  app.post('/api/admin/leads/follow-ups/run', auth, (req, res) => {
+    if (!FOLLOW_ROLES.includes(roleOf(req.user && req.user.email))) return res.status(403).json({ error: 'Your role cannot change follow-ups.' });
+    try { const n = runFollowUps(); logAction(req, 'scheduled follow-ups', 'lead', 0, `${n} leads`); res.json({ scheduled: n }); }
+    catch (e) { res.status(500).json({ error: e.message }); }
+  });
 };

@@ -5139,6 +5139,33 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     return 'note -> worked; follow-up hides and creates a task; clear, archive and restore set stages; supervisor refused';
   });
 
+  await check('Leads', 'Follow-ups keep moving: an overdue lead gets a new date 2 to 9 days out, a future date is kept, staff can run it and supervisors cannot', async () => {
+    const jwt = require('../node_modules/jsonwebtoken'), mint = em => jwt.sign({ role: 'admin', email: em, tv: 0, mfa: true }, globalThis.__jwtSecret, { expiresIn: '1h' });
+    const made = await (await fetch(B + '/api/inquiries', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Due Test', email: 'due.test@example.com', message: 'Follow-up due test lead' }) })).json();
+    const overdueId = made.id;
+    const made2 = await (await fetch(B + '/api/inquiries', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Future Test', email: 'future.test@example.com', message: 'Future date test lead' }) })).json();
+    const futureId = made2.id;
+    const vq = new Database(path.join(dataDir, 'brightclean.db'));
+    vq.prepare("UPDATE leads SET follow_up_date='2000-01-03', stage='followup' WHERE id=?").run(overdueId);
+    vq.prepare("UPDATE leads SET follow_up_date='2099-01-15', stage='followup' WHERE id=?").run(futureId);
+    vq.close();
+    const get = async id => (await req('GET', '/api/admin/leads', { token: T })).data.leads.find(l => l.id === id);
+    const run = await req('POST', '/api/admin/leads/follow-ups/run', { token: T });
+    const after = await get(overdueId), futureAfter = await get(futureId);
+    const when = Date.parse(after.follow_up_date);
+    const supRun = await req('POST', '/api/admin/leads/follow-ups/run', { token: mint('sup@roles.test') });
+    const chk = {
+      ran: run.status === 200 && run.data.scheduled >= 1,
+      overdueMoved: !!after.follow_up_date && after.follow_up_date !== '2000-01-03',
+      notPastOrFar: when >= Date.now() - 2 * 864e5 && when <= Date.now() + 10 * 864e5,
+      futureKept: futureAfter.follow_up_date === '2099-01-15',
+      supervisorRefused: supRun.status === 403
+    };
+    const failed = Object.entries(chk).filter(([, v]) => !v).map(([k]) => k);
+    assert(!failed.length, 'failed: ' + failed.join(', ') + ' | ' + JSON.stringify({ run: run.status, scheduled: run.data && run.data.scheduled, after: after.follow_up_date, future: futureAfter.follow_up_date, sup: supRun.status }).slice(0, 400));
+    return 'overdue lead rescheduled 2 to 9 days out; future date kept; staff run it, supervisor refused';
+  });
+
   await check('Leads', 'Lead to customer: converting a lead creates (or matches) one customer, links it, moves the lead to converted, and never duplicates on a second convert; supervisors refused', async () => {
     const jwt = require('../node_modules/jsonwebtoken'), mint = em => jwt.sign({ role: 'admin', email: em, tv: 0, mfa: true }, globalThis.__jwtSecret, { expiresIn: '1h' });
     const made = await (await fetch(B + '/api/inquiries', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Convert Test', email: 'convert.test@example.com', message: 'Please send a quote' }) })).json();

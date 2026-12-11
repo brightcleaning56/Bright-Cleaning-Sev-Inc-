@@ -444,9 +444,17 @@ Only report what you can read on a sheet, and always give the sheet. Never guess
     if (busy || !key() || !setting('auto_triage', true)) return;
     busy = true;
     try {
+      // New leads (last 7 days) come first. Leads whose AI try failed (no credit, a bad key, a timeout) are tried again
+      // 30 minutes later, and older open leads that were never worked get worked too. Only a lead from the last 7 days
+      // can be sent an information request: an older lead may already have been handled by staff, so it gets a summary
+      // and a draft only.
       const since = new Date(Date.now() - 7 * 864e5).toISOString();
-      const rows = db.prepare(`SELECT id FROM leads WHERE ai IS NULL AND kind IN ('bid','inquiry') AND created_at>=? ORDER BY id LIMIT 5`).all(since);
-      for (const r of rows) { try { const ai = await triageLead(r.id); await maybeRequestInfo(r.id, ai); } catch (e) { logRun('ai_lead_triage', r.id, 'failed', e.message); db.prepare('UPDATE leads SET ai=? WHERE id=?').run(JSON.stringify({ error: e.message, at: now() }), r.id); } }
+      const retryBefore = new Date(Date.now() - 30 * 60e3).toISOString();
+      const rows = db.prepare(`SELECT id, created_at FROM leads
+          WHERE kind IN ('bid','inquiry') AND customer_id IS NULL AND status NOT IN ('Won','Lost','Archived')
+            AND (ai IS NULL OR (ai LIKE '{"error":%' AND json_extract(ai,'$.at') < ?))
+          ORDER BY (created_at>=?) DESC, id LIMIT 5`).all(retryBefore, since);
+      for (const r of rows) { try { const ai = await triageLead(r.id); if (r.created_at >= since) await maybeRequestInfo(r.id, ai); } catch (e) { logRun('ai_lead_triage', r.id, 'failed', e.message); db.prepare('UPDATE leads SET ai=? WHERE id=?').run(JSON.stringify({ error: e.message, at: now() }), r.id); } }
     } finally { busy = false; }
   }
   const timer = setInterval(sweep, Number(process.env.AI_SWEEP_MS) || 60000); timer.unref();
