@@ -1024,7 +1024,7 @@
 
   // ---------- Leads ----------
   const leadStatusSel = $('#leadStatusFilter');
-  leadStatusSel.innerHTML = '<option value="open">Open (new and due follow-ups)</option><option value="review">Needs review (not yet real or fake)</option><option value="stage:worked">Being worked</option><option value="stage:waiting">Waiting on customer</option><option value="stage:followup">Follow-ups (all dates)</option><option value="">Everything (incl. archived)</option>' + options(STATUS.leads);
+  leadStatusSel.innerHTML = '<option value="open">Open (new and due follow-ups)</option><option value="review">Needs review (not yet real or fake)</option><option value="stage:worked">Being worked</option><option value="stage:waiting">Waiting on customer</option><option value="stage:followup">Follow-ups (all dates)</option><option value="">Everything (incl. archived)</option><option value="converted">Converted to customers</option>' + options(STATUS.leads);
   $$('#leadKinds button').forEach(b => b.onclick = () => { state.leadKind = b.dataset.kind; renderLeads(); });
   $('#leadSearch').addEventListener('input', () => renderLeads());
   leadStatusSel.addEventListener('change', () => renderLeads());
@@ -1373,7 +1373,7 @@
       const proposals = KB.filter(l => l.status === 'Proposal Sent').length;
       const pipeline = KB.filter(leadIsOpenStatus).reduce((s, l) => s + valOf(l), 0);
       if ($('#leadKpis')) {
-        $('#leadKpis').innerHTML = [kt('leads', 'blue', 'Total Leads', state.leads.filter(inWin).length, `${KB.length} bid requests · ${periodTxt}`), kt('check', 'green', 'Qualified', qualified, 'past first contact'), kt('overview', 'navy', 'Estimates', estCount, 'built for a lead'), kt('reports', 'teal', 'Proposals', proposals, 'proposal sent'), kt('check', 'green', 'Won', won, periodTxt), kt('emails', 'amber', 'Pipeline Value', leadMoney(pipeline), 'open leads with an estimate')].join('');
+        $('#leadKpis').innerHTML = [kt('leads', 'blue', 'Total Leads', state.leads.filter(l => !l.customer_id).filter(inWin).length, `${KB.length} bid requests · ${periodTxt}`), kt('check', 'green', 'Qualified', qualified, 'past first contact'), kt('overview', 'navy', 'Estimates', estCount, 'built for a lead'), kt('reports', 'teal', 'Proposals', proposals, 'proposal sent'), kt('check', 'green', 'Won', won, periodTxt), kt('emails', 'amber', 'Pipeline Value', leadMoney(pipeline), 'open leads with an estimate')].join('');
         arrangeKpis('#leadKpis', 'bc_leadkpi_order');
       }
       wireTiles('#leadKpis', { 'Total Leads': () => leadView('bid', ''), 'Qualified': () => leadView('bid', 'open'), 'Estimates': () => leadView('bid', 'open'), 'Proposals': () => leadView('bid', 'Proposal Sent'), 'Won': () => leadView('bid', 'Won'), 'Pipeline Value': () => leadView('bid', 'open') });
@@ -1385,7 +1385,8 @@
         $('#leadPipe').innerHTML = stages.map(st => { const xs = LB.filter(l => l.status === st), v = xs.reduce((s, l) => s + valOf(l), 0); return `<button type="button" data-pipe="${esc(st)}" class="pt-${TONE[st] || 'blue'} ${leadStatusSel.value === st && state.leadKind === 'bid' ? 'on' : ''}"><span>${esc(STAGE_LABEL[st] || st)}</span><b>${xs.length}</b>${v ? `<small>${leadMoney(v)}</small>` : ''}</button>`; }).join('');
         $$('#leadPipe [data-pipe]').forEach(b => b.onclick = () => { state.leadKind = 'bid'; leadStatusSel.value = leadStatusSel.value === b.dataset.pipe ? 'open' : b.dataset.pipe; renderLeads(); });
       } }
-    { const counts = { all: state.leads.length, mine: state.me ? state.leads.filter(l => l.assigned_to === state.me.email).length : 0, overdue: state.leads.filter(l => leadIsOpenStatus(l) && l.follow_up_date && l.follow_up_date < todayISO()).length, follow: state.leads.filter(l => l.stage === 'followup').length };
+    // Counts match the list: converted leads (now customers) are not counted here.
+    { const live = state.leads.filter(l => !l.customer_id); const counts = { all: live.length, mine: state.me ? live.filter(l => l.assigned_to === state.me.email).length : 0, overdue: live.filter(l => leadIsOpenStatus(l) && l.follow_up_date && l.follow_up_date < todayISO()).length, follow: live.filter(l => l.stage === 'followup').length };
       if ($('#leadTabs')) {
         $('#leadTabs').innerHTML = LEAD_TABS.map(([k, t]) => `<button type="button" data-ltab-list="${k}" class="${tab === k ? 'active' : ''}">${t} <b>${counts[k]}</b></button>`).join('');
         $$('#leadTabs [data-ltab-list]').forEach(b => b.onclick = () => { state.leadTab = b.dataset.ltabList; state.leadPage = 1; renderLeads(); });
@@ -1399,7 +1400,10 @@
     const k = state.leadKind;
     const q = $('#leadSearch').value.trim().toLowerCase();
     const st = leadStatusSel.value;
+    // A lead that has been converted to a customer is no longer a lead: it leaves the Leads list (it stays on the customer's record).
+    // It can still be found with the "Converted to customers" filter.
     const rows = state.leads.filter(l => inKind(l, k))
+      .filter(l => st === 'converted' ? !!l.customer_id : !l.customer_id)
       .filter(l => st === 'open' ? (leadIsOpenStatus(l) && (!l.follow_up_date || l.follow_up_date <= todayISO())) : st === 'review' ? (l.review || 'unreviewed') === 'unreviewed' : st.startsWith('stage:') ? l.stage === st.slice(6) : !st || l.status === st)
       .filter(l => tab === 'all' ? true : tab === 'mine' ? !!state.me && l.assigned_to === state.me.email : tab === 'overdue' ? (leadIsOpenStatus(l) && !!l.follow_up_date && l.follow_up_date < todayISO()) : l.stage === 'followup')
       .filter(l => !state.leadOrigin || (l.origin || 'website') === state.leadOrigin)
