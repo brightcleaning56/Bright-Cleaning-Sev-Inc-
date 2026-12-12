@@ -83,12 +83,23 @@ function mockProvider() {
     assert((await api('POST', '/api/admin/users', { email: mgr, name: 'Manager', password: PWM, role: 'manager' }, T)).status < 300, 'create manager');
     const M = await signIn(mgr, PWM);
 
-    await check('Status: both providers configured, nothing connected, no secrets shown', async () => {
+    await check('Status: Google Ads and Meta configured, nothing connected, no secrets shown', async () => {
       const r = await api('GET', '/api/admin/marketing/providers', null, T);
       assert(r.status === 200, 'got ' + r.status);
-      assert(r.data.providers.every(p => p.configured && !p.connected), 'expected configured and not connected');
+      const ads = r.data.providers.filter(p => ['google_ads', 'meta_ads'].includes(p.provider));
+      assert(ads.length === 2 && ads.every(p => p.configured && !p.connected), 'expected both ads providers configured and not connected');
       assert(!JSON.stringify(r.data).includes('secret'), 'a secret value leaked into the status');
       return r.data.providers.map(p => p.provider).join(', ');
+    });
+    await check('Local SEO providers (Business Profile, Search Console) are listed and not connected', async () => {
+      const r = await api('GET', '/api/admin/marketing/providers', null, T);
+      const names = r.data.providers.map(p => p.provider);
+      assert(names.includes('google_business_profile') && names.includes('search_console'), 'Local SEO providers missing from status');
+      const local = r.data.providers.filter(p => ['google_business_profile', 'search_console'].includes(p.provider));
+      assert(local.every(p => !p.connected), 'Local SEO should not be connected');
+      const c = await api('POST', '/api/admin/marketing/providers/search_console/connect', {}, T);
+      assert(c.status === 503 || c.status === 200, 'unexpected connect status ' + c.status);
+      return 'listed: ' + names.join(', ');
     });
     let gCampaign = null, mCampaign = null;
     await check('Owner creates a Google Ads and a Meta campaign to link', async () => {

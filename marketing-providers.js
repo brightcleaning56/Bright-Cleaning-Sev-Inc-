@@ -16,6 +16,25 @@ const PROVIDERS = {
     token: () => process.env.GOOGLE_ADS_TOKEN_URL || 'https://oauth2.googleapis.com/token',
     api: () => (process.env.GOOGLE_ADS_API_BASE || 'https://googleads.googleapis.com/v26').replace(/\/$/, ''),
   },
+  // Local SEO: Google Business Profile and Search Console. Same Google OAuth client, read-only scopes.
+  google_business_profile: {
+    label: 'Google Business Profile',
+    channel: 'google_business_profile',
+    scopes: ['https://www.googleapis.com/auth/business.manage'],
+    env: { id: 'GOOGLE_OAUTH_CLIENT_ID', secret: 'GOOGLE_OAUTH_CLIENT_SECRET' },
+    authorize: () => 'https://accounts.google.com/o/oauth2/v2/auth',
+    token: () => 'https://oauth2.googleapis.com/token',
+    api: () => (process.env.GBP_ACCOUNTS_API_BASE || 'https://mybusinessaccountmanagement.googleapis.com/v1').replace(/\/$/, ''),
+  },
+  search_console: {
+    label: 'Search Console',
+    channel: 'search_console',
+    scopes: ['https://www.googleapis.com/auth/webmasters.readonly'],
+    env: { id: 'GOOGLE_OAUTH_CLIENT_ID', secret: 'GOOGLE_OAUTH_CLIENT_SECRET' },
+    authorize: () => 'https://accounts.google.com/o/oauth2/v2/auth',
+    token: () => 'https://oauth2.googleapis.com/token',
+    api: () => (process.env.SEARCH_CONSOLE_API_BASE || 'https://www.googleapis.com/webmasters/v3').replace(/\/$/, ''),
+  },
   meta_ads: {
     label: 'Meta Ads',
     channel: 'meta_ads',
@@ -27,6 +46,10 @@ const PROVIDERS = {
 };
 
 const isProvider = p => Object.prototype.hasOwnProperty.call(PROVIDERS, p);
+// Providers that sign in with Google OAuth (offline access, refresh tokens).
+const isGoogle = p => p === 'google_ads' || p === 'google_business_profile' || p === 'search_console';
+// Only these providers have spend sync. The Local SEO providers are connect-only in this release.
+const SYNCABLE = ['google_ads', 'meta_ads'];
 
 function mountProviders(app, ctx) {
   const { db, auth, logAction, audit, now = () => new Date().toISOString() } = ctx;
@@ -75,8 +98,8 @@ function mountProviders(app, ctx) {
   // ----- Token exchange -----
   async function exchangeCode(p, code) {
     const c = creds(p);
-    if (p === 'google_ads') {
-      const j = await call(PROVIDERS.google_ads.token(), { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    if (isGoogle(p)) {
+      const j = await call(PROVIDERS[p].token(), { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({ code, client_id: c.id, client_secret: c.secret, redirect_uri: redirectFor(p), grant_type: 'authorization_code' }) });
       if (!j.access_token) throw new Error('Google did not return a token');
       return { access_token: j.access_token, refresh_token: j.refresh_token || null, expires_at: Date.now() + (Number(j.expires_in) || 3600) * 1000 };
@@ -90,17 +113,33 @@ function mountProviders(app, ctx) {
   }
 
   // Google access tokens expire after an hour; refresh them with the stored refresh token.
-  async function freshGoogleToken(t) {
+  async function freshGoogleToken(p, t) {
     if (t.access_token && t.expires_at > Date.now() + 60000) return t;
     if (!t.refresh_token) throw new Error('Google connection has no refresh token. Disconnect and connect again.');
-    const c = creds('google_ads');
-    const j = await call(PROVIDERS.google_ads.token(), { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    const c = creds(p);
+    const j = await call(PROVIDERS[p].token(), { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ refresh_token: t.refresh_token, client_id: c.id, client_secret: c.secret, grant_type: 'refresh_token' }) });
     return { ...t, access_token: j.access_token, expires_at: Date.now() + (Number(j.expires_in) || 3600) * 1000 };
   }
 
   // Finds the account the connection will read. First account only in this release; the label is shown on the screen.
   async function pickAccount(p, token) {
+    if (p === 'search_console') {
+      const j = await call(`${PROVIDERS.search_console.api()}/sites`, { headers: { Authorization: 'Bearer ' + token.access_token } });
+      const sites = j.siteEntry || [];
+      if (!sites.length) throw new Error('No Search Console properties are available to this sign-in.');
+      const want = sites.find(x => /brightclean\.net/i.test(String(x.siteUrl || '')));
+      if (!want) throw new Error('This sign-in has no Search Console property for brightclean.net. Verify the property in Search Console, then connect again.');
+      return { id: want.siteUrl, label: 'Search Console ' + want.siteUrl };
+    }
+    if (p === 'google_business_profile') {
+      const j = await call(`${PROVIDERS.google_business_profile.api()}/accounts`, { headers: { Authorization: 'Bearer ' + token.access_token } });
+      const accts = j.accounts || [];
+      if (!accts.length) throw new Error('No Google Business Profile accounts are available to this sign-in.');
+      // Same rule as Google Ads: use an account directly only when there is exactly one.
+      if (accts.length > 1) return { id: null, label: 'Google Business Profile: choose the account to use' };
+      return { id: accts[0].name, label: 'Google Business Profile ' + (accts[0].accountName || accts[0].name) };
+    }
     if (p === 'google_ads') {
       const c = creds(p);
       const j = await call(`${PROVIDERS.google_ads.api()}/customers:listAccessibleCustomers`, { headers: googleHeaders(c, token) });
@@ -140,7 +179,7 @@ function mountProviders(app, ctx) {
     const state = crypto.randomBytes(24).toString('hex');
     states.set(state, { provider: p, by: (req.user && req.user.email) || 'owner', exp: Date.now() + 10 * 60000 });
     const c = creds(p);
-    const params = p === 'google_ads'
+    const params = isGoogle(p)
       ? { client_id: c.id, redirect_uri: redirectFor(p), response_type: 'code', scope: PROVIDERS[p].scopes.join(' '), access_type: 'offline', prompt: 'consent', state }
       : { client_id: c.id, redirect_uri: redirectFor(p), response_type: 'code', scope: PROVIDERS[p].scopes.join(','), state };
     audit(req, 'started provider connection', 'provider', null, { provider: p });
@@ -205,13 +244,14 @@ function mountProviders(app, ctx) {
     }
   }
   async function syncInner(p) {
+    if (!SYNCABLE.includes(p)) throw new Error(`${PROVIDERS[p].label} does not sync spend. It is connect-only in this release.`);
     const conn = row(p);
     if (!conn || conn.status !== 'connected') throw new Error(`${PROVIDERS[p].label} is not connected.`);
     if (!conn.account_external_id) throw new Error(`Choose the ${PROVIDERS[p].label} account to sync first.`);
     const linked =db.prepare('SELECT id, provider_campaign_id FROM marketing_campaigns WHERE provider=? AND provider_campaign_id IS NOT NULL').all(p);
     const byProvider = new Map(linked.map(x => [String(x.provider_campaign_id), x.id]));
     let token = open(conn.token_ciphertext); if (!token) throw new Error('Stored token could not be read. Disconnect and connect again.');
-    if (p === 'google_ads') token = await freshGoogleToken(token);
+    if (p === 'google_ads') token = await freshGoogleToken('google_ads', token);
     const rows = [];
     if (p === 'google_ads') {
       const c = creds(p);
@@ -248,7 +288,7 @@ function mountProviders(app, ctx) {
   // Google Ads accounts this sign-in can use, with names. Used by the owner to choose the account to sync.
   async function googleAccountList(conn) {
     let token = open(conn.token_ciphertext); if (!token) throw new Error('Stored token could not be read. Disconnect and connect again.');
-    token = await freshGoogleToken(token);
+    token = await freshGoogleToken('google_ads', token);
     const c = creds('google_ads');
     const j = await call(`${PROVIDERS.google_ads.api()}/customers:listAccessibleCustomers`, { headers: googleHeaders(c, token) });
     const ids = (j.resourceNames || []).map(x => String(x).replace(/^customers\//, '')).slice(0, 50);
@@ -298,7 +338,7 @@ function mountProviders(app, ctx) {
   // Reads one client account through the connected manager login. Returns { id, name } or null.
   async function verifiedClient(conn, id, why) {
     let token = open(conn.token_ciphertext); if (!token) return null;
-    token = await freshGoogleToken(token);
+    token = await freshGoogleToken('google_ads', token);
     const c = creds('google_ads');
     try {
       const r = await call(`${PROVIDERS.google_ads.api()}/customers/${id}/googleAds:searchStream`, { method: 'POST', headers: { ...googleHeaders(c, token), 'Content-Type': 'application/json' },
