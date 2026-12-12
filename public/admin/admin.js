@@ -1376,7 +1376,7 @@
       const proposals = KB.filter(l => l.status === 'Proposal Sent').length;
       const pipeline = KB.filter(leadIsOpenStatus).reduce((s, l) => s + valOf(l), 0);
       if ($('#leadKpis')) {
-        $('#leadKpis').innerHTML = [kt('leads', 'blue', 'Total Leads', state.leads.filter(l => !l.customer_id).filter(inWin).length, `${KB.length} bid requests · ${periodTxt}`), kt('check', 'green', 'Qualified', qualified, 'past first contact'), kt('overview', 'navy', 'Estimates', estCount, 'built for a lead'), kt('reports', 'teal', 'Proposals', proposals, 'proposal sent'), kt('check', 'green', 'Won', won, periodTxt), kt('emails', 'amber', 'Pipeline Value', leadMoney(pipeline), 'open leads with an estimate')].join('');
+        $('#leadKpis').innerHTML = [kt('leads', 'blue', 'Total Leads', state.leads.filter(l => !l.customer_id).filter(leadIsOpenStatus).filter(inWin).length, `${KB.length} bid requests · ${periodTxt}`), kt('check', 'green', 'Qualified', qualified, 'past first contact'), kt('overview', 'navy', 'Estimates', estCount, 'built for a lead'), kt('reports', 'teal', 'Proposals', proposals, 'proposal sent'), kt('check', 'green', 'Won', won, periodTxt), kt('emails', 'amber', 'Pipeline Value', leadMoney(pipeline), 'open leads with an estimate')].join('');
         arrangeKpis('#leadKpis', 'bc_leadkpi_order');
       }
       wireTiles('#leadKpis', { 'Total Leads': () => leadView('bid', ''), 'Qualified': () => leadView('bid', 'open'), 'Estimates': () => leadView('bid', 'open'), 'Proposals': () => leadView('bid', 'Proposal Sent'), 'Won': () => leadView('bid', 'Won'), 'Pipeline Value': () => leadView('bid', 'open') });
@@ -1389,7 +1389,7 @@
         $$('#leadPipe [data-pipe]').forEach(b => b.onclick = () => { state.leadKind = 'bid'; leadStatusSel.value = leadStatusSel.value === b.dataset.pipe ? 'open' : b.dataset.pipe; renderLeads(); });
       } }
     // Counts match the list: converted leads (now customers) are not counted here.
-    { const live = state.leads.filter(l => !l.customer_id); const counts = { all: live.length, mine: state.me ? live.filter(l => l.assigned_to === state.me.email).length : 0, overdue: live.filter(l => leadIsOpenStatus(l) && l.follow_up_date && l.follow_up_date < todayISO()).length, uncontacted: live.filter(isUncontacted).length, follow: live.filter(l => l.stage === 'followup').length };
+    { const live = state.leads.filter(l => !l.customer_id); const counts = { all: live.filter(leadIsOpenStatus).length, mine: state.me ? live.filter(l => l.assigned_to === state.me.email).length : 0, overdue: live.filter(l => leadIsOpenStatus(l) && l.follow_up_date && l.follow_up_date < todayISO()).length, uncontacted: live.filter(isUncontacted).length, follow: live.filter(l => l.stage === 'followup').length };
       if ($('#leadTabs')) {
         $('#leadTabs').innerHTML = LEAD_TABS.map(([k, t]) => `<button type="button" data-ltab-list="${k}" class="${tab === k ? 'active' : ''}">${t} <b>${counts[k]}</b></button>`).join('');
         $$('#leadTabs [data-ltab-list]').forEach(b => b.onclick = () => { state.leadTab = b.dataset.ltabList; state.leadPage = 1; renderLeads(); });
@@ -1408,7 +1408,7 @@
     const rows = state.leads.filter(l => inKind(l, k))
       .filter(l => st === 'converted' ? !!l.customer_id : !l.customer_id)
       .filter(l => st === 'open' ? (leadIsOpenStatus(l) && (!l.follow_up_date || l.follow_up_date <= todayISO())) : st === 'review' ? (l.review || 'unreviewed') === 'unreviewed' : st.startsWith('stage:') ? l.stage === st.slice(6) : st === 'converted' ? true : !st || l.status === st)
-      .filter(l => tab === 'all' ? true : tab === 'mine' ? !!state.me && l.assigned_to === state.me.email : tab === 'overdue' ? (leadIsOpenStatus(l) && !!l.follow_up_date && l.follow_up_date < todayISO()) : tab === 'uncontacted' ? isUncontacted(l) : l.stage === 'followup')
+      .filter(l => tab === 'all' ? (st ? true : leadIsOpenStatus(l)) : tab === 'mine' ? !!state.me && l.assigned_to === state.me.email : tab === 'overdue' ? (leadIsOpenStatus(l) && !!l.follow_up_date && l.follow_up_date < todayISO()) : tab === 'uncontacted' ? isUncontacted(l) : l.stage === 'followup')
       .filter(l => !state.leadOrigin || (l.origin || 'website') === state.leadOrigin)
       .filter(l => !state.leadOwner || (state.leadOwner === 'mine' ? (!!state.me && l.assigned_to === state.me.email) : !l.assigned_to))
       .filter(l => !q || [l.contact_name, l.company, l.email, l.phone, l.project_name, l.address, l.service, l.details].join(' ').toLowerCase().includes(q));
