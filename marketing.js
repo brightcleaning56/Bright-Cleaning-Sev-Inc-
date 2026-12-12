@@ -590,23 +590,68 @@ function mount(app, ctx) {
     });
   }));
 
-  // One review run: the owner's button and the daily job both use this. It only creates review tasks; it sends and spends nothing.
+  // Daily content proposals. Reads the last 30 days of requests, compares 14-day windows per service, and saves a few
+  // draft posts for the owner. Drafts only: they are stored as marketing_content with status draft and are never
+  // published. Draft text names the service and the website, and carries no prices, discounts, guarantees or results.
+  const LEAD_GOAL_30D = 20; // default monthly request goal; the owner sets the real target
+  const PROPOSAL_BY = 'system (daily proposal)';
+  const PROPOSAL_MAX = 3;
+  const proposeContent = (t) => {
+    const nowMs = Date.parse(t);
+    const back = (n) => new Date(nowMs - n * 24 * 60 * 60 * 1000).toISOString();
+    const byService = db.prepare(`SELECT COALESCE(NULLIF(TRIM(service),''),'Unspecified') svc, COUNT(*) n FROM leads WHERE kind IN ('bid','inquiry') AND created_at>=? AND created_at<? GROUP BY svc`);
+    const recent = Object.fromEntries(byService.all(back(14), t).map(r => [r.svc, r.n]));
+    const prior = Object.fromEntries(byService.all(back(28), back(14)).map(r => [r.svc, r.n]));
+    const total30 = db.prepare("SELECT COUNT(*) n FROM leads WHERE kind IN ('bid','inquiry') AND created_at>=?").get(back(30)).n;
+    const candidates = [];
+    for (const s of new Set([...Object.keys(recent), ...Object.keys(prior)])) {
+      if (s === 'Unspecified') continue;
+      const r = recent[s] || 0, p = prior[s] || 0;
+      if (p >= 2 && r === 0) candidates.push({ svc: s, angle: 'restart', score: p, why: `${s}: ${p} request(s) in the 14 days before that, none in the last 14 days.` });
+      else if (r >= 3 && r > p) candidates.push({ svc: s, angle: 'reinforce', score: r - p, why: `${s}: requests rose from ${p} to ${r} over the last 14 days.` });
+    }
+    candidates.sort((a, b) => b.score - a.score);
+    const picks = candidates.slice(0, PROPOSAL_MAX);
+    if (total30 < LEAD_GOAL_30D) {
+      const top = Object.entries(recent).sort((a, b) => b[1] - a[1]).find(([k]) => k !== 'Unspecified');
+      picks.push({ svc: top ? top[0] : null, angle: 'general', score: 0, why: `Only ${total30} request(s) in the last 30 days against a default goal of ${LEAD_GOAL_30D}.` });
+    }
+    const seen = db.prepare("SELECT 1 FROM marketing_content WHERE created_by=? AND title=? AND created_at>=? LIMIT 1");
+    const insert = db.prepare("INSERT INTO marketing_content(campaign_id,title,content_type,channel,body,status,scheduled_at,created_by,created_at,updated_at) VALUES(NULL,?,'social_post','google_business_profile',?,'draft',NULL,?,?,?)");
+    const since = back(7);
+    const drafts = [], reasons = [];
+    for (const p of picks.slice(0, PROPOSAL_MAX)) {
+      const label = p.svc || 'Bright Clean';
+      const title = p.angle === 'general' ? 'Bright Clean: request a quote' : `${label}: ${p.angle === 'restart' ? 'bring back requests' : 'show the work'}`;
+      if (seen.get(PROPOSAL_BY, title, since)) continue;
+      const body = p.angle === 'general'
+        ? 'Bright Clean cleans homes and businesses across the Des Moines metro. Request a quote at brightclean.net.'
+        : `Looking for ${label.toLowerCase()} in the Des Moines metro? Request a quote at brightclean.net.`;
+      drafts.push(Number(insert.run(title, body, PROPOSAL_BY, t, t).lastInsertRowid));
+      reasons.push(p.why);
+    }
+    return { drafts, reasons, total30 };
+  };
+
+  // One review run: the owner's button and the daily job both use this. It only creates review tasks and draft content; it sends and spends nothing.
   const runAnalysis = (req) => {
     const t = now();
     const crm = db.prepare('SELECT COUNT(*) n FROM leads').get().n;
     const attributed = db.prepare('SELECT COUNT(*) n FROM marketing_attribution WHERE first_campaign_id IS NOT NULL').get().n;
     const campaigns = db.prepare("SELECT COUNT(*) total, SUM(CASE WHEN status='draft' AND approval_status<>'approved' THEN 1 ELSE 0 END) drafts, SUM(CASE WHEN status='active' THEN 1 ELSE 0 END) active FROM marketing_campaigns").get();
-    const contentDrafts = db.prepare("SELECT COUNT(*) n FROM marketing_content WHERE status='draft'").get().n;
+    const contentDrafts = db.prepare("SELECT COUNT(*) n FROM marketing_content WHERE status='draft' AND (created_by IS NULL OR created_by<>?)").get(PROPOSAL_BY).n;
+    const proposal = proposeContent(t);
     const connections = db.prepare("SELECT COUNT(*) n FROM marketing_connections WHERE status='connected'").get().n;
     const recommendations = [];
     if (crm > attributed) recommendations.push({type:'attribution_review',title:'Review unattributed CRM leads',description:`${crm-attributed} CRM lead(s) have no first-touch campaign attribution. Review phone, referral, website and portal intake mappings.`,priority:'high',route:'/admin#leads'});
     if (Number(campaigns.drafts||0)>0) recommendations.push({type:'campaign_approval',title:'Review campaign drafts',description:`${campaigns.drafts} campaign draft(s) need owner review before activation.`,priority:'high',route:'/admin/marketing'});
     if (contentDrafts>0) recommendations.push({type:'content_review',title:'Review creative drafts',description:`${contentDrafts} content item(s) are still drafts and are not publishable.`,priority:'medium',route:'/admin/marketing'});
+    if (proposal.drafts.length) recommendations.push({type:'content_proposal',title:`Review ${proposal.drafts.length} content draft(s) from today's data`,description:proposal.reasons.join(' ')+' Drafts are saved for review and are not published.',priority:'medium',route:'/admin/marketing',content_ids:proposal.drafts});
     if (connections===0) recommendations.push({type:'provider_setup',title:'Connect marketing providers',description:'No marketing provider connection is verified. Connect authorized accounts before scheduling ads or social publishing.',priority:'high',route:'/admin/marketing'});
     if (!recommendations.length) recommendations.push({type:'performance_review',title:'Review campaign performance',description:'No immediate setup gaps were found in the current marketing records. Review qualified leads and downstream outcomes before increasing spend.',priority:'medium',route:'/admin/marketing'});
     // A task is created only when no open task of that type exists and none of that type was closed in the
     // last 7 days, so repeated runs do not pile up duplicates. Open tasks whose condition has cleared are resolved.
-    const ALL_TYPES = ['attribution_review','campaign_approval','content_review','provider_setup','performance_review'];
+    const ALL_TYPES = ['attribution_review','campaign_approval','content_review','content_proposal','provider_setup','performance_review'];
     const wanted = new Set(recommendations.map(r => r.type));
     const openOf = db.prepare("SELECT 1 FROM marketing_jobs WHERE job_type=? AND status IN ('queued','running') LIMIT 1");
     const recentlyClosed = db.prepare("SELECT 1 FROM marketing_jobs WHERE job_type=? AND status IN ('completed','dismissed') AND updated_at>=? LIMIT 1");
