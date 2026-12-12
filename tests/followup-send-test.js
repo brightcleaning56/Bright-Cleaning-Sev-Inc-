@@ -1,5 +1,7 @@
 // Automatic follow-ups: only leads that already had an email, whose date has come, with limits on count, gap, and per day.
 // No server needed. Run: node tests/followup-send-test.js
+// Business hours are tested elsewhere; this test checks follow-up rules, so it runs as if inside business hours (otherwise it fails on weekends and evenings).
+process.env.AUTO_EMAIL_ANYTIME = '1';
 const assert = require('assert');
 const Database = require('better-sqlite3');
 const lc = require('../leadclass');
