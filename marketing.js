@@ -13,6 +13,10 @@ const CHANNELS = ['google_ads', 'meta_ads', 'google_business_profile', 'facebook
 const BUDGET_PERIODS = ['daily', 'weekly', 'monthly', 'lifetime'];
 const CAMPAIGN_STATUSES = ['draft', 'active', 'paused', 'ended'];
 const CONTENT_STATUSES = ['draft', 'approved'];
+const AREA_STATUSES = ['draft', 'pending_approval', 'active', 'paused', 'archived'];
+const AREA_CAPACITY = ['accepting', 'limited', 'not_accepting'];
+// Where a territory may move. Activation and archiving are owner-only (checked in the route).
+const AREA_MOVES = { draft: ['pending_approval', 'archived'], pending_approval: ['draft', 'active', 'archived'], active: ['paused', 'archived'], paused: ['active', 'archived'], archived: [] };
 // A campaign's first touch counts only if it was seen within this many days before the lead came in (owner decision, 2026-12-09).
 const ATTRIBUTION_WINDOW_DAYS = 30;
 const EVENT_TYPES = ['contract_created', 'payment_received', 'refund_issued', 'lead_lost', 'lead_qualified', 'proposal_sent', 'proposal_approved', 'proposal_declined', 'project_completed', 'invoice_issued'];
@@ -24,6 +28,26 @@ function migrate(db) {
   // ZIP codes for service areas (added after the table first shipped).
   const areaCols = db.prepare('PRAGMA table_info(marketing_service_areas)').all();
   if (areaCols.length && !areaCols.some(c => c.name === 'zip_codes')) db.exec("ALTER TABLE marketing_service_areas ADD COLUMN zip_codes TEXT NOT NULL DEFAULT ''");
+  // Territory statuses and fields were widened (draft, pending approval, archived; cities, services, capacity). A table
+  // made before that is rebuilt once, keeping every row and its existing active or paused status.
+  const areaDef = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='marketing_service_areas'").get();
+  if (areaDef && /status IN \('active','paused'\)/.test(areaDef.sql)) {
+    db.exec('BEGIN');
+    try {
+      db.exec(`CREATE TABLE marketing_service_areas_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, state TEXT,
+        status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','pending_approval','active','paused','archived')),
+        notes TEXT NOT NULL DEFAULT '', zip_codes TEXT NOT NULL DEFAULT '', cities TEXT NOT NULL DEFAULT '', services TEXT NOT NULL DEFAULT '',
+        capacity TEXT NOT NULL DEFAULT 'accepting' CHECK(capacity IN ('accepting','limited','not_accepting')),
+        created_by TEXT, approved_by TEXT, approved_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+        INSERT INTO marketing_service_areas_new(id,name,state,status,notes,zip_codes,created_by,created_at,updated_at)
+          SELECT id,name,state,status,notes,zip_codes,created_by,created_at,updated_at FROM marketing_service_areas;
+        DROP TABLE marketing_service_areas;
+        ALTER TABLE marketing_service_areas_new RENAME TO marketing_service_areas;
+        CREATE INDEX IF NOT EXISTS idx_marketing_service_areas_status ON marketing_service_areas(status,name);`);
+      db.exec('COMMIT');
+    } catch (e) { db.exec('ROLLBACK'); throw e; }
+  }
   // Lead status transitions are recorded by the database itself, so every route that changes a lead's status is covered.
   // Each lead is counted once per event type (INSERT OR IGNORE on the idempotency key). Qualified uses the status rule above.
   const qual = QUALIFIED_STATUSES.map(s => "'" + s.replace(/'/g, "''") + "'").join(',');
@@ -228,6 +252,12 @@ function financialsByCampaign(db) {
 
 // ---------- Routes ----------
 // ZIP codes: five-digit numbers only, separated by commas or spaces, de-duplicated and sorted.
+function listText(v, max) {
+  const parts = Array.isArray(v) ? v : String(v == null ? "" : v).split(/[,;\n]/);
+  const items = [...new Set(parts.map(x => String(x).replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 80)).filter(Boolean))].slice(0, 40);
+  return items.join(", ").slice(0, max);
+}
+
 function zipList(v) {
   const found = String(v == null ? '' : v).match(/\b\d{5}\b/g) || [];
   return [...new Set(found)].sort().join(', ');
@@ -235,6 +265,8 @@ function zipList(v) {
 
 function mount(app, ctx) {
   const { db, auth, logAction, clean = (v, n = 500) => String(v == null ? '' : v).slice(0, n) } = ctx;
+  // Owner check for the territory actions. The sign-in carries one admin role, so the owner is identified by email.
+  const isOwner = req => { const e = (req.user || {}).email; return !!(e && typeof ctx.roleFor === "function" && ctx.roleFor(e) === "owner"); };
   // Visit records older than the retention period are removed at start-up and then daily.
   if (!process.env.DISABLE_SCHEDULER) {
     const run = () => { try { purgeVisitRecords(db); } catch (e) { console.error('marketing retention skipped:', e.message); } };
@@ -727,36 +759,74 @@ function mount(app, ctx) {
     res.json({ active_areas: count('active'), paused_areas: count('paused'), local_leads: localLeads, location_pages: locationPages(), recent_activity: recent });
   }));
 
+  // Territory list. Search covers name, cities, ZIP codes and services; status filters by lifecycle stage.
   app.get('/api/admin/marketing/service-areas', auth, (req, res) => handle(res, () => {
-    res.json({ service_areas: db.prepare('SELECT * FROM marketing_service_areas ORDER BY status, name').all() });
+    const where = [], vals = [];
+    const st = String(req.query.status || '');
+    if (st && AREA_STATUSES.includes(st)) { where.push('status=?'); vals.push(st); }
+    const q = String(req.query.q || '').trim().slice(0, 80);
+    if (q) { where.push("(name LIKE ? OR cities LIKE ? OR zip_codes LIKE ? OR services LIKE ?)"); const like = '%' + q + '%'; vals.push(like, like, like, like); }
+    const rows = db.prepare(`SELECT * FROM marketing_service_areas ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY status, name`).all(...vals);
+    res.json({ service_areas: rows });
   }));
 
+  // New territories always start as drafts. Nothing is active until the owner approves it.
   app.post('/api/admin/marketing/service-areas', auth, (req, res) => handle(res, () => {
     const b = req.body || {};
     const name = text(b.name, 120), state = text(b.state, 40) || null, notes = clean(b.notes, 2000).trim();
-    const zips = zipList(b.zip_codes);
-    const status = b.status === 'paused' ? 'paused' : 'active';
     if (!name) return res.status(400).json({ error: 'Service area name is required' });
+    if (b.status && b.status !== 'draft') return res.status(400).json({ error: 'New territories start as drafts. Submit for approval, and the owner activates it.' });
+    if (b.capacity !== undefined && !AREA_CAPACITY.includes(b.capacity)) return res.status(400).json({ error: 'Capacity must be accepting, limited or not_accepting' });
     if (db.prepare("SELECT id FROM marketing_service_areas WHERE lower(name)=lower(?) AND lower(COALESCE(state,''))=lower(?)").get(name, state || '')) {
       return res.status(409).json({ error: 'That service area is already recorded' });
     }
     const t = now();
-    const r = db.prepare('INSERT INTO marketing_service_areas(name,state,status,notes,zip_codes,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)')
-      .run(name, state, status, notes, zips, text((req.user || {}).email, 254), t, t);
-    audit(req, 'created', 'service_area', r.lastInsertRowid, { status });
+    const r = db.prepare(`INSERT INTO marketing_service_areas(name,state,status,notes,zip_codes,cities,services,capacity,created_by,created_at,updated_at) VALUES(?,?,'draft',?,?,?,?,?,?,?,?)`)
+      .run(name, state, notes, zipList(b.zip_codes), listText(b.cities, 1000), listText(b.services, 1000), b.capacity || 'accepting', text((req.user || {}).email, 254), t, t);
+    audit(req, 'created', 'service_area', r.lastInsertRowid, { status: 'draft' });
     res.status(201).json({ service_area: db.prepare('SELECT * FROM marketing_service_areas WHERE id=?').get(r.lastInsertRowid) });
   }));
 
+  // Edits and status moves. Activating or archiving is owner-only. Activation needs services and ZIP codes or cities,
+  // so an empty territory cannot be switched on. Every move is recorded in the audit log.
   app.patch('/api/admin/marketing/service-areas/:id', auth, (req, res) => handle(res, () => {
     const id = positiveId(req.params.id);
-    if (!id || !db.prepare('SELECT id FROM marketing_service_areas WHERE id=?').get(id)) return res.status(404).json({ error: 'Service area not found' });
+    const a = id && db.prepare('SELECT * FROM marketing_service_areas WHERE id=?').get(id);
+    if (!a) return res.status(404).json({ error: 'Service area not found' });
     const b = req.body || {};
-    const hasStatus = b.status !== undefined, hasZips = b.zip_codes !== undefined;
-    if (!hasStatus && !hasZips) return res.status(400).json({ error: 'Nothing to change' });
-    if (hasStatus && b.status !== 'active' && b.status !== 'paused') return res.status(400).json({ error: 'Status must be active or paused' });
-    if (hasStatus) db.prepare('UPDATE marketing_service_areas SET status=?, updated_at=? WHERE id=?').run(b.status, now(), id);
-    if (hasZips) db.prepare('UPDATE marketing_service_areas SET zip_codes=?, updated_at=? WHERE id=?').run(zipList(b.zip_codes), now(), id);
-    audit(req, hasStatus ? 'status changed' : 'zip codes changed', 'service_area', id, hasStatus ? { status: b.status } : { zip_codes: zipList(b.zip_codes) });
+    const fields = {};
+    if (b.zip_codes !== undefined) fields.zip_codes = zipList(b.zip_codes);
+    if (b.cities !== undefined) fields.cities = listText(b.cities, 1000);
+    if (b.services !== undefined) fields.services = listText(b.services, 1000);
+    if (b.notes !== undefined) fields.notes = clean(b.notes, 2000).trim();
+    if (b.state !== undefined) fields.state = text(b.state, 40) || null;
+    if (b.capacity !== undefined) {
+      if (!AREA_CAPACITY.includes(b.capacity)) return res.status(400).json({ error: 'Capacity must be accepting, limited or not_accepting' });
+      fields.capacity = b.capacity;
+    }
+    const hasStatus = b.status !== undefined;
+    if (!hasStatus && !Object.keys(fields).length) return res.status(400).json({ error: 'Nothing to change' });
+    if (hasStatus && !AREA_STATUSES.includes(b.status)) return res.status(400).json({ error: 'Unsupported status' });
+    const next = { ...a, ...fields };
+    const t = now();
+    const moving = hasStatus && b.status !== a.status;
+    if (moving) {
+      if (!(AREA_MOVES[a.status] || []).includes(b.status)) {
+        return res.status(409).json({ error: `A ${a.status.replace('_', ' ')} territory cannot move to ${b.status.replace('_', ' ')}.` });
+      }
+      if ((b.status === 'active' || b.status === 'archived') && !isOwner(req)) {
+        return res.status(403).json({ error: 'Only the owner can activate or archive a territory.' });
+      }
+      if (b.status === 'active' && (!next.services || !(next.zip_codes || next.cities))) {
+        return res.status(409).json({ error: 'Add the services and at least one ZIP code or city before activating.' });
+      }
+      next.status = b.status;
+      if (b.status === 'active') { next.approved_by = text((req.user || {}).email, 254); next.approved_at = t; }
+    }
+    db.prepare(`UPDATE marketing_service_areas SET state=?, status=?, notes=?, zip_codes=?, cities=?, services=?, capacity=?, approved_by=?, approved_at=?, updated_at=? WHERE id=?`)
+      .run(next.state, next.status, next.notes, next.zip_codes, next.cities, next.services, next.capacity, next.approved_by || null, next.approved_at || null, t, id);
+    if (moving) audit(req, 'status changed', 'service_area', id, { from: a.status, to: b.status });
+    if (Object.keys(fields).length) audit(req, 'updated', 'service_area', id, { fields: Object.keys(fields) });
     res.json({ service_area: db.prepare('SELECT * FROM marketing_service_areas WHERE id=?').get(id) });
   }));
 }
