@@ -76,6 +76,11 @@ function mountProviders(app, ctx) {
     db.prepare('INSERT INTO settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at').run(errKey(p), text || '', now());
   };
   const clearError = p => db.prepare('DELETE FROM settings WHERE key=?').run(errKey(p));
+  // After a quota refusal, Connect waits for this long. Repeated clicks would keep the project over its limit.
+  const COOLDOWN_MS = 15 * 60000;
+  const cooldownKey = p => 'marketing_provider_cooldown_' + p;
+  const cooldownUntil = p => { const r = db.prepare('SELECT value FROM settings WHERE key=?').get(cooldownKey(p)); const t = r ? Date.parse(r.value) : NaN; return t > Date.now() ? new Date(t).toISOString() : null; };
+  const startCooldown = p => db.prepare('INSERT INTO settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at').run(cooldownKey(p), new Date(Date.now() + COOLDOWN_MS).toISOString(), now());
 
   async function call(url, opts = {}) {
     const r = await fetch(url, opts);
@@ -90,7 +95,10 @@ function mountProviders(app, ctx) {
       // Google Ads puts the specific reason (for example DEVELOPER_TOKEN_NOT_APPROVED) in error details.
       const codes = [];
       try { for (const d of (j.error && j.error.details) || []) for (const e of d.errors || []) { const c = e.errorCode || {}; for (const k of Object.keys(c)) codes.push(k + '=' + c[k]); } } catch { /* keep the message */ }
-      throw new Error((String(typeof m === 'object' ? JSON.stringify(m) : m) + (codes.length ? ' [' + codes.join(', ') + ']' : '')).slice(0, 300));
+      const e = new Error((String(typeof m === 'object' ? JSON.stringify(m) : m) + (codes.length ? ' [' + codes.join(', ') + ']' : '')).slice(0, 300));
+      // A request-rate or quota refusal is marked, so the callback can wait before the owner tries again.
+      if (r.status === 429 || /quota|rate.?limit|RESOURCE_EXHAUSTED|too many requests/i.test(e.message)) e.quota = true;
+      throw e;
     }
     return j;
   }
@@ -167,6 +175,7 @@ function mountProviders(app, ctx) {
       scopes: PROVIDERS[p].scopes, redirect_uri: redirectFor(p) };
     // With no connection, the last sign-in error (if any) is shown instead.
     if (!r) out.last_error = getErr(p);
+    out.cooldown_until = cooldownUntil(p);
     return out;
   }
 
@@ -176,6 +185,8 @@ function mountProviders(app, ctx) {
   app.post('/api/admin/marketing/providers/:p/connect', auth, (req, res) => {
     const p = req.params.p; if (!isProvider(p)) return res.status(404).json({ error: 'Unknown provider' });
     if (!configured(p)) return res.status(503).json({ error: `${PROVIDERS[p].label} is not set up yet. Add its client ID and secret in Render, plus MARKETING_TOKEN_KEY (see docs/MARKETING_PROVIDER_SETUP.md).` });
+    const waitUntil = cooldownUntil(p);
+    if (waitUntil) return res.status(429).json({ error: `${PROVIDERS[p].label} is still over its request limit. Wait until ${waitUntil}, then click Connect once.`, retry_after: waitUntil });
     const state = crypto.randomBytes(24).toString('hex');
     states.set(state, { provider: p, by: (req.user && req.user.email) || 'owner', exp: Date.now() + 10 * 60000 });
     const c = creds(p);
@@ -206,7 +217,10 @@ function mountProviders(app, ctx) {
       clearError(p);
       return back('connected');
     } catch (e) {
-      setError(p, e.message);
+      if (e.quota) {
+        startCooldown(p);
+        setError(p, `${PROVIDERS[p].label} limited requests for this project (quota exceeded). Wait 15 minutes, then click Connect once. If it fails again, request API access for this project in the Google developer console.`);
+      } else setError(p, e.message);
       return back('error');
     }
   });
