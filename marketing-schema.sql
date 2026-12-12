@@ -86,3 +86,10 @@ CREATE TABLE IF NOT EXISTS marketing_prospects (
  created_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_marketing_prospects_status ON marketing_prospects(status,prospect_type);
+-- Service-area registry: the approved territories Local SEO works from. Adding or pausing one is internal; no page is published from here.
+CREATE TABLE IF NOT EXISTS marketing_service_areas (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, state TEXT,
+ status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','paused')),
+ notes TEXT NOT NULL DEFAULT '', created_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_marketing_service_areas_status ON marketing_service_areas(status,name);

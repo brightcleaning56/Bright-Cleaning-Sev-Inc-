@@ -702,6 +702,36 @@ function mount(app, ctx) {
     audit(req,'task dismissed','autopilot_task',id,{});
     res.json({id,status:'dismissed'});
   }));
+
+  // Service-area registry. Recording an area is internal: it does not publish a page or change any listing.
+  app.get('/api/admin/marketing/service-areas', auth, (req, res) => handle(res, () => {
+    res.json({ service_areas: db.prepare('SELECT * FROM marketing_service_areas ORDER BY status, name').all() });
+  }));
+
+  app.post('/api/admin/marketing/service-areas', auth, (req, res) => handle(res, () => {
+    const b = req.body || {};
+    const name = text(b.name, 120), state = text(b.state, 40) || null, notes = clean(b.notes, 2000).trim();
+    const status = b.status === 'paused' ? 'paused' : 'active';
+    if (!name) return res.status(400).json({ error: 'Service area name is required' });
+    if (db.prepare("SELECT id FROM marketing_service_areas WHERE lower(name)=lower(?) AND lower(COALESCE(state,''))=lower(?)").get(name, state || '')) {
+      return res.status(409).json({ error: 'That service area is already recorded' });
+    }
+    const t = now();
+    const r = db.prepare('INSERT INTO marketing_service_areas(name,state,status,notes,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?)')
+      .run(name, state, status, notes, text((req.user || {}).email, 254), t, t);
+    audit(req, 'created', 'service_area', r.lastInsertRowid, { status });
+    res.status(201).json({ service_area: db.prepare('SELECT * FROM marketing_service_areas WHERE id=?').get(r.lastInsertRowid) });
+  }));
+
+  app.patch('/api/admin/marketing/service-areas/:id', auth, (req, res) => handle(res, () => {
+    const id = positiveId(req.params.id);
+    if (!id || !db.prepare('SELECT id FROM marketing_service_areas WHERE id=?').get(id)) return res.status(404).json({ error: 'Service area not found' });
+    const status = (req.body || {}).status;
+    if (status !== 'active' && status !== 'paused') return res.status(400).json({ error: 'Status must be active or paused' });
+    db.prepare('UPDATE marketing_service_areas SET status=?, updated_at=? WHERE id=?').run(status, now(), id);
+    audit(req, 'status changed', 'service_area', id, { status });
+    res.json({ service_area: db.prepare('SELECT * FROM marketing_service_areas WHERE id=?').get(id) });
+  }));
 }
 
 module.exports = mount;
