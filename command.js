@@ -54,7 +54,8 @@ module.exports = function mountCommand(app, ctx) {
     const invOpen = one(`SELECT COUNT(*) n, COALESCE(SUM(${owedExpr}-COALESCE(paid_amount,0)),0) v FROM invoices WHERE status NOT IN ('Paid','Void','Draft') AND COALESCE(paid_amount,0)<${owedExpr}`);
     const invOver = one(`SELECT COUNT(*) n, COALESCE(SUM(${owedExpr}-COALESCE(paid_amount,0)),0) v FROM invoices WHERE status NOT IN ('Paid','Void','Draft') AND COALESCE(paid_amount,0)<${owedExpr} AND due_date<>'' AND due_date IS NOT NULL AND due_date<?`, today);
     const lateProjects = one(`SELECT COUNT(*) n FROM projects WHERE status NOT IN ('Completed','On Hold','Cancelled') AND due_date<>'' AND due_date IS NOT NULL AND due_date<?`, today).n;
-    const staleLeads = one(`SELECT COUNT(*) n FROM leads WHERE kind IN ('bid','inquiry') AND status='New' AND created_at<?`, iso(new Date(now - 2 * 864e5))).n;
+    // Converted leads (customer_id set) are no longer leads, so they are not counted; the Leads "Not contacted" tab uses the same rule.
+    const staleLeads = one(`SELECT COUNT(*) n FROM leads WHERE kind IN ('bid','inquiry') AND status='New' AND customer_id IS NULL AND created_at<?`, iso(new Date(now - 2 * 864e5))).n;
     const iss = one(`SELECT SUM(type='complaint') complaints, SUM(type<>'complaint' AND due_date IS NOT NULL AND due_date<>'' AND due_date<?) overdue FROM customer_issues WHERE status NOT IN ('Resolved','Verified','Closed')`, today);
     const openComplaints = iss.complaints || 0, overdueItems = iss.overdue || 0;
     const awaitingApproval = require('./approvals').pendingCount();
@@ -107,7 +108,7 @@ module.exports = function mountCommand(app, ctx) {
   const M = [
     // Sales
     { key: 'new_leads', group: 'Sales', label: 'Leads received', table: 'leads', where: d => ["kind IN ('bid','inquiry') AND created_at>=?", [since(d)]], title: "COALESCE(company,contact_name,'Lead')", sub: "COALESCE(service,project_name,status)", date: 'created_at', view: 'leads', open: 'lead', period: true },
-    { key: 'uncontacted_leads', group: 'Sales', label: 'Leads not contacted (2+ days)', table: 'leads', where: () => ["kind IN ('bid','inquiry') AND status='New' AND created_at<?", [since(2)]], title: "COALESCE(company,contact_name,'Lead')", sub: "COALESCE(phone,email,'')", date: 'created_at', view: 'leads', open: 'lead', alert: true },
+    { key: 'uncontacted_leads', group: 'Sales', label: 'Leads not contacted (2+ days)', table: 'leads', where: () => ["kind IN ('bid','inquiry') AND status='New' AND customer_id IS NULL AND created_at<?", [since(2)]], title: "COALESCE(company,contact_name,'Lead')", sub: "COALESCE(phone,email,'')", date: 'created_at', view: 'leads', open: 'lead', alert: true },
     { key: 'bids_due_7', group: 'Sales', label: 'Bids due in 7 days', table: 'leads', where: () => ["kind='bid' AND bid_due_date>=? AND bid_due_date<=? AND status NOT IN ('Won','Lost','Archived','Proposal Sent')", [bd(), addDays(bd(), 7)]], title: "COALESCE(project_name,company,'Bid')", sub: "'Due '||bid_due_date", date: 'bid_due_date', view: 'leads', open: 'lead', alert: true },
     { key: 'estimates_in_progress', group: 'Sales', label: 'Estimates in progress', table: 'estimates', where: () => ["status IN ('Draft','Ready')", []], title: "COALESCE(project_name,company,customer_name)", sub: "status", amount: 'proposal_total', date: 'created_at', view: 'proposals', open: 'estimate' },
     { key: 'proposals_awaiting', group: 'Sales', label: 'Proposals awaiting the customer', table: 'estimates', where: () => ["archived_at IS NULL AND status IN ('Sent','Viewed')", []], title: "COALESCE(project_name,company,customer_name)", sub: "status", amount: 'proposal_total', date: 'sent_at', view: 'proposals', open: 'estimate' },

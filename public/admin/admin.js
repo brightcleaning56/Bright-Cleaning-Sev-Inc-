@@ -935,7 +935,7 @@
       const AICON = { leads: 'user', workqueue: 'check', calls: 'cal', issues: 'alert', invoices: 'inv' };
       $('#ccAlerts').innerHTML = '<div class="cardhead"><h2>Alerts &amp; Attention</h2><span class="badge red" aria-label="' + alertTotal + ' items">' + alertTotal + '</span></div>' + ALERTS.map(([l, n, v]) => '<button type="button" class="arow" data-ccal="' + v + '"><span class="achip" style="background:var(--tint-red);color:var(--red)">' + svg(AICON[v]) + '</span><span class="alabel">' + esc(l) + '</span><span class="acount">' + n + '</span><svg class="achev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>').join('');
       // "Overdue tasks" must land on the overdue tasks, not the default Emails tab (which showed "Nothing here").
-      $$('#ccAlerts [data-ccal]').forEach(b => b.onclick = () => { if (b.dataset.ccal === 'workqueue') { wq.dept = 'tasks'; wq.bucket = 'overdue'; } go(b.dataset.ccal); });
+      $$('#ccAlerts [data-ccal]').forEach(b => b.onclick = () => { if (b.dataset.ccal === 'workqueue') { wq.dept = 'tasks'; wq.bucket = 'overdue'; } if (b.dataset.ccal === 'leads') { state.leadTab = 'uncontacted'; state.leadKind = 'all'; const lsf = document.querySelector('#leadStatusFilter'); if (lsf) lsf.value = ''; state.leadPage = 1; } go(b.dataset.ccal); });
     }
     api('/api/admin/command-center/trend?months=6').then(renderCcTrend).catch(() => { /* chart is optional */ });
     if ($('#ccNewBtn')) $('#ccNewBtn').onclick = () => openDrawer({ title: 'New', sub: 'Start something new', body: '<div class="qa" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">' + [['New lead', 'newLead'], ['Log call', 'logCall'], ['New estimate', 'openEstimator'], ['Add customer', 'addCustomer'], ['Create task', 'createTask'], ['Upload drawings', 'uploadDocs']].map(([l, k2]) => '<button type="button" class="btn ghost" data-newk="' + k2 + '">' + esc(l) + '</button>').join('') + '</div>', footer: '<button class="btn ghost" data-close>Close</button>' });
@@ -1346,7 +1346,9 @@
     const before = i > 0 ? leadQueue.slice(0, i).reverse() : [];
     return before.find(x => leadOpenNow(x)) || null;
   }
-  const LEAD_TABS = [['all', 'All Leads'], ['mine', 'My Leads'], ['overdue', 'Overdue'], ['follow', 'Follow-Ups']];
+  const LEAD_TABS = [['all', 'All Leads'], ['mine', 'My Leads'], ['overdue', 'Overdue'], ['uncontacted', 'Not contacted (2+ days)'], ['follow', 'Follow-Ups']];
+  // Same rule as the Overview count (command.js): a new bid or inquiry, not converted, untouched for 2+ days.
+  const isUncontacted = l => ['bid', 'inquiry'].includes(l.kind || 'bid') && l.status === 'New' && !l.customer_id && Date.parse(l.created_at) < Date.now() - 2 * 864e5;
   const LEAD_PAGE = 25;
   const leadInitials = s => String(s || '?').trim().split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase() || '?';
   const leadMoney = n => n ? '$' + Math.round(n).toLocaleString('en-US') : '—';
@@ -1387,7 +1389,7 @@
         $$('#leadPipe [data-pipe]').forEach(b => b.onclick = () => { state.leadKind = 'bid'; leadStatusSel.value = leadStatusSel.value === b.dataset.pipe ? 'open' : b.dataset.pipe; renderLeads(); });
       } }
     // Counts match the list: converted leads (now customers) are not counted here.
-    { const live = state.leads.filter(l => !l.customer_id); const counts = { all: live.length, mine: state.me ? live.filter(l => l.assigned_to === state.me.email).length : 0, overdue: live.filter(l => leadIsOpenStatus(l) && l.follow_up_date && l.follow_up_date < todayISO()).length, follow: live.filter(l => l.stage === 'followup').length };
+    { const live = state.leads.filter(l => !l.customer_id); const counts = { all: live.length, mine: state.me ? live.filter(l => l.assigned_to === state.me.email).length : 0, overdue: live.filter(l => leadIsOpenStatus(l) && l.follow_up_date && l.follow_up_date < todayISO()).length, uncontacted: live.filter(isUncontacted).length, follow: live.filter(l => l.stage === 'followup').length };
       if ($('#leadTabs')) {
         $('#leadTabs').innerHTML = LEAD_TABS.map(([k, t]) => `<button type="button" data-ltab-list="${k}" class="${tab === k ? 'active' : ''}">${t} <b>${counts[k]}</b></button>`).join('');
         $$('#leadTabs [data-ltab-list]').forEach(b => b.onclick = () => { state.leadTab = b.dataset.ltabList; state.leadPage = 1; renderLeads(); });
@@ -1406,7 +1408,7 @@
     const rows = state.leads.filter(l => inKind(l, k))
       .filter(l => st === 'converted' ? !!l.customer_id : !l.customer_id)
       .filter(l => st === 'open' ? (leadIsOpenStatus(l) && (!l.follow_up_date || l.follow_up_date <= todayISO())) : st === 'review' ? (l.review || 'unreviewed') === 'unreviewed' : st.startsWith('stage:') ? l.stage === st.slice(6) : st === 'converted' ? true : !st || l.status === st)
-      .filter(l => tab === 'all' ? true : tab === 'mine' ? !!state.me && l.assigned_to === state.me.email : tab === 'overdue' ? (leadIsOpenStatus(l) && !!l.follow_up_date && l.follow_up_date < todayISO()) : l.stage === 'followup')
+      .filter(l => tab === 'all' ? true : tab === 'mine' ? !!state.me && l.assigned_to === state.me.email : tab === 'overdue' ? (leadIsOpenStatus(l) && !!l.follow_up_date && l.follow_up_date < todayISO()) : tab === 'uncontacted' ? isUncontacted(l) : l.stage === 'followup')
       .filter(l => !state.leadOrigin || (l.origin || 'website') === state.leadOrigin)
       .filter(l => !state.leadOwner || (state.leadOwner === 'mine' ? (!!state.me && l.assigned_to === state.me.email) : !l.assigned_to))
       .filter(l => !q || [l.contact_name, l.company, l.email, l.phone, l.project_name, l.address, l.service, l.details].join(' ').toLowerCase().includes(q));
