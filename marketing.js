@@ -21,6 +21,9 @@ const QUALIFIED_STATUSES = ['Site Walkthrough', 'Proposal in Progress', 'Proposa
 
 function migrate(db) {
   db.exec(fs.readFileSync(SCHEMA_FILE, 'utf8'));
+  // ZIP codes for service areas (added after the table first shipped).
+  const areaCols = db.prepare('PRAGMA table_info(marketing_service_areas)').all();
+  if (areaCols.length && !areaCols.some(c => c.name === 'zip_codes')) db.exec("ALTER TABLE marketing_service_areas ADD COLUMN zip_codes TEXT NOT NULL DEFAULT ''");
   // Lead status transitions are recorded by the database itself, so every route that changes a lead's status is covered.
   // Each lead is counted once per event type (INSERT OR IGNORE on the idempotency key). Qualified uses the status rule above.
   const qual = QUALIFIED_STATUSES.map(s => "'" + s.replace(/'/g, "''") + "'").join(',');
@@ -224,6 +227,12 @@ function financialsByCampaign(db) {
 }
 
 // ---------- Routes ----------
+// ZIP codes: five-digit numbers only, separated by commas or spaces, de-duplicated and sorted.
+function zipList(v) {
+  const found = String(v == null ? '' : v).match(/\b\d{5}\b/g) || [];
+  return [...new Set(found)].sort().join(', ');
+}
+
 function mount(app, ctx) {
   const { db, auth, logAction, clean = (v, n = 500) => String(v == null ? '' : v).slice(0, n) } = ctx;
   // Visit records older than the retention period are removed at start-up and then daily.
@@ -704,6 +713,20 @@ function mount(app, ctx) {
   }));
 
   // Service-area registry. Recording an area is internal: it does not publish a page or change any listing.
+  // Location pages are the static pages under public/service-areas. Counted from the files on the server.
+  function locationPages() {
+    try { return fs.readdirSync(path.join(__dirname, 'public', 'service-areas')).filter(f => f.endsWith('.html')).sort(); } catch { return []; }
+  }
+
+  // Local SEO overview: counts and recent changes. Every figure comes from a stored record or a file on the server.
+  app.get('/api/admin/marketing/local-seo/summary', auth, (req, res) => handle(res, () => {
+    const byStatus = db.prepare('SELECT status, COUNT(*) n FROM marketing_service_areas GROUP BY status').all();
+    const count = s => (byStatus.find(x => x.status === s) || { n: 0 }).n;
+    const localLeads = db.prepare("SELECT COUNT(*) n FROM marketing_attribution WHERE first_landing_path LIKE '/service-areas%'").get().n;
+    const recent = db.prepare("SELECT actor, action, entity_type, created_at FROM marketing_audit WHERE entity_type IN ('service_area','provider') ORDER BY id DESC LIMIT 8").all();
+    res.json({ active_areas: count('active'), paused_areas: count('paused'), local_leads: localLeads, location_pages: locationPages(), recent_activity: recent });
+  }));
+
   app.get('/api/admin/marketing/service-areas', auth, (req, res) => handle(res, () => {
     res.json({ service_areas: db.prepare('SELECT * FROM marketing_service_areas ORDER BY status, name').all() });
   }));
@@ -711,14 +734,15 @@ function mount(app, ctx) {
   app.post('/api/admin/marketing/service-areas', auth, (req, res) => handle(res, () => {
     const b = req.body || {};
     const name = text(b.name, 120), state = text(b.state, 40) || null, notes = clean(b.notes, 2000).trim();
+    const zips = zipList(b.zip_codes);
     const status = b.status === 'paused' ? 'paused' : 'active';
     if (!name) return res.status(400).json({ error: 'Service area name is required' });
     if (db.prepare("SELECT id FROM marketing_service_areas WHERE lower(name)=lower(?) AND lower(COALESCE(state,''))=lower(?)").get(name, state || '')) {
       return res.status(409).json({ error: 'That service area is already recorded' });
     }
     const t = now();
-    const r = db.prepare('INSERT INTO marketing_service_areas(name,state,status,notes,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?)')
-      .run(name, state, status, notes, text((req.user || {}).email, 254), t, t);
+    const r = db.prepare('INSERT INTO marketing_service_areas(name,state,status,notes,zip_codes,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)')
+      .run(name, state, status, notes, zips, text((req.user || {}).email, 254), t, t);
     audit(req, 'created', 'service_area', r.lastInsertRowid, { status });
     res.status(201).json({ service_area: db.prepare('SELECT * FROM marketing_service_areas WHERE id=?').get(r.lastInsertRowid) });
   }));
@@ -726,10 +750,13 @@ function mount(app, ctx) {
   app.patch('/api/admin/marketing/service-areas/:id', auth, (req, res) => handle(res, () => {
     const id = positiveId(req.params.id);
     if (!id || !db.prepare('SELECT id FROM marketing_service_areas WHERE id=?').get(id)) return res.status(404).json({ error: 'Service area not found' });
-    const status = (req.body || {}).status;
-    if (status !== 'active' && status !== 'paused') return res.status(400).json({ error: 'Status must be active or paused' });
-    db.prepare('UPDATE marketing_service_areas SET status=?, updated_at=? WHERE id=?').run(status, now(), id);
-    audit(req, 'status changed', 'service_area', id, { status });
+    const b = req.body || {};
+    const hasStatus = b.status !== undefined, hasZips = b.zip_codes !== undefined;
+    if (!hasStatus && !hasZips) return res.status(400).json({ error: 'Nothing to change' });
+    if (hasStatus && b.status !== 'active' && b.status !== 'paused') return res.status(400).json({ error: 'Status must be active or paused' });
+    if (hasStatus) db.prepare('UPDATE marketing_service_areas SET status=?, updated_at=? WHERE id=?').run(b.status, now(), id);
+    if (hasZips) db.prepare('UPDATE marketing_service_areas SET zip_codes=?, updated_at=? WHERE id=?').run(zipList(b.zip_codes), now(), id);
+    audit(req, hasStatus ? 'status changed' : 'zip codes changed', 'service_area', id, hasStatus ? { status: b.status } : { zip_codes: zipList(b.zip_codes) });
     res.json({ service_area: db.prepare('SELECT * FROM marketing_service_areas WHERE id=?').get(id) });
   }));
 }

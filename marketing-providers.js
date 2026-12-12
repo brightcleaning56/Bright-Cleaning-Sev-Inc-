@@ -382,6 +382,34 @@ function mountProviders(app, ctx) {
     }
   });
 
+  // Search Console performance, read-only, last 28 days. Reads on request; nothing is stored or changed at Google.
+  app.get('/api/admin/marketing/providers/search_console/performance', auth, async (req, res) => {
+    const conn = row('search_console');
+    if (!conn || conn.status !== 'connected' || !conn.account_external_id) return res.status(409).json({ error: 'Search Console is not connected.' });
+    try {
+      let token = open(conn.token_ciphertext); if (!token) throw new Error('Stored token could not be read. Disconnect and connect again.');
+      token = await freshGoogleToken('search_console', token);
+      const end = new Date(Date.now() - 2 * 864e5), start = new Date(end.getTime() - 27 * 864e5);
+      const day = d => d.toISOString().slice(0, 10);
+      const url = `${PROVIDERS.search_console.api()}/sites/${encodeURIComponent(conn.account_external_id)}/searchAnalytics/query`;
+      const headers = { Authorization: 'Bearer ' + token.access_token, 'Content-Type': 'application/json' };
+      const query = (dimensions, rowLimit) => call(url, { method: 'POST', headers, body: JSON.stringify({ startDate: day(start), endDate: day(end), dimensions, rowLimit }) });
+      const [byDay, byQuery] = await Promise.all([query(['date'], 100), query(['query'], 10)]);
+      const shape = r => ({ clicks: Number(r.clicks || 0), impressions: Number(r.impressions || 0), ctr: Number(r.ctr || 0), position: Number(r.position || 0) });
+      const rowsOf = j => (j.rows || []).map(r => ({ key: r.keys[0], ...shape(r) }));
+      const days = rowsOf(byDay).map(r => ({ date: r.key, clicks: r.clicks, impressions: r.impressions, ctr: r.ctr, position: r.position })).sort((a, b) => a.date.localeCompare(b.date));
+      const totals = days.reduce((t, d) => ({ clicks: t.clicks + d.clicks, impressions: t.impressions + d.impressions, weighted: t.weighted + d.position * d.impressions }), { clicks: 0, impressions: 0, weighted: 0 });
+      res.json({
+        property: conn.account_external_id, start: day(start), end: day(end),
+        totals: { clicks: totals.clicks, impressions: totals.impressions, ctr: totals.impressions ? totals.clicks / totals.impressions : 0, position: totals.impressions ? totals.weighted / totals.impressions : 0 },
+        days,
+        top_queries: rowsOf(byQuery).map(r => ({ query: r.key, clicks: r.clicks, impressions: r.impressions, ctr: r.ctr, position: r.position })),
+      });
+    } catch (e) {
+      res.status(502).json({ error: 'Could not read Search Console: ' + String(e.message || e).slice(0, 300) });
+    }
+  });
+
   app.post('/api/admin/marketing/providers/:p/sync', auth, async (req, res) => {
     const p = req.params.p; if (!isProvider(p)) return res.status(404).json({ error: 'Unknown provider' });
     try {

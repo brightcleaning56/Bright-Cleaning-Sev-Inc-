@@ -108,6 +108,36 @@ const GET = 'GET /api/admin/marketing/service-areas';
     assert(n.c === 0 && n.k === 0, 'no other records should be created');
   });
 
+  await check('ZIP codes are kept as five-digit numbers, de-duplicated and sorted', async () => {
+    const { routes } = setup();
+    const r = await call(routes, POST, { body: { name: 'Urbandale', state: 'Iowa', zip_codes: '50322, 50131 x 1234 50322' } });
+    assert(r.body.service_area.zip_codes === '50131, 50322', 'got ' + r.body.service_area.zip_codes);
+    return r.body.service_area.zip_codes;
+  });
+
+  await check('ZIP codes can be changed on an existing area, and an empty PATCH is refused', async () => {
+    const { routes } = setup();
+    const made = await call(routes, POST, { body: { name: 'Clive', state: 'Iowa' } });
+    const id = String(made.body.service_area.id);
+    const z = await call(routes, PATCH, { params: { id }, body: { zip_codes: '50325' } });
+    assert(z.body.service_area.zip_codes === '50325', 'zip not saved');
+    const none = await call(routes, PATCH, { params: { id }, body: {} });
+    assert(none.code === 400, 'expected 400 for empty change, got ' + none.code);
+  });
+
+  await check('Local SEO summary counts active areas, location pages from the site, and leads from service-area pages', async () => {
+    const { db, routes } = setup();
+    await call(routes, POST, { body: { name: 'Ankeny', state: 'Iowa' } });
+    await call(routes, POST, { body: { name: 'Ames', state: 'Iowa', status: 'paused' } });
+    db.prepare("INSERT INTO leads(id,kind,contact_name,status,created_at,service) VALUES(1,'bid','Test','New','2026-12-01T00:00:00Z','Cleaning')").run();
+    db.prepare("INSERT INTO marketing_attribution(lead_id,first_landing_path,created_at,updated_at) VALUES(?,?,?,?)").run(1, '/service-areas/iowa.html', 'x', 'x');
+    const r = await call(routes, 'GET /api/admin/marketing/local-seo/summary');
+    assert(r.body.active_areas === 1 && r.body.paused_areas === 1, 'area counts wrong');
+    assert(r.body.local_leads === 1, 'local leads wrong: ' + r.body.local_leads);
+    assert(Array.isArray(r.body.location_pages) && r.body.location_pages.length >= 1, 'no location pages found');
+    return r.body.location_pages.length + ' location pages, ' + r.body.local_leads + ' local lead';
+  });
+
   const failed = results.filter(r => r.status === 'FAIL').length;
   console.log(`\n${results.length - failed} PASS, ${failed} FAIL`);
   process.exit(failed ? 1 : 0);
