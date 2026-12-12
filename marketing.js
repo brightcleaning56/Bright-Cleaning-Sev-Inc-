@@ -48,6 +48,8 @@ function migrate(db) {
       db.exec('COMMIT');
     } catch (e) { db.exec('ROLLBACK'); throw e; }
   }
+  const areaNow = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='marketing_service_areas'").get();
+  if (areaNow && !/crew_ids/.test(areaNow.sql)) db.exec("ALTER TABLE marketing_service_areas ADD COLUMN crew_ids TEXT NOT NULL DEFAULT '[]'");
   // Lead status transitions are recorded by the database itself, so every route that changes a lead's status is covered.
   // Each lead is counted once per event type (INSERT OR IGNORE on the idempotency key). Qualified uses the status rule above.
   const qual = QUALIFIED_STATUSES.map(s => "'" + s.replace(/'/g, "''") + "'").join(',');
@@ -267,6 +269,25 @@ function mount(app, ctx) {
   const { db, auth, logAction, clean = (v, n = 500) => String(v == null ? '' : v).slice(0, n) } = ctx;
   // Owner check for the territory actions. The sign-in carries one admin role, so the owner is identified by email.
   const isOwner = req => { const e = (req.user || {}).email; return !!(e && typeof ctx.roleFor === "function" && ctx.roleFor(e) === "owner"); };
+  // Crew capacity from the assigned employees and their time off. Booked hours need the schedule, so they are not counted yet.
+  const parseCrew = v => { try { const a = JSON.parse(v || "[]"); return Array.isArray(a) ? a.map(Number).filter(Number.isInteger) : []; } catch { return []; } };
+  const crewCapacity = row => {
+    const ids = parseCrew(row.crew_ids);
+    const base = { assigned: ids.length, active: 0, on_leave_today: 0, available: 0, weekly_hours: 0, booked_hours: null };
+    if (!ids.length) return { ...base, note: "No crew assigned yet." };
+    try {
+      const today = require("./bizdate").today();
+      const marks = ids.map(() => "?").join(",");
+      const people = db.prepare(`SELECT id, active, max_week_hours FROM employees WHERE id IN (${marks})`).all(...ids);
+      const leave = new Set(db.prepare(`SELECT DISTINCT employee_id FROM employee_timeoff WHERE employee_id IN (${marks}) AND start_date<=? AND end_date>=?`).all(...ids, today, today).map(r => r.employee_id));
+      const active = people.filter(p => p.active === 1);
+      const available = active.filter(p => !leave.has(p.id));
+      return { ...base, active: active.length, on_leave_today: active.length - available.length, available: available.length,
+        weekly_hours: Math.round(available.reduce((sum, p) => sum + (Number(p.max_week_hours) || 0), 0) * 10) / 10,
+        note: "Open hours need the schedule, which is not connected yet. This is the crew available today." };
+    } catch (e) { return { ...base, note: "Crew records are not available." }; }
+  };
+  const shapeArea = r => ({ ...r, crew_ids: parseCrew(r.crew_ids), crew_capacity: crewCapacity(r) });
   // Visit records older than the retention period are removed at start-up and then daily.
   if (!process.env.DISABLE_SCHEDULER) {
     const run = () => { try { purgeVisitRecords(db); } catch (e) { console.error('marketing retention skipped:', e.message); } };
@@ -767,7 +788,7 @@ function mount(app, ctx) {
     const q = String(req.query.q || '').trim().slice(0, 80);
     if (q) { where.push("(name LIKE ? OR cities LIKE ? OR zip_codes LIKE ? OR services LIKE ?)"); const like = '%' + q + '%'; vals.push(like, like, like, like); }
     const rows = db.prepare(`SELECT * FROM marketing_service_areas ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY status, name`).all(...vals);
-    res.json({ service_areas: rows });
+    res.json({ service_areas: rows.map(shapeArea) });
   }));
 
   // New territories always start as drafts. Nothing is active until the owner approves it.
@@ -784,7 +805,7 @@ function mount(app, ctx) {
     const r = db.prepare(`INSERT INTO marketing_service_areas(name,state,status,notes,zip_codes,cities,services,capacity,created_by,created_at,updated_at) VALUES(?,?,'draft',?,?,?,?,?,?,?,?)`)
       .run(name, state, notes, zipList(b.zip_codes), listText(b.cities, 1000), listText(b.services, 1000), b.capacity || 'accepting', text((req.user || {}).email, 254), t, t);
     audit(req, 'created', 'service_area', r.lastInsertRowid, { status: 'draft' });
-    res.status(201).json({ service_area: db.prepare('SELECT * FROM marketing_service_areas WHERE id=?').get(r.lastInsertRowid) });
+    res.status(201).json({ service_area: shapeArea(db.prepare('SELECT * FROM marketing_service_areas WHERE id=?').get(r.lastInsertRowid)) });
   }));
 
   // Edits and status moves. Activating or archiving is owner-only. Activation needs services and ZIP codes or cities,
@@ -804,7 +825,17 @@ function mount(app, ctx) {
       if (!AREA_CAPACITY.includes(b.capacity)) return res.status(400).json({ error: 'Capacity must be accepting, limited or not_accepting' });
       fields.capacity = b.capacity;
     }
+    if (b.crew_ids !== undefined) {
+      if (!Array.isArray(b.crew_ids) || b.crew_ids.length > 100 || b.crew_ids.some(n => !Number.isInteger(Number(n)) || Number(n) <= 0)) return res.status(400).json({ error: "Crew must be a list of employee ids" });
+      const uniq = [...new Set(b.crew_ids.map(Number))];
+      if (uniq.length) {
+        const found = db.prepare(`SELECT COUNT(*) n FROM employees WHERE id IN (${uniq.map(() => "?").join(",")})`).get(...uniq).n;
+        if (found !== uniq.length) return res.status(400).json({ error: "One or more employees were not found" });
+      }
+      fields.crew_ids = JSON.stringify(uniq);
+    }
     const hasStatus = b.status !== undefined;
+
     if (!hasStatus && !Object.keys(fields).length) return res.status(400).json({ error: 'Nothing to change' });
     if (hasStatus && !AREA_STATUSES.includes(b.status)) return res.status(400).json({ error: 'Unsupported status' });
     const next = { ...a, ...fields };
@@ -823,11 +854,11 @@ function mount(app, ctx) {
       next.status = b.status;
       if (b.status === 'active') { next.approved_by = text((req.user || {}).email, 254); next.approved_at = t; }
     }
-    db.prepare(`UPDATE marketing_service_areas SET state=?, status=?, notes=?, zip_codes=?, cities=?, services=?, capacity=?, approved_by=?, approved_at=?, updated_at=? WHERE id=?`)
-      .run(next.state, next.status, next.notes, next.zip_codes, next.cities, next.services, next.capacity, next.approved_by || null, next.approved_at || null, t, id);
+    db.prepare(`UPDATE marketing_service_areas SET state=?, status=?, notes=?, zip_codes=?, cities=?, services=?, capacity=?, crew_ids=?, approved_by=?, approved_at=?, updated_at=? WHERE id=?`)
+      .run(next.state, next.status, next.notes, next.zip_codes, next.cities, next.services, next.capacity, next.crew_ids || "[]", next.approved_by || null, next.approved_at || null, t, id);
     if (moving) audit(req, 'status changed', 'service_area', id, { from: a.status, to: b.status });
     if (Object.keys(fields).length) audit(req, 'updated', 'service_area', id, { fields: Object.keys(fields) });
-    res.json({ service_area: db.prepare('SELECT * FROM marketing_service_areas WHERE id=?').get(id) });
+    res.json({ service_area: shapeArea(db.prepare('SELECT * FROM marketing_service_areas WHERE id=?').get(id)) });
   }));
 }
 

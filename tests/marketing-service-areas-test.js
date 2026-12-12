@@ -28,7 +28,9 @@ function setup(db = new Database(':memory:')) {
     CREATE TABLE IF NOT EXISTS estimates(id INTEGER PRIMARY KEY AUTOINCREMENT, lead_id INTEGER);
     CREATE TABLE IF NOT EXISTS contracts(id INTEGER PRIMARY KEY AUTOINCREMENT, estimate_id INTEGER);
     CREATE TABLE IF NOT EXISTS projects(id INTEGER PRIMARY KEY AUTOINCREMENT, contract_id INTEGER);
-    CREATE TABLE IF NOT EXISTS invoices(id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER);`);
+    CREATE TABLE IF NOT EXISTS invoices(id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER);
+    CREATE TABLE IF NOT EXISTS employees(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, active INTEGER NOT NULL DEFAULT 1, max_week_hours REAL DEFAULT 40);
+    CREATE TABLE IF NOT EXISTS employee_timeoff(id INTEGER PRIMARY KEY AUTOINCREMENT, employee_id INTEGER NOT NULL, start_date TEXT NOT NULL, end_date TEXT NOT NULL);`);
   mk.migrate(db);
   require('../marketing')(app, { db, auth: (req, res, next) => next(), logAction: () => {}, roleFor: e => (e === OWNER ? 'owner' : 'staff') });
   return { db, routes };
@@ -163,6 +165,28 @@ async function ready(routes, name = 'Des Moines metro', state = 'Iowa') {
     assert(r.body.service_area.zip_codes === '50131, 50322', 'got ' + r.body.service_area.zip_codes);
     const none = await call(routes, PATCH, { params: { id: String(r.body.service_area.id) }, body: {} });
     assert(none.code === 400, 'expected 400 for empty change, got ' + none.code);
+  });
+
+  await check('assigned crew is counted from active employees and today\'s time off; bad crew ids are refused', async () => {
+    const { db, routes } = setup();
+    db.prepare("INSERT INTO employees(id,name,active,max_week_hours) VALUES(1,'Ana',1,40),(2,'Ben',1,30),(3,'Cy',0,40)").run();
+    const today = require('../bizdate').today();
+    const shift = (d, n) => new Date(Date.parse(d + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+    db.prepare('INSERT INTO employee_timeoff(employee_id,start_date,end_date) VALUES(2,?,?)').run(shift(today, -1), shift(today, 1));
+    const id = await ready(routes, 'Clive', 'Iowa');
+    const bad = await call(routes, PATCH, { params: { id }, body: { crew_ids: [1, 99] } });
+    assert(bad.code === 400, 'unknown employee not refused: ' + bad.code);
+    const notList = await call(routes, PATCH, { params: { id }, body: { crew_ids: 'Ana' } });
+    assert(notList.code === 400, 'non-list not refused: ' + notList.code);
+    const ok = await call(routes, PATCH, { params: { id }, body: { crew_ids: [1, 2, 3, 1] } });
+    assert(ok.code === 200, 'valid crew not saved: ' + ok.code);
+    const c = ok.body.service_area.crew_capacity;
+    assert(ok.body.service_area.crew_ids.join(',') === '1,2,3', 'crew ids not stored as a unique list');
+    assert(c.assigned === 3 && c.active === 2 && c.on_leave_today === 1 && c.available === 1, 'counts wrong: ' + JSON.stringify(c));
+    assert(c.weekly_hours === 40 && c.booked_hours === null, 'hours wrong: ' + JSON.stringify(c));
+    const none = await call(routes, POST, { body: { name: 'Johnston', state: 'Iowa' } });
+    assert(none.body.service_area.crew_capacity.assigned === 0, 'territory with no crew should show none');
+    return 'assigned 3, active 2, on leave 1, available 1, 40 weekly hours';
   });
 
   await check('recording a territory changes no leads or other marketing records', async () => {

@@ -91,6 +91,7 @@ CREATE TABLE IF NOT EXISTS marketing_service_areas (
  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, state TEXT,
  status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','pending_approval','active','paused','archived')),
  notes TEXT NOT NULL DEFAULT '', zip_codes TEXT NOT NULL DEFAULT '', cities TEXT NOT NULL DEFAULT '', services TEXT NOT NULL DEFAULT '',
+ crew_ids TEXT NOT NULL DEFAULT '[]',
  capacity TEXT NOT NULL DEFAULT 'accepting' CHECK(capacity IN ('accepting','limited','not_accepting')),
  created_by TEXT, approved_by TEXT, approved_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 );
