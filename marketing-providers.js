@@ -67,6 +67,66 @@ function googleBudgetPlan({ budgetAmount, maxDailyBudget }) {
   return { budget_amount: Math.round(amount * 100) / 100 };
 }
 
+// Keyword rules. Each rule is shown on the Google screen, so the owner can see why a term is kept or excluded.
+const KW_SERVICE_WORDS = ['clean', 'maid', 'housekeeping', 'apartment', 'house', 'home', 'move out', 'move-out', 'turnover', 'deep clean'];
+const KW_CITY_WORDS = ['waukee', 'west des moines', 'des moines', 'urbandale', 'clive', 'ankeny', 'johnston'];
+const KW_OFF_TOPIC = ['free', 'jobs', 'job', 'hiring', 'salary', 'career', 'training', 'course', 'school', 'diy', 'how to', 'tutorial', 'supplies', 'supply', 'wholesale', 'franchise', 'youtube', 'reddit', 'definition', 'meaning', 'template', 'equipment', 'commercial', 'office'];
+const KW_RULES = [
+  'Negative: the term contains a word that does not buy the service, such as jobs, DIY, free or commercial.',
+  'Negative: the term spent at least $5 with no conversions and does not name both the service and a target city.',
+  'Keep: the term names the service (cleaning, maid, apartment, house, home) and a target city, or it has conversions.',
+  'Review: anything else with clicks or spend. Check these by hand.',
+  'Your decisions (Keep or Negative) override these rules.',
+];
+const KW_STARTER_KEYWORDS = [
+  { text: 'residential cleaning Waukee', match: 'phrase' }, { text: 'house cleaning Waukee IA', match: 'phrase' },
+  { text: 'apartment cleaning West Des Moines', match: 'phrase' }, { text: 'home cleaning West Des Moines', match: 'phrase' },
+  { text: 'move out cleaning Waukee', match: 'phrase' }, { text: 'apartment turnover cleaning Des Moines', match: 'phrase' },
+  { text: 'house cleaning service West Des Moines', match: 'phrase' },
+];
+const KW_STARTER_NEGATIVES = [
+  { text: 'free', reason: 'People looking for free help are not buying.' },
+  { text: 'jobs', reason: 'Job seekers, not customers.' },
+  { text: 'hiring', reason: 'Job seekers, not customers.' },
+  { text: 'diy', reason: 'Do-it-yourself searches.' },
+  { text: 'how to', reason: 'Tutorial searches.' },
+  { text: 'supplies', reason: 'Product shoppers, not service buyers.' },
+  { text: 'commercial', reason: 'This campaign is for apartments and homes, not commercial buildings.' },
+  { text: 'franchise', reason: 'Business-opportunity searches.' },
+];
+
+// Splits search terms into keep, negative and review. Pure, so it can be tested.
+function classifySearchTerms(rows, { minNoConvCost = 5 } = {}) {
+  const out = { keep: [], negative: [], review: [] };
+  for (const r of rows || []) {
+    const t = String(r.value || '').toLowerCase();
+    const spend = Number(r.spend || 0), clicks = Number(r.clicks || 0), conv = Number(r.conversions || 0);
+    const item = { term: r.value, spend, clicks, impressions: Number(r.impressions || 0), conversions: conv };
+    const off = KW_OFF_TOPIC.find(w => new RegExp('\\b' + w.replace(/\s+/g, '\\s+') + '\\b').test(t));
+    const svc = KW_SERVICE_WORDS.some(w => t.includes(w));
+    const loc = KW_CITY_WORDS.some(w => t.includes(w));
+    if (off) out.negative.push({ ...item, reason: `Contains "${off}". Searches like this are not buyers of the service.` });
+    else if (spend >= minNoConvCost && conv === 0 && !(svc && loc)) out.negative.push({ ...item, reason: `Spent $${spend.toFixed(2)} with no conversions and no service-plus-city match.` });
+    else if (svc && (loc || conv > 0)) out.keep.push({ ...item, reason: loc ? 'Names the service and a target city.' : 'Names the service and has conversions.' });
+    else if (clicks > 0 || spend > 0) out.review.push({ ...item, reason: 'Not clearly a buyer of the service or a target city. Check it by hand.' });
+  }
+  return out;
+}
+// Owner decisions win over the rules. decisions maps a lower-case term to 'keep' or 'negative'.
+function applyKeywordDecisions(c, decisions) {
+  const out = { keep: [], negative: [], review: [] };
+  for (const x of [...c.keep, ...c.negative, ...c.review]) {
+    const d = decisions[String(x.term || '').toLowerCase()];
+    if (d === 'keep') out.keep.push({ ...x, reason: 'Owner decided: keep.' });
+    else if (d === 'negative') out.negative.push({ ...x, reason: 'Owner decided: not to use.' });
+    else out[c.keep.includes(x) ? 'keep' : c.negative.includes(x) ? 'negative' : 'review'].push(x);
+  }
+  return out;
+}
+function ensureKeywordDecisionTable(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS marketing_keyword_decisions (term TEXT PRIMARY KEY, decision TEXT NOT NULL, decided_at TEXT NOT NULL)`);
+}
+
 function googleCreatePlan(campaign, { budgetAmount, customerId, maxDailyBudget }) {
   const amount = Number(budgetAmount);
   if (!Number.isFinite(amount) || amount <= 0) return { error: 'Set a daily budget above zero before creating the campaign in Google Ads.' };
@@ -692,6 +752,53 @@ function mountProviders(app, ctx) {
     }
   });
 
+  // Keywords for the Google screen: search terms from the synced account, the rules, the starter lists and owner decisions.
+  app.get('/api/admin/marketing/providers/google_ads/keywords', auth, (req, res) => {
+    try {
+      ensureKeywordDecisionTable(db);
+      const rows = readGoogleBreakdowns(db).search_term || [];
+      const decisions = Object.fromEntries(db.prepare('SELECT term, decision FROM marketing_keyword_decisions').all().map(r => [String(r.term).toLowerCase(), r.decision]));
+      const applied = applyKeywordDecisions(classifySearchTerms(rows), decisions);
+      res.json({ ...applied, decisions_count: Object.keys(decisions).length, rules: KW_RULES, starter_keywords: KW_STARTER_KEYWORDS, starter_negatives: KW_STARTER_NEGATIVES,
+        note: 'The search terms are from the synced Google Ads account. The starter lists are for the residential campaign until it has its own search data. Nothing is sent to Google from here.' });
+    } catch (e) { res.status(500).json({ error: 'Could not read the keyword data.' }); }
+  });
+
+  // Owner only. Records Keep, Negative, or Clear for a search term. Decisions stay in Bright Clean; nothing is sent to Google.
+  app.post('/api/admin/marketing/providers/google_ads/keywords/decision', auth, (req, res) => {
+    const b = req.body || {};
+    const term = String(b.term || '').replace(/\s+/g, ' ').trim().toLowerCase().slice(0, 200);
+    if (!term) return res.status(400).json({ error: 'Choose a search term.' });
+    if (!['keep', 'negative', 'clear'].includes(b.decision)) return res.status(400).json({ error: 'Decision must be keep, negative or clear.' });
+    ensureKeywordDecisionTable(db);
+    if (b.decision === 'clear') db.prepare('DELETE FROM marketing_keyword_decisions WHERE term=?').run(term);
+    else db.prepare('INSERT INTO marketing_keyword_decisions(term, decision, decided_at) VALUES(?,?,?) ON CONFLICT(term) DO UPDATE SET decision=excluded.decision, decided_at=excluded.decided_at').run(term, b.decision, now());
+    audit(req, 'keyword decision', 'keyword', null, { term, decision: b.decision });
+    res.json({ ok: true, term, decision: b.decision });
+  });
+
+  // Draft only. The AI suggests keywords and terms to exclude for residential cleaning. Nothing is saved or sent.
+  app.post('/api/admin/marketing/providers/google_ads/keywords/ai', auth, async (req, res) => {
+    if (typeof app.locals.aiCall !== 'function') return res.status(503).json({ error: 'AI is off: add ANTHROPIC_API_KEY in Render to turn it on.' });
+    const task = 'Suggest Google Ads search keywords for residential cleaning of apartment complexes and homes in Waukee, Iowa and West Des Moines, Iowa, for Bright Cleaning Sev Inc. '
+      + 'Return JSON only, in this shape: {"keywords":[{"text":"...","match":"phrase or exact"}],"negatives":[{"text":"...","reason":"..."}]}. '
+      + 'About 15 keywords and 15 negatives. Use the search phrasing a homeowner or property manager would type. Negatives are terms that waste budget for this campaign, such as jobs, DIY, free and commercial.';
+    const system = 'You are a Google Ads search specialist. Output JSON only. Never promise results, prices or guarantees.';
+    const clip = (v, n) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n);
+    try {
+      const out = String(await app.locals.aiCall([{ role: 'user', content: task }], system, 1500) || '');
+      const m = out.match(/\{[\s\S]*\}/);
+      let j = {};
+      try { j = m ? JSON.parse(m[0]) : {}; } catch { j = {}; }
+      const draft = {
+        keywords: (Array.isArray(j.keywords) ? j.keywords : []).slice(0, 30).map(k => ({ text: clip(k.text, 80), match: clip(k.match, 20) || 'phrase' })).filter(k => k.text),
+        negatives: (Array.isArray(j.negatives) ? j.negatives : []).slice(0, 30).map(n => ({ text: clip(n.text, 80), reason: clip(n.reason, 200) })).filter(n => n.text),
+      };
+      if (!draft.keywords.length) return res.status(502).json({ error: 'The AI returned no keywords. Try again.' });
+      res.json({ draft, saved: false, note: 'Draft only. Nothing is saved or sent to Google until you decide each keyword.' });
+    } catch (e) { res.status(e.code === 'AI_OFF' ? 503 : 502).json({ error: e.message }); }
+  });
+
   app.post('/api/admin/marketing/providers/:p/sync', auth, async (req, res) => {
     const p = req.params.p; if (!isProvider(p)) return res.status(404).json({ error: 'Unknown provider' });
     try {
@@ -711,5 +818,7 @@ module.exports.applyGoogleAds = applyGoogleAds;
 module.exports.googleCreatePlan = googleCreatePlan;
 module.exports.googlePerformance = googlePerformance;
 module.exports.googleBudgetPlan = googleBudgetPlan;
+module.exports.classifySearchTerms = classifySearchTerms;
+module.exports.applyKeywordDecisions = applyKeywordDecisions;
 module.exports.applyGoogleBreakdowns = applyGoogleBreakdowns;
 module.exports.applyGoogleInsights = applyGoogleInsights;

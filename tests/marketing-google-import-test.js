@@ -3,7 +3,7 @@
 // Run: node tests/marketing-google-import-test.js
 const Database = require('better-sqlite3');
 const mk = require('../marketing');
-const { applyGoogleAds, googlePerformance, applyGoogleBreakdowns, applyGoogleInsights, googleBudgetPlan } = require('../marketing-providers');
+const { applyGoogleAds, googlePerformance, applyGoogleBreakdowns, applyGoogleInsights, googleBudgetPlan, classifySearchTerms, applyKeywordDecisions } = require('../marketing-providers');
 
 const results = [];
 const assert = (c, m) => { if (!c) throw new Error(m); };
@@ -109,6 +109,24 @@ check('a Google budget change needs a positive amount within the server cap', ()
   assert(googleBudgetPlan({ budgetAmount: 60, maxDailyBudget: 50 }).error, 'above cap should be refused');
   assert(googleBudgetPlan({ budgetAmount: 20 }).error, 'missing cap should be refused');
   assert(googleBudgetPlan({ budgetAmount: 'abc', maxDailyBudget: 50 }).error, 'non-number should be refused');
+});
+
+check('search terms are kept, excluded, or reviewed by the stated rules, and owner decisions win', () => {
+  const rows = [
+    { value: 'free house cleaning Waukee', spend: 1, clicks: 1, conversions: 0 },
+    { value: 'apartment cleaning Waukee', spend: 4, clicks: 3, conversions: 0 },
+    { value: 'cleaning jobs near me', spend: 2, clicks: 1, conversions: 0 },
+    { value: 'generic thing', spend: 8, clicks: 2, conversions: 0 },
+    { value: 'house cleaning tips', spend: 0, clicks: 1, conversions: 0 },
+  ];
+  const c = classifySearchTerms(rows);
+  assert(c.negative.some(x => x.term === 'free house cleaning Waukee'), 'free should be excluded');
+  assert(c.keep.some(x => x.term === 'apartment cleaning Waukee'), 'service plus city should be kept');
+  assert(c.negative.some(x => x.term === 'cleaning jobs near me'), 'jobs should be excluded');
+  assert(c.negative.some(x => x.term === 'generic thing'), 'spend without conversions should be excluded');
+  assert(c.review.some(x => x.term === 'house cleaning tips'), 'unclear term should be reviewed');
+  const d = applyKeywordDecisions(c, { 'generic thing': 'keep' });
+  assert(d.keep.some(x => x.term === 'generic thing') && !d.negative.some(x => x.term === 'generic thing'), 'owner decision should win');
 });
 
 const failed = results.filter(x => x === 'FAIL').length;
