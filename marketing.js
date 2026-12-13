@@ -913,7 +913,9 @@ function mount(app, ctx) {
     const sources = db.prepare("SELECT COALESCE(NULLIF(TRIM(a.first_source),''),'Unknown') source, COUNT(*) n FROM marketing_attribution a JOIN leads l ON l.id=a.lead_id WHERE l.created_at>=? GROUP BY source ORDER BY n DESC LIMIT 8").all(back(30));
     // Intent score per recent lead (rules only, no model call). Ranked for follow-up.
     const intent = require('./lead-intent').scoreRecent(db, { days: 30, limit: 50 });
-    return { window_days: 30, leads30, prior30, byService, areas, campaigns, crm, attributed, unattributed, connections, opportunities: opportunities.slice(0, 8), history, daily, sources, intent };
+    // Speed to lead from the lead history. The 60-minute target is a placeholder until the owner sets it.
+    const speed = require('./speed-to-lead').speedToLead(db, { days: 30, targetMinutes: 60 });
+    return { window_days: 30, leads30, prior30, byService, areas, campaigns, crm, attributed, unattributed, connections, opportunities: opportunities.slice(0, 8), history, daily, sources, intent, speed };
   };
 
   // A brief turns one opportunity into a structured campaign brief. Fields the data cannot support are left for the owner.
