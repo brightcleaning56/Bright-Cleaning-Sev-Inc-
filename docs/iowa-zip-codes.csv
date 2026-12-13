@@ -1,0 +1,944 @@
+zip,city,type
+50001,Ackworth,Standard
+50002,Adair,Standard
+50003,Adel,Standard
+50005,Albion,Standard
+50006,Alden,Standard
+50007,Alleman,Standard
+50008,Allerton,Standard
+50009,Altoona,Standard
+50010,Ames,Standard
+50011,Ames,Unique
+50012,Ames,Unique
+50013,Ames,Unique
+50014,Ames,Standard
+50020,Anita,Standard
+50021,Ankeny,Standard
+50022,Atlantic,Standard
+50023,Ankeny,Standard
+50025,Audubon,Standard
+50026,Bagley,Standard
+50027,Barnes City,Standard
+50028,Baxter,Standard
+50029,Bayard,Standard
+50033,Bevington,Standard
+50034,Blairsburg,Standard
+50035,Bondurant,Standard
+50036,Boone,Standard
+50038,Booneville,Standard
+50039,Bouton,Standard
+50042,Brayton,Standard
+50044,Bussey,Standard
+50046,Cambridge,Standard
+50047,Carlisle,Standard
+50048,Casey,Standard
+50049,Chariton,Standard
+50050,Churdan,Standard
+50051,Clemons,Standard
+50052,Clio,Standard
+50054,Colfax,Standard
+50055,Collins,Standard
+50056,Colo,Standard
+50057,Columbia,Standard
+50058,Coon Rapids,Standard
+50059,Cooper,Standard
+50060,Corydon,Standard
+50061,Cumming,Standard
+50062,Melcher Dallas,Standard
+50063,Dallas Center,Standard
+50064,Dana,Standard
+50065,Davis City,Standard
+50066,Dawson,Standard
+50067,Decatur,Standard
+50068,Derby,Standard
+50069,De Soto,Standard
+50070,Dexter,Standard
+50071,Dows,Standard
+50072,Earlham,Standard
+50073,Elkhart,Standard
+50074,Ellston,Standard
+50075,Ellsworth,Standard
+50076,Exira,Standard
+50101,Galt,Standard
+50103,Garden Grove,Standard
+50104,Gibson,Standard
+50105,Gilbert,Standard
+50106,Gilman,Standard
+50107,Grand Junction,Standard
+50108,Grand River,Standard
+50109,Granger,Standard
+50111,Grimes,Standard
+50112,Grinnell,Standard
+50115,Guthrie Center,Standard
+50116,Hamilton,Standard
+50117,Hamlin,Standard
+50118,Hartford,Standard
+50119,Harvey,Standard
+50120,Haverhill,Standard
+50122,Hubbard,Standard
+50123,Humeston,Standard
+50124,Huxley,Standard
+50125,Indianola,Standard
+50126,Iowa Falls,Standard
+50127,Ira,Standard
+50128,Jamaica,Standard
+50129,Jefferson,Standard
+50130,Jewell,Standard
+50131,Johnston,Standard
+50132,Kamrar,Standard
+50133,Kellerton,Standard
+50134,Kelley,Standard
+50135,Kellogg,Standard
+50136,Keswick,Standard
+50137,Killduff,Standard
+50138,Knoxville,Standard
+50139,Lacona,Standard
+50140,Lamoni,Standard
+50141,Laurel,Standard
+50143,Leighton,Standard
+50144,Leon,Standard
+50146,Linden,Standard
+50147,Lineville,Standard
+50148,Liscomb,Standard
+50149,Lorimor,Standard
+50150,Lovilia,Standard
+50151,Lucas,Standard
+50153,Lynnville,Standard
+50154,Mc Callsburg,Standard
+50155,Macksburg,Standard
+50156,Madrid,Standard
+50157,Malcom,Standard
+50158,Marshalltown,Standard
+50160,Martensdale,Standard
+50161,Maxwell,Standard
+50162,Melbourne,Standard
+50164,Menlo,Standard
+50165,Millerton,Standard
+50166,Milo,Standard
+50167,Minburn,Standard
+50168,Mingo,Standard
+50169,Mitchellville,Standard
+50170,Monroe,Standard
+50171,Montezuma,Standard
+50173,Montour,Standard
+50174,Murray,Standard
+50201,Nevada,Standard
+50206,New Providence,Standard
+50207,New Sharon,Standard
+50208,Newton,Standard
+50210,New Virginia,Standard
+50211,Norwalk,Standard
+50212,Ogden,Standard
+50213,Osceola,Standard
+50214,Otley,Standard
+50216,Panora,Standard
+50217,Paton,Standard
+50218,Patterson,Standard
+50219,Pella,Standard
+50220,Perry,Standard
+50222,Peru,Standard
+50223,Pilot Mound,Standard
+50225,Pleasantville,Standard
+50226,Polk City,Standard
+50227,Popejoy,Standard
+50228,Prairie City,Standard
+50229,Prole,Standard
+50230,Radcliffe,Standard
+50232,Reasnor,Standard
+50233,Redfield,Standard
+50234,Rhodes,Standard
+50235,Rippey,Standard
+50236,Roland,Standard
+50237,Runnells,Standard
+50238,Russell,Standard
+50239,Saint Anthony,Standard
+50240,Saint Charles,Standard
+50242,Searsboro,Standard
+50244,Slater,Standard
+50246,Stanhope,Standard
+50247,State Center,Standard
+50248,Story City,Standard
+50249,Stratford,Standard
+50250,Stuart,Standard
+50251,Sully,Standard
+50252,Swan,Standard
+50254,Thayer,Standard
+50256,Tracy,Standard
+50257,Truro,Standard
+50258,Union,Standard
+50259,Gifford,Standard
+50261,Van Meter,Standard
+50262,Van Wert,Standard
+50263,Waukee,Standard
+50264,Weldon,Standard
+50265,West Des Moines,Standard
+50266,West Des Moines,Standard
+50268,What Cheer,Standard
+50271,Williams,Standard
+50273,Winterset,Standard
+50274,Wiota,Standard
+50275,Woodburn,Standard
+50276,Woodward,Standard
+50277,Yale,Standard
+50278,Zearing,Standard
+50307,Des Moines,Standard
+50308,Des Moines,Standard
+50309,Des Moines,Standard
+50310,Des Moines,Standard
+50311,Des Moines,Standard
+50312,Des Moines,Standard
+50313,Des Moines,Standard
+50314,Des Moines,Standard
+50315,Des Moines,Standard
+50316,Des Moines,Standard
+50317,Des Moines,Standard
+50319,Des Moines,Standard
+50320,Des Moines,Standard
+50321,Des Moines,Standard
+50322,Urbandale,Standard
+50323,Urbandale,Standard
+50324,Windsor Heights,Standard
+50325,Clive,Standard
+50327,Pleasant Hill,Standard
+50328,Des Moines,Unique
+50329,Des Moines,Unique
+50330,Des Moines,Unique
+50331,Des Moines,Unique
+50332,Des Moines,Unique
+50334,Des Moines,Unique
+50335,Des Moines,Unique
+50339,Des Moines,Unique
+50359,Des Moines,Unique
+50360,Des Moines,Unique
+50361,Des Moines,Unique
+50362,Des Moines,Unique
+50363,Des Moines,Unique
+50364,Des Moines,Unique
+50367,Des Moines,Unique
+50369,Des Moines,Unique
+50380,Des Moines,Unique
+50381,Des Moines,Unique
+50391,Des Moines,Unique
+50392,Des Moines,Unique
+50395,Des Moines,Standard
+50396,Des Moines,Unique
+50398,Urbandale,Unique
+50401,Mason City Cerro,Standard
+50420,Alexander,Standard
+50421,Belmond,Standard
+50423,Britt,Standard
+50424,Buffalo Center,Standard
+50426,Carpenter,Standard
+50427,Chapin,Standard
+50428,Clear Lake Cerro,Standard
+50430,Corwith,Standard
+50433,Dougherty Cerro,Standard
+50434,Fertile,Standard
+50435,Floyd,Standard
+50436,Forest City,Standard
+50438,Garner,Standard
+50439,Goodell,Standard
+50440,Grafton,Standard
+50441,Hampton,Standard
+50444,Hanlontown,Standard
+50446,Joice,Standard
+50447,Kanawha,Standard
+50448,Kensett,Standard
+50449,Klemme,Standard
+50450,Lake Mills,Standard
+50451,Lakota,Standard
+50452,Latimer,Standard
+50453,Leland,Standard
+50454,Little Cedar,Standard
+50455,Mc Intire,Standard
+50456,Manly,Standard
+50457,Meservey Cerro,Standard
+50458,Nora Springs,Standard
+50459,Northwood,Standard
+50460,Orchard,Standard
+50461,Osage,Standard
+50464,Plymouth Cerro,Standard
+50466,Riceville,Standard
+50467,Rock Falls Cerro,Standard
+50468,Rockford,Standard
+50469,Rockwell Cerro,Standard
+50470,Rowan,Standard
+50471,Rudd,Standard
+50472,Saint Ansgar,Standard
+50473,Scarville,Standard
+50475,Sheffield,Standard
+50476,Stacyville,Standard
+50477,Swaledale Cerro,Standard
+50478,Thompson,Standard
+50479,Thornton Cerro,Standard
+50480,Titonka,Standard
+50481,Toeterville,Standard
+50482,Ventura Cerro,Standard
+50483,Wesley,Standard
+50484,Woden,Standard
+50501,Fort Dodge,Standard
+50510,Albert City Buena,Standard
+50511,Algona,Standard
+50514,Armstrong,Standard
+50515,Ayrshire Palo,Standard
+50516,Badger,Standard
+50517,Bancroft,Standard
+50518,Barnum,Standard
+50519,Bode,Standard
+50520,Bradgate,Standard
+50522,Burt,Standard
+50523,Callender,Standard
+50524,Clare,Standard
+50525,Clarion,Standard
+50526,Clarion,Unique
+50527,Curlew Palo,Standard
+50528,Cylinder Palo,Standard
+50529,Dakota City,Standard
+50530,Dayton,Standard
+50531,Dolliver,Standard
+50532,Duncombe,Standard
+50533,Eagle Grove,Standard
+50535,Early,Standard
+50536,Emmetsburg Palo,Standard
+50538,Farnhamville,Standard
+50539,Fenton,Standard
+50540,Fonda,Standard
+50541,Gilmore City,Standard
+50542,Goldfield,Standard
+50543,Gowrie,Standard
+50544,Harcourt,Standard
+50545,Hardy,Standard
+50546,Havelock,Standard
+50548,Humboldt,Standard
+50551,Jolley,Standard
+50554,Laurens,Standard
+50556,Ledyard,Standard
+50557,Lehigh,Standard
+50558,Livermore,Standard
+50559,Lone Rock,Standard
+50560,Lu Verne,Standard
+50561,Lytton,Standard
+50562,Mallard Palo,Standard
+50563,Manson,Standard
+50565,Marathon Buena,Standard
+50566,Moorland,Standard
+50567,Nemaha,Standard
+50568,Newell Buena,Standard
+50569,Otho,Standard
+50570,Ottosen,Standard
+50571,Palmer,Standard
+50574,Pocahontas,Standard
+50575,Pomeroy,Standard
+50576,Rembrandt Buena,Standard
+50577,Renwick,Standard
+50578,Ringsted,Standard
+50579,Rockwell City,Standard
+50581,Rolfe,Standard
+50582,Rutland,Standard
+50583,Sac City,Standard
+50585,Sioux Rapids Buena,Standard
+50586,Somers,Standard
+50588,Storm Lake Buena,Standard
+50590,Swea City,Standard
+50591,Thor,Standard
+50594,Vincent,Standard
+50595,Webster City,Standard
+50597,West Bend Palo,Standard
+50598,Whittemore,Standard
+50599,Woolstock,Standard
+50601,Ackley,Standard
+50602,Allison,Standard
+50603,Alta Vista,Standard
+50604,Aplington,Standard
+50605,Aredale,Standard
+50606,Arlington,Standard
+50607,Aurora,Standard
+50608,Austinville,Standard
+50609,Beaman,Standard
+50611,Bristow,Standard
+50612,Buckingham,Standard
+50613,Cedar Falls Black,Standard
+50614,Cedar Falls Black,Unique
+50616,Charles City,Standard
+50619,Clarksville,Standard
+50620,Colwell,Standard
+50621,Conrad,Standard
+50622,Denver,Standard
+50624,Dike,Standard
+50625,Dumont,Standard
+50626,Dunkerton Black,Standard
+50627,Eldora,Standard
+50628,Elma,Standard
+50629,Fairbank,Standard
+50630,Fredericksburg,Standard
+50632,Garwin,Standard
+50633,Geneva,Standard
+50635,Gladbrook,Standard
+50636,Greene,Standard
+50638,Grundy Center,Standard
+50641,Hazleton,Standard
+50642,Holland,Standard
+50643,Hudson Black,Standard
+50644,Independence,Standard
+50645,Ionia,Standard
+50647,Janesville,Standard
+50648,Jesup,Standard
+50649,Kesley,Standard
+50650,Lamont,Standard
+50651,La Porte City Black,Standard
+50653,Marble Rock,Standard
+50654,Masonville,Standard
+50655,Maynard,Standard
+50657,Morrison,Standard
+50658,Nashua,Standard
+50659,New Hampton,Standard
+50660,New Hartford,Standard
+50662,Oelwein,Standard
+50664,Oran,Standard
+50665,Parkersburg,Standard
+50666,Plainfield,Standard
+50667,Raymond Black,Standard
+50668,Readlyn,Standard
+50669,Reinbeck,Standard
+50670,Shell Rock,Standard
+50671,Stanley,Standard
+50672,Steamboat Rock,Standard
+50674,Sumner,Standard
+50675,Traer,Standard
+50676,Tripoli,Standard
+50677,Waverly,Standard
+50680,Wellsburg,Standard
+50681,Westgate,Standard
+50682,Winthrop,Standard
+50701,Waterloo Black,Standard
+50702,Waterloo Black,Standard
+50703,Waterloo Black,Standard
+50707,Evansdale Black,Standard
+50801,Creston,Standard
+50830,Afton,Standard
+50833,Bedford,Standard
+50835,Benton,Standard
+50836,Blockton,Standard
+50837,Bridgewater,Standard
+50839,Carbon,Standard
+50840,Clearfield,Standard
+50841,Corning,Standard
+50842,Cromwell,Standard
+50843,Cumberland,Standard
+50845,Diagonal,Standard
+50846,Fontanelle,Standard
+50848,Gravity,Standard
+50849,Greenfield,Standard
+50851,Lenox,Standard
+50853,Massena,Standard
+50854,Mount Ayr,Standard
+50857,Nodaway,Standard
+50858,Orient,Standard
+50859,Prescott,Standard
+50860,Redding,Standard
+50861,Shannon City,Standard
+50862,Sharpsburg,Standard
+50863,Tingley,Standard
+50864,Villisca,Standard
+50936,Des Moines,Unique
+50940,Boone,Unique
+50947,Des Moines,Unique
+50950,Boone,Standard
+50980,Des Moines,Unique
+50981,Des Moines,Unique
+50982,Des Moines,Unique
+50983,Des Moines,Unique
+51001,Akron,Standard
+51002,Alta Buena,Standard
+51003,Alton,Standard
+51004,Anthon,Standard
+51005,Aurelia,Standard
+51006,Battle Creek,Standard
+51007,Bronson,Standard
+51010,Castana,Standard
+51011,Chatsworth,Standard
+51012,Cherokee,Standard
+51014,Cleghorn,Standard
+51015,Climbing Hill,Standard
+51016,Correctionville,Standard
+51018,Cushing,Standard
+51019,Danbury,Standard
+51020,Galva,Standard
+51022,Granville,Standard
+51023,Hawarden,Standard
+51024,Hinton,Standard
+51025,Holstein,Standard
+51026,Hornick,Standard
+51027,Ireton,Standard
+51028,Kingsley,Standard
+51029,Larrabee,Standard
+51030,Lawton,Standard
+51031,Le Mars,Standard
+51033,Linn Grove Buena,Standard
+51034,Mapleton,Standard
+51035,Marcus,Standard
+51036,Maurice,Standard
+51037,Meriden,Standard
+51038,Merrill,Standard
+51039,Moville,Standard
+51040,Onawa,Standard
+51041,Orange City,Standard
+51044,Oto,Standard
+51046,Paullina,Standard
+51047,Peterson,Standard
+51048,Pierson,Standard
+51049,Quimby,Standard
+51050,Remsen,Standard
+51051,Rodney,Standard
+51052,Salix,Standard
+51053,Schaller,Standard
+51054,Sergeant Bluff,Standard
+51055,Sloan,Standard
+51056,Smithland,Standard
+51058,Sutherland,Standard
+51060,Ute,Standard
+51061,Washta,Standard
+51062,Westfield,Standard
+51063,Whiting,Standard
+51101,Sioux City,Standard
+51103,Sioux City,Standard
+51104,Sioux City,Standard
+51105,Sioux City,Standard
+51106,Sioux City,Standard
+51108,Sioux City,Standard
+51109,Sioux City,Standard
+51111,Sioux City,Standard
+51201,Sheldon,Standard
+51230,Alvord,Standard
+51231,Archer,Standard
+51232,Ashton,Standard
+51234,Boyden,Standard
+51235,Doon,Standard
+51237,George,Standard
+51238,Hospers,Standard
+51239,Hull,Standard
+51240,Inwood,Standard
+51241,Larchwood,Standard
+51243,Little Rock,Standard
+51244,Matlock,Standard
+51245,Primghar,Standard
+51246,Rock Rapids,Standard
+51247,Rock Valley,Standard
+51248,Sanborn,Standard
+51249,Sibley,Standard
+51250,Sioux Center,Standard
+51301,Spencer,Standard
+51331,Arnolds Park,Standard
+51333,Dickens,Standard
+51334,Estherville,Standard
+51338,Everly,Standard
+51342,Graettinger Palo,Standard
+51343,Greenville,Standard
+51345,Harris,Standard
+51346,Hartley,Standard
+51347,Lake Park,Standard
+51350,Melvin,Standard
+51351,Milford,Standard
+51354,Ocheyedan,Standard
+51355,Okoboji,Standard
+51357,Royal,Standard
+51358,Ruthven Palo,Standard
+51360,Spirit Lake,Standard
+51364,Terril,Standard
+51365,Wallingford,Standard
+51366,Webb,Standard
+51401,Carroll,Standard
+51430,Arcadia,Standard
+51431,Arthur,Standard
+51433,Auburn,Standard
+51436,Breda,Standard
+51439,Charter Oak,Standard
+51440,Dedham,Standard
+51441,Deloit,Standard
+51442,Denison,Standard
+51443,Glidden,Standard
+51445,Ida Grove,Standard
+51446,Irwin,Standard
+51447,Kirkman,Standard
+51448,Kiron,Standard
+51449,Lake City,Standard
+51450,Lake View,Standard
+51453,Lohrville,Standard
+51454,Manilla,Standard
+51455,Manning,Standard
+51458,Odebolt,Standard
+51459,Ralston,Standard
+51461,Schleswig,Standard
+51462,Scranton,Standard
+51463,Templeton,Standard
+51465,Vail,Standard
+51466,Wall Lake,Standard
+51467,Westside,Standard
+51501,Council Bluffs,Standard
+51503,Council Bluffs,Standard
+51510,Carter Lake,Standard
+51520,Arion,Standard
+51521,Avoca,Standard
+51523,Blencoe,Standard
+51525,Carson,Standard
+51526,Crescent,Standard
+51527,Defiance,Standard
+51528,Dow City,Standard
+51529,Dunlap,Standard
+51530,Earling,Standard
+51531,Elk Horn,Standard
+51532,Elliott,Standard
+51533,Emerson,Standard
+51534,Glenwood,Standard
+51535,Griswold,Standard
+51536,Hancock,Standard
+51537,Harlan,Standard
+51540,Hastings,Standard
+51541,Henderson,Standard
+51542,Honey Creek,Standard
+51543,Kimballton,Standard
+51544,Lewis,Standard
+51545,Little Sioux,Standard
+51546,Logan,Standard
+51548,Mc Clelland,Standard
+51549,Macedonia,Standard
+51550,Magnolia,Standard
+51551,Malvern,Standard
+51552,Marne,Standard
+51553,Minden,Standard
+51555,Missouri Valley,Standard
+51556,Modale,Standard
+51557,Mondamin,Standard
+51558,Moorhead,Standard
+51559,Neola,Standard
+51560,Oakland,Standard
+51561,Pacific Junction,Standard
+51562,Panama,Standard
+51563,Persia,Standard
+51564,Pisgah,Standard
+51565,Portsmouth,Standard
+51566,Red Oak,Standard
+51570,Shelby,Standard
+51571,Silver City,Standard
+51572,Soldier,Standard
+51573,Stanton,Standard
+51575,Treynor,Standard
+51576,Underwood,Standard
+51577,Walnut,Standard
+51579,Woodbine,Standard
+51601,Shenandoah,Standard
+51603,Shenandoah,Unique
+51630,Blanchard,Standard
+51631,Braddyville,Standard
+51632,Clarinda,Standard
+51636,Coin,Standard
+51638,Essex,Standard
+51639,Farragut,Standard
+51640,Hamburg,Standard
+51645,Imogene,Standard
+51646,New Market,Standard
+51647,Northboro,Standard
+51648,Percival,Standard
+51649,Randolph,Standard
+51650,Riverton,Standard
+51652,Sidney,Standard
+51653,Tabor,Standard
+51654,Thurman,Standard
+52001,Dubuque,Standard
+52002,Dubuque,Standard
+52003,Dubuque,Standard
+52031,Bellevue,Standard
+52032,Bernard,Standard
+52033,Cascade,Standard
+52035,Colesburg,Standard
+52036,Delaware,Standard
+52037,Delmar,Standard
+52038,Dundee,Standard
+52039,Durango,Standard
+52040,Dyersville,Standard
+52041,Earlville,Standard
+52042,Edgewood,Standard
+52043,Elkader,Standard
+52044,Elkport,Standard
+52045,Epworth,Standard
+52046,Farley,Standard
+52047,Farmersburg,Standard
+52048,Garber,Standard
+52049,Garnavillo,Standard
+52050,Greeley,Standard
+52052,Guttenberg,Standard
+52053,Holy Cross,Standard
+52054,La Motte,Standard
+52057,Manchester,Standard
+52060,Maquoketa,Standard
+52064,Miles,Standard
+52065,New Vienna,Standard
+52066,North Buena Vista,Standard
+52068,Peosta,Standard
+52069,Preston,Standard
+52070,Sabula,Standard
+52072,Saint Olaf,Standard
+52073,Sherrill,Standard
+52074,Spragueville,Standard
+52076,Strawberry Point,Standard
+52077,Volga,Standard
+52078,Worthington,Standard
+52079,Zwingle,Standard
+52099,Dubuque,Unique
+52101,Decorah,Standard
+52132,Calmar,Standard
+52133,Castalia,Standard
+52134,Chester,Standard
+52135,Clermont,Standard
+52136,Cresco,Standard
+52140,Dorchester,Standard
+52141,Elgin,Standard
+52142,Fayette,Standard
+52144,Fort Atkinson,Standard
+52146,Harpers Ferry,Standard
+52147,Hawkeye,Standard
+52151,Lansing,Standard
+52154,Lawler,Standard
+52155,Lime Springs,Standard
+52156,Luana,Standard
+52157,Mc Gregor,Standard
+52159,Monona,Standard
+52160,New Albin,Standard
+52161,Ossian,Standard
+52162,Postville,Standard
+52164,Randalia,Standard
+52165,Ridgeway,Standard
+52169,Wadena,Standard
+52170,Waterville,Standard
+52171,Waucoma,Standard
+52172,Waukon,Standard
+52175,West Union,Standard
+52201,Ainsworth,Standard
+52202,Alburnett,Standard
+52203,Amana,Standard
+52205,Anamosa,Standard
+52206,Atkins,Standard
+52207,Baldwin,Standard
+52208,Belle Plaine,Standard
+52209,Blairstown,Standard
+52210,Brandon,Standard
+52211,Brooklyn,Standard
+52212,Center Junction,Standard
+52213,Center Point,Standard
+52214,Central City,Standard
+52215,Chelsea,Standard
+52216,Clarence,Standard
+52217,Clutier,Standard
+52218,Coggon,Standard
+52219,Prairieburg,Standard
+52221,Guernsey,Standard
+52222,Deep River,Standard
+52223,Delhi,Standard
+52224,Dysart,Standard
+52225,Elberon,Standard
+52227,Ely,Standard
+52228,Fairfax,Standard
+52229,Garrison,Standard
+52231,Harper,Standard
+52232,Hartwick,Standard
+52233,Hiawatha,Standard
+52236,Homestead,Standard
+52237,Hopkinton,Standard
+52240,Iowa City,Standard
+52241,Coralville,Standard
+52242,Iowa City,Standard
+52243,Iowa City,Unique
+52245,Iowa City,Standard
+52246,Iowa City,Standard
+52247,Kalona,Standard
+52248,Keota,Standard
+52249,Keystone,Standard
+52251,Ladora,Standard
+52252,Langworthy,Standard
+52253,Lisbon,Standard
+52254,Lost Nation,Standard
+52255,Lowden,Standard
+52257,Luzerne,Standard
+52301,Marengo,Standard
+52302,Marion,Standard
+52305,Martelle,Standard
+52306,Mechanicsville,Standard
+52309,Monmouth,Standard
+52310,Monticello,Standard
+52312,Morley,Standard
+52313,Mount Auburn,Standard
+52314,Mount Vernon,Standard
+52315,Newhall,Standard
+52316,North English,Standard
+52317,North Liberty,Standard
+52318,Norway,Standard
+52320,Olin,Standard
+52321,Onslow,Standard
+52322,Oxford,Standard
+52323,Oxford Junction,Standard
+52324,Palo,Standard
+52325,Parnell,Standard
+52326,Quasqueton,Standard
+52327,Riverside,Standard
+52328,Robins,Standard
+52329,Rowley,Standard
+52330,Ryan,Standard
+52332,Shellsburg,Standard
+52333,Solon,Standard
+52334,South Amana,Standard
+52335,South English,Standard
+52336,Springville,Standard
+52337,Stanwood,Standard
+52338,Swisher,Standard
+52339,Tama,Standard
+52340,Tiffin,Standard
+52341,Toddville,Standard
+52342,Toledo,Standard
+52345,Urbana,Standard
+52346,Van Horne,Standard
+52347,Victor,Standard
+52349,Vinton,Standard
+52351,Walford,Standard
+52352,Walker,Standard
+52353,Washington,Standard
+52354,Watkins,Standard
+52355,Webster,Standard
+52356,Wellman,Standard
+52358,West Branch,Standard
+52359,West Chester,Standard
+52361,Williamsburg,Standard
+52362,Wyoming,Standard
+52401,Cedar Rapids,Standard
+52402,Cedar Rapids,Standard
+52403,Cedar Rapids,Standard
+52404,Cedar Rapids,Standard
+52405,Cedar Rapids,Standard
+52411,Cedar Rapids,Standard
+52497,Cedar Rapids,Unique
+52498,Cedar Rapids,Unique
+52499,Cedar Rapids,Unique
+52501,Ottumwa,Standard
+52530,Agency,Standard
+52531,Albia,Standard
+52533,Batavia,Standard
+52534,Beacon,Standard
+52535,Birmingham Van,Standard
+52536,Blakesburg,Standard
+52537,Bloomfield,Standard
+52540,Brighton,Standard
+52542,Cantril Van,Standard
+52543,Cedar,Standard
+52544,Centerville,Standard
+52548,Chillicothe,Standard
+52549,Cincinnati,Standard
+52550,Delta,Standard
+52551,Douds Van,Standard
+52552,Drakesville,Standard
+52553,Eddyville,Standard
+52554,Eldon,Standard
+52555,Exline,Standard
+52556,Fairfield,Standard
+52557,Fairfield,Standard
+52560,Floris,Standard
+52561,Fremont,Standard
+52562,Hayesville,Standard
+52563,Hedrick,Standard
+52565,Keosauqua Van,Standard
+52566,Kirkville,Standard
+52567,Libertyville,Standard
+52569,Melrose,Standard
+52570,Milton Van,Standard
+52571,Moravia,Standard
+52572,Moulton,Standard
+52573,Mount Sterling Van,Standard
+52574,Mystic,Standard
+52576,Ollie,Standard
+52577,Oskaloosa,Standard
+52580,Packwood,Standard
+52581,Plano,Standard
+52583,Promise City,Standard
+52584,Pulaski,Standard
+52585,Richland,Standard
+52586,Rose Hill,Standard
+52588,Selma Van,Standard
+52590,Seymour,Standard
+52591,Sigourney,Standard
+52593,Udell,Standard
+52594,Unionville,Standard
+52601,Burlington Des,Standard
+52619,Argyle,Standard
+52620,Bonaparte Van,Standard
+52621,Crawfordsville,Standard
+52623,Danville Des,Standard
+52625,Donnellson,Standard
+52626,Farmington Van,Standard
+52627,Fort Madison,Standard
+52630,Hillsboro,Standard
+52632,Keokuk,Standard
+52635,Lockridge,Standard
+52637,Mediapolis Des,Standard
+52638,Middletown Des,Standard
+52639,Montrose,Standard
+52640,Morning Sun,Standard
+52641,Mount Pleasant,Standard
+52644,Mount Union,Standard
+52645,New London,Standard
+52646,Oakville,Standard
+52648,Pilot Grove,Standard
+52649,Salem,Standard
+52650,Sperry Des,Standard
+52651,Stockport Van,Standard
+52653,Wapello,Standard
+52654,Wayland,Standard
+52655,West Burlington Des,Standard
+52656,West Point,Standard
+52657,Saint Paul,Standard
+52658,Wever,Standard
+52659,Winfield,Standard
+52660,Yarmouth Des,Standard
+52720,Atalissa,Standard
+52721,Bennett,Standard
+52722,Bettendorf,Standard
+52726,Blue Grass,Standard
+52727,Bryant,Standard
+52729,Calamus,Standard
+52730,Camanche,Standard
+52731,Charlotte,Standard
+52732,Clinton,Standard
+52734,Clinton,Unique
+52736,Clinton,Unique
+52737,Columbus City,Standard
+52738,Columbus Junction,Standard
+52739,Conesville,Standard
+52742,De Witt,Standard
+52745,Dixon,Standard
+52746,Donahue,Standard
+52747,Durant,Standard
+52748,Eldridge,Standard
+52749,Fruitland,Standard
+52750,Goose Lake,Standard
+52751,Grand Mound,Standard
+52753,Le Claire,Standard
+52754,Letts,Standard
+52755,Lone Tree,Standard
+52756,Long Grove,Standard
+52759,Montpelier,Standard
+52760,Moscow,Standard
+52761,Muscatine,Standard
+52765,New Liberty,Standard
+52766,Nichols,Standard
+52768,Princeton,Standard
+52769,Stockton,Standard
+52771,Teeds Grove,Standard
+52772,Tipton,Standard
+52773,Walcott,Standard
+52774,Welton,Standard
+52776,West Liberty,Standard
+52777,Wheatland,Standard
+52778,Wilton,Standard
+52801,Davenport,Standard
+52802,Davenport,Standard
+52803,Davenport,Standard
+52804,Davenport,Standard
+52806,Davenport,Standard
+52807,Davenport,Standard
