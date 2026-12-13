@@ -56,7 +56,7 @@ Each action type sits on one rung, and the owner moves an action up a rung only 
 
 **Rule for this business, from existing standing instructions:** no spend increase, no publishing, no outreach to customers, and no ad account change happens at rung 4 or lower without the owner's explicit approval. The only actions that may run unattended are rung 0 to 2, and rung 3 limited to *pausing or reducing* spend (the safe direction). Rung 3 that *increases* anything stays at rung 4.
 
-This gives the "works when nobody is there" behaviour without the system spending money or contacting customers on its own. Decision for the owner: confirm this boundary, or name the specific rung-3 actions you want to allow.
+This gives the "works when nobody is there" behaviour without the system spending money or contacting customers on its own. **Decided by the owner (2026-12-12): safe-only unattended.** Rung 0 to 2 run on their own. Rung 3 is limited to pausing or reducing spend. Everything else waits for a yes.
 
 ## 5. Feature set, in build order
 
