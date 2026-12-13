@@ -839,7 +839,13 @@ function mount(app, ctx) {
     if (unattributed > 0) opportunities.push({ key: 'attribution', kind: 'attribution', service: null, area: null,
       title: 'Review unattributed leads', why: `${unattributed} CRM lead(s) have no campaign source yet.` });
     const history = db.prepare("SELECT actor, action, entity_type, entity_id, details_json, created_at FROM marketing_audit WHERE entity_type LIKE 'autopilot%' OR entity_type='marketing_brief' ORDER BY id DESC LIMIT 25").all();
-    return { window_days: 30, leads30, prior30, byService, areas, campaigns, crm, attributed, unattributed, connections, opportunities: opportunities.slice(0, 8), history };
+    // Daily requests and spend for the trend chart, and lead sources for the learning panel. Dates are UTC days.
+    const dayKeys = Array.from({ length: 30 }, (_, i) => day(29 - i));
+    const dailyLeads = Object.fromEntries(db.prepare("SELECT substr(created_at,1,10) d, COUNT(*) n FROM leads WHERE kind IN ('bid','inquiry') AND created_at>=? GROUP BY d").all(day(29) + 'T00:00:00').map(r => [r.d, r.n]));
+    const dailySpend = Object.fromEntries(db.prepare("SELECT spend_date d, SUM(amount) amt FROM marketing_spend WHERE spend_date>=? GROUP BY spend_date").all(day(29)).map(r => [r.d, Number(r.amt)]));
+    const daily = dayKeys.map(d => ({ date: d, leads: dailyLeads[d] || 0, spend: dailySpend[d] || 0 }));
+    const sources = db.prepare("SELECT COALESCE(NULLIF(TRIM(a.first_source),''),'Unknown') source, COUNT(*) n FROM marketing_attribution a JOIN leads l ON l.id=a.lead_id WHERE l.created_at>=? GROUP BY source ORDER BY n DESC LIMIT 8").all(back(30));
+    return { window_days: 30, leads30, prior30, byService, areas, campaigns, crm, attributed, unattributed, connections, opportunities: opportunities.slice(0, 8), history, daily, sources };
   };
 
   // A brief turns one opportunity into a structured campaign brief. Fields the data cannot support are left for the owner.

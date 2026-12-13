@@ -67,6 +67,9 @@ async function seeded() {
     const area = r.body.areas.find(a => a.name === 'Des Moines metro');
     assert(area && area.leads30 === 3, 'area leads wrong: ' + JSON.stringify(area));
     assert(area.page === 'iowa.html', 'expected the Iowa location page to be found');
+    assert(Array.isArray(r.body.daily) && r.body.daily.length === 30, 'daily series should have 30 days');
+    const total = r.body.daily.reduce((s, d) => s + d.leads, 0);
+    assert(total === 3, 'daily requests should add up to 3, got ' + total);
     return r.body.opportunities.length + ' opportunity(ies)';
   });
 

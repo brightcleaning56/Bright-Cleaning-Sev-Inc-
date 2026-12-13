@@ -306,6 +306,113 @@ let apTab='overview';
 const AP_TABS=[['overview','Autopilot Overview'],['learning','Campaign Learning'],['performance','Performance & ROI'],['recommendations','Recommendations'],['briefs','Generated Campaigns'],['history','Optimization History']];
 const delta=(now,prior)=>{const d=Number(now||0)-Number(prior||0);return d===0?'same as prior 30 days':(d>0?'+':'')+d+' vs prior 30 days';};
 const apBriefPanel=b=>panel(esc(b.title||'Campaign brief'),'Structured brief from AI Autopilot. Draft only: nothing is published from here.',`<dl class="brief-fields" style="display:grid;grid-template-columns:minmax(120px,max-content) minmax(0,1fr);gap:8px 16px;margin:0;font-size:14px">${[['Objective',b.objective],['Service',b.service],['Location',b.location],['Landing page',b.landing_page],['Audience',b.audience],['Budget',b.budget],['Keywords',b.keywords],['Messaging',b.messaging],['Creative',b.creative],['Success metrics',(b.success_metrics||[]).join('; ')]].map(([k,v])=>`<dt class="muted">${esc(k)}</dt><dd style="margin:0;overflow-wrap:anywhere">${esc(v||'Owner to confirm')}</dd>`).join('')}</dl><div style="margin-top:12px"><strong>Evidence</strong><ul style="margin:6px 0 0;padding-left:20px">${(b.evidence||[]).map(e=>`<li>${esc(e)}</li>`).join('')}</ul></div>`);
+// Autopilot overview laid out to the design spec. Every value comes from the insights, overview and brief records.
+function apOverviewSpec(x){
+  const {ins,ctrl,open,briefs,conns,sumSpend,attribLeads,steps}=x;
+  const connOf=p=>conns.find(c=>c.provider===p)||null;
+  const isOn=p=>{const c=connOf(p);return !!(c&&c.status==='connected');};
+  const lastSync=p=>{const c=connOf(p);return c&&c.last_sync_at?fmtWhen(c.last_sync_at):'—';};
+  const cpl=attribLeads?money(sumSpend/attribLeads):'—';
+  const latestLead=ins.daily.filter(d=>d.leads>0).slice(-1)[0];
+  const topService=ins.byService.slice().sort((a,b)=>b.recent-a.recent)[0];
+  const topArea=ins.areas.slice().sort((a,b)=>b.leads30-a.leads30)[0];
+  const topSource=(ins.sources||[])[0];
+  const brand=ins.opportunities;
+  // Daily requests (blue) and spend (green), each scaled to its own maximum.
+  const W=520,H=150,P=8;const n=ins.daily.length;
+  const maxL=Math.max(1,...ins.daily.map(d=>d.leads));const maxS=Math.max(1,...ins.daily.map(d=>d.spend));
+  const pt=(v,m,i)=>`${(P+i*(W-2*P)/Math.max(1,n-1)).toFixed(1)},${(H-P-(v/m)*(H-2*P)).toFixed(1)}`;
+  const leadLine=ins.daily.map((d,i)=>pt(d.leads,maxL,i)).join(' ');
+  const spendLine=ins.daily.map((d,i)=>pt(d.spend,maxS,i)).join(' ');
+  const chart=`<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Requests and spend, last 30 days" style="width:100%;height:150px;display:block"><polyline fill="none" stroke="#1765E8" stroke-width="2" points="${leadLine}"/><polyline fill="none" stroke="#16A36A" stroke-width="2" points="${spendLine}"/></svg>`;
+  const campRows=ins.campaigns.map(c=>`<tr><td>${esc(c.name)}</td><td>${esc(c.channel)}</td><td>${c.leads}</td><td>${c.leads?money(Number(c.spend30)/c.leads):'—'}</td></tr>`).join('');
+  const findings=ins.opportunities.length?ins.opportunities.slice(0,6).map(o=>`<div class="apx-item"><strong>${esc(o.title)}</strong><span>${esc(o.why)}</span><em>Based on stored records. Needs owner approval before any spend or publishing.</em></div>`).join(''):'<p class="apx-muted">No findings yet. They appear when there are requests, campaigns or service areas to compare.</p>';
+  const oppsList=ins.opportunities.slice(0,6).map(o=>`<div class="apx-item"><strong>${esc(o.title)}</strong><span>${esc(o.kind.replace(/_/g,' '))}</span><button type="button" class="button-small" data-brief="${esc(o.key)}">Generate brief</button></div>`).join('')||'<p class="apx-muted">No opportunities right now.</p>';
+  const nextActions=briefs.length?briefs.slice(0,6).map(b=>`<div class="apx-item"><strong>${esc(b.title)}</strong><span>${esc(b.status)} · waiting for owner review in AI Studio</span><button type="button" class="button-small" data-open-brief="${b.id}">Open in AI Studio</button></div>`).join(''):'<p class="apx-muted">No briefs waiting. Generate one from an opportunity.</p>';
+  const recs=ins.opportunities.slice(0,3).map(o=>`<div class="apx-row"><div><strong>${esc(o.title)}</strong><span>${esc(o.why)}</span></div><button type="button" class="button-small" data-brief="${esc(o.key)}">Generate</button></div>`).join('')||'<p class="apx-muted">No recommendations right now.</p>';
+  const insightCards=[
+    ['Best service', topService&&topService.recent?esc(topService.svc)+' · '+topService.recent+' request(s)':'Not enough requests yet'],
+    ['Best area', topArea&&topArea.leads30?esc(topArea.name)+' · '+topArea.leads30+' request(s)':'No area requests yet'],
+    ['Best lead source', topSource?esc(topSource.source)+' · '+topSource.n+' lead(s)':'No source data yet'],
+    ['Best creative', 'Not measured yet. Creative results need ad data.']
+  ].map(([t,v])=>`<div class="apx-card"><span>${t}</span><b>${v}</b></div>`).join('');
+  const steps4=[['1','Select',ins.opportunities.length+' opportunity(ies) open'],['2','Generate',briefs.length+' brief(s) saved'],['3','Review','Owner reviews in AI Studio'],['4','Deploy',ctrl.external_execution_enabled?'Enabled':'Off until owner approves']];
+  const loop=[['Data collected',ins.leads30+' request(s), last 30 days'],['Analysis',ins.opportunities.length+' finding(s)'],['Approved changes',briefs.filter(b=>b.status==='approved').length+' approved brief(s)'],['Measured results',ins.campaigns.filter(c=>c.spend30>0).length+' campaign(s) with spend'],['Learning history',ins.history.length+' recorded change(s)']].map(([a,b])=>`<li><span>${a}</span><b>${esc(b)}</b></li>`).join('');
+  const health=[['Google Ads','google_ads'],['Meta Ads','meta_ads'],['Search Console','search_console'],['Business Profile','google_business_profile']].map(([l,p])=>`<li><span>${l}</span><b class="${isOn(p)?'apx-ok':'apx-off'}">${isOn(p)?'Connected':'Not connected'}</b><small>Last sync: ${lastSync(p)}</small></li>`).join('')+`<li><span>Google Analytics</span><b class="apx-off">Not connected</b><small>Not set up in Bright Clean</small></li><li><span>Bright Clean CRM</span><b class="apx-ok">Connected</b><small>Last lead: ${latestLead?esc(latestLead.date):'—'}</small></li>`;
+  const kpis=[
+    ['Requests, 30 days',ins.leads30,'vs '+ins.prior30+' prior 30 days'],
+    ['Campaign spend, 30 days',money(sumSpend),'Imported provider spend'],
+    ['Campaign leads',attribLeads,'First touch from a tracked campaign'],
+    ['Cost per lead',cpl,'Spend ÷ attributed leads'],
+    ['Search Console clicks',isOn('search_console')?'See Search Console tab':'Not connected','Read on request from Google'],
+    ['ROAS','Not reconciled','Needs revenue matched to campaign leads']
+  ].map(([l,v,s])=>`<div class="apx-kpi"><span>${l}</span><b>${esc(String(v))}</b><small>${esc(s)}</small></div>`).join('');
+  const stageBtns=[['1','Learn','learning'],['2','Understand','performance'],['3','Recommend','recommendations'],['4','Generate','briefs'],['5','Deploy','briefs'],['6','Improve','history']].map(([n,t,tab],i)=>`<button type="button" class="apx-stage" data-ap-stage="${tab}"><span>${n}</span><b>${t}</b><small>${esc(steps[i][2])}</small></button>`).join('');
+  return `<style>
+.apx{display:grid;gap:10px;min-width:0}
+.apx-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.apx-head p{margin:0;color:#718096;font-size:13px}
+.apx-stages{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;padding:7px;background:#fff;border:1px solid #E0E7F1;border-radius:13px}
+.apx-stage{min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:9px;background:#F4F5FF;border:1px solid transparent;border-radius:10px;text-align:left;cursor:pointer}
+.apx-stage span{color:#773BE8;font-weight:800;font-size:12px}
+.apx-stage b{font-size:12px;color:#14213A}
+.apx-stage small{color:#718096;font-size:11px;overflow-wrap:anywhere}
+.apx-kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}
+.apx-kpi,.apx-panel{min-width:0;background:#fff;border:1px solid #E0E7F1;border-radius:12px;padding:10px;box-shadow:0 2px 5px rgba(25,48,84,.05);overflow:hidden}
+.apx-kpi{height:80px;display:flex;flex-direction:column;justify-content:space-between}
+.apx-kpi span{font-size:11px;font-weight:600;color:#607596}
+.apx-kpi b{font-size:20px;font-weight:800;color:#14213A;overflow-wrap:anywhere}
+.apx-kpi small{font-size:10px;color:#718096;overflow-wrap:anywhere}
+.apx-grid{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1.05fr) minmax(0,1fr);grid-template-rows:260px 190px;gap:10px}
+.apx-grid>.apx-panel{min-height:0;overflow:auto}
+.apx-p1{grid-column:1;grid-row:1}.apx-p2{grid-column:2;grid-row:1}.apx-p3{grid-column:3;grid-row:1/3}.apx-p4{grid-column:1;grid-row:2}.apx-p5{grid-column:2;grid-row:2}
+.apx-bottom{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1.05fr) minmax(0,1fr);gap:10px}
+.apx-bottom>.apx-panel{min-height:178px}
+.apx-panel h3{margin:0 0 2px;font-size:14px;font-weight:700;color:#14213A}
+.apx-panel>p{margin:0 0 8px;font-size:11px;color:#718096}
+.apx-muted{color:#718096;font-size:12px}
+.apx-tabs{display:flex;gap:4px;margin-bottom:8px;flex-wrap:wrap}
+.apx-tabs button{border:0;border-radius:16px;padding:5px 10px;background:#EEF3FB;font-size:11px;font-weight:700;color:#38536a;cursor:pointer}
+.apx-tabs button.on{background:#1765E8;color:#fff}
+.apx-item{display:grid;gap:2px;padding:8px 0;border-top:1px solid #EEF2F7;min-width:0}
+.apx-item span,.apx-item em{font-size:11px;color:#718096;font-style:normal;overflow-wrap:anywhere}
+.apx-item button{justify-self:start;margin-top:4px}
+.apx-row{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:6px 0;border-top:1px solid #EEF2F7;min-width:0}
+.apx-row div{min-width:0}.apx-row span{display:block;font-size:11px;color:#718096;overflow-wrap:anywhere}
+.apx-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.apx-card{background:#F7F9FD;border-radius:10px;padding:8px;min-width:0}
+.apx-card span{display:block;font-size:10px;color:#607596;font-weight:600}
+.apx-card b{font-size:12px;color:#14213A;overflow-wrap:anywhere}
+.apx-list{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.apx-list li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;font-size:12px;min-width:0}
+.apx-list li small{grid-column:1/-1;color:#718096;font-size:10px;overflow-wrap:anywhere}
+.apx-ok{color:#16A36A}.apx-off{color:#718096}
+.apx-table{width:100%;border-collapse:collapse;font-size:11px}
+.apx-table th{text-align:left;color:#607596;font-size:10px;font-weight:700;padding:4px}
+.apx-table td{padding:4px;border-top:1px solid #EEF2F7;overflow-wrap:anywhere}
+@media (max-width:1250px){.apx-stages{grid-template-columns:repeat(3,minmax(0,1fr))}.apx-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}.apx-grid,.apx-bottom{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:auto}.apx-grid>.apx-panel{grid-column:auto!important;grid-row:auto!important;min-height:180px}.apx-p3{grid-column:1/-1!important}.apx-bottom>.apx-panel{min-height:0}}
+@media (max-width:800px){.apx-stages{grid-template-columns:repeat(2,minmax(0,1fr))}.apx-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.apx-grid,.apx-bottom{grid-template-columns:1fr}}
+</style>
+<div class="apx">
+  <div class="apx-head"><div><span style="font-size:9px;font-weight:800;letter-spacing:1.2px;color:#607596">BRIGHT CLEAN · AI MARKETING AUTOPILOT</span><p>Learns from campaigns, analyzes results, recommends improvements and generates campaign briefs for AI Studio.</p></div><div class="row-actions"><button type="button" class="button" data-ap-stage="briefs">Open AI Studio</button><a class="button" href="/admin#leads">Open Lead Portal</a></div></div>
+  <div class="apx-stages">${stageBtns}</div>
+  <div class="apx-kpis">${kpis}</div>
+  <div class="apx-grid">
+    <section class="apx-panel apx-p1"><h3>Campaign Performance &amp; Trend</h3><p>Requests (blue) and spend (green), last 30 days. Each line uses its own scale. Revenue is not reconciled yet.</p>${chart}<div style="display:flex;justify-content:space-between;font-size:10px;color:#718096"><span>${esc(ins.daily[0]?ins.daily[0].date:'')}</span><span>${esc(ins.daily.length?ins.daily[ins.daily.length-1].date:'')}</span></div></section>
+    <section class="apx-panel apx-p2"><h3>Campaign Results</h3><p>Attributed leads and cost per lead. ROAS needs matched revenue.</p>${ins.campaigns.length?`<table class="apx-table"><thead><tr><th>Campaign</th><th>Channel</th><th>Leads</th><th>CPL</th></tr></thead><tbody>${campRows}</tbody></table>`:'<p class="apx-muted">No campaigns recorded yet.</p>'}</section>
+    <section class="apx-panel apx-p3"><h3>AI Campaign Analyst</h3><p>Every finding names its evidence and whether approval is needed.</p>
+      <div class="apx-tabs" role="tablist"><button type="button" class="on" data-analyst="findings">Findings (${ins.opportunities.length})</button><button type="button" data-analyst="opps">Opportunities</button><button type="button" data-analyst="next">Next Actions</button></div>
+      <div data-pane="findings">${findings}</div><div data-pane="opps" hidden>${oppsList}</div><div data-pane="next" hidden>${nextActions}</div></section>
+    <section class="apx-panel apx-p4"><h3>Campaign Learning Insights</h3><p>What the stored records show so far.</p><div class="apx-cards">${insightCards}</div></section>
+    <section class="apx-panel apx-p5"><h3>Recommended Campaigns</h3><p>Proposed campaign, reason and a button that sends the full brief to AI Studio.</p>${recs}</section>
+  </div>
+  <div class="apx-bottom">
+    <section class="apx-panel"><h3>Campaign Generation &amp; Deployment</h3><p>Brief to live campaign. Nothing deploys without owner approval.</p><ol class="apx-list" style="list-style:decimal;padding-left:18px">${steps4.map(([n,t,v])=>`<li><span>${t}</span><small>${esc(v)}</small></li>`).join('')}</ol></section>
+    <section class="apx-panel"><h3>Optimization Learning Loop</h3><p>Records only. No optimization score is calculated.</p><ul class="apx-list">${loop}</ul></section>
+    <section class="apx-panel"><h3>Data &amp; Integration Health</h3><p>Connection status and last successful sync.</p><ul class="apx-list">${health}</ul></section>
+  </div>
+</div>`;
+}
 function autopilot(){return Promise.all([api('/autopilot/overview'),api('/autopilot/insights'),api('/autopilot/briefs')]).then(([d,ins,br])=>{
   const ctrl=d.controls||{},tasks=d.tasks||[],open=tasks.filter(x=>['queued','running'].includes(x.status));
   const briefs=br.briefs||[];const conns=d.connections||[];
@@ -327,7 +434,7 @@ function autopilot(){return Promise.all([api('/autopilot/overview'),api('/autopi
   const kpis=`<div class="kpis">${kpi('◎','Requests, last 30 days',ins.leads30,delta(ins.leads30,ins.prior30),TINTS[0])}${kpi('$','Campaign spend, last 30 days',money(sumSpend),'From imported provider spend',TINTS[1])}${kpi('✓','Campaign-attributed leads',attribLeads,'First touch from a tracked campaign',TINTS[2])}${kpi('⌁','Unattributed leads',ins.unattributed,'Need a source',TINTS[3])}${kpi('⌖','Active service areas',ins.areas.length,`${pageCount} with a location page`,TINTS[4])}${kpi('✧','Open autopilot tasks',open.length,'Review queue',TINTS[5])}</div>`;
   const healthRows=['google_ads','meta_ads','search_console','google_business_profile'].map(p=>{const c=cc(p);const lbl={google_ads:'Google Ads',meta_ads:'Meta Ads',search_console:'Search Console',google_business_profile:'Business Profile'}[p];return `<div class="rec"><div style="min-width:0"><strong>${lbl}</strong><span>${c&&c.status==='connected'?'Connected':'Not connected'}</span></div>${status(c&&c.status==='connected'?'connected':'not connected')}</div>`;}).join('');
   const roiNote=notice('<strong>ROI is not shown yet.</strong> Revenue is not yet matched to campaign leads, so return on spend is left out rather than estimated.','warning');
-  const overviewBody=`${stepCards}${kpis}<div class="screen-grid" style="margin-top:14px"><div class="stack">${panel('Top opportunities','Each one is built from stored requests, campaigns and service areas. Generate a brief to hand it to AI Studio.',oppList)}${panel('Campaign results','Tracked campaigns, last 30 days.',table(['Campaign','Channel','Spend, 30 days','Attributed leads'],ins.campaigns.map(c=>`<tr><td><span class="primary-cell">${esc(c.name)}</span></td><td>${esc(c.channel)}</td><td>${money(c.spend30)}</td><td>${c.leads}</td></tr>`).join(''),'No campaigns recorded yet.'))}</div><div class="stack">${panel('Data and integration health','Sources feeding autopilot.',healthRows)}${panel('Execution controls',"What autopilot is allowed to do.",`<p class="muted" style="margin:0">${esc(ctrl.note||'')}</p>`)}${roiNote}</div></div>`;
+  const overviewBody=apOverviewSpec({ins,ctrl,open,briefs,conns,sumSpend,attribLeads,steps});
   const learningBody=`<div class="screen-grid"><div class="stack">${panel('Requests by service','Last 30 days compared with the 30 days before.',table(['Service','Last 30 days','Prior 30 days','Change'],ins.byService.map(s=>`<tr><td>${esc(s.svc)}</td><td>${s.recent}</td><td>${s.prior}</td><td>${s.recent-s.prior>0?'+':''}${s.recent-s.prior}</td></tr>`).join(''),'No requests with a service recorded yet.'))}</div><div class="stack">${panel('Requests by service area','Matched by the area name, ZIP codes or cities in each request address.',table(['Area','Last 30 days','Prior 30 days','Location page'],ins.areas.map(a=>`<tr><td>${esc(a.name)}</td><td>${a.leads30}</td><td>${a.prior30}</td><td>${a.page?esc(a.page):'<span class="muted">None</span>'}</td></tr>`).join(''),'No active service areas yet.'))}</div></div>`;
   const perfBody=`${roiNote}${panel('Campaign performance','Spend is imported from the provider. Cost per lead uses attributed leads only.',table(['Campaign','Channel','Status','Spend, 30 days','Attributed leads','Cost per lead','Revenue'],ins.campaigns.map(c=>`<tr><td><span class="primary-cell">${esc(c.name)}</span></td><td>${esc(c.channel)}</td><td>${status(c.status)}</td><td>${money(c.spend30)}</td><td>${c.leads}</td><td>${c.leads?money(Number(c.spend30)/c.leads):'<span class="muted">No leads</span>'}</td><td><span class="muted">Not reconciled</span></td></tr>`).join(''),'No campaigns recorded yet.'))}`;
   const taskRows=tasks.map(x=>{const p=x.payload||{};return `<tr><td><strong>${esc(p.title||x.job_type)}</strong><br><span class="muted">${esc(p.description||'')}</span></td><td>${status(p.priority||'medium')}</td><td>${status(x.status)}</td><td>${fmtWhen(x.created_at)}</td><td>${['queued','running'].includes(x.status)?`<button class="button-small" data-auto-action="complete" data-id="${x.id}">Complete</button> <button class="button-small" data-auto-action="dismiss" data-id="${x.id}">Dismiss</button>`:'—'}</td></tr>`;}).join('');
@@ -338,6 +445,8 @@ function autopilot(){return Promise.all([api('/autopilot/overview'),api('/autopi
   const tabBar=`<div class="chips" style="margin:6px 0 14px">${AP_TABS.map(([k,t])=>`<button type="button" class="chip${apTab===k?' active':''}" data-ap-tab="${k}" aria-pressed="${apTab===k}">${t}</button>`).join('')}</div>`;
   view.innerHTML=`<div class="notice info"><strong>Supervised autopilot.</strong> It learns from stored campaign and lead records, recommends work, and saves briefs. It does not publish, send, change ad accounts or spend money.</div>${tabBar}<div style="min-width:0">${bodies[apTab]||bodies.overview}</div>`;
   view.querySelectorAll('[data-ap-tab]').forEach(b=>b.addEventListener('click',()=>{apTab=b.dataset.apTab;autopilot();}));
+  view.querySelectorAll('[data-ap-stage]').forEach(b=>b.addEventListener('click',()=>{apTab=b.dataset.apStage;autopilot();}));
+  view.querySelectorAll('[data-analyst]').forEach(b=>b.addEventListener('click',()=>{view.querySelectorAll('[data-analyst]').forEach(x=>x.classList.toggle('on',x===b));view.querySelectorAll('[data-pane]').forEach(p=>{p.hidden=p.dataset.pane!==b.dataset.analyst;});}));
   view.querySelectorAll('[data-brief]').forEach(b=>b.addEventListener('click',()=>{b.disabled=true;api('/autopilot/briefs',{method:'POST',body:{key:b.dataset.brief}}).then(r=>{toast('Brief saved');apTab='briefs';autopilot();}).catch(err=>{toast(err.message);b.disabled=false;});}));
   view.querySelectorAll('[data-open-brief]').forEach(b=>b.addEventListener('click',()=>{studioBriefId=Number(b.dataset.openBrief);screen='studio';render();}));
   const rb=$('#runAutopilot');if(rb)rb.addEventListener('click',e=>{e.currentTarget.disabled=true;e.currentTarget.textContent='Analyzing…';api('/autopilot/run',{method:'POST',body:{}}).then(r=>{toast(`${r.tasks_created} new task(s) added to the queue`);autopilot();}).catch(err=>{toast(err.message);e.currentTarget.disabled=false;e.currentTarget.textContent='Run AI operations review';});});
