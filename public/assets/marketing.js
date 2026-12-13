@@ -33,7 +33,7 @@ const soon=label=>`<button type="button" class="button button-secondary" disable
 const notConnected=what=>notice(`<strong>Not connected:</strong> ${esc(what)} is not built in this release, so nothing is shown here.`,'warning');
 const dayKey=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 const fmtWhen=v=>{if(!v)return NA;const d=new Date(v);return Number.isNaN(d.getTime())?esc(String(v)):d.toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});};
-const kpi=(icon,label,value,note,tint)=>`<div class="kpi"><div class="kpi-icon" style="color:${tint[0]};background:${tint[1]}">${icon}</div><div class="kpi-body"><span>${esc(label)}</span><b>${typeof value==='string'&&value.startsWith('<')?value:esc(value)}</b><small>${esc(note)}</small></div></div>`;
+const kpi=(icon,label,value,note,tint,prov='')=>`<div class="kpi"><div class="kpi-icon" style="color:${tint[0]};background:${tint[1]}">${icon}</div><div class="kpi-body"><span>${esc(label)}</span><b>${typeof value==='string'&&value.startsWith('<')?value:esc(value)}</b><small>${esc(note)}</small>${prov}</div></div>`;
 const TINTS=[['#2563eb','#e8f0ff'],['#059669','#e7f8ef'],['#7c3aed','#f1e9ff'],['#ea580c','#fff0e6'],['#0d9488','#e3f7f4'],['#4f46e5','#eceafe']];
 
 let ovDays=30;
@@ -66,7 +66,7 @@ function dashboard(){return Promise.all([api('/summary'),api('/campaigns?limit=2
   const camps=allCamps.filter(c=>(!ovChan||c.channel===ovChan)&&(!ovService||c.service_label===ovService)&&(!ovPlace||campPlaces(c).some(p=>cityOf(p)===cityOf(ovPlace))));
 
   // KPI tiles open the record they come from.
-  const tile=(label,value,note,go)=>`<article class="card kpi-card${go?' clickable':''}"${go?` data-ov-go="${go}" role="button" tabindex="0"`:''}><span class="kpi-label">${label}</span><strong class="kpi-value">${value}</strong><span class="kpi-note">${esc(note)}</span></article>`;
+  const tile=(label,value,note,go,prov='')=>`<article class="card kpi-card${go?' clickable':''}"${go?` data-ov-go="${go}" role="button" tabindex="0"`:''}><span class="kpi-label">${label}</span><strong class="kpi-value">${value}</strong><span class="kpi-note">${esc(note)}</span>${prov}</article>`;
   const adNote=adsOn?'Not imported yet':'Ad platforms not connected';
   const kpis=`<div class="mkt-kpis">${tile('Impressions',h.impressions==null?NA:Number(h.impressions).toLocaleString('en-US'),h.impressions==null?adNote:'Google Ads · '+period,'campaigns',PV(period,'Google Ads','google_ads'))}${tile('Reach',NA,adNote,'',PV(period,'Not available','reach_source'))}${tile('Ad clicks',h.ad_clicks==null?NA:Number(h.ad_clicks).toLocaleString('en-US'),h.ad_clicks==null?adNote:'Google Ads · '+period,'campaigns',PV(period,'Google Ads','google_ads'))}${tile('Website visits',NA,'Web analytics not connected','',PV(period,'Web analytics','web_analytics'))}${tile('Leads',h.leads_generated==null?NA:h.leads_generated,'Lead Portal · '+period,'attribution',PV(period,'Lead Portal',null))}${tile('Cost per lead',h.cost_per_lead==null?NA:money(h.cost_per_lead),'Spend ÷ campaign-attributed leads · '+period,'roi',PV(period,'Imported spend ÷ CRM leads','google_ads'))}</div>`;
 

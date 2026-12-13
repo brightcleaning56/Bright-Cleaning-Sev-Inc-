@@ -9,6 +9,7 @@ const checks = [
   ['table has a Services and cities column', /'Services and cities'/.test(src)],
   ['each row has a Cities and Services input', /id="cty-\$\{a\.id\}"/.test(src) && /id="svc-\$\{a\.id\}"/.test(src)],
   ['PV provenance helper is defined (used by 43 metric tiles)', /function PV\(/.test(src)],
+  ['kpi and tile helpers render the provenance argument', /const kpi=\(icon,label,value,note,tint,prov=''\)=>/.test(src) && /prov=''\)=>/.test(src.split('\n').find(l=>/const tile=/.test(l))||'') && /\${prov}<\/article>/.test(src)],
   ['save action patches cities and services', /data-svc-save/.test(src) && /body:\{services:sv,cities:ct\}/.test(src)],
 ];
 let failed = 0;
