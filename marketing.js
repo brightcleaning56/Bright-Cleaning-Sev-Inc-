@@ -332,7 +332,9 @@ function mount(app, ctx) {
     let unplaced = 0;
     for (const l of leads) {
       const text = String(l.address || '');
-      const zip = (text.match(/\b(\d{5})\b/) || [])[1] || '';
+      // A ZIP trails the address; a leading 5-digit number is a street number, so take the last one.
+      const fives = text.match(/\b\d{5}\b/g) || [];
+      const zip = fives.length ? fives[fives.length - 1] : '';
       const hit = cityRes.find(([, re]) => re.test(text));
       const city = hit ? hit[0] : '';
       if (!zip && !city) { unplaced++; continue; }
