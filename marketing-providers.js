@@ -187,6 +187,52 @@ function googleCreatePlan(campaign, { budgetAmount, customerId, maxDailyBudget }
   };
 }
 
+// Google Ads build plan for an existing paused campaign: one ad group, one responsive search ad, phrase-match keywords and
+// campaign negatives. Every object is created PAUSED (keywords and ad included). Nothing here enables anything.
+const RSA_HEADLINE_MAX = 30, RSA_DESCRIPTION_MAX = 90;
+function googleBuildPlan(campaign, { customerId, campaignGoogleId, finalUrl, headlines = [], descriptions = [], keywords = [], negatives = [] }) {
+  if (!campaignGoogleId) return { error: 'This campaign is not created in Google Ads yet.' };
+  if (!customerId) return { error: 'Choose the Google Ads account first.' };
+  let url = null; try { url = new URL(String(finalUrl || '')); } catch { url = null; }
+  if (!url || url.protocol !== 'https:') return { error: 'Give the landing page as an https link.' };
+  const hl = headlines.map(h => String(h || '').trim()).filter(Boolean);
+  const ds = descriptions.map(d => String(d || '').trim()).filter(Boolean);
+  if (hl.length < 3 || hl.length > 15) return { error: 'A responsive search ad needs 3 to 15 headlines.' };
+  if (ds.length < 2 || ds.length > 4) return { error: 'A responsive search ad needs 2 to 4 descriptions.' };
+  const longH = hl.filter(h => h.length > RSA_HEADLINE_MAX);
+  if (longH.length) return { error: `These headlines are over ${RSA_HEADLINE_MAX} characters: ${longH.join(' | ')}` };
+  const longD = ds.filter(d => d.length > RSA_DESCRIPTION_MAX);
+  if (longD.length) return { error: `These descriptions are over ${RSA_DESCRIPTION_MAX} characters: ${longD.join(' | ')}` };
+  const kws = [...new Set(keywords.map(k => String(k || '').trim().toLowerCase()).filter(Boolean))];
+  if (!kws.length) return { error: 'Add the approved keywords.' };
+  const negs = [...new Set(negatives.map(k => String(k || '').trim().toLowerCase()).filter(Boolean))];
+  const cust = `customers/${customerId}`;
+  const campRes = `${cust}/campaigns/${campaignGoogleId}`;
+  const tag = ` [BC-${campaign.id}]`;
+  const agName = String(campaign.name || 'Bright Clean campaign').trim().slice(0, 160) + ' ad group' + tag;
+  const steps = [
+    { name: 'ad group', path: `${cust}/adGroups:mutate`,
+      body: () => ({ operations: [{ create: { name: agName, campaign: campRes, status: 'PAUSED', type: 'SEARCH_STANDARD' } }] }) },
+    { name: 'responsive search ad', path: `${cust}/adGroupAds:mutate`,
+      body: (ctx) => ({ operations: [{ create: { adGroup: ctx.adGroup, status: 'PAUSED', ad: {
+        finalUrls: [url.href],
+        responsiveSearchAd: { headlines: hl.map(text => ({ text })), descriptions: ds.map(text => ({ text })) },
+      } } }] }) },
+    { name: 'keywords (phrase match)', path: `${cust}/adGroupCriteria:mutate`,
+      body: (ctx) => ({ operations: kws.map(text => ({ create: { adGroup: ctx.adGroup, status: 'PAUSED', keyword: { text, matchType: 'PHRASE' } } })) }) },
+    { name: 'negative keywords', path: `${cust}/campaignCriteria:mutate`,
+      body: () => ({ operations: negs.map(text => ({ create: { campaign: campRes, negative: true, keyword: { text, matchType: 'PHRASE' } } })) }) },
+  ];
+  return {
+    steps, finalUrl: url.href,
+    summary: {
+      campaign: campaign.name, ad_group: agName, status: 'PAUSED', final_url: url.href,
+      headlines: hl, descriptions: ds, keywords_phrase: kws, negatives_phrase: negs,
+      creates: ['ad group (paused)', 'responsive search ad (paused)', `${kws.length} keywords, phrase match (paused)`, `${negs.length} negative keywords`],
+    },
+  };
+}
+
 function applyGoogleAds(db, { campaigns = [], metrics = [], accountId = null, batch, at }) {
   const STATUS = { ENABLED: 'active', PAUSED: 'paused', REMOVED: 'archived' };
   const find = db.prepare("SELECT id FROM marketing_campaigns WHERE provider='google_ads' AND provider_campaign_id=?");
@@ -843,6 +889,44 @@ function mountProviders(app, ctx) {
     } catch (e) { res.status(e.code === 'AI_OFF' ? 503 : 502).json({ error: e.message }); }
   });
 
+  // Owner only (server.js route list). Builds the ad group, responsive search ad, keywords and negatives inside the paused campaign.
+  // dry_run returns the plan and sends nothing. A live run also needs confirm set to the exact campaign name.
+  app.post('/api/admin/marketing/providers/google_ads/campaigns/:id/build-paused', auth, async (req, res) => {
+    const id = Number(req.params.id);
+    const c = Number.isInteger(id) && id > 0 ? db.prepare('SELECT * FROM marketing_campaigns WHERE id=?').get(id) : null;
+    if (!c) return res.status(404).json({ error: 'Campaign not found' });
+    if (c.approval_status !== 'approved') return res.status(409).json({ error: 'Approve this campaign first.' });
+    if (!c.provider_campaign_id) return res.status(409).json({ error: 'Create the paused campaign in Google Ads first.' });
+    const conn = row('google_ads');
+    if (!conn || conn.status !== 'connected' || !conn.account_external_id) return res.status(409).json({ error: 'Connect and choose the Google Ads account first.' });
+    const b = req.body || {};
+    const list = v => (Array.isArray(v) ? v : []);
+    const plan = googleBuildPlan(c, { customerId: conn.account_external_id, campaignGoogleId: c.provider_campaign_id, finalUrl: b.final_url,
+      headlines: list(b.headlines), descriptions: list(b.descriptions), keywords: list(b.keywords), negatives: list(b.negatives) });
+    if (plan.error) return res.status(409).json({ error: plan.error });
+    if (b.dry_run) return res.json({ dry_run: true, sent_to_google: false, will_create: plan.summary });
+    if (b.confirm !== c.name) return res.status(409).json({ error: 'To create this live, send confirm with the exact campaign name.' });
+    const done = [];
+    try {
+      let token = open(conn.token_ciphertext); if (!token) return res.status(409).json({ error: 'Stored token could not be read. Disconnect and connect again.' });
+      token = await freshGoogleToken('google_ads', token);
+      const headers = { ...googleHeaders(creds('google_ads'), token), 'Content-Type': 'application/json' };
+      const ctx = {};
+      for (const st of plan.steps) {
+        const r = await call(`${PROVIDERS.google_ads.api()}/${st.path}`, { method: 'POST', headers, body: JSON.stringify(st.body(ctx)) });
+        if (st.name === 'ad group') {
+          ctx.adGroup = r && r.results && r.results[0] && r.results[0].resourceName;
+          if (!ctx.adGroup) throw new Error('Google did not return an ad group.');
+        }
+        done.push(st.name);
+      }
+      audit(req, 'built paused in Google Ads', 'campaign', id, { steps: done, ad_group: ctx.adGroup });
+      res.json({ ok: true, status: 'PAUSED', done, ad_group: ctx.adGroup, note: 'Everything was created paused. Nothing is enabled.' });
+    } catch (e) {
+      res.status(502).json({ error: 'Google Ads stopped during the build: ' + e.message, completed_steps: done, note: 'Completed steps are paused. Check the campaign in Google Ads before retrying.' });
+    }
+  });
+
   app.post('/api/admin/marketing/providers/:p/sync', auth, async (req, res) => {
     const p = req.params.p; if (!isProvider(p)) return res.status(404).json({ error: 'Unknown provider' });
     try {
@@ -860,6 +944,7 @@ module.exports = mountProviders;
 module.exports.PROVIDERS = PROVIDERS;
 module.exports.applyGoogleAds = applyGoogleAds;
 module.exports.googleCreatePlan = googleCreatePlan;
+module.exports.googleBuildPlan = googleBuildPlan;
 module.exports.googlePerformance = googlePerformance;
 module.exports.googleBudgetPlan = googleBudgetPlan;
 module.exports.classifySearchTerms = classifySearchTerms;
