@@ -391,7 +391,7 @@ function mount(app, ctx) {
     const p = page(req.query);
     const total = db.prepare('SELECT COUNT(*) n FROM marketing_campaigns').get().n;
     const rows = db.prepare(`SELECT c.*, (SELECT COUNT(DISTINCT a.lead_id) FROM marketing_attribution a WHERE a.first_campaign_id=c.id) attributed_leads,
-      (SELECT COALESCE(SUM(s.amount),0) FROM marketing_spend s WHERE s.campaign_id=c.id) spend
+      (SELECT SUM(s.amount) FROM marketing_spend s WHERE s.campaign_id=c.id) spend
       FROM marketing_campaigns c ORDER BY c.id DESC LIMIT ? OFFSET ?`).all(p.limit, p.offset);
     res.json({ campaigns: rows, total, limit: p.limit, offset: p.offset });
   }));
