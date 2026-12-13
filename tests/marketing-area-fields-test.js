@@ -8,6 +8,7 @@ const checks = [
   ['create submits cities and services', /cities:f\.get\('cities'\),services:f\.get\('services'\)/.test(src)],
   ['table has a Services and cities column', /'Services and cities'/.test(src)],
   ['each row has a Cities and Services input', /id="cty-\$\{a\.id\}"/.test(src) && /id="svc-\$\{a\.id\}"/.test(src)],
+  ['PV provenance helper is defined (used by 43 metric tiles)', /function PV\(/.test(src)],
   ['save action patches cities and services', /data-svc-save/.test(src) && /body:\{services:sv,cities:ct\}/.test(src)],
 ];
 let failed = 0;
