@@ -282,9 +282,13 @@ function inProcess() {
       return '0 connections';
     });
     await check('Marketing page is served only to signed-in admins', async () => {
-      const anon = await fetch(B + '/admin/marketing');
-      assert(anon.status === 401, 'anonymous got ' + anon.status);
-      return '401 when signed out';
+      // Signed out: no page. A browser visit is sent to the admin sign-in page; an API-style request gets 401.
+      const anon = await fetch(B + '/admin/marketing', { redirect: 'manual' });
+      assert(anon.status === 302 || anon.status === 401, 'anonymous got ' + anon.status);
+      if (anon.status === 302) assert(anon.headers.get('location') === '/admin/', 'signed-out visit should go to /admin/, got ' + anon.headers.get('location'));
+      const body = await anon.text();
+      assert(!/<html|marketing/i.test(body), 'signed-out visit must not show the marketing page');
+      return 'no page when signed out (' + anon.status + ')';
     });
     await check('Marketing UI file is not a public static file', async () => {
       const r = await fetch(B + '/admin-private/marketing.html');

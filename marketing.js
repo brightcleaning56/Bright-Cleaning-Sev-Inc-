@@ -318,7 +318,13 @@ function mount(app, ctx) {
   require('./marketing-location-pages')(app, { db, auth, handle, clean, isOwner, audit });
 
   // The page shell is served only to signed-in admins. Its data comes from the API above, which is also signed-in only.
-  app.get('/admin/marketing', auth, (req, res) => res.sendFile(path.join(__dirname, 'admin-private', 'marketing.html')));
+  // A signed-out browser visit goes to the admin sign-in page, not a raw JSON error. The check itself is the same auth.
+  const pageAuth = (req, res, next) => {
+    const r = Object.create(res);
+    r.status = () => ({ json: () => res.redirect('/admin/') });
+    return auth(req, r, next);
+  };
+  app.get('/admin/marketing', pageAuth, (req, res) => res.sendFile(path.join(__dirname, 'admin-private', 'marketing.html')));
   // Marketing Intelligence: only figures we can measure now. Impressions, reach, visits and ad clicks need the ad
   // platforms or web analytics, so they stay null until those are connected. Places come from the free-text lead
   // address: a 5-digit ZIP, or a city named in a recorded service area.
