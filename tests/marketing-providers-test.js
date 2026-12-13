@@ -39,6 +39,7 @@ function mockProvider() {
         if (!req.headers['developer-token']) return json(401, { error: { message: 'developer token missing' } });
         if (/customer_client/.test(JSON.parse(body).query)) return json(200, [{ results: [{ customerClient: { id: '5550001111', descriptiveName: 'Bright Clean Client', manager: false } }, { customerClient: { id: '1234567890', descriptiveName: 'Test Client', manager: false } }] }]);
         if (/descriptive_name/.test(JSON.parse(body).query)) return json(200, [{ results: [{ customer: { id: '1234567890', descriptiveName: 'Test Client', manager: true } }] }]);
+        if (/FROM campaign/.test(JSON.parse(body).query) && !/cost_micros/.test(JSON.parse(body).query)) return json(200, [{ results: [{ campaign: { id: '111', name: 'Des Moines Search', status: 'ENABLED' } }] }]);
         if (!/cost_micros/.test(JSON.parse(body).query)) return json(400, { error: { message: 'bad query' } });
         return json(200, [{ results: [
           { campaign: { id: '111' }, segments: { date: '2026-11-20' }, metrics: { costMicros: '42500000' } },

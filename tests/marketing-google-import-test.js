@@ -19,7 +19,7 @@ check('new Google campaigns are created with mapped status and metrics stored', 
     campaigns: [{ id: '111', name: 'Des Moines Search', status: 'ENABLED' }, { id: '222', name: 'Old Promo', status: 'PAUSED' }],
     metrics: [{ campaign: '111', date: '2027-01-10', cost: 12.345, impressions: 500, clicks: 20, conversions: 2 }, { campaign: '999', date: '2027-01-10', cost: 5, impressions: 1, clicks: 1, conversions: 0 }],
     accountId: '4628114894', batch: 'b1', at: '2027-01-11T00:00:00Z' });
-  assert(r.campaigns_created === 2 && r.rows_written === 1 && r.metric_campaigns_unmatched === 1, 'counts ' + JSON.stringify(r));
+  assert(r.campaigns_created === 2 && r.rows_written === 1 && r.provider_campaigns_not_linked === 1, 'counts ' + JSON.stringify(r));
   const c1 = db.prepare("SELECT name, status, provider_account_id FROM marketing_campaigns WHERE provider_campaign_id='111'").get();
   assert(c1.name === 'Des Moines Search' && c1.status === 'active' && c1.provider_account_id === '4628114894', 'campaign 111 wrong ' + JSON.stringify(c1));
   assert(db.prepare("SELECT status FROM marketing_campaigns WHERE provider_campaign_id='222'").get().status === 'paused', 'PAUSED should map to paused');

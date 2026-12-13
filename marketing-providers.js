@@ -81,7 +81,7 @@ function applyGoogleAds(db, { campaigns = [], metrics = [], accountId = null, ba
       written++;
     }
   })();
-  return { campaigns_created: created, campaigns_updated: updated, rows_written: written, metric_campaigns_unmatched: unmatched.size };
+  return { campaigns_created: created, campaigns_updated: updated, rows_written: written, provider_campaigns_not_linked: unmatched.size };
 }
 
 function mountProviders(app, ctx) {
