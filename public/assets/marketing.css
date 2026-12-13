@@ -63,7 +63,7 @@ tr.selected td{background:#eef5ff}
 .mkt-ov .card h3{font-size:14px;font-weight:700;margin:0;color:#14213a}
 .mkt-ov .card p{font-size:10px;color:#748198;margin:2px 0 8px}
 .mkt-kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px}
-.mkt-kpis .kpi-card{min-height:92px;display:flex;flex-direction:column;gap:2px}
+.mkt-kpis .kpi-card{height:92px;display:flex;flex-direction:column;gap:2px;overflow:hidden}
 .mkt-kpis .kpi-label{font-size:11px;font-weight:600;color:#14213a}
 .mkt-kpis .kpi-value{font-size:24px;font-weight:800;color:#14213a;line-height:1.1}
 .mkt-kpis .kpi-note{font-size:10px;color:#748198}
@@ -77,7 +77,7 @@ tr.selected td{background:#eef5ff}
 .mkt-ov .map-container span{font-size:10px;color:#748198}
 .mkt-ov .unavail{font-size:11px;color:#748198;background:#f4f7fc;border-radius:9px;padding:12px}
 .mkt-bottom{display:grid;grid-template-columns:1.2fr 1fr 1.05fr 1.05fr;gap:10px}
-.mkt-bottom .card{min-height:240px}
+.mkt-bottom .card{height:240px;overflow:auto}
 .mkt-ov table th{font-size:9px;padding:9px 7px}
 .mkt-ov table td{font-size:10px;padding:9px 7px}
 @media (max-width:1250px){.mkt-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}.mkt-analytics{grid-template-columns:1.5fr 1fr;grid-template-rows:auto}.mkt-analytics .ai{grid-column:1 / -1;grid-row:auto}.mkt-analytics .geo,.mkt-analytics .traffic,.mkt-analytics .trend,.mkt-analytics .campaign{grid-row:auto}.mkt-bottom{grid-template-columns:repeat(2,minmax(0,1fr))}}
