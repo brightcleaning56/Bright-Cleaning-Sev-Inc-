@@ -525,6 +525,8 @@ function mount(app, ctx) {
     const id = positiveId(req.params.id);
     const c = id && campaignOr404(id);
     if (!c) return res.status(404).json({ error: 'Campaign not found' });
+    // A campaign linked to Google Ads takes its status from Google. A local change would be overwritten by the next sync.
+    if (c.provider_campaign_id) return res.status(409).json({ error: 'This campaign is linked to Google Ads. Its status is set in Google Ads and shows here from the last sync.' });
     const next = (req.body || {}).status;
     if (!CAMPAIGN_STATUSES.includes(next)) return res.status(400).json({ error: 'Unsupported status' });
     if (next === 'active' && (c.approval_status !== 'approved' || !(c.budget_amount > 0))) {
