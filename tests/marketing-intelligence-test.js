@@ -84,6 +84,7 @@ const now = new Date().toISOString();
     const { routes } = setup();
     const r = await call(routes, KEY, { query: { days: '30' } });
     assert(r.body.headline.cost_per_lead === null, 'cost per lead should be null with no data');
+    assert(Array.isArray(r.body.services), 'services list missing');
     assert(r.body.geography.length === 0, 'no leads means no places');
   });
 

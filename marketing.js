@@ -351,6 +351,7 @@ function mount(app, ctx) {
         cost_per_lead: spend > 0 && campaignLeads > 0 ? Math.round((spend / campaignLeads) * 100) / 100 : null,
       },
       geography, total_leads: leads.length, unplaced_leads: unplaced,
+      services: db.prepare("SELECT service, COUNT(*) n FROM leads WHERE created_at >= ? AND service IS NOT NULL AND service <> '' GROUP BY service ORDER BY n DESC LIMIT 8").all(since).map(r => ({ service: r.service, leads: r.n })),
     });
   }));
 

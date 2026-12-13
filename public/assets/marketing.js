@@ -34,31 +34,61 @@ const TINTS=[['#2563eb','#e8f0ff'],['#059669','#e7f8ef'],['#7c3aed','#f1e9ff'],[
 
 function dashboard(){return Promise.all([api('/summary'),api('/campaigns?limit=200'),api('/connections').catch(()=>({connections:[]})),api('/intelligence').catch(()=>null)]).then(([s,cd,cn,intel])=>{
   mode.textContent='Connected to Bright Clean';mode.classList.add('live');
-  const conns=(cn.connections||[]).filter(c=>c.status==='connected');
-  const providerNames=conns.map(c=>c.provider==='google_ads'?'Google Ads':c.provider==='meta_ads'?'Meta Ads':chanName(c.provider));
-  const providerNote=conns.length?`${providerNames.join(', ')} connected. Spend is imported from provider sync.`:'Integrations are not connected. Figures below are live Bright Clean records; anything not yet connected shows —.';
-  const camps=cd.campaigns||[],crm=s.crm_leads,q=s.qualified_leads,un=s.unattributed_leads,pay=s.payments_recorded||{count:0,amount:0};
+  const conns=cn.connections||[];
+  const on=p=>conns.some(c=>c.provider===p&&c.status==='connected');
+  const adsOn=on('google_ads')||on('meta_ads');
+  const days=intel?intel.period_days:30;
+  const h=(intel&&intel.headline)||{};
+  const camps=cd.campaigns||[];
+  const crm=s.crm_leads,q=s.qualified_leads,un=s.unattributed_leads,pay=s.payments_recorded||{count:0,amount:0};
+  const providerNote=adsOn?`${[on('google_ads')&&'Google Ads',on('meta_ads')&&'Meta Ads'].filter(Boolean).join(', ')} connected. Spend is imported from provider sync.`:'No ad platform is connected. Figures show — until a source is connected. Nothing on this page is sample data.';
+  const tiles=`<div class="kpis">${kpi('◎','Impressions',NA,adsOn?'Not imported yet':'Ad platforms not connected',TINTS[0])}${kpi('◌','Reach',NA,adsOn?'Not imported yet':'Ad platforms not connected',TINTS[1])}${kpi('⇢','Ad clicks',NA,adsOn?'Not imported yet':'Ad platforms not connected',TINTS[3])}${kpi('↗','Website visits',NA,'Web analytics not connected',TINTS[2])}${kpi('✉','Leads generated',h.leads_generated==null?NA:h.leads_generated,`Lead Portal, last ${days} days`,TINTS[4])}${kpi('$','Cost per lead',h.cost_per_lead==null?NA:money(h.cost_per_lead),'Spend ÷ campaign-attributed leads',TINTS[0])}</div>`;
+  const totals=`<div class="kpis">${kpi('$','Campaign spend',money(s.spend),'Imported provider spend, not reconciled',TINTS[0])}${kpi('✓','Qualified leads',q==null?NA:q,'Status rule approved by owner',TINTS[2])}${kpi('▥','Payments recorded',money(pay.amount),`${pay.count} payment(s), not reconciled to invoices`,TINTS[5])}</div>`;
+
+  // Geographic performance: placed leads only. Reach, visits and cost by city need ad and analytics data.
+  const geo=intel?(intel.geography||[]):[];
+  const geoRows=geo.map(g=>`<tr><td>${esc(g.location)}</td><td>${Number(g.leads)}</td></tr>`).join('');
+  const geoPanel=panel('Geographic performance',`Leads by place, last ${days} days. Reach, visits and cost by city need ad and analytics data.`,table(['Location','Leads'],geoRows,'No lead addresses name a place yet.')+(intel&&intel.unplaced_leads?`<p class="muted">${intel.unplaced_leads} of ${intel.total_leads} leads have no recognizable place.</p>`:''));
+
+  // Traffic sources: a source appears only when its data is connected.
+  const src=(label,ok,note)=>`<div class="conn-row"><span>${esc(label)}</span><span class="muted">${ok?esc(note):'Not connected'}</span></div>`;
+  const trafficPanel=panel('Traffic sources','Each source appears when its data is connected.',`<div class="conn-list">${src('Google Ads',on('google_ads'),'Connected · spend imported')}${src('Meta Ads',on('meta_ads'),'Connected')}${src('Google organic search',on('search_console'),'Search Console connected · visits need analytics')}${src('Direct, referral and email',false,'')}</div>`);
+
+  // Campaign performance
   const counts={};camps.forEach(c=>{counts[c.channel]=(counts[c.channel]||0)+1;});
   const chips=[`<button type="button" class="chip on" data-chan="">All campaigns <b>${camps.length}</b></button>`].concat(Object.keys(counts).map(k=>`<button type="button" class="chip" data-chan="${esc(k)}">${esc(chanName(k))} <b>${counts[k]}</b></button>`)).join('');
   const rows=camps.map(c=>`<tr data-chan-row="${esc(c.channel)}"><td><span class="primary-cell">${esc(c.name)}</span><br><span class="muted">${esc(c.service_label||'Service not assigned')}</span></td><td>${esc(chanName(c.channel))}</td><td>${status(c.status)}</td><td>${status(c.approval_status)}</td><td>${money(c.spend)}</td><td>${Number(c.attributed_leads||0)}</td></tr>`).join('');
+  const campPanel=panel('Campaign performance','Internal campaign records and imported spend. Choose a channel to filter.',`<div class="chips">${chips}</div>`+table(['Campaign','Channel','Status','Approval','Spend','Attributed leads'],rows,'No campaigns yet.'));
+
+  // AI Marketing Analyst: each item names its evidence. It does not forecast.
   const drafts=camps.filter(c=>c.status==='draft'&&c.approval_status!=='approved').length;
   const noSpend=camps.filter(c=>c.status==='active'&&!(Number(c.spend)>0)).length;
   const recs=[];
   if(drafts)recs.push(['Review draft campaigns',`${drafts} draft${drafts===1?'':'s'} awaiting owner approval before activation.`,'◫']);
   if(noSpend)recs.push(['Import campaign spend',`${noSpend} active campaign${noSpend===1?'':'s'} with no imported spend. Spend comes only from provider exports.`,'＄']);
   if(un>0)recs.push(['Review unattributed leads',`${un} lead${un===1?'':'s'} have no campaign source. Phone, webhook and portal sources are pending.`,'⌁']);
-  if(!conns.some(c=>c.provider==='google_ads'))recs.push(['Connect provider accounts','Google Ads is not connected. This workspace does not change any ad account.','◉']);
-  if(!conns.some(c=>c.provider==='meta_ads'))recs.push(['Connect Meta Ads','Meta Ads is not connected. This workspace does not change any ad account.','◉']);
-  const max=Math.max(crm||0,1);const pct=n=>n==null?0:Math.round(Math.max(0,Math.min(100,(Number(n)/max)*100)));
-  const stage=(label,n,note,color)=>`<div class="fstage"><div class="fstage-label"><span class="fdot" style="background:${color}"></span><b>${label}</b><small>${note}</small></div><div class="fstage-count">${n==null?NA:esc(n)}</div><div class="fbar-track"><div class="fbar" style="width:${pct(n)}%;background:${color}"></div></div></div>`;
-  const ih=intel&&intel.headline;
-  const geoRows=intel?(intel.geography||[]).map(g=>`<tr><td>${esc(g.location)}</td><td>${Number(g.leads)}</td></tr>`).join(''):'';
-  const intelHtml=ih?`${panel('Marketing intelligence',`Last ${intel.period_days} days. Figures show — until their source is connected.`,`<div class="kpis">${kpi('◎','Impressions',NA,'Ad platforms not connected',TINTS[0])}${kpi('◌','Reach',NA,'Ad platforms not connected',TINTS[1])}${kpi('↗','Website visits',NA,'Web analytics not connected',TINTS[2])}${kpi('⇢','Ad clicks',NA,'Ad platforms not connected',TINTS[3])}${kpi('✉','Leads generated',ih.leads_generated,'Lead Portal, this period',TINTS[4])}${kpi('$','Cost per lead',ih.cost_per_lead==null?NA:money(ih.cost_per_lead),'Spend ÷ campaign-attributed leads',TINTS[0])}</div>`)}${panel('Where leads come from','Places found in lead addresses: a ZIP code, or a city named in a service area.',table(['Location','Leads'],geoRows,'No lead addresses name a place yet.')+(intel.unplaced_leads?`<p class="muted">${intel.unplaced_leads} lead(s) have no recognizable place.</p>`:''))}`:'';
-  view.innerHTML=`${intelHtml}<div class="notice info">${esc(providerNote)}</div>
-  <div class="kpis">${[kpi('$','Campaign spend',money(s.spend),'Imported provider spend, not reconciled',TINTS[0]),kpi('◎','Leads in Lead Portal',crm==null?NA:crm,'All CRM leads',TINTS[1]),kpi('✓','Qualified leads',q==null?NA:q,'Status rule approved by owner',TINTS[2]),kpi('▤','Proposals sent',NA,'Lifecycle event not connected',TINTS[3]),kpi('◆','Contracts created',s.contracts_created==null?NA:s.contracts_created,'Linked to a lead; won status not verified',TINTS[4]),kpi('▥','Payments recorded',money(pay.amount),`${pay.count} payment(s), not reconciled to invoices`,TINTS[5])].join('')}</div>
-  <div class="dash-grid"><section class="panel dash-main"><div class="panel-head"><div><h2 class="panel-title">Campaign performance</h2><p class="panel-subtitle">Internal campaign records and imported spend. Choose a channel to filter.</p></div></div><div class="panel-body"><div class="chips" id="chanChips">${chips}</div>${camps.length?table(['Campaign','Channel','Status','Approval','Spend','Attributed leads'],rows,'No campaigns yet.'):empty('No campaigns yet','Create a campaign draft to begin organizing Bright Clean marketing activity.')}</div></section><section class="panel dash-side"><div class="panel-head"><div><h2 class="panel-title">Growth recommendations</h2><p class="panel-subtitle">From current Bright Clean records only.</p></div></div><div class="panel-body recs">${recs.map(r=>`<div class="rec"><span class="rec-icon">${r[2]}</span><div><strong>${esc(r[0])}</strong><span>${esc(r[1])}</span></div></div>`).join('')}</div></section></div>
-  <div class="dash-grid"><section class="panel dash-main"><div class="panel-head"><div><h2 class="panel-title">Lead conversion funnel</h2><p class="panel-subtitle">Stages with a live source only. Visits are not tracked yet.</p></div></div><div class="panel-body funnel-stack">${stage('Visits',null,'Website analytics not connected','#2563eb')}${stage('Leads in Lead Portal',crm,'All CRM leads','#059669')}${stage('Qualified',q,'Current CRM status rule','#7c3aed')}${stage('Contracts created',s.contracts_created,'Linked contract records','#0d9488')}${stage('Proposals sent',null,'Lifecycle event not connected','#ea580c')}</div></section>
-  <section class="panel dash-side"><div class="panel-head"><div><h2 class="panel-title">Lead Portal connection</h2><p class="panel-subtitle">How marketing connects to the existing CRM.</p></div></div><div class="panel-body conn-list"><div class="conn-row"><span class="conn-icon">▭</span><div><strong>CRM destination</strong><span>Bright Clean Lead Portal (existing). Marketing leads are created or updated there.</span></div>${status('connected')}</div><div class="conn-row"><span class="conn-icon">⛓</span><div><strong>Source attribution</strong><span>Website bid and contact forms are captured. Phone, webhook and portal sources are pending. ${un>0?esc(un)+' lead(s) unattributed.':''}</span></div><span class="status amber">Partial</span></div><div class="conn-row"><span class="conn-icon">↻</span><div><strong>Lifecycle feedback</strong><span>Contracts and payments are recorded. Estimate, proposal and project milestones are pending.</span></div><span class="status amber">Partial</span></div></div></section></div>`;
+  if(!on('google_ads'))recs.push(['Connect Google Ads','Google Ads is not connected. This workspace does not change any ad account.','◉']);
+  if(!on('meta_ads'))recs.push(['Connect Meta Ads','Meta Ads is not connected. This workspace does not change any ad account.','◉']);
+  if(geo.length)recs.push(['Check the top place before changing targeting',`${geo[0].location} has the most placed leads (${geo[0].leads}). Compare its cost per lead and crew capacity before changing targeting.`,'⌖']);
+  const analyst=panel('AI Marketing Analyst','Each item names its evidence. It does not forecast results.',recs.length?recs.map(r=>`<div class="rec"><span class="rec-icon">${r[2]}</span><div><strong>${esc(r[0])}</strong><span>${esc(r[1])}</span></div></div>`).join(''):'<p class="muted">Nothing needs attention right now.</p>');
+
+  // Visitor behavior: needs website tracking, which is not connected yet.
+  const visitor=panel('Visitor behavior','Pages, visits and form steps.',`<div class="empty-state" style="min-height:90px"><p>Website tracking is not connected. Page visits, form starts and drop-offs will show here once tracking is live.</p></div>`);
+
+  // Lead to contract: real CRM counts only.
+  const stage=(label,n,note)=>`<div class="rec"><div><strong>${label}</strong><span>${note}</span></div><div><strong>${n==null?NA:esc(n)}</strong></div></div>`;
+  const funnel=panel('Lead to contract','Counts from the Lead Portal. Stages without a source show —.',stage('Leads',crm,'All CRM leads')+stage('Qualified',q,'Status rule approved by owner')+stage('Proposals sent',null,'Lifecycle event not connected')+stage('Contracts created',s.contracts_created,'Linked to a lead; won status not verified'));
+
+  // Top services: requested services in the period.
+  const svc=(intel&&intel.services)||[];
+  const svcRows=svc.map(x=>`<tr><td>${esc(x.service)}</td><td>${Number(x.leads)}</td></tr>`).join('');
+  const servicesPanel=panel('Top services',`Leads by requested service, last ${days} days.`,table(['Service','Leads'],svcRows,'No service requests in this period.'));
+
+  // Integration and data health: what feeds these figures.
+  const hRow=(label,ok,note)=>`<div class="conn-row"><span>${esc(label)}</span><span>${ok?'Connected':'Not connected'}</span><span class="muted">${esc(note)}</span></div>`;
+  const health=panel('Integration and data health','Shows whether the data behind each figure is connected.',`<div class="conn-list">${hRow('Google Ads',on('google_ads'),'Spend and campaign data')}${hRow('Meta Ads',on('meta_ads'),'Impressions, reach, spend')}${hRow('Google Analytics',false,'Visits, pages, traffic sources')}${hRow('Search Console',on('search_console'),'Search impressions and clicks')}${hRow('Business Profile',on('google_business_profile'),'Profile views and actions')}${hRow('Website tracking',false,'Page and form events')}${hRow('CRM attribution',true,'Leads linked to first campaign')}</div>`);
+
+  view.innerHTML=`<div class="notice info">${esc(providerNote)}</div>${tiles}${totals}<div class="screen-grid">${geoPanel}${trafficPanel}</div><div class="screen-grid">${campPanel}${analyst}</div><div class="screen-grid">${visitor}${funnel}</div><div class="screen-grid">${servicesPanel}${health}</div>`;
   view.querySelectorAll('[data-chan]').forEach(b=>b.addEventListener('click',()=>{view.querySelectorAll('[data-chan]').forEach(x=>x.classList.toggle('on',x===b));const k=b.dataset.chan;view.querySelectorAll('[data-chan-row]').forEach(r=>{r.hidden=!!k&&r.dataset.chanRow!==k;});}));
 });}
 
