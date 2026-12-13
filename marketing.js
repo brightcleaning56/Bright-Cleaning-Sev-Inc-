@@ -924,6 +924,9 @@ function mount(app, ctx) {
     const intent = require('./lead-intent').scoreRecent(db, { days: 30, limit: 50 });
     // Speed to lead from the lead history. The 60-minute target is a placeholder until the owner sets it.
     const speed = require('./speed-to-lead').speedToLead(db, { days: 30, targetMinutes: 60 });
+    // Most urgent first, so the cap of 8 never drops a campaign that is spending with no leads.
+    const priority = { review_campaign: 0, attribution: 1, expand_service: 2, location_page: 3, review_area: 4 };
+    opportunities.sort((a, b) => (priority[a.kind] ?? 9) - (priority[b.kind] ?? 9));
     return { window_days: 30, leads30, prior30, byService, areas, campaigns, ad_totals: adTotals.days ? { days: adTotals.days, spend: Math.round(adTotals.spend * 100) / 100, impressions: adTotals.impressions, clicks: adTotals.clicks, conversions: adTotals.conversions } : null, crm, attributed, unattributed, connections, opportunities: opportunities.slice(0, 8), history, daily, sources, intent, speed };
   };
 
