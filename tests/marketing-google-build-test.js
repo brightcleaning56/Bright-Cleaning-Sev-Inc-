@@ -77,6 +77,13 @@ check('no ad-level objects beyond the approved ad group, ad and keywords', () =>
   assert(r.steps.map(s => s.name).join('|') === 'ad group|responsive search ad|keywords (phrase match)|negative keywords', 'steps: ' + r.steps.map(s => s.name));
 });
 
+check('a campaign name already tagged [BC-n] does not get the tag twice', () => {
+  const r = googleBuildPlan({ id: 2, name: 'BC Residential - Waukee & West Des Moines [BC-2]' }, ok);
+  assert(!r.error, r.error);
+  const ag = r.steps[0].body({}).operations[0].create.name;
+  assert(ag === 'BC Residential - Waukee & West Des Moines ad group [BC-2]', 'ad group name: ' + ag);
+});
+
 const failed = results.filter((x) => x === 'FAIL').length;
 console.log('\n' + (results.length - failed) + ' PASS, ' + failed + ' FAIL');
 if (failed) process.exit(1);

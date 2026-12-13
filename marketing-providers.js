@@ -209,7 +209,8 @@ function googleBuildPlan(campaign, { customerId, campaignGoogleId, finalUrl, hea
   const cust = `customers/${customerId}`;
   const campRes = `${cust}/campaigns/${campaignGoogleId}`;
   const tag = ` [BC-${campaign.id}]`;
-  const agName = String(campaign.name || 'Bright Clean campaign').trim().slice(0, 160) + ' ad group' + tag;
+  const baseName = String(campaign.name || 'Bright Clean campaign').replace(/\s*\[BC-\d+\]$/, '').trim().slice(0, 160) || 'Bright Clean campaign';
+  const agName = baseName + ' ad group' + tag;
   const steps = [
     { name: 'ad group', path: `${cust}/adGroups:mutate`,
       body: () => ({ operations: [{ create: { name: agName, campaign: campRes, status: 'PAUSED', type: 'SEARCH_STANDARD' } }] }) },
@@ -905,7 +906,7 @@ function mountProviders(app, ctx) {
       headlines: list(b.headlines), descriptions: list(b.descriptions), keywords: list(b.keywords), negatives: list(b.negatives) });
     if (plan.error) return res.status(409).json({ error: plan.error });
     if (b.dry_run) return res.json({ dry_run: true, sent_to_google: false, will_create: plan.summary });
-    if (b.confirm !== c.name) return res.status(409).json({ error: 'To create this live, send confirm with the exact campaign name.' });
+    if (![c.name, String(c.name || '').replace(/\s*\[BC-\d+\]$/, '')].includes(b.confirm)) return res.status(409).json({ error: 'To create this live, send confirm with the exact campaign name.' });
     const done = [];
     try {
       let token = open(conn.token_ciphertext); if (!token) return res.status(409).json({ error: 'Stored token could not be read. Disconnect and connect again.' });
