@@ -51,13 +51,8 @@ const isGoogle = p => p === 'google_ads' || p === 'google_business_profile' || p
 // Only these providers have spend sync. The Local SEO providers are connect-only in this release.
 const SYNCABLE = ['google_ads', 'meta_ads'];
 
-// Writes Google Ads campaigns and daily metrics into Bright Clean. Database work only, so it can be tested without Google.
-// Campaigns match on the Google campaign id and take Google's status (ENABLED active, PAUSED paused, REMOVED archived).
-// A campaign created here records an existing Google campaign; nothing is launched or changed in Google.
-// Google Ads create plan. Always PAUSED: nothing in this file enables a campaign. No ad group, ad or keyword is created,
-// so a campaign made here cannot serve ads until they are built and the campaign is enabled in Google Ads by the owner.
-// Refused unless the owner set a daily budget above zero, the server sets a daily cap (MARKETING_MAX_DAILY_BUDGET), and the budget is within it.
 // A Google Ads budget change: a positive daily amount, no more than the server cap (MARKETING_MAX_DAILY_BUDGET).
+// Refused when no cap is set, so an owner typo cannot push live spend past the cap.
 function googleBudgetPlan({ budgetAmount, maxDailyBudget }) {
   const amount = Number(budgetAmount);
   if (!Number.isFinite(amount) || amount <= 0) return { error: 'Set a daily budget above zero.' };
@@ -96,15 +91,18 @@ const KW_STARTER_NEGATIVES = [
 ];
 
 // Splits search terms into keep, negative and review. Pure, so it can be tested.
-function classifySearchTerms(rows, { minNoConvCost = 5 } = {}) {
+const AVOID_MIN_SPEND = 5;
+function classifySearchTerms(rows, { minNoConvCost = AVOID_MIN_SPEND } = {}) {
   const out = { keep: [], negative: [], review: [] };
   for (const r of rows || []) {
     const t = String(r.value || '').toLowerCase();
     const spend = Number(r.spend || 0), clicks = Number(r.clicks || 0), conv = Number(r.conversions || 0);
     const item = { term: r.value, spend, clicks, impressions: Number(r.impressions || 0), conversions: conv };
     const off = KW_OFF_TOPIC.find(w => new RegExp('\\b' + w.replace(/\s+/g, '\\s+') + '\\b').test(t));
-    const svc = KW_SERVICE_WORDS.some(w => t.includes(w));
-    const loc = KW_CITY_WORDS.some(w => t.includes(w));
+    // Whole-word starts only, so "warehouse" does not count as "house" and "cleaner" still counts as "clean".
+    const hasWord = (list) => list.some(w => new RegExp('(^|[^a-z])' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+')).test(t));
+    const svc = hasWord(KW_SERVICE_WORDS);
+    const loc = hasWord(KW_CITY_WORDS);
     if (off) out.negative.push({ ...item, reason: `Contains "${off}". Searches like this are not buyers of the service.` });
     else if (spend >= minNoConvCost && conv === 0 && !(svc && loc)) out.negative.push({ ...item, reason: `Spent $${spend.toFixed(2)} with no conversions and no service-plus-city match.` });
     else if (svc && (loc || conv > 0)) out.keep.push({ ...item, reason: loc ? 'Names the service and a target city.' : 'Names the service and has conversions.' });
@@ -162,10 +160,14 @@ function listLearnedKeywords(db) {
   ensureKeywordMemoryTable(db);
   const all = db.prepare('SELECT term, spend, clicks, conversions, syncs_seen, productive, source, last_seen FROM marketing_keyword_memory').all();
   const productive = all.filter(x => x.productive === 1).sort((a, b) => (b.conversions - a.conversions) || (b.clicks - a.clicks)).slice(0, 50);
-  const avoid = all.filter(x => x.productive === 0 && (x.spend > 0 || x.source === 'owner')).sort((a, b) => b.spend - a.spend).slice(0, 50);
+  // Avoid: spent at least the no-conversion threshold with no result, or the owner ruled it out. Terms with a small spend stay in review.
+  const avoid = all.filter(x => x.productive === 0 && ((x.spend >= AVOID_MIN_SPEND && x.conversions === 0) || x.source === 'owner')).sort((a, b) => b.spend - a.spend).slice(0, 50);
   return { productive, avoid };
 }
 
+// Google Ads create plan. Always PAUSED: nothing in this file enables a campaign. No ad group, ad or keyword is created,
+// so a campaign made here cannot serve ads until they are built and the campaign is enabled in Google Ads by the owner.
+// Refused unless the owner set a daily budget above zero, the server sets a daily cap (MARKETING_MAX_DAILY_BUDGET), and the budget is within it.
 function googleCreatePlan(campaign, { budgetAmount, customerId, maxDailyBudget }) {
   const amount = Number(budgetAmount);
   if (!Number.isFinite(amount) || amount <= 0) return { error: 'Set a daily budget above zero before creating the campaign in Google Ads.' };
@@ -234,6 +236,10 @@ function googleBuildPlan(campaign, { customerId, campaignGoogleId, finalUrl, hea
   };
 }
 
+// Writes Google Ads campaigns and daily metrics into Bright Clean. Database work only, so it can be tested without Google.
+// Campaigns match on the Google campaign id and take Google's status (ENABLED active, PAUSED paused, REMOVED archived).
+// A campaign created here records an existing Google campaign; nothing is launched or changed in Google.
+// A figure Google did not return is stored as NULL, never 0, so the screens can show a dash.
 function applyGoogleAds(db, { campaigns = [], metrics = [], accountId = null, batch, at }) {
   const STATUS = { ENABLED: 'active', PAUSED: 'paused', REMOVED: 'archived' };
   const find = db.prepare("SELECT id FROM marketing_campaigns WHERE provider='google_ads' AND provider_campaign_id=?");
@@ -257,14 +263,14 @@ function applyGoogleAds(db, { campaigns = [], metrics = [], accountId = null, ba
       if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(m.cost) || m.cost < 0) continue;
       const hit = find.get(String(m.campaign));
       if (!hit) { unmatched.add(String(m.campaign)); continue; }
-      insSpend.run(hit.id, 'google_ads', day, Math.round(m.cost * 100) / 100, 'USD', `${m.campaign}:${day}`, batch, at, Math.round(m.impressions || 0), Math.round(m.clicks || 0), Number(m.conversions) || 0);
+      const count = v => (v == null || !Number.isFinite(Number(v)) ? null : Math.round(Number(v)));
+      insSpend.run(hit.id, 'google_ads', day, Math.round(m.cost * 100) / 100, 'USD', `${m.campaign}:${day}`, batch, at, count(m.impressions), count(m.clicks), m.conversions == null || !Number.isFinite(Number(m.conversions)) ? null : Number(m.conversions));
       written++;
     }
   })();
   return { campaigns_created: created, campaigns_updated: updated, rows_written: written, provider_campaigns_not_linked: unmatched.size };
 }
 
-// Summary of the Google Ads rows already stored for the period. A figure that was never imported is null, never zero.
 // Google breakdowns (device, day of week, hour, search terms). One row per value, summed across campaigns.
 function ensureBreakdownTable(db) {
   db.exec(`CREATE TABLE IF NOT EXISTS marketing_google_breakdowns (
@@ -329,9 +335,11 @@ function readGoogleInsights(db) {
   return out;
 }
 
+// Summary of the Google Ads rows already stored for the period. A figure that was never imported is null, never zero.
+// Breakdowns and insights are not filtered by period: they are the last sync's 30-day (or 14-day) window, shown as such.
 function googlePerformance(db, { days = 30, now = Date.now(), account = null, lastSync = null } = {}) {
   const since = new Date(now - days * 86400000).toISOString().slice(0, 10);
-  const t = db.prepare(`SELECT COALESCE(SUM(amount),0) spend, COUNT(impressions) n_imp, SUM(impressions) imp, COUNT(clicks) n_clk, SUM(clicks) clk, COUNT(conversions) n_conv, SUM(conversions) conv
+  const t = db.prepare(`SELECT COUNT(*) n_rows, COALESCE(SUM(amount),0) spend, COUNT(impressions) n_imp, SUM(impressions) imp, COUNT(clicks) n_clk, SUM(clicks) clk, COUNT(conversions) n_conv, SUM(conversions) conv
     FROM marketing_spend WHERE provider='google_ads' AND spend_date >= ?`).get(since);
   const camps = db.prepare(`SELECT c.id, c.name, c.status, SUM(s.amount) spend, COUNT(s.impressions) n_imp, SUM(s.impressions) imp, COUNT(s.clicks) n_clk, SUM(s.clicks) clk, COUNT(s.conversions) n_conv, SUM(s.conversions) conv
     FROM marketing_spend s JOIN marketing_campaigns c ON c.id = s.campaign_id WHERE s.provider='google_ads' AND s.spend_date >= ? GROUP BY c.id ORDER BY spend DESC`).all(since);
@@ -341,7 +349,7 @@ function googlePerformance(db, { days = 30, now = Date.now(), account = null, la
   const breakdowns = readGoogleBreakdowns(db);
   return {
     days, account, last_sync_at: lastSync, campaigns_linked: linked, breakdowns, insights: readGoogleInsights(db),
-    totals: { spend: money2(t.spend), impressions: pick(t.n_imp, t.imp), clicks: pick(t.n_clk, t.clk), conversions: pick(t.n_conv, t.conv) },
+    totals: { spend: pick(t.n_rows, money2(t.spend)), impressions: pick(t.n_imp, t.imp), clicks: pick(t.n_clk, t.clk), conversions: pick(t.n_conv, t.conv) },
     campaigns: camps.map(r => ({ id: r.id, name: r.name, status: r.status, spend: money2(r.spend), impressions: pick(r.n_imp, r.imp), clicks: pick(r.n_clk, r.clk), conversions: pick(r.n_conv, r.conv) })),
   };
 }
@@ -772,6 +780,7 @@ function mountProviders(app, ctx) {
     }
   });
 
+  const creatingCampaigns = new Set();
   // Owner only (server.js route list). Creates one campaign in Google Ads, PAUSED, with the daily budget the owner set.
   // dry_run returns what would be created and sends nothing to Google. Records the Google campaign on the local campaign.
   app.post('/api/admin/marketing/providers/google_ads/campaigns/:id/create-paused', auth, async (req, res) => {
@@ -786,6 +795,10 @@ function mountProviders(app, ctx) {
     const plan = googleCreatePlan(c, { budgetAmount: body.budget_amount, customerId: conn.account_external_id, maxDailyBudget: process.env.MARKETING_MAX_DAILY_BUDGET });
     if (plan.error) return res.status(409).json({ error: plan.error });
     if (body.dry_run) return res.json({ dry_run: true, will_create: plan.summary, sent_to_google: false });
+    // A double click must not create two campaigns in Google. One create per campaign runs at a time.
+    if (creatingCampaigns.has(id)) return res.status(409).json({ error: 'A create is already running for this campaign. Wait for it to finish, then check Google Ads before trying again.' });
+    creatingCampaigns.add(id);
+    res.once('finish', () => creatingCampaigns.delete(id));
     try {
       let token = open(conn.token_ciphertext); if (!token) return res.status(409).json({ error: 'Stored token could not be read. Disconnect and connect again.' });
       token = await freshGoogleToken('google_ads', token);
@@ -822,10 +835,12 @@ function mountProviders(app, ctx) {
       token = await freshGoogleToken('google_ads', token);
       const headers = { ...googleHeaders(creds('google_ads'), token), 'Content-Type': 'application/json' };
       const api = `${PROVIDERS.google_ads.api()}/customers/${conn.account_external_id}`;
-      const batches = await call(`${api}/googleAds:searchStream`, { method: 'POST', headers, body: JSON.stringify({ query: `SELECT campaign.id, campaign.campaign_budget, campaign_budget.amount_micros FROM campaign WHERE campaign.id = ${Number(c.provider_campaign_id)}` }) });
+      const batches = await call(`${api}/googleAds:searchStream`, { method: 'POST', headers, body: JSON.stringify({ query: `SELECT campaign.id, campaign.campaign_budget, campaign_budget.amount_micros, campaign_budget.explicit_shared FROM campaign WHERE campaign.id = ${Number(c.provider_campaign_id)}` }) });
       const hit = (Array.isArray(batches) ? batches : []).flatMap(b => b.results || [])[0];
       const budgetRes = hit && hit.campaign && hit.campaign.campaignBudget;
       if (!budgetRes) return res.status(409).json({ error: 'Google did not return the budget for this campaign.' });
+      // A shared budget also pays for other campaigns. Changing it here would change their spend too, so it is refused.
+      if (hit.campaignBudget && hit.campaignBudget.explicitShared) return res.status(409).json({ error: 'This campaign uses a shared budget in Google Ads, so changing it would change other campaigns too. Change it in Google Ads directly.' });
       const before = Number(hit.campaignBudget && hit.campaignBudget.amountMicros || 0) / 1e6;
       const change = { from_daily_budget: Math.round(before * 100) / 100, to_daily_budget: plan.budget_amount, google_budget: budgetRes };
       if (body.dry_run) return res.json({ dry_run: true, sent_to_google: false, will_change: change });
@@ -890,6 +905,7 @@ function mountProviders(app, ctx) {
     } catch (e) { res.status(e.code === 'AI_OFF' ? 503 : 502).json({ error: e.message }); }
   });
 
+  const buildingCampaigns = new Set();
   // Owner only (server.js route list). Builds the ad group, responsive search ad, keywords and negatives inside the paused campaign.
   // dry_run returns the plan and sends nothing. A live run also needs confirm set to the exact campaign name.
   app.post('/api/admin/marketing/providers/google_ads/campaigns/:id/build-paused', auth, async (req, res) => {
@@ -907,6 +923,10 @@ function mountProviders(app, ctx) {
     if (plan.error) return res.status(409).json({ error: plan.error });
     if (b.dry_run) return res.json({ dry_run: true, sent_to_google: false, will_create: plan.summary });
     if (![c.name, String(c.name || '').replace(/\s*\[BC-\d+\]$/, '')].includes(b.confirm)) return res.status(409).json({ error: 'To create this live, send confirm with the exact campaign name.' });
+    // A double click must not build two ad groups in Google. One build per campaign runs at a time.
+    if (buildingCampaigns.has(id)) return res.status(409).json({ error: 'A build is already running for this campaign. Check Google Ads before trying again.' });
+    buildingCampaigns.add(id);
+    res.once('finish', () => buildingCampaigns.delete(id));
     const done = [];
     try {
       let token = open(conn.token_ciphertext); if (!token) return res.status(409).json({ error: 'Stored token could not be read. Disconnect and connect again.' });

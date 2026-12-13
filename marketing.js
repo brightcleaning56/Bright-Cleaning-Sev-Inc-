@@ -891,9 +891,9 @@ function mount(app, ctx) {
     });
     const campaigns = db.prepare(`SELECT c.id, c.name, c.channel, c.status, c.service_label,
         (SELECT COALESCE(SUM(s.amount),0) FROM marketing_spend s WHERE s.campaign_id=c.id AND s.spend_date>=?) spend30,
-        (SELECT COALESCE(SUM(s.impressions),0) FROM marketing_spend s WHERE s.campaign_id=c.id AND s.spend_date>=?) impressions30,
-        (SELECT COALESCE(SUM(s.clicks),0) FROM marketing_spend s WHERE s.campaign_id=c.id AND s.spend_date>=?) clicks30,
-        (SELECT COALESCE(SUM(s.conversions),0) FROM marketing_spend s WHERE s.campaign_id=c.id AND s.spend_date>=?) conversions30,
+        (SELECT SUM(s.impressions) FROM marketing_spend s WHERE s.campaign_id=c.id AND s.spend_date>=?) impressions30,
+        (SELECT SUM(s.clicks) FROM marketing_spend s WHERE s.campaign_id=c.id AND s.spend_date>=?) clicks30,
+        (SELECT SUM(s.conversions) FROM marketing_spend s WHERE s.campaign_id=c.id AND s.spend_date>=?) conversions30,
         (SELECT COUNT(*) FROM marketing_attribution a WHERE a.first_campaign_id=c.id) leads
       FROM marketing_campaigns c ORDER BY c.id`).all(day(30), day(30), day(30), day(30));
     // Ad platform totals for the window, from the synced campaign days. Null when no sync has stored any day.
@@ -910,7 +910,7 @@ function mount(app, ctx) {
     areas.filter(a => a.leads30 === 0).forEach(a => opportunities.push({ key: 'quiet:' + a.id, kind: 'review_area', service: null, area: a.name,
       title: `Review targeting for ${a.name}`, why: `No requests from ${a.name} in the last 30 days.` }));
     campaigns.filter(c => c.spend30 > 0 && c.leads === 0).forEach(c => opportunities.push({ key: 'campaign:' + c.id, kind: 'review_campaign', service: c.service_label || null, area: null,
-      title: `Review ${c.name}`, why: `${c.name} has $${Number(c.spend30).toFixed(2)} spend, ${Math.round(c.impressions30)} impressions, ${Math.round(c.clicks30)} clicks and ${Math.round(c.conversions30)} conversions in the last 30 days, and no attributed leads.` }));
+      title: `Review ${c.name}`, why: `${c.name} has $${Number(c.spend30).toFixed(2)} spend${c.impressions30 == null ? '' : `, ${Math.round(c.impressions30)} impressions`}${c.clicks30 == null ? '' : `, ${Math.round(c.clicks30)} clicks`}${c.conversions30 == null ? '' : ` and ${Math.round(c.conversions30)} conversions`} in the last 30 days, and no attributed leads.` }));
     // Cost per click against the account's own average, from the synced clicks and spend. Only flags campaigns with enough clicks to judge.
     const accountCpc = adTotals.clicks > 0 ? adTotals.spend / adTotals.clicks : null;
     if (accountCpc) campaigns.filter(c => c.clicks30 >= 20 && c.spend30 / c.clicks30 > 1.5 * accountCpc).forEach(c => {

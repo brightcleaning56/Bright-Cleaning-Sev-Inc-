@@ -142,6 +142,50 @@ check('keywords that produce results are remembered across syncs, and owner deci
   assert(L.productive.some(x => x.term === 'generic thing' && x.source === 'owner'), 'owner keep should stick across syncs');
 });
 
+check('audit: a Google figure that was never imported stays NULL and the summary shows no spend as null, not zero', () => {
+  const db = fresh();
+  // Empty account: no rows at all, so the summary must not claim $0.00 spend.
+  let perf = googlePerformance(db, { days: 30, now: Date.parse('2027-01-20T00:00:00Z') });
+  assert(perf.totals.spend === null && perf.totals.impressions === null, 'empty summary should be null: ' + JSON.stringify(perf.totals));
+  // A sync whose metrics omit impressions, clicks and conversions must store NULL, not 0.
+  applyGoogleAds(db, {
+    campaigns: [{ id: '333', name: 'No figures', status: 'ENABLED' }],
+    metrics: [{ campaign: '333', date: '2027-01-11', cost: 4 }],
+    accountId: '4628114894', batch: 'b2', at: '2027-01-12T00:00:00Z' });
+  const r = db.prepare("SELECT impressions, clicks, conversions FROM marketing_spend WHERE provider_record_id='333:2027-01-11'").get();
+  assert(r.impressions === null && r.clicks === null && r.conversions === null, 'missing metrics stored as zero: ' + JSON.stringify(r));
+  perf = googlePerformance(db, { days: 30, now: Date.parse('2027-01-20T00:00:00Z') });
+  assert(perf.totals.spend === 4 && perf.totals.clicks === null, 'partial sync summary wrong: ' + JSON.stringify(perf.totals));
+});
+
+check('audit: service words match whole words, so "warehouse" is not "house"', () => {
+  const c = classifySearchTerms([{ value: 'warehouse waukee', spend: 0, clicks: 1, conversions: 0 }, { value: 'house cleaning waukee', spend: 0, clicks: 1, conversions: 0 }]);
+  assert(!c.keep.some(x => x.term === 'warehouse waukee'), 'warehouse should not be kept as a house-cleaning term');
+  assert(c.review.some(x => x.term === 'warehouse waukee'), 'warehouse should be reviewed');
+  assert(c.keep.some(x => x.term === 'house cleaning waukee'), 'house cleaning should still be kept');
+});
+
+check('audit: a small-spend term is not in the learned avoid list until it has wasted the threshold', () => {
+  const db = fresh();
+  rememberSearchTerms(db, [{ value: 'maybe later', spend: 2, clicks: 1, impressions: 3, conversions: 0 }], '2027-01-10T00:00:00Z');
+  let L = listLearnedKeywords(db);
+  assert(!L.avoid.some(x => x.term === 'maybe later'), 'a $2 term should stay in review, not avoid');
+  rememberSearchTerms(db, [{ value: 'maybe later', spend: 7, clicks: 4, impressions: 9, conversions: 0 }], '2027-01-17T00:00:00Z');
+  L = listLearnedKeywords(db);
+  assert(L.avoid.some(x => x.term === 'maybe later'), 'a $7 no-result term should be avoided');
+});
+
+check('audit: the Google budget route is owner-only in the server role rules', () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'server.js'), 'utf8');
+  const rule = src.split('\n').find(l => l.includes("roles:['owner'],why:'Budgets, approvals"));
+  assert(rule, 'owner rule not found');
+  const budgetPath = '/api/admin/marketing/providers/google_ads/campaigns/12/budget';
+  const keywordPath = '/api/admin/marketing/providers/google_ads/keywords/ai';
+  const re = new RegExp(rule.match(/p:\/(.*)\/,roles/)[1]);
+  assert(re.test(budgetPath), 'Google budget change must be owner-only');
+  assert(re.test(keywordPath), 'AI keyword draft must be owner-only');
+});
+
 const failed = results.filter(x => x === 'FAIL').length;
 console.log(`\n${results.length - failed} PASS, ${failed} FAIL`);
 process.exit(failed ? 1 : 0);
