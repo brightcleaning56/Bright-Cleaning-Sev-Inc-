@@ -616,6 +616,15 @@ function mountProviders(app, ctx) {
         r => ({ type: r.recommendation.type, campaign: nameOf(r.recommendation.campaign), dismissed: !!r.recommendation.dismissed }));
       await pullInsight('optimization', "SELECT campaign.id, campaign.name, campaign.optimization_score FROM campaign WHERE campaign.status = 'ENABLED'",
         r => ({ campaign: r.campaign.name, score: r.campaign.optimizationScore == null ? null : Number(r.campaign.optimizationScore) }));
+      // Read-only status of what the Google build created: ad groups, ads, keywords and campaign negatives.
+      await pullInsight('ad_group', 'SELECT ad_group.name, ad_group.status, campaign.name FROM ad_group LIMIT 500',
+        r => ({ name: r.adGroup.name, status: r.adGroup.status, campaign: r.campaign.name }));
+      await pullInsight('ad', 'SELECT ad_group_ad.status, ad_group_ad.ad.type, ad_group_ad.ad_strength, ad_group.name, campaign.name FROM ad_group_ad LIMIT 500',
+        r => ({ status: r.adGroupAd.status, type: r.adGroupAd.ad && r.adGroupAd.ad.type, strength: r.adGroupAd.adStrength || null, ad_group: r.adGroup.name, campaign: r.campaign.name }));
+      await pullInsight('keyword', "SELECT ad_group_criterion.keyword.text, ad_group_criterion.keyword.match_type, ad_group_criterion.status, ad_group.name, campaign.name FROM ad_group_criterion WHERE ad_group_criterion.type = 'KEYWORD' LIMIT 500",
+        r => ({ text: r.adGroupCriterion.keyword.text, match: r.adGroupCriterion.keyword.matchType, status: r.adGroupCriterion.status, ad_group: r.adGroup.name, campaign: r.campaign.name }));
+      await pullInsight('negative', "SELECT campaign_criterion.keyword.text, campaign_criterion.keyword.match_type, campaign_criterion.status, campaign.name FROM campaign_criterion WHERE campaign_criterion.type = 'KEYWORD' AND campaign_criterion.negative = TRUE LIMIT 500",
+        r => ({ text: r.campaignCriterion.keyword.text, match: r.campaignCriterion.keyword.matchType, status: r.campaignCriterion.status, campaign: r.campaign.name }));
       applyGoogleInsights(db, { kinds, at });
       rememberSearchTerms(db, dims.search_term || [], at);
       return { provider: p, rows_read: metricRows.length, ...result, batch, breakdown_errors: breakdownErrors, insight_errors: insightErrors };
