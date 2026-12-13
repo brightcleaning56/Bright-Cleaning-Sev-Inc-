@@ -802,6 +802,82 @@ function mount(app, ctx) {
     audit(req, 'analysis run', 'autopilot', null, { recommendations:recommendations.length, tasks_created:created, tasks_resolved:resolved });
     return { analyzed_at:t, recommendations, tasks_created:created, tasks_resolved:resolved, note:'This run analyzed existing Bright Clean marketing records. It did not send messages, publish content, alter ad accounts or spend money.' };
   };
+  // Autopilot insights. Every figure comes from stored leads, attribution, spend and service-area records.
+  // Leads are matched to a service area by its name, ZIP codes or cities appearing in the lead's address.
+  const autopilotInsights = () => {
+    const t = now();
+    const back = n => new Date(Date.parse(t) - n * 864e5).toISOString();
+    const day = n => back(n).slice(0, 10);
+    const leadsIn = (from, to) => db.prepare("SELECT COUNT(*) n FROM leads WHERE kind IN ('bid','inquiry') AND created_at>=? AND created_at<?").get(from, to).n;
+    const leads30 = leadsIn(back(30), t), prior30 = leadsIn(back(60), back(30));
+    const byService = db.prepare("SELECT TRIM(service) svc, SUM(CASE WHEN created_at>=? THEN 1 ELSE 0 END) recent, SUM(CASE WHEN created_at>=? AND created_at<? THEN 1 ELSE 0 END) prior FROM leads WHERE kind IN ('bid','inquiry') AND created_at>=? AND TRIM(COALESCE(service,''))<>'' GROUP BY TRIM(service)")
+      .all(back(30), back(60), back(30), back(60));
+    const pages = locationPages();
+    const areas = db.prepare("SELECT * FROM marketing_service_areas WHERE status='active' ORDER BY name").all().map(a => {
+      const terms = [...String(a.zip_codes || '').split(','), ...String(a.cities || '').split(','), a.name].map(s => s.trim()).filter(Boolean);
+      const count = (from, to) => terms.length ? db.prepare(`SELECT COUNT(*) n FROM leads WHERE kind IN ('bid','inquiry') AND created_at>=? AND created_at<? AND (${terms.map(() => "lower(COALESCE(address,'')) LIKE ?").join(' OR ')})`).get(from, to, ...terms.map(x => '%' + x.toLowerCase() + '%')).n : 0;
+      const slug = String(a.state || '').toLowerCase().replace(/\s+/g, '-');
+      return { id: a.id, name: a.name, state: a.state, zip_codes: a.zip_codes, services: a.services, leads30: count(back(30), t), prior30: count(back(60), back(30)), page: pages.includes(slug + '.html') ? slug + '.html' : null };
+    });
+    const campaigns = db.prepare(`SELECT c.id, c.name, c.channel, c.status, c.service_label,
+        (SELECT COALESCE(SUM(s.amount),0) FROM marketing_spend s WHERE s.campaign_id=c.id AND s.spend_date>=?) spend30,
+        (SELECT COUNT(*) FROM marketing_attribution a WHERE a.first_campaign_id=c.id) leads
+      FROM marketing_campaigns c ORDER BY c.id`).all(day(30));
+    const crm = db.prepare('SELECT COUNT(*) n FROM leads').get().n;
+    const attributed = db.prepare('SELECT COUNT(*) n FROM marketing_attribution WHERE first_campaign_id IS NOT NULL').get().n;
+    const unattributed = Math.max(0, crm - attributed);
+    const connections = db.prepare("SELECT provider,status FROM marketing_connections").all();
+    const opportunities = [];
+    byService.filter(s => s.recent >= 3 && s.recent > s.prior).forEach(s => opportunities.push({ key: 'service:' + s.svc, kind: 'expand_service', service: s.svc, area: null,
+      title: `Expand ${s.svc}`, why: `${s.svc}: ${s.recent} request(s) in the last 30 days, up from ${s.prior} in the 30 days before.` }));
+    areas.filter(a => a.leads30 > 0 && !a.page).forEach(a => opportunities.push({ key: 'page:' + a.id, kind: 'location_page', service: null, area: a.name,
+      title: `Build a location page for ${a.name}`, why: `${a.leads30} request(s) in the last 30 days from ${a.name}, and no location page is published for its state.` }));
+    areas.filter(a => a.leads30 === 0).forEach(a => opportunities.push({ key: 'quiet:' + a.id, kind: 'review_area', service: null, area: a.name,
+      title: `Review targeting for ${a.name}`, why: `No requests from ${a.name} in the last 30 days.` }));
+    campaigns.filter(c => c.spend30 > 0 && c.leads === 0).forEach(c => opportunities.push({ key: 'campaign:' + c.id, kind: 'review_campaign', service: c.service_label || null, area: null,
+      title: `Review ${c.name}`, why: `${c.name} has $${Number(c.spend30).toFixed(2)} spend in the last 30 days and no attributed leads.` }));
+    if (unattributed > 0) opportunities.push({ key: 'attribution', kind: 'attribution', service: null, area: null,
+      title: 'Review unattributed leads', why: `${unattributed} CRM lead(s) have no campaign source yet.` });
+    const history = db.prepare("SELECT actor, action, entity_type, entity_id, details_json, created_at FROM marketing_audit WHERE entity_type LIKE 'autopilot%' OR entity_type='marketing_brief' ORDER BY id DESC LIMIT 25").all();
+    return { window_days: 30, leads30, prior30, byService, areas, campaigns, crm, attributed, unattributed, connections, opportunities: opportunities.slice(0, 8), history };
+  };
+
+  // A brief turns one opportunity into a structured campaign brief. Fields the data cannot support are left for the owner.
+  const briefFrom = (o, ins) => {
+    const area = o.area ? ins.areas.find(a => a.name === o.area) : null;
+    const svcRecent = o.service ? (ins.byService.find(s => s.svc === o.service) || { recent: 0 }).recent : null;
+    return {
+      opportunity: o.title,
+      objective: o.kind === 'expand_service' ? `Qualified ${o.service} requests` : o.kind === 'location_page' ? `A location page for ${o.area}` : 'Decide the next step on this item',
+      service: o.service || null, location: o.area || 'Active service areas',
+      landing_page: o.kind === 'location_page' ? 'New page to be created' : (area && area.page ? '/service-areas/' + area.page : 'Owner to choose'),
+      evidence: [o.why], audience: 'Owner to confirm', budget: 'Owner sets the budget. None is suggested.',
+      keywords: 'Owner to confirm. Search Console terms appear here once connected.',
+      messaging: 'Owner to write. No prices, discounts or guarantees.', creative: 'Owner to choose images',
+      success_metrics: [`Qualified requests in the next 30 days (last 30 days: ${svcRecent != null ? svcRecent : (area ? area.leads30 : ins.leads30)})`]
+    };
+  };
+
+  app.get('/api/admin/marketing/autopilot/insights', auth, (req, res) => handle(res, () => res.json(autopilotInsights())));
+
+  app.post('/api/admin/marketing/autopilot/briefs', auth, (req, res) => handle(res, () => {
+    const key = text((req.body || {}).key, 60);
+    const ins = autopilotInsights();
+    const o = key && ins.opportunities.find(x => x.key === key);
+    if (!o) return res.status(404).json({ error: 'That opportunity is no longer open. Refresh the screen.' });
+    const brief = briefFrom(o, ins);
+    const t = now();
+    const r = db.prepare("INSERT INTO marketing_content(campaign_id,title,content_type,channel,body,status,scheduled_at,created_by,created_at,updated_at) VALUES(NULL,?,'campaign_brief','ai_studio',?,'draft',NULL,?,?,?)")
+      .run(text(o.title, 200), JSON.stringify(brief), text((req.user || {}).email, 254), t, t);
+    audit(req, 'brief created', 'marketing_brief', r.lastInsertRowid, { opportunity: key });
+    res.status(201).json({ id: Number(r.lastInsertRowid), brief });
+  }));
+
+  app.get('/api/admin/marketing/autopilot/briefs', auth, (req, res) => handle(res, () => {
+    const rows = db.prepare("SELECT id,title,body,status,created_by,created_at FROM marketing_content WHERE content_type='campaign_brief' ORDER BY id DESC LIMIT 100").all();
+    res.json({ briefs: rows.map(r => { let b = {}; try { b = JSON.parse(r.body || '{}'); } catch { /* keep empty */ } return { id: r.id, title: r.title, status: r.status, created_by: r.created_by, created_at: r.created_at, brief: b }; }) });
+  }));
+
   app.post('/api/admin/marketing/autopilot/run', auth, (req, res) => handle(res, () => res.status(201).json(runAnalysis(req))));
   // Once per business day, the same review runs by itself, so the suggestions are waiting for the owner each morning.
   // Starts at 6am Central, after the overnight work. Runs only if today's run has not happened yet.
