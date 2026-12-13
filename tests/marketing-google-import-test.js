@@ -3,7 +3,7 @@
 // Run: node tests/marketing-google-import-test.js
 const Database = require('better-sqlite3');
 const mk = require('../marketing');
-const { applyGoogleAds, googlePerformance, applyGoogleBreakdowns, applyGoogleInsights, googleBudgetPlan, classifySearchTerms, applyKeywordDecisions } = require('../marketing-providers');
+const { applyGoogleAds, googlePerformance, applyGoogleBreakdowns, applyGoogleInsights, googleBudgetPlan, classifySearchTerms, applyKeywordDecisions, rememberSearchTerms, listLearnedKeywords, recordKeywordOwnerDecision } = require('../marketing-providers');
 
 const results = [];
 const assert = (c, m) => { if (!c) throw new Error(m); };
@@ -127,6 +127,19 @@ check('search terms are kept, excluded, or reviewed by the stated rules, and own
   assert(c.review.some(x => x.term === 'house cleaning tips'), 'unclear term should be reviewed');
   const d = applyKeywordDecisions(c, { 'generic thing': 'keep' });
   assert(d.keep.some(x => x.term === 'generic thing') && !d.negative.some(x => x.term === 'generic thing'), 'owner decision should win');
+});
+
+check('keywords that produce results are remembered across syncs, and owner decisions stick', () => {
+  const db = fresh();
+  rememberSearchTerms(db, [{ value: 'apartment cleaning Waukee', spend: 4, clicks: 3, impressions: 20, conversions: 0 }, { value: 'generic thing', spend: 8, clicks: 2, impressions: 9, conversions: 0 }], '2027-01-10T00:00:00Z');
+  rememberSearchTerms(db, [{ value: 'apartment cleaning Waukee', spend: 6, clicks: 5, impressions: 30, conversions: 1 }], '2027-01-17T00:00:00Z');
+  let L = listLearnedKeywords(db);
+  assert(L.productive.some(x => x.term === 'apartment cleaning waukee' && x.syncs_seen === 2 && x.conversions === 1), 'productive term not remembered: ' + JSON.stringify(L.productive));
+  assert(L.avoid.some(x => x.term === 'generic thing'), 'wasted term not remembered');
+  recordKeywordOwnerDecision(db, 'generic thing', 'keep', '2027-01-18T00:00:00Z');
+  rememberSearchTerms(db, [{ value: 'generic thing', spend: 9, clicks: 2, impressions: 9, conversions: 0 }], '2027-01-24T00:00:00Z');
+  L = listLearnedKeywords(db);
+  assert(L.productive.some(x => x.term === 'generic thing' && x.source === 'owner'), 'owner keep should stick across syncs');
 });
 
 const failed = results.filter(x => x === 'FAIL').length;

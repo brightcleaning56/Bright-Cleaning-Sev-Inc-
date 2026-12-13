@@ -127,6 +127,45 @@ function ensureKeywordDecisionTable(db) {
   db.exec(`CREATE TABLE IF NOT EXISTS marketing_keyword_decisions (term TEXT PRIMARY KEY, decision TEXT NOT NULL, decided_at TEXT NOT NULL)`);
 }
 
+// Keyword memory: search terms that produced results are kept across syncs and campaigns, so new campaigns can reuse them.
+// Figures are the latest 30-day totals from each sync. syncs_seen counts how many syncs have included the term.
+function ensureKeywordMemoryTable(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS marketing_keyword_memory (
+    term TEXT PRIMARY KEY, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, spend REAL NOT NULL DEFAULT 0,
+    clicks REAL NOT NULL DEFAULT 0, impressions REAL NOT NULL DEFAULT 0, conversions REAL NOT NULL DEFAULT 0,
+    syncs_seen INTEGER NOT NULL DEFAULT 0, productive INTEGER NOT NULL DEFAULT 0, source TEXT NOT NULL DEFAULT 'sync')`);
+}
+function rememberSearchTerms(db, rows, at) {
+  ensureKeywordMemoryTable(db);
+  const keep = new Set(classifySearchTerms(rows).keep.map(x => String(x.term).toLowerCase().replace(/\s+/g, ' ').trim()));
+  const up = db.prepare(`INSERT INTO marketing_keyword_memory(term, first_seen, last_seen, spend, clicks, impressions, conversions, syncs_seen, productive, source)
+    VALUES(?,?,?,?,?,?,?,1,?,'sync')
+    ON CONFLICT(term) DO UPDATE SET last_seen=excluded.last_seen, spend=excluded.spend, clicks=excluded.clicks, impressions=excluded.impressions,
+      conversions=excluded.conversions, syncs_seen=marketing_keyword_memory.syncs_seen+1,
+      productive=CASE WHEN marketing_keyword_memory.source='owner' THEN marketing_keyword_memory.productive ELSE excluded.productive END`);
+  db.transaction(() => {
+    for (const r of rows || []) {
+      const term = String(r.value || '').toLowerCase().replace(/\s+/g, ' ').trim();
+      if (!term) continue;
+      up.run(term, at, at, Number(r.spend || 0), Number(r.clicks || 0), Number(r.impressions || 0), Number(r.conversions || 0), keep.has(term) ? 1 : 0);
+    }
+  })();
+}
+// An owner decision is kept across later syncs. Keep marks the term productive; Not to use marks it as a term to avoid.
+function recordKeywordOwnerDecision(db, term, decision, at) {
+  ensureKeywordMemoryTable(db);
+  if (decision === 'clear') { db.prepare("UPDATE marketing_keyword_memory SET source='sync' WHERE term=?").run(term); return; }
+  db.prepare("INSERT OR IGNORE INTO marketing_keyword_memory(term, first_seen, last_seen, source, productive) VALUES(?,?,?,'owner',0)").run(term, at, at);
+  db.prepare("UPDATE marketing_keyword_memory SET source='owner', productive=? WHERE term=?").run(decision === 'keep' ? 1 : 0, term);
+}
+function listLearnedKeywords(db) {
+  ensureKeywordMemoryTable(db);
+  const all = db.prepare('SELECT term, spend, clicks, conversions, syncs_seen, productive, source, last_seen FROM marketing_keyword_memory').all();
+  const productive = all.filter(x => x.productive === 1).sort((a, b) => (b.conversions - a.conversions) || (b.clicks - a.clicks)).slice(0, 50);
+  const avoid = all.filter(x => x.productive === 0 && (x.spend > 0 || x.source === 'owner')).sort((a, b) => b.spend - a.spend).slice(0, 50);
+  return { productive, avoid };
+}
+
 function googleCreatePlan(campaign, { budgetAmount, customerId, maxDailyBudget }) {
   const amount = Number(budgetAmount);
   if (!Number.isFinite(amount) || amount <= 0) return { error: 'Set a daily budget above zero before creating the campaign in Google Ads.' };
@@ -523,6 +562,7 @@ function mountProviders(app, ctx) {
       await pullInsight('optimization', "SELECT campaign.id, campaign.name, campaign.optimization_score FROM campaign WHERE campaign.status = 'ENABLED'",
         r => ({ campaign: r.campaign.name, score: r.campaign.optimizationScore == null ? null : Number(r.campaign.optimizationScore) }));
       applyGoogleInsights(db, { kinds, at });
+      rememberSearchTerms(db, dims.search_term || [], at);
       return { provider: p, rows_read: metricRows.length, ...result, batch, breakdown_errors: breakdownErrors, insight_errors: insightErrors };
     }
     const rows = [];
@@ -759,7 +799,7 @@ function mountProviders(app, ctx) {
       const rows = readGoogleBreakdowns(db).search_term || [];
       const decisions = Object.fromEntries(db.prepare('SELECT term, decision FROM marketing_keyword_decisions').all().map(r => [String(r.term).toLowerCase(), r.decision]));
       const applied = applyKeywordDecisions(classifySearchTerms(rows), decisions);
-      res.json({ ...applied, decisions_count: Object.keys(decisions).length, rules: KW_RULES, starter_keywords: KW_STARTER_KEYWORDS, starter_negatives: KW_STARTER_NEGATIVES,
+      res.json({ ...applied, learned: listLearnedKeywords(db), decisions_count: Object.keys(decisions).length, rules: KW_RULES, starter_keywords: KW_STARTER_KEYWORDS, starter_negatives: KW_STARTER_NEGATIVES,
         note: 'The search terms are from the synced Google Ads account. The starter lists are for the residential campaign until it has its own search data. Nothing is sent to Google from here.' });
     } catch (e) { res.status(500).json({ error: 'Could not read the keyword data.' }); }
   });
@@ -773,6 +813,7 @@ function mountProviders(app, ctx) {
     ensureKeywordDecisionTable(db);
     if (b.decision === 'clear') db.prepare('DELETE FROM marketing_keyword_decisions WHERE term=?').run(term);
     else db.prepare('INSERT INTO marketing_keyword_decisions(term, decision, decided_at) VALUES(?,?,?) ON CONFLICT(term) DO UPDATE SET decision=excluded.decision, decided_at=excluded.decided_at').run(term, b.decision, now());
+    recordKeywordOwnerDecision(db, term, b.decision, now());
     audit(req, 'keyword decision', 'keyword', null, { term, decision: b.decision });
     res.json({ ok: true, term, decision: b.decision });
   });
@@ -780,9 +821,12 @@ function mountProviders(app, ctx) {
   // Draft only. The AI suggests keywords and terms to exclude for residential cleaning. Nothing is saved or sent.
   app.post('/api/admin/marketing/providers/google_ads/keywords/ai', auth, async (req, res) => {
     if (typeof app.locals.aiCall !== 'function') return res.status(503).json({ error: 'AI is off: add ANTHROPIC_API_KEY in Render to turn it on.' });
+    const L = listLearnedKeywords(db);
+    const learnedHint = L.productive.length ? ' Terms that already brought clicks or conversions for this business. Learn their pattern and build more like them: ' + L.productive.slice(0, 25).map(x => x.term).join('; ') + '.' : '';
+    const avoidHint = L.avoid.length ? ' Terms that wasted spend or were ruled out before. Avoid similar terms: ' + L.avoid.slice(0, 25).map(x => x.term).join('; ') + '.' : '';
     const task = 'Suggest Google Ads search keywords for residential cleaning of apartment complexes and homes in Waukee, Iowa and West Des Moines, Iowa, for Bright Cleaning Sev Inc. '
       + 'Return JSON only, in this shape: {"keywords":[{"text":"...","match":"phrase or exact"}],"negatives":[{"text":"...","reason":"..."}]}. '
-      + 'About 15 keywords and 15 negatives. Use the search phrasing a homeowner or property manager would type. Negatives are terms that waste budget for this campaign, such as jobs, DIY, free and commercial.';
+      + 'About 15 keywords and 15 negatives. Use the search phrasing a homeowner or property manager would type. Negatives are terms that waste budget for this campaign, such as jobs, DIY, free and commercial.' + learnedHint + avoidHint;
     const system = 'You are a Google Ads search specialist. Output JSON only. Never promise results, prices or guarantees.';
     const clip = (v, n) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n);
     try {
@@ -795,7 +839,7 @@ function mountProviders(app, ctx) {
         negatives: (Array.isArray(j.negatives) ? j.negatives : []).slice(0, 30).map(n => ({ text: clip(n.text, 80), reason: clip(n.reason, 200) })).filter(n => n.text),
       };
       if (!draft.keywords.length) return res.status(502).json({ error: 'The AI returned no keywords. Try again.' });
-      res.json({ draft, saved: false, note: 'Draft only. Nothing is saved or sent to Google until you decide each keyword.' });
+      res.json({ draft, learned_used: L.productive.length, saved: false, note: 'Draft only. Nothing is saved or sent to Google until you decide each keyword.' });
     } catch (e) { res.status(e.code === 'AI_OFF' ? 503 : 502).json({ error: e.message }); }
   });
 
@@ -820,5 +864,8 @@ module.exports.googlePerformance = googlePerformance;
 module.exports.googleBudgetPlan = googleBudgetPlan;
 module.exports.classifySearchTerms = classifySearchTerms;
 module.exports.applyKeywordDecisions = applyKeywordDecisions;
+module.exports.rememberSearchTerms = rememberSearchTerms;
+module.exports.listLearnedKeywords = listLearnedKeywords;
+module.exports.recordKeywordOwnerDecision = recordKeywordOwnerDecision;
 module.exports.applyGoogleBreakdowns = applyGoogleBreakdowns;
 module.exports.applyGoogleInsights = applyGoogleInsights;
