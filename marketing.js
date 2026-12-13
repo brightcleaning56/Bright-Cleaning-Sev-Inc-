@@ -622,6 +622,33 @@ function mount(app, ctx) {
     res.status(201).json({ content: db.prepare('SELECT * FROM marketing_content WHERE id=?').get(r.lastInsertRowid) });
   }));
 
+  // Reschedule a content item. Published items cannot move. Nothing is sent by changing a time.
+  app.patch('/api/admin/marketing/content/:id', auth, (req, res) => handle(res, () => {
+    const id = positiveId(req.params.id);
+    const row = id ? db.prepare('SELECT * FROM marketing_content WHERE id=?').get(id) : null;
+    if (!row) return res.status(404).json({ error: 'Content not found' });
+    if (row.status === 'published') return res.status(409).json({ error: 'Published content cannot be rescheduled' });
+    const b = req.body || {};
+    if (b.scheduled_at === undefined) return res.status(400).json({ error: 'Give a scheduled time' });
+    const when = b.scheduled_at === null || b.scheduled_at === '' ? null : String(b.scheduled_at);
+    if (when && Number.isNaN(Date.parse(when))) return res.status(400).json({ error: 'Scheduled time is not a valid date' });
+    db.prepare('UPDATE marketing_content SET scheduled_at=?, updated_at=? WHERE id=?').run(when, now(), id);
+    audit(req, 'rescheduled', 'content', id, { scheduled_at: when });
+    res.json({ content: db.prepare('SELECT * FROM marketing_content WHERE id=?').get(id) });
+  }));
+
+  // Copies a content item as a new, unscheduled draft. The copy is never approved or sent automatically.
+  app.post('/api/admin/marketing/content/:id/duplicate', auth, (req, res) => handle(res, () => {
+    const id = positiveId(req.params.id);
+    const row = id ? db.prepare('SELECT * FROM marketing_content WHERE id=?').get(id) : null;
+    if (!row) return res.status(404).json({ error: 'Content not found' });
+    const t = now();
+    const r = db.prepare('INSERT INTO marketing_content(campaign_id,title,content_type,channel,body,status,scheduled_at,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
+      .run(row.campaign_id, text(row.title + ' (copy)', 180), row.content_type, row.channel, row.body, 'draft', null, text((req.user || {}).email, 254), t, t);
+    audit(req, 'duplicated', 'content', r.lastInsertRowid, { from: id });
+    res.status(201).json({ content: db.prepare('SELECT * FROM marketing_content WHERE id=?').get(r.lastInsertRowid) });
+  }));
+
   // Owner only: approval of content. Nothing is published from here; publishing is not built.
   app.post('/api/admin/marketing/content/:id/approve', auth, (req, res) => handle(res, () => {
     const id = positiveId(req.params.id);
