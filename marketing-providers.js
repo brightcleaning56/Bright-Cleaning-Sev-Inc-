@@ -145,6 +145,34 @@ function readGoogleBreakdowns(db) {
   return out;
 }
 
+// Google insights (change history, recommendations, optimization score). Stored as JSON rows, replaced per kind.
+function ensureInsightTable(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS marketing_google_insights (
+    kind TEXT NOT NULL, position INTEGER NOT NULL, payload TEXT NOT NULL, synced_at TEXT, PRIMARY KEY (kind, position))`);
+}
+function applyGoogleInsights(db, { kinds, at }) {
+  ensureInsightTable(db);
+  const del = db.prepare('DELETE FROM marketing_google_insights WHERE kind=?');
+  const ins = db.prepare('INSERT INTO marketing_google_insights(kind,position,payload,synced_at) VALUES(?,?,?,?)');
+  const written = {};
+  db.transaction(() => {
+    for (const [k, list] of Object.entries(kinds || {})) {
+      del.run(k);
+      list.forEach((row, i) => ins.run(k, i, JSON.stringify(row), at));
+      written[k] = list.length;
+    }
+  })();
+  return written;
+}
+function readGoogleInsights(db) {
+  ensureInsightTable(db);
+  const out = {};
+  for (const r of db.prepare('SELECT kind, payload FROM marketing_google_insights ORDER BY kind, position').all()) {
+    (out[r.kind] = out[r.kind] || []).push(JSON.parse(r.payload));
+  }
+  return out;
+}
+
 function googlePerformance(db, { days = 30, now = Date.now(), account = null, lastSync = null } = {}) {
   const since = new Date(now - days * 86400000).toISOString().slice(0, 10);
   const t = db.prepare(`SELECT COALESCE(SUM(amount),0) spend, COUNT(impressions) n_imp, SUM(impressions) imp, COUNT(clicks) n_clk, SUM(clicks) clk, COUNT(conversions) n_conv, SUM(conversions) conv
@@ -156,7 +184,7 @@ function googlePerformance(db, { days = 30, now = Date.now(), account = null, la
   const linked = db.prepare("SELECT COUNT(*) n FROM marketing_campaigns WHERE provider='google_ads'").get().n;
   const breakdowns = readGoogleBreakdowns(db);
   return {
-    days, account, last_sync_at: lastSync, campaigns_linked: linked, breakdowns,
+    days, account, last_sync_at: lastSync, campaigns_linked: linked, breakdowns, insights: readGoogleInsights(db),
     totals: { spend: money2(t.spend), impressions: pick(t.n_imp, t.imp), clicks: pick(t.n_clk, t.clk), conversions: pick(t.n_conv, t.conv) },
     campaigns: camps.map(r => ({ id: r.id, name: r.name, status: r.status, spend: money2(r.spend), impressions: pick(r.n_imp, r.imp), clicks: pick(r.n_clk, r.clk), conversions: pick(r.n_conv, r.conv) })),
   };
@@ -410,7 +438,22 @@ function mountProviders(app, ctx) {
       await pull('hour', `SELECT segments.hour, metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions FROM campaign ${WHEN}`, r => r.segments.hour);
       await pull('search_term', `SELECT search_term_view.search_term, metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions FROM search_term_view ${WHEN} ORDER BY metrics.cost_micros DESC LIMIT 200`, r => r.searchTermView.searchTerm);
       applyGoogleBreakdowns(db, { dims, at });
-      return { provider: p, rows_read: metricRows.length, ...result, batch, breakdown_errors: breakdownErrors };
+      // Change history, recommendations and optimization score: best effort, like the breakdowns.
+      const insightErrors = {};
+      const kinds = {};
+      const nameById = Object.fromEntries(campRows.map(r => [String(r.campaign.id), r.campaign.name]));
+      const nameOf = res => { const id = String(res || '').split('/').pop(); return nameById[id] || id; };
+      const pullInsight = async (kind, query, map) => {
+        try { kinds[kind] = (await search(query)).map(map); } catch (e) { insightErrors[kind] = String(e.message || '').slice(0, 200); }
+      };
+      await pullInsight('change', 'SELECT change_event.change_date_time, change_event.resource_type, change_event.operation, change_event.changed_fields, change_event.campaign FROM change_event WHERE change_event.change_date_time DURING LAST_14_DAYS ORDER BY change_event.change_date_time DESC LIMIT 200',
+        r => ({ at: r.changeEvent.changeDateTime, resource: r.changeEvent.resourceType, operation: r.changeEvent.operation, fields: String(r.changeEvent.changedFields || ''), campaign: nameOf(r.changeEvent.campaign) }));
+      await pullInsight('recommendation', 'SELECT recommendation.type, recommendation.campaign, recommendation.dismissed FROM recommendation LIMIT 200',
+        r => ({ type: r.recommendation.type, campaign: nameOf(r.recommendation.campaign), dismissed: !!r.recommendation.dismissed }));
+      await pullInsight('optimization', "SELECT campaign.id, campaign.name, campaign.optimization_score FROM campaign WHERE campaign.status = 'ENABLED'",
+        r => ({ campaign: r.campaign.name, score: r.campaign.optimizationScore == null ? null : Number(r.campaign.optimizationScore) }));
+      applyGoogleInsights(db, { kinds, at });
+      return { provider: p, rows_read: metricRows.length, ...result, batch, breakdown_errors: breakdownErrors, insight_errors: insightErrors };
     }
     const rows = [];
     {
@@ -625,3 +668,4 @@ module.exports.applyGoogleAds = applyGoogleAds;
 module.exports.googleCreatePlan = googleCreatePlan;
 module.exports.googlePerformance = googlePerformance;
 module.exports.applyGoogleBreakdowns = applyGoogleBreakdowns;
+module.exports.applyGoogleInsights = applyGoogleInsights;

@@ -3,7 +3,7 @@
 // Run: node tests/marketing-google-import-test.js
 const Database = require('better-sqlite3');
 const mk = require('../marketing');
-const { applyGoogleAds, googlePerformance, applyGoogleBreakdowns } = require('../marketing-providers');
+const { applyGoogleAds, googlePerformance, applyGoogleBreakdowns, applyGoogleInsights } = require('../marketing-providers');
 
 const results = [];
 const assert = (c, m) => { if (!c) throw new Error(m); };
@@ -92,6 +92,15 @@ check('breakdowns sum by value, a rerun replaces the dimension, and the summary 
   applyGoogleBreakdowns(db, { dims: { hour: [{ value: '14', cost: 1, impressions: 1, clicks: 1, conversions: 0 }] }, at: '2027-01-13T00:00:00Z' });
   perf = googlePerformance(db, { days: 30, now: Date.parse('2027-01-20T00:00:00Z') });
   assert(perf.breakdowns.device.length === 1 && perf.breakdowns.hour.length === 1, 'failed dimension should keep its rows');
+});
+
+check('insights replace by kind and come back in the summary', () => {
+  const db = fresh();
+  applyGoogleInsights(db, { kinds: { change: [{ operation: 'UPDATE' }, { operation: 'CREATE' }], recommendation: [{ type: 'KEYWORD_MATCH_TYPE', campaign: 'Des Moines Search', dismissed: false }] }, at: '2027-01-12T00:00:00Z' });
+  applyGoogleInsights(db, { kinds: { change: [{ operation: 'REMOVE' }] }, at: '2027-01-13T00:00:00Z' });
+  const perf = googlePerformance(db, { days: 30, now: Date.parse('2027-01-20T00:00:00Z') });
+  assert(perf.insights.change.length === 1 && perf.insights.change[0].operation === 'REMOVE', 'change not replaced');
+  assert(perf.insights.recommendation.length === 1, 'other kinds should be kept');
 });
 
 const failed = results.filter(x => x === 'FAIL').length;
