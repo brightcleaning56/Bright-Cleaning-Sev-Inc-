@@ -25,6 +25,8 @@ const QUALIFIED_STATUSES = ['Site Walkthrough', 'Proposal in Progress', 'Proposa
 
 function migrate(db) {
   db.exec(fs.readFileSync(SCHEMA_FILE, 'utf8'));
+  db.exec(`CREATE TABLE IF NOT EXISTS lead_files(id INTEGER PRIMARY KEY AUTOINCREMENT, lead_id INTEGER NOT NULL, file TEXT NOT NULL, original_name TEXT NOT NULL, size INTEGER, uploaded_by TEXT, created_at TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS lead_files_lead ON lead_files(lead_id);`);
   // ZIP codes for service areas (added after the table first shipped).
   const areaCols = db.prepare('PRAGMA table_info(marketing_service_areas)').all();
   if (areaCols.length && !areaCols.some(c => c.name === 'zip_codes')) db.exec("ALTER TABLE marketing_service_areas ADD COLUMN zip_codes TEXT NOT NULL DEFAULT ''");
@@ -266,7 +268,7 @@ function zipList(v) {
 }
 
 function mount(app, ctx) {
-  const { db, auth, logAction, clean = (v, n = 500) => String(v == null ? '' : v).slice(0, n) } = ctx;
+  const { db, auth, logAction, upload, uploadDir, clean = (v, n = 500) => String(v == null ? '' : v).slice(0, n) } = ctx;
   // Owner check for the territory actions. The sign-in carries one admin role, so the owner is identified by email.
   const isOwner = req => { const e = (req.user || {}).email; return !!(e && typeof ctx.roleFor === "function" && ctx.roleFor(e) === "owner"); };
   // Crew capacity from the assigned employees and their time off. Booked hours need the schedule, so they are not counted yet.
@@ -534,6 +536,33 @@ function mount(app, ctx) {
   }));
 
   // Attribution detail for one lead (for the Lead Portal detail panel). Contact fields are not included.
+  // Files attached to a lead. Stored in the shared upload folder under a random name; the original name is kept.
+  const leadFileUpload = upload ? [upload.array('files', 8)] : [];
+  const leadExists = (id) => !!(id && db.prepare('SELECT 1 FROM leads WHERE id=?').get(id));
+  app.get('/api/admin/marketing/leads/:id/files', auth, (req, res) => handle(res, () => {
+    const id = positiveId(req.params.id);
+    if (!leadExists(id)) return res.status(404).json({ error: 'Lead not found' });
+    res.json({ files: db.prepare('SELECT id, original_name, size, uploaded_by, created_at FROM lead_files WHERE lead_id=? ORDER BY id DESC').all(id) });
+  }));
+  app.post('/api/admin/marketing/leads/:id/files', auth, ...leadFileUpload, (req, res) => {
+    const drop = () => { for (const f of req.files || []) { try { fs.unlinkSync(f.path); } catch (e) { /* already gone */ } } };
+    const id = positiveId(req.params.id);
+    if (!leadExists(id)) { drop(); return res.status(404).json({ error: 'Lead not found' }); }
+    if (!upload) return res.status(503).json({ error: 'File uploads are not available.' });
+    if (!(req.files || []).length) return res.status(400).json({ error: 'Choose at least one file.' });
+    const t = new Date().toISOString();
+    const ins = db.prepare('INSERT INTO lead_files(lead_id, file, original_name, size, uploaded_by, created_at) VALUES(?,?,?,?,?,?)');
+    for (const f of req.files) ins.run(id, f.filename, clean(f.originalname, 200), f.size, clean((req.user || {}).email, 254), t);
+    res.status(201).json({ saved: req.files.length });
+  });
+  app.get('/api/admin/marketing/leads/:id/files/:fid', auth, (req, res) => {
+    const id = positiveId(req.params.id), fid = positiveId(req.params.fid);
+    const row = id && fid && uploadDir ? db.prepare('SELECT file, original_name FROM lead_files WHERE id=? AND lead_id=?').get(fid, id) : null;
+    const full = row ? path.join(uploadDir, path.basename(row.file)) : null;
+    if (!full || !fs.existsSync(full)) return res.status(404).json({ error: 'File not found' });
+    res.download(full, row.original_name);
+  });
+
   // Lead detail for the attribution screen: history, quotes and contracts. Reads existing records only.
   app.get('/api/admin/marketing/leads/:id/detail', auth, (req, res) => handle(res, () => {
     const id = positiveId(req.params.id);

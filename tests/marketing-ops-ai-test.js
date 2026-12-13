@@ -27,7 +27,7 @@ function setup() {
     CREATE TABLE IF NOT EXISTS estimates(id INTEGER PRIMARY KEY AUTOINCREMENT, lead_id INTEGER, project_name TEXT, status TEXT, proposal_total REAL DEFAULT 0, created_at TEXT);
     CREATE TABLE IF NOT EXISTS contracts(id INTEGER PRIMARY KEY AUTOINCREMENT, estimate_id INTEGER, title TEXT, status TEXT DEFAULT 'Draft', signature_status TEXT DEFAULT 'Not sent', value REAL DEFAULT 0, created_at TEXT);`);
   mk.migrate(db);
-  require('../marketing')(app, { db, auth: (req, res, next) => next(), logAction: () => {}, roleFor: e => (e === OWNER ? 'owner' : 'staff') });
+  require('../marketing')(app, { db, auth: (req, res, next) => next(), logAction: () => {}, roleFor: e => (e === OWNER ? 'owner' : 'staff'), upload: { array: () => (req, res, next) => next() }, uploadDir: require('os').tmpdir() });
   return { db, app, routes };
 }
 function call(routes, key, { body = {}, params = {} } = {}) {
@@ -100,6 +100,43 @@ const DRAFT = 'POST /api/admin/marketing/ai/draft';
     app.locals.aiCall = async () => 'Sorry, I cannot help with that.';
     const r = await call(routes, DRAFT, { body: { kind: 'content', brief: 'Carpet cleaning special for the spring season.' } });
     assert(r.code === 502, 'expected 502, got ' + r.code);
+  });
+
+  await check('lead files: upload saves a row per file and the list shows it', async () => {
+    const { db, routes } = setup();
+    db.prepare("INSERT INTO leads(id, contact_name, status, created_at) VALUES(5,'Bo','New','2027-01-01')").run();
+    const postKey = 'POST /api/admin/marketing/leads/:id/files';
+    const res = { code: 200, body: null, status(c) { this.code = c; return this; }, json(o) { this.body = o; return this; } };
+    await Promise.resolve(routes[postKey]({ params: { id: '5' }, files: [{ filename: 'a1.pdf', originalname: 'Site plan.pdf', size: 12, path: '/nonexistent/a1.pdf' }, { filename: 'b2.png', originalname: 'Photo.png', size: 7, path: '/nonexistent/b2.png' }], user: { email: OWNER } }, res));
+    assert(res.code === 201 && res.body.saved === 2, 'upload failed: ' + res.code);
+    const list = await call(routes, 'GET /api/admin/marketing/leads/:id/files', { params: { id: '5' } });
+    assert(list.body.files.length === 2 && list.body.files.some(f => f.original_name === 'Site plan.pdf'), 'list wrong');
+  });
+
+  await check('lead files: unknown lead is 404 on list and upload', async () => {
+    const { routes } = setup();
+    const list = await call(routes, 'GET /api/admin/marketing/leads/:id/files', { params: { id: '999' } });
+    assert(list.code === 404, 'list expected 404');
+    const res = { code: 200, body: null, status(c) { this.code = c; return this; }, json(o) { this.body = o; return this; } };
+    await Promise.resolve(routes['POST /api/admin/marketing/leads/:id/files']({ params: { id: '999' }, files: [], user: { email: OWNER } }, res));
+    assert(res.code === 404, 'upload expected 404, got ' + res.code);
+  });
+
+  await check('lead files: download serves the stored file under its original name', async () => {
+    const fs = require('fs'), os = require('os'), path = require('path');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bc-lead-files-'));
+    fs.writeFileSync(path.join(dir, 'stored123.pdf'), 'plan');
+    const { db, app, routes } = setup();
+    db.prepare("INSERT INTO leads(id, contact_name, status, created_at) VALUES(6,'Cy','New','2027-01-01')").run();
+    db.prepare("INSERT INTO lead_files(id, lead_id, file, original_name, size, uploaded_by, created_at) VALUES(1,6,'stored123.pdf','Quote plan.pdf',4,'x','2027-01-01')").run();
+    let sent = null;
+    const res = { code: 200, status(c) { this.code = c; return this; }, json() { return this; }, download(p, name) { sent = { p, name }; } };
+    // Re-mount with the real upload folder so the download route knows where files live.
+    const { db: db2 } = { db };
+    require('../marketing')(app, { db: db2, auth: (q, s, n) => n(), logAction: () => {}, roleFor: () => 'owner', upload: { array: () => (q, s, n) => n() }, uploadDir: dir });
+    routes['GET /api/admin/marketing/leads/:id/files/:fid'](
+      { params: { id: '6', fid: '1' }, user: { email: OWNER } }, res);
+    assert(sent && sent.name === 'Quote plan.pdf' && sent.p === path.join(dir, 'stored123.pdf'), 'download wrong: ' + JSON.stringify(sent));
   });
 
   const failed = results.filter(x => x === 'FAIL').length;
