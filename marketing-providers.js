@@ -570,6 +570,8 @@ function mountProviders(app, ctx) {
     ad: 'SELECT ad_group_ad.status, ad_group_ad.ad.type, ad_group_ad.ad_strength, ad_group.name, campaign.name FROM ad_group_ad LIMIT 500',
     keyword: "SELECT ad_group_criterion.keyword.text, ad_group_criterion.keyword.match_type, ad_group_criterion.status, ad_group.name, campaign.name FROM ad_group_criterion WHERE ad_group_criterion.type = 'KEYWORD' LIMIT 500",
     negative: "SELECT campaign_criterion.keyword.text, campaign_criterion.keyword.match_type, campaign_criterion.status, campaign.name FROM campaign_criterion WHERE campaign_criterion.type = 'KEYWORD' AND campaign_criterion.negative = TRUE LIMIT 500",
+    // Budget lookup for one campaign: the budget change route adds the WHERE clause. Shared budgets are refused.
+    budget: 'SELECT campaign.id, campaign.campaign_budget, campaign_budget.amount_micros, campaign_budget.explicitly_shared FROM campaign',
   };
   async function sync(p) {
     try { return await syncInner(p); } catch (e) {
@@ -839,7 +841,7 @@ function mountProviders(app, ctx) {
       const campRes = k && k.results && k.results[0] && k.results[0].resourceName;
       googleId = campRes ? String(campRes).split('/').pop() : null;
       if (!googleId) throw new Error('Google did not return a campaign.');
-      db.prepare('UPDATE marketing_campaigns SET provider=?, provider_campaign_id=?, budget_amount=?, updated_at=? WHERE id=?').run('google_ads', googleId, plan.budget_amount, now(), id);
+      db.prepare("UPDATE marketing_campaigns SET provider=?, provider_campaign_id=?, budget_amount=?, budget_period='daily', updated_at=? WHERE id=?").run('google_ads',googleId, plan.budget_amount, now(), id);
       audit(req, 'created paused in Google Ads', 'campaign', id, { provider_campaign_id: googleId, daily_budget: plan.budget_amount });
       res.json({ ok: true, provider_campaign_id: googleId, status: 'PAUSED', note: 'Paused. Ad groups, ads and keywords are not created, and the campaign is not enabled.' });
     } catch (e) {
@@ -860,6 +862,28 @@ function mountProviders(app, ctx) {
   });
 
   // Owner only. Changes the daily budget of a campaign already linked to Google Ads. dry_run returns the change and sends nothing.
+  // Read-only. The campaign's daily budget as Google Ads holds it now. The budget form shows this, not the local figure.
+  app.get('/api/admin/marketing/providers/google_ads/campaigns/:id/budget', auth, async (req, res) => {
+    const id = Number(req.params.id);
+    const c = Number.isInteger(id) && id > 0 ? db.prepare('SELECT * FROM marketing_campaigns WHERE id=?').get(id) : null;
+    if (!c) return res.status(404).json({ error: 'Campaign not found' });
+    if (!c.provider_campaign_id) return res.status(409).json({ error: 'This campaign is not linked to Google Ads.' });
+    const conn = row('google_ads');
+    if (!conn || conn.status !== 'connected' || !conn.account_external_id) return res.status(409).json({ error: 'Connect and choose the Google Ads account first.' });
+    try {
+      let token = open(conn.token_ciphertext); if (!token) throw new Error('Stored token could not be read.');
+      token = await freshGoogleToken('google_ads', token);
+      const headers = { ...googleHeaders(creds('google_ads'), token), 'Content-Type': 'application/json' };
+      const batches = await call(`${PROVIDERS.google_ads.api()}/customers/${conn.account_external_id}/googleAds:searchStream`, { method: 'POST', headers, body: JSON.stringify({ query: `${GQ.budget} WHERE campaign.id = ${Number(c.provider_campaign_id)}` }) });
+      const hit = (Array.isArray(batches) ? batches : []).flatMap(b => b.results || [])[0];
+      if (!hit || !hit.campaignBudget) return res.status(409).json({ error: 'Google did not return the budget for this campaign.' });
+      const micros = Number(hit.campaignBudget.amountMicros || 0);
+      res.json({ daily_budget: Math.round((micros / 1e6) * 100) / 100, explicitly_shared: !!hit.campaignBudget.explicitlyShared, read_at: now() });
+    } catch (e) {
+      res.status(502).json({ error: 'Could not read the Google Ads budget: ' + String(e.message || e).slice(0, 200) });
+    }
+  });
+
   app.post('/api/admin/marketing/providers/google_ads/campaigns/:id/budget', auth, async (req, res) => {
     const id = Number(req.params.id);
     const c = Number.isInteger(id) && id > 0 ? db.prepare('SELECT * FROM marketing_campaigns WHERE id=?').get(id) : null;
@@ -875,7 +899,7 @@ function mountProviders(app, ctx) {
       token = await freshGoogleToken('google_ads', token);
       const headers = { ...googleHeaders(creds('google_ads'), token), 'Content-Type': 'application/json' };
       const api = `${PROVIDERS.google_ads.api()}/customers/${conn.account_external_id}`;
-      const batches = await call(`${api}/googleAds:searchStream`, { method: 'POST', headers, body: JSON.stringify({ query: `SELECT campaign.id, campaign.campaign_budget, campaign_budget.amount_micros, campaign_budget.explicit_shared FROM campaign WHERE campaign.id = ${Number(c.provider_campaign_id)}` }) });
+      const batches = await call(`${api}/googleAds:searchStream`, { method: 'POST', headers, body: JSON.stringify({ query: `${GQ.budget} WHERE campaign.id = ${Number(c.provider_campaign_id)}` }) });
       const hit = (Array.isArray(batches) ? batches : []).flatMap(b => b.results || [])[0];
       const budgetRes = hit && hit.campaign && hit.campaign.campaignBudget;
       if (!budgetRes) return res.status(409).json({ error: 'Google did not return the budget for this campaign.' });
@@ -886,7 +910,7 @@ function mountProviders(app, ctx) {
       if (body.dry_run) return res.json({ dry_run: true, sent_to_google: false, will_change: change });
       const m = await call(`${api}/campaignBudgets:mutate`, { method: 'POST', headers, body: JSON.stringify({ operations: [{ update: { resourceName: budgetRes, amountMicros: String(Math.round(plan.budget_amount * 1e6)) }, updateMask: 'amountMicros' }] }) });
       if (!(m && m.results && m.results[0])) throw new Error('Google did not confirm the budget change.');
-      db.prepare('UPDATE marketing_campaigns SET budget_amount=?, updated_at=? WHERE id=?').run(plan.budget_amount, now(), id);
+      db.prepare("UPDATE marketing_campaigns SET budget_amount=?, budget_period='daily', updated_at=? WHERE id=?").run(plan.budget_amount, now(), id);
       audit(req, 'Google Ads budget changed', 'campaign', id, { from_daily_budget: change.from_daily_budget, to_daily_budget: plan.budget_amount, provider_campaign_id: c.provider_campaign_id });
       res.json({ ok: true, sent_to_google: true, changed: change });
     } catch (e) {

@@ -358,6 +358,12 @@ function campDetail(id){return api(`/campaigns/${id}/metrics`).then(m=>{const c=
 if(!c.provider_campaign_id){api(`/campaigns/${id}/budget`,{method:'POST',body:{budget_amount:v}}).then(()=>{toast('Budget saved');render();}).catch(x=>toast(x.message));return;}
 const gp=`/providers/google_ads/campaigns/${id}/budget`;
 api(gp,{method:'POST',body:{budget_amount:v,dry_run:true}}).then(d=>{const w=d.will_change||{};if(!window.confirm(`Change the Google Ads daily budget from ${money(w.from_daily_budget)} to ${money(w.to_daily_budget)}? This changes live spend.`))return;return api(gp,{method:'POST',body:{budget_amount:v}}).then(()=>{toast('Google Ads budget changed');render();});}).catch(x=>toast(x.message));});
+  // A linked campaign shows the budget Google Ads holds now, not the local figure, which can be out of date.
+  if(c.provider_campaign_id){const inp=$('#budgetForm input[name=budget_amount]');const help=inp&&inp.closest('form').nextElementSibling;
+    if(inp){inp.value='';inp.placeholder='Reading Google Ads…';
+      api(`/providers/google_ads/campaigns/${id}/budget`).then(d=>{inp.placeholder='';inp.value=d.daily_budget;if(d.explicitly_shared)inp.disabled=true;
+        if(help)help.textContent=`Live in Google Ads: ${money(d.daily_budget)} a day.`+(d.explicitly_shared?' This is a shared budget, so change it in Google Ads.':' Changes ask you to confirm first and stay under the server cap.');})
+      .catch(x=>{inp.placeholder='';if(help)help.textContent='Could not read the live Google Ads budget: '+x.message;});}}
   if(pc)$('#linkForm').addEventListener('submit',e=>{e.preventDefault();const v=String(new FormData(e.currentTarget).get('pcid')||'').trim();api(`/campaigns/${id}/link`,{method:'POST',body:{provider:pc,provider_campaign_id:v}}).then(()=>{toast('Campaign linked');render();}).catch(x=>toast(x.message));});
 }).catch(e=>{toast(e.message);});}
 
