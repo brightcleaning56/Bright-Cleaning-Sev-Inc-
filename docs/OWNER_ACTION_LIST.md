@@ -254,3 +254,9 @@ Owner actions:
   10. Admin sign-in checks the password saved in the app before the Render environment hash. After a password change in the app, rotating the Render hash does nothing. Which should win: the saved password or the Render hash?
   11. Payroll weekly close uses the UTC date, so a Sunday evening Central shift can fall into the next week. Should it use the business day, as the time report does?
 - **Still unverified:** the human-sent email skip of the suppression list (it may be intended), and whether a won lead can still get automatic callbacks.
+
+## Business Profile API access (parked 2026-12-13)
+- Google quota for My Business Account Management API is 0 for bright-clean-operations; Connect is blocked.
+- Application: "Apply for Google Business Profile API access" in the GBP API Support page. Not submitted.
+- Blocker: the Business Profile must be verified and active for at least 60 days. Bright Cleaning Sev Inc shows "Verification required".
+- Next: verify the profile, then come back and submit the application, then Connect once.
