@@ -309,6 +309,8 @@ function mount(app, ctx) {
   require('./marketing-providers')(app, { db, auth, logAction, audit, now });
   // Prospects: researched businesses with owner approval. Nothing is sent from there.
   require('./marketing-prospects')(app, { db, auth, logAction, handle, clean });
+  // Location page drafts for Local SEO. Approval is owner-only and does not write any public file.
+  require('./marketing-location-pages')(app, { db, auth, handle, clean, isOwner, audit });
 
   // The page shell is served only to signed-in admins. Its data comes from the API above, which is also signed-in only.
   app.get('/admin/marketing', auth, (req, res) => res.sendFile(path.join(__dirname, 'admin-private', 'marketing.html')));
