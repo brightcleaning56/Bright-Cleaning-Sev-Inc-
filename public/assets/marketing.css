@@ -57,3 +57,28 @@ tr.selected td{background:#eef5ff}
 .calendar-day.empty{background:#f6f8fb;border-style:dashed;cursor:default}
 .calendar-day.selected{outline:2px solid #0b5bd3}
 .cal-chip{font-size:11px;background:#eaf2ff;color:#173a7a;border-radius:6px;padding:2px 5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Marketing Overview layout, from the design handoff (sizes at a 1648 x 928 desktop baseline). Scoped to .mkt-ov. */
+.mkt-ov{display:flex;flex-direction:column;gap:10px}
+.mkt-ov .card{min-width:0;background:#fff;border:1px solid #e2e8f2;border-radius:14px;padding:12px;box-shadow:0 2px 5px rgba(25,48,84,.07);overflow:hidden}
+.mkt-ov .card h3{font-size:14px;font-weight:700;margin:0;color:#14213a}
+.mkt-ov .card p{font-size:10px;color:#748198;margin:2px 0 8px}
+.mkt-kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px}
+.mkt-kpis .kpi-card{min-height:92px;display:flex;flex-direction:column;gap:2px}
+.mkt-kpis .kpi-label{font-size:11px;font-weight:600;color:#14213a}
+.mkt-kpis .kpi-value{font-size:24px;font-weight:800;color:#14213a;line-height:1.1}
+.mkt-kpis .kpi-note{font-size:10px;color:#748198}
+.mkt-analytics{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1.1fr) minmax(0,1fr);grid-template-rows:250px 175px;gap:10px}
+.mkt-analytics .geo{grid-column:1;grid-row:1;overflow:auto}
+.mkt-analytics .traffic{grid-column:2;grid-row:1;overflow:auto}
+.mkt-analytics .ai{grid-column:3;grid-row:1 / 3;overflow:auto}
+.mkt-analytics .trend{grid-column:1;grid-row:2}
+.mkt-analytics .campaign{grid-column:2;grid-row:2;overflow:auto}
+.mkt-ov .map-container{height:110px;background:#edf3fa;border-radius:9px;display:flex;align-items:center;justify-content:center;text-align:center;padding:12px;margin-bottom:8px}
+.mkt-ov .map-container span{font-size:10px;color:#748198}
+.mkt-ov .unavail{font-size:11px;color:#748198;background:#f4f7fc;border-radius:9px;padding:12px}
+.mkt-bottom{display:grid;grid-template-columns:1.2fr 1fr 1.05fr 1.05fr;gap:10px}
+.mkt-bottom .card{min-height:240px}
+.mkt-ov table th{font-size:9px;padding:9px 7px}
+.mkt-ov table td{font-size:10px;padding:9px 7px}
+@media (max-width:1250px){.mkt-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}.mkt-analytics{grid-template-columns:1.5fr 1fr;grid-template-rows:auto}.mkt-analytics .ai{grid-column:1 / -1;grid-row:auto}.mkt-analytics .geo,.mkt-analytics .traffic,.mkt-analytics .trend,.mkt-analytics .campaign{grid-row:auto}.mkt-bottom{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:800px){.mkt-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.mkt-analytics,.mkt-bottom{grid-template-columns:1fr}.mkt-analytics>.card{grid-column:1;grid-row:auto;min-height:220px}}
