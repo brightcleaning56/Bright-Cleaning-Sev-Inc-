@@ -394,7 +394,7 @@ function apOverviewSpec(x){
 @media (max-width:800px){.apx-stages{grid-template-columns:repeat(2,minmax(0,1fr))}.apx-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.apx-grid,.apx-bottom{grid-template-columns:1fr}}
 </style>
 <div class="apx">
-  <div class="apx-head"><div><span style="font-size:9px;font-weight:800;letter-spacing:1.2px;color:#607596">BRIGHT CLEAN · AI MARKETING AUTOPILOT</span><p>Learns from campaigns, analyzes results, recommends improvements and generates campaign briefs for AI Studio.</p></div><div class="row-actions"><button type="button" class="button" data-ap-stage="briefs">Open AI Studio</button><a class="button" href="/admin#leads">Open Lead Portal</a></div></div>
+  <div class="apx-head"><div><span style="font-size:9px;font-weight:800;letter-spacing:1.2px;color:#607596">BRIGHT CLEAN · AI MARKETING AUTOPILOT</span><p>Learns from campaigns, analyzes results, recommends improvements and generates campaign briefs for AI Studio.</p></div><div class="row-actions"><button type="button" class="button" data-ap-stage="briefs">Open AI Studio</button></div></div>
   <div class="apx-stages">${stageBtns}</div>
   <div class="apx-kpis">${kpis}</div>
   <div class="apx-grid">
