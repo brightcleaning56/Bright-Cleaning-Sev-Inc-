@@ -911,6 +911,14 @@ function mount(app, ctx) {
       title: `Review targeting for ${a.name}`, why: `No requests from ${a.name} in the last 30 days.` }));
     campaigns.filter(c => c.spend30 > 0 && c.leads === 0).forEach(c => opportunities.push({ key: 'campaign:' + c.id, kind: 'review_campaign', service: c.service_label || null, area: null,
       title: `Review ${c.name}`, why: `${c.name} has $${Number(c.spend30).toFixed(2)} spend, ${Math.round(c.impressions30)} impressions, ${Math.round(c.clicks30)} clicks and ${Math.round(c.conversions30)} conversions in the last 30 days, and no attributed leads.` }));
+    // Cost per click against the account's own average, from the synced clicks and spend. Only flags campaigns with enough clicks to judge.
+    const accountCpc = adTotals.clicks > 0 ? adTotals.spend / adTotals.clicks : null;
+    if (accountCpc) campaigns.filter(c => c.clicks30 >= 20 && c.spend30 / c.clicks30 > 1.5 * accountCpc).forEach(c => {
+      const cpc = c.spend30 / c.clicks30;
+      opportunities.push({ key: 'cpc:' + c.id, kind: 'review_cpc', service: c.service_label || null, area: null,
+        title: `Lower the cost per click for ${c.name}`,
+        why: `${c.name} pays $${cpc.toFixed(2)} per click over ${Math.round(c.clicks30)} clicks, against an account average of $${accountCpc.toFixed(2)}. Review its keywords, negative keywords, bids and ad schedule. No change is made automatically.` });
+    });
     if (unattributed > 0) opportunities.push({ key: 'attribution', kind: 'attribution', service: null, area: null,
       title: 'Review unattributed leads', why: `${unattributed} CRM lead(s) have no campaign source yet.` });
     const history = db.prepare("SELECT actor, action, entity_type, entity_id, details_json, created_at FROM marketing_audit WHERE entity_type LIKE 'autopilot%' OR entity_type='marketing_brief' ORDER BY id DESC LIMIT 25").all();
@@ -925,7 +933,7 @@ function mount(app, ctx) {
     // Speed to lead from the lead history. The 60-minute target is a placeholder until the owner sets it.
     const speed = require('./speed-to-lead').speedToLead(db, { days: 30, targetMinutes: 60 });
     // Most urgent first, so the cap of 8 never drops a campaign that is spending with no leads.
-    const priority = { review_campaign: 0, attribution: 1, expand_service: 2, location_page: 3, review_area: 4 };
+    const priority = { review_cpc: 0, review_campaign: 0, attribution: 1, expand_service: 2, location_page: 3, review_area: 4 };
     opportunities.sort((a, b) => (priority[a.kind] ?? 9) - (priority[b.kind] ?? 9));
     return { window_days: 30, leads30, prior30, byService, areas, campaigns, ad_totals: adTotals.days ? { days: adTotals.days, spend: Math.round(adTotals.spend * 100) / 100, impressions: adTotals.impressions, clicks: adTotals.clicks, conversions: adTotals.conversions } : null, crm, attributed, unattributed, connections, opportunities: opportunities.slice(0, 8), history, daily, sources, intent, speed };
   };
