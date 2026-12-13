@@ -54,6 +54,30 @@ const SYNCABLE = ['google_ads', 'meta_ads'];
 // Writes Google Ads campaigns and daily metrics into Bright Clean. Database work only, so it can be tested without Google.
 // Campaigns match on the Google campaign id and take Google's status (ENABLED active, PAUSED paused, REMOVED archived).
 // A campaign created here records an existing Google campaign; nothing is launched or changed in Google.
+// Google Ads create plan. Always PAUSED: nothing in this file enables a campaign. No ad group, ad or keyword is created,
+// so a campaign made here cannot serve ads until they are built and the campaign is enabled in Google Ads by the owner.
+// Refused unless the owner set a daily budget above zero, the server sets a daily cap (MARKETING_MAX_DAILY_BUDGET), and the budget is within it.
+function googleCreatePlan(campaign, { budgetAmount, customerId, maxDailyBudget }) {
+  const amount = Number(budgetAmount);
+  if (!Number.isFinite(amount) || amount <= 0) return { error: 'Set a daily budget above zero before creating the campaign in Google Ads.' };
+  const cap = Number(maxDailyBudget);
+  if (!Number.isFinite(cap) || cap <= 0) return { error: 'No daily budget cap is set on the server. Set MARKETING_MAX_DAILY_BUDGET before creating campaigns in Google Ads.' };
+  if (amount > cap) return { error: `The daily budget is above the server cap of $${cap.toFixed(2)}.` };
+  if (!customerId) return { error: 'Choose the Google Ads account first.' };
+  const base = String(campaign.name || '').trim().slice(0, 180) || 'Bright Clean campaign';
+  const tag = ` [BC-${campaign.id}]`;
+  const budget = { operations: [{ create: { name: base + ' budget' + tag, amountMicros: String(Math.round(amount * 1e6)), deliveryMethod: 'STANDARD', explicitlyShared: false } }] };
+  const campaignBody = (budgetResource) => ({ operations: [{ create: {
+    name: base + tag, status: 'PAUSED', advertisingChannelType: 'SEARCH', manualCpc: {}, campaignBudget: budgetResource,
+    containsEuPoliticalAdvertising: 'DOES_NOT_CONTAIN_EU_POLITICAL_ADVERTISING',
+    networkSettings: { targetGoogleSearch: true, targetSearchNetwork: false, targetContentNetwork: false, targetPartnerSearchNetwork: false },
+  } }] });
+  return {
+    budget_amount: Math.round(amount * 100) / 100, customerId, budget, campaignBody,
+    summary: { name: base + tag, status: 'PAUSED', channel: 'Search', daily_budget: Math.round(amount * 100) / 100, creates: ['campaign budget', 'paused campaign'], not_created: ['ad groups', 'ads', 'keywords'] },
+  };
+}
+
 function applyGoogleAds(db, { campaigns = [], metrics = [], accountId = null, batch, at }) {
   const STATUS = { ENABLED: 'active', PAUSED: 'paused', REMOVED: 'archived' };
   const find = db.prepare("SELECT id FROM marketing_campaigns WHERE provider='google_ads' AND provider_campaign_id=?");
@@ -548,6 +572,40 @@ function mountProviders(app, ctx) {
     }
   });
 
+  // Owner only (server.js route list). Creates one campaign in Google Ads, PAUSED, with the daily budget the owner set.
+  // dry_run returns what would be created and sends nothing to Google. Records the Google campaign on the local campaign.
+  app.post('/api/admin/marketing/providers/google_ads/campaigns/:id/create-paused', auth, async (req, res) => {
+    const id = Number(req.params.id);
+    const c = Number.isInteger(id) && id > 0 ? db.prepare('SELECT * FROM marketing_campaigns WHERE id=?').get(id) : null;
+    if (!c) return res.status(404).json({ error: 'Campaign not found' });
+    if (c.approval_status !== 'approved') return res.status(409).json({ error: 'Approve this campaign before it is created in Google Ads.' });
+    if (c.provider_campaign_id) return res.status(409).json({ error: 'This campaign is already linked to a Google Ads campaign.' });
+    const conn = row('google_ads');
+    if (!conn || conn.status !== 'connected' || !conn.account_external_id) return res.status(409).json({ error: 'Connect and choose the Google Ads account first.' });
+    const body = req.body || {};
+    const plan = googleCreatePlan(c, { budgetAmount: body.budget_amount, customerId: conn.account_external_id, maxDailyBudget: process.env.MARKETING_MAX_DAILY_BUDGET });
+    if (plan.error) return res.status(409).json({ error: plan.error });
+    if (body.dry_run) return res.json({ dry_run: true, will_create: plan.summary, sent_to_google: false });
+    try {
+      let token = open(conn.token_ciphertext); if (!token) return res.status(409).json({ error: 'Stored token could not be read. Disconnect and connect again.' });
+      token = await freshGoogleToken('google_ads', token);
+      const headers = { ...googleHeaders(creds('google_ads'), token), 'Content-Type': 'application/json' };
+      const api = `${PROVIDERS.google_ads.api()}/customers/${conn.account_external_id}`;
+      const b = await call(`${api}/campaignBudgets:mutate`, { method: 'POST', headers, body: JSON.stringify(plan.budget) });
+      const budgetRes = b && b.results && b.results[0] && b.results[0].resourceName;
+      if (!budgetRes) throw new Error('Google did not return a budget.');
+      const k = await call(`${api}/campaigns:mutate`, { method: 'POST', headers, body: JSON.stringify(plan.campaignBody(budgetRes)) });
+      const campRes = k && k.results && k.results[0] && k.results[0].resourceName;
+      const googleId = campRes ? String(campRes).split('/').pop() : '';
+      if (!googleId) throw new Error('Google did not return a campaign.');
+      db.prepare('UPDATE marketing_campaigns SET provider=?, provider_campaign_id=?, budget_amount=?, updated_at=? WHERE id=?').run('google_ads', googleId, plan.budget_amount, now(), id);
+      audit(req, 'created paused in Google Ads', 'campaign', id, { provider_campaign_id: googleId, daily_budget: plan.budget_amount });
+      res.json({ ok: true, provider_campaign_id: googleId, status: 'PAUSED', note: 'Paused. Ad groups, ads and keywords are not created, and the campaign is not enabled.' });
+    } catch (e) {
+      res.status(502).json({ error: 'Google Ads did not create the campaign: ' + e.message });
+    }
+  });
+
   app.post('/api/admin/marketing/providers/:p/sync', auth, async (req, res) => {
     const p = req.params.p; if (!isProvider(p)) return res.status(404).json({ error: 'Unknown provider' });
     try {
@@ -564,5 +622,6 @@ function mountProviders(app, ctx) {
 module.exports = mountProviders;
 module.exports.PROVIDERS = PROVIDERS;
 module.exports.applyGoogleAds = applyGoogleAds;
+module.exports.googleCreatePlan = googleCreatePlan;
 module.exports.googlePerformance = googlePerformance;
 module.exports.applyGoogleBreakdowns = applyGoogleBreakdowns;
