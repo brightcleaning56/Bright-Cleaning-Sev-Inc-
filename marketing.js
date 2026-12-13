@@ -829,7 +829,7 @@ function mount(app, ctx) {
     const connections = db.prepare("SELECT provider,status FROM marketing_connections").all();
     const opportunities = [];
     byService.filter(s => s.recent >= 3 && s.recent > s.prior).forEach(s => opportunities.push({ key: 'service:' + s.svc, kind: 'expand_service', service: s.svc, area: null,
-      title: `Expand ${s.svc}`, why: `${s.svc}: ${s.recent} request(s) in the last 30 days, up from ${s.prior} in the 30 days before.` }));
+      title: s.prior ? `Expand ${s.svc}` : `New demand for ${s.svc}`, why: `${s.svc}: ${s.recent} request(s) in the last 30 days, up from ${s.prior} in the 30 days before.` }));
     areas.filter(a => a.leads30 > 0 && !a.page).forEach(a => opportunities.push({ key: 'page:' + a.id, kind: 'location_page', service: null, area: a.name,
       title: `Build a location page for ${a.name}`, why: `${a.leads30} request(s) in the last 30 days from ${a.name}, and no location page is published for its state.` }));
     areas.filter(a => a.leads30 === 0).forEach(a => opportunities.push({ key: 'quiet:' + a.id, kind: 'review_area', service: null, area: a.name,
