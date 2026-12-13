@@ -84,6 +84,23 @@ function applyGoogleAds(db, { campaigns = [], metrics = [], accountId = null, ba
   return { campaigns_created: created, campaigns_updated: updated, rows_written: written, provider_campaigns_not_linked: unmatched.size };
 }
 
+// Summary of the Google Ads rows already stored for the period. A figure that was never imported is null, never zero.
+function googlePerformance(db, { days = 30, now = Date.now(), account = null, lastSync = null } = {}) {
+  const since = new Date(now - days * 86400000).toISOString().slice(0, 10);
+  const t = db.prepare(`SELECT COALESCE(SUM(amount),0) spend, COUNT(impressions) n_imp, SUM(impressions) imp, COUNT(clicks) n_clk, SUM(clicks) clk, COUNT(conversions) n_conv, SUM(conversions) conv
+    FROM marketing_spend WHERE provider='google_ads' AND spend_date >= ?`).get(since);
+  const camps = db.prepare(`SELECT c.id, c.name, c.status, SUM(s.amount) spend, COUNT(s.impressions) n_imp, SUM(s.impressions) imp, COUNT(s.clicks) n_clk, SUM(s.clicks) clk, COUNT(s.conversions) n_conv, SUM(s.conversions) conv
+    FROM marketing_spend s JOIN marketing_campaigns c ON c.id = s.campaign_id WHERE s.provider='google_ads' AND s.spend_date >= ? GROUP BY c.id ORDER BY spend DESC`).all(since);
+  const pick = (n, v) => (n ? v : null);
+  const money2 = v => Math.round(v * 100) / 100;
+  const linked = db.prepare("SELECT COUNT(*) n FROM marketing_campaigns WHERE provider='google_ads'").get().n;
+  return {
+    days, account, last_sync_at: lastSync, campaigns_linked: linked,
+    totals: { spend: money2(t.spend), impressions: pick(t.n_imp, t.imp), clicks: pick(t.n_clk, t.clk), conversions: pick(t.n_conv, t.conv) },
+    campaigns: camps.map(r => ({ id: r.id, name: r.name, status: r.status, spend: money2(r.spend), impressions: pick(r.n_imp, r.imp), clicks: pick(r.n_clk, r.clk), conversions: pick(r.n_conv, r.conv) })),
+  };
+}
+
 function mountProviders(app, ctx) {
   const { db, auth, logAction, audit, now = () => new Date().toISOString() } = ctx;
   const base = () => (process.env.PUBLIC_BASE_URL || 'https://brightclean.net').replace(/\/$/, '');
@@ -301,6 +318,8 @@ function mountProviders(app, ctx) {
     if (p === 'google_ads') token = await freshGoogleToken('google_ads', token);
     if (p === 'google_ads') {
       const c = creds(p);
+      // Keep the refreshed token and its expiry, so the screen does not show a stale expiry date.
+      if (token.expires_at) db.prepare('UPDATE marketing_connections SET token_ciphertext=?, token_expires_at=?, updated_at=? WHERE provider=?').run(seal(token), new Date(token.expires_at).toISOString(), now(), p);
       const customerId = conn.account_external_id;
       const headers = { ...googleHeaders(c, token), 'Content-Type': 'application/json' };
       const search = async (query) => {
@@ -412,6 +431,14 @@ function mountProviders(app, ctx) {
     }
   }
 
+  // Read-only summary of the stored Google Ads figures for the Google screen.
+  app.get('/api/admin/marketing/providers/google_ads/performance', auth, (req, res) => {
+    try {
+      const conn = row('google_ads');
+      const days = Math.min(Math.max(parseInt(req.query.days, 10) || 30, 1), 365);
+      res.json(googlePerformance(db, { days, account: conn ? conn.account_external_id : null, lastSync: conn ? conn.last_sync_at : null }));
+    } catch (e) { res.status(500).json({ error: 'Could not read the stored Google Ads figures.' }); }
+  });
   app.get('/api/admin/marketing/providers/google_ads/accounts', auth, async (req, res) => {
     const conn = row('google_ads');
     if (!conn || conn.status !== 'connected') return res.status(409).json({ error: 'Google Ads is not connected.' });
@@ -486,3 +513,4 @@ function mountProviders(app, ctx) {
 module.exports = mountProviders;
 module.exports.PROVIDERS = PROVIDERS;
 module.exports.applyGoogleAds = applyGoogleAds;
+module.exports.googlePerformance = googlePerformance;

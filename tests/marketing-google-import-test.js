@@ -3,7 +3,7 @@
 // Run: node tests/marketing-google-import-test.js
 const Database = require('better-sqlite3');
 const mk = require('../marketing');
-const { applyGoogleAds } = require('../marketing-providers');
+const { applyGoogleAds, googlePerformance } = require('../marketing-providers');
 
 const results = [];
 const assert = (c, m) => { if (!c) throw new Error(m); };
@@ -53,6 +53,28 @@ check('impressions stay unset for rows that carry none, so the overview cannot s
   db.prepare("INSERT INTO marketing_spend(campaign_id, provider, spend_date, amount, currency, provider_record_id, created_at) VALUES(1,'meta_ads','2027-01-10',9,'USD','1:2027-01-10','2027-01-10')").run();
   const t = db.prepare("SELECT COUNT(impressions) ni FROM marketing_spend WHERE provider='google_ads'").get();
   assert(t.ni === 0, 'Meta rows must not count as Google impressions');
+});
+
+check('performance summary: totals, campaign rows, period window, and missing figures stay null', () => {
+  const db = fresh();
+  applyGoogleAds(db, {
+    campaigns: [{ id: '111', name: 'Des Moines Search', status: 'ENABLED' }, { id: '222', name: 'Quiet', status: 'PAUSED' }],
+    metrics: [
+      { campaign: '111', date: '2027-01-10', cost: 10, impressions: 60, clicks: 6, conversions: 1 },
+      { campaign: '111', date: '2027-01-11', cost: 5, impressions: 3, clicks: 1, conversions: 0 },
+      { campaign: '111', date: '2026-06-01', cost: 99, impressions: 999, clicks: 99, conversions: 9 },
+    ],
+    accountId: '4628114894', batch: 'b', at: '2027-01-12T00:00:00Z' });
+  // A campaign whose metrics carry no impressions or clicks must show null, not zero.
+  db.prepare("INSERT INTO marketing_spend(campaign_id, provider, spend_date, amount, currency, provider_record_id, created_at) VALUES((SELECT id FROM marketing_campaigns WHERE provider_campaign_id='222'),'google_ads','2027-01-10',2,'USD','222:2027-01-10','2027-01-12')").run();
+  const perf = googlePerformance(db, { days: 30, now: Date.parse('2027-01-20T00:00:00Z'), account: '4628114894', lastSync: '2027-01-12T00:00:00Z' });
+  assert(perf.totals.spend === 17 && perf.totals.impressions === 63 && perf.totals.clicks === 7, 'totals ' + JSON.stringify(perf.totals));
+  assert(perf.totals.conversions === 1, 'conversions total ' + perf.totals.conversions);
+  assert(perf.campaigns_linked === 2 && perf.account === '4628114894', 'linked or account wrong');
+  const q = perf.campaigns.find(c => c.name === 'Quiet');
+  assert(q.impressions === null && q.clicks === null && q.conversions === null && q.spend === 2, 'missing figures should be null: ' + JSON.stringify(q));
+  const top = perf.campaigns[0];
+  assert(top.name === 'Des Moines Search' && top.spend === 15 && top.impressions === 63, 'campaign row wrong ' + JSON.stringify(top));
 });
 
 const failed = results.filter(x => x === 'FAIL').length;
