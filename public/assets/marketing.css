@@ -83,8 +83,8 @@ tr.selected td{background:#eef5ff}
 @media (max-width:1250px){.mkt-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}.mkt-analytics{grid-template-columns:1.5fr 1fr;grid-template-rows:auto}.mkt-analytics .ai{grid-column:1 / -1;grid-row:auto}.mkt-analytics .geo,.mkt-analytics .traffic,.mkt-analytics .trend,.mkt-analytics .campaign{grid-row:auto}.mkt-bottom{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:800px){.mkt-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.mkt-analytics,.mkt-bottom{grid-template-columns:1fr}.mkt-analytics>.card{grid-column:1;grid-row:auto;min-height:220px}}
 .mkt-filters{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
-.mkt-filters label{font-size:11px;display:flex;gap:6px;align-items:center;color:#14213a}
-.mkt-filters select{height:32px;border:1px solid #e2e8f2;border-radius:8px;padding:0 8px;font-size:11px;background:#fff;min-width:150px}
+.mkt-filters label{font-size:11px;display:flex;gap:6px;align-items:center;color:#14213a;min-width:0;max-width:100%}
+.mkt-filters select{height:32px;border:1px solid #e2e8f2;border-radius:8px;padding:0 8px;font-size:11px;background:#fff;min-width:0;max-width:100%;width:150px}
 .mkt-ov .clickable{cursor:pointer}
 .mkt-ov tr[data-camp-open]:hover,.mkt-ov tr[data-ov-place]:hover,.mkt-ov tr[data-ov-service]:hover{background:#f4f7fc}
 .mkt-ov tr.selected{background:#eaf1ff}
