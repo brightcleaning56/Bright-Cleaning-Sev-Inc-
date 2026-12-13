@@ -85,6 +85,42 @@ function applyGoogleAds(db, { campaigns = [], metrics = [], accountId = null, ba
 }
 
 // Summary of the Google Ads rows already stored for the period. A figure that was never imported is null, never zero.
+// Google breakdowns (device, day of week, hour, search terms). One row per value, summed across campaigns.
+function ensureBreakdownTable(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS marketing_google_breakdowns (
+    dimension TEXT NOT NULL, value TEXT NOT NULL, cost REAL NOT NULL DEFAULT 0, impressions REAL NOT NULL DEFAULT 0,
+    clicks REAL NOT NULL DEFAULT 0, conversions REAL NOT NULL DEFAULT 0, synced_at TEXT, PRIMARY KEY (dimension, value))`);
+}
+// Replaces each dimension that was read successfully. A dimension that failed keeps its previous rows.
+function applyGoogleBreakdowns(db, { dims, at }) {
+  ensureBreakdownTable(db);
+  const del = db.prepare('DELETE FROM marketing_google_breakdowns WHERE dimension=?');
+  const ins = db.prepare('INSERT INTO marketing_google_breakdowns(dimension,value,cost,impressions,clicks,conversions,synced_at) VALUES(?,?,?,?,?,?,?)');
+  const written = {};
+  db.transaction(() => {
+    for (const [dim, list] of Object.entries(dims || {})) {
+      const agg = new Map();
+      for (const r of list) {
+        const a = agg.get(r.value) || { cost: 0, impressions: 0, clicks: 0, conversions: 0 };
+        a.cost += r.cost; a.impressions += r.impressions; a.clicks += r.clicks; a.conversions += r.conversions;
+        agg.set(r.value, a);
+      }
+      del.run(dim);
+      for (const [v, a] of agg) ins.run(dim, v, Math.round(a.cost * 100) / 100, a.impressions, a.clicks, a.conversions, at);
+      written[dim] = agg.size;
+    }
+  })();
+  return written;
+}
+function readGoogleBreakdowns(db) {
+  ensureBreakdownTable(db);
+  const out = {};
+  for (const r of db.prepare('SELECT dimension, value, cost, impressions, clicks, conversions, synced_at FROM marketing_google_breakdowns ORDER BY dimension, cost DESC').all()) {
+    (out[r.dimension] = out[r.dimension] || []).push({ value: r.value, spend: Math.round(r.cost * 100) / 100, impressions: r.impressions, clicks: r.clicks, conversions: r.conversions, synced_at: r.synced_at });
+  }
+  return out;
+}
+
 function googlePerformance(db, { days = 30, now = Date.now(), account = null, lastSync = null } = {}) {
   const since = new Date(now - days * 86400000).toISOString().slice(0, 10);
   const t = db.prepare(`SELECT COALESCE(SUM(amount),0) spend, COUNT(impressions) n_imp, SUM(impressions) imp, COUNT(clicks) n_clk, SUM(clicks) clk, COUNT(conversions) n_conv, SUM(conversions) conv
@@ -94,8 +130,9 @@ function googlePerformance(db, { days = 30, now = Date.now(), account = null, la
   const pick = (n, v) => (n ? v : null);
   const money2 = v => Math.round(v * 100) / 100;
   const linked = db.prepare("SELECT COUNT(*) n FROM marketing_campaigns WHERE provider='google_ads'").get().n;
+  const breakdowns = readGoogleBreakdowns(db);
   return {
-    days, account, last_sync_at: lastSync, campaigns_linked: linked,
+    days, account, last_sync_at: lastSync, campaigns_linked: linked, breakdowns,
     totals: { spend: money2(t.spend), impressions: pick(t.n_imp, t.imp), clicks: pick(t.n_clk, t.clk), conversions: pick(t.n_conv, t.conv) },
     campaigns: camps.map(r => ({ id: r.id, name: r.name, status: r.status, spend: money2(r.spend), impressions: pick(r.n_imp, r.imp), clicks: pick(r.n_clk, r.clk), conversions: pick(r.n_conv, r.conv) })),
   };
@@ -335,7 +372,21 @@ function mountProviders(app, ctx) {
         metrics: metricRows.map(r => ({ campaign: r.campaign.id, date: r.segments.date, cost: Number(r.metrics.costMicros || 0) / 1e6, impressions: Number(r.metrics.impressions || 0), clicks: Number(r.metrics.clicks || 0), conversions: Number(r.metrics.conversions || 0) })),
         accountId: customerId, batch, at });
       db.prepare('UPDATE marketing_connections SET last_sync_at=?, last_error=NULL, updated_at=? WHERE provider=?').run(at, at, p);
-      return { provider: p, rows_read: metricRows.length, ...result, batch };
+      // Breakdowns are best effort: a failing query does not stop the spend sync, and its previous rows are kept.
+      const breakdownErrors = {};
+      const dims = {};
+      const pull = async (dim, query, pick) => {
+        try {
+          dims[dim] = (await search(query)).map(r => ({ value: String(pick(r)), cost: Number(r.metrics.costMicros || 0) / 1e6, impressions: Number(r.metrics.impressions || 0), clicks: Number(r.metrics.clicks || 0), conversions: Number(r.metrics.conversions || 0) }));
+        } catch (e) { breakdownErrors[dim] = String(e.message || '').slice(0, 200); }
+      };
+      const WHEN = 'WHERE segments.date DURING LAST_30_DAYS';
+      await pull('device', `SELECT segments.device, metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions FROM campaign ${WHEN}`, r => r.segments.device);
+      await pull('day_of_week', `SELECT segments.day_of_week, metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions FROM campaign ${WHEN}`, r => r.segments.dayOfWeek);
+      await pull('hour', `SELECT segments.hour, metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions FROM campaign ${WHEN}`, r => r.segments.hour);
+      await pull('search_term', `SELECT search_term_view.search_term, metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions FROM search_term_view ${WHEN} ORDER BY metrics.cost_micros DESC LIMIT 200`, r => r.searchTermView.searchTerm);
+      applyGoogleBreakdowns(db, { dims, at });
+      return { provider: p, rows_read: metricRows.length, ...result, batch, breakdown_errors: breakdownErrors };
     }
     const rows = [];
     {
@@ -514,3 +565,4 @@ module.exports = mountProviders;
 module.exports.PROVIDERS = PROVIDERS;
 module.exports.applyGoogleAds = applyGoogleAds;
 module.exports.googlePerformance = googlePerformance;
+module.exports.applyGoogleBreakdowns = applyGoogleBreakdowns;

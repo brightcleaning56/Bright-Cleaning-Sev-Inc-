@@ -3,7 +3,7 @@
 // Run: node tests/marketing-google-import-test.js
 const Database = require('better-sqlite3');
 const mk = require('../marketing');
-const { applyGoogleAds, googlePerformance } = require('../marketing-providers');
+const { applyGoogleAds, googlePerformance, applyGoogleBreakdowns } = require('../marketing-providers');
 
 const results = [];
 const assert = (c, m) => { if (!c) throw new Error(m); };
@@ -75,6 +75,23 @@ check('performance summary: totals, campaign rows, period window, and missing fi
   assert(q.impressions === null && q.clicks === null && q.conversions === null && q.spend === 2, 'missing figures should be null: ' + JSON.stringify(q));
   const top = perf.campaigns[0];
   assert(top.name === 'Des Moines Search' && top.spend === 15 && top.impressions === 63, 'campaign row wrong ' + JSON.stringify(top));
+});
+
+check('breakdowns sum by value, a rerun replaces the dimension, and the summary carries them', () => {
+  const db = fresh();
+  applyGoogleBreakdowns(db, { dims: { device: [
+    { value: 'MOBILE', cost: 2, impressions: 10, clicks: 1, conversions: 0 },
+    { value: 'MOBILE', cost: 3, impressions: 5, clicks: 2, conversions: 1 },
+    { value: 'DESKTOP', cost: 1, impressions: 4, clicks: 0, conversions: 0 }] }, at: '2027-01-12T00:00:00Z' });
+  let perf = googlePerformance(db, { days: 30, now: Date.parse('2027-01-20T00:00:00Z') });
+  const mob = perf.breakdowns.device.find(r => r.value === 'MOBILE');
+  assert(mob && mob.spend === 5 && mob.impressions === 15 && mob.clicks === 3 && mob.conversions === 1, 'aggregate wrong ' + JSON.stringify(mob));
+  applyGoogleBreakdowns(db, { dims: { device: [{ value: 'TABLET', cost: 1, impressions: 1, clicks: 0, conversions: 0 }] }, at: '2027-01-13T00:00:00Z' });
+  perf = googlePerformance(db, { days: 30, now: Date.parse('2027-01-20T00:00:00Z') });
+  assert(perf.breakdowns.device.length === 1 && perf.breakdowns.device[0].value === 'TABLET', 'replace failed');
+  applyGoogleBreakdowns(db, { dims: { hour: [{ value: '14', cost: 1, impressions: 1, clicks: 1, conversions: 0 }] }, at: '2027-01-13T00:00:00Z' });
+  perf = googlePerformance(db, { days: 30, now: Date.parse('2027-01-20T00:00:00Z') });
+  assert(perf.breakdowns.device.length === 1 && perf.breakdowns.hour.length === 1, 'failed dimension should keep its rows');
 });
 
 const failed = results.filter(x => x === 'FAIL').length;
