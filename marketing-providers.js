@@ -610,8 +610,8 @@ function mountProviders(app, ctx) {
       const pullInsight = async (kind, query, map) => {
         try { kinds[kind] = (await search(query)).map(map); } catch (e) { insightErrors[kind] = String(e.message || '').slice(0, 200); }
       };
-      await pullInsight('change', 'SELECT change_event.change_date_time, change_event.change_resource_type, change_event.user_email, change_event.operation, change_event.changed_fields, change_event.campaign FROM change_event WHERE change_event.change_date_time DURING LAST_14_DAYS ORDER BY change_event.change_date_time DESC LIMIT 200',
-        r => ({ at: r.changeEvent.changeDateTime, resource: r.changeEvent.changeResourceType, by: r.changeEvent.userEmail || '', operation: r.changeEvent.operation, fields: String(r.changeEvent.changedFields || ''), campaign: nameOf(r.changeEvent.campaign) }));
+      await pullInsight('change', 'SELECT change_event.change_date_time, change_event.change_resource_type, change_event.user_email, change_event.resource_change_operation, change_event.changed_fields, change_event.campaign FROM change_event WHERE change_event.change_date_time DURING LAST_14_DAYS ORDER BY change_event.change_date_time DESC LIMIT 200',
+        r => ({ at: r.changeEvent.changeDateTime, resource: r.changeEvent.changeResourceType, by: r.changeEvent.userEmail || '', operation: r.changeEvent.resourceChangeOperation, fields: String(r.changeEvent.changedFields || ''), campaign: nameOf(r.changeEvent.campaign) }));
       await pullInsight('recommendation', 'SELECT recommendation.type, recommendation.campaign, recommendation.dismissed FROM recommendation LIMIT 200',
         r => ({ type: r.recommendation.type, campaign: nameOf(r.recommendation.campaign), dismissed: !!r.recommendation.dismissed }));
       await pullInsight('optimization', "SELECT campaign.id, campaign.name, campaign.optimization_score FROM campaign WHERE campaign.status = 'ENABLED'",
