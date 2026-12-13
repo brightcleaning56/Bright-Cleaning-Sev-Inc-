@@ -314,6 +314,44 @@ function mount(app, ctx) {
 
   // The page shell is served only to signed-in admins. Its data comes from the API above, which is also signed-in only.
   app.get('/admin/marketing', auth, (req, res) => res.sendFile(path.join(__dirname, 'admin-private', 'marketing.html')));
+  // Marketing Intelligence: only figures we can measure now. Impressions, reach, visits and ad clicks need the ad
+  // platforms or web analytics, so they stay null until those are connected. Places come from the free-text lead
+  // address: a 5-digit ZIP, or a city named in a recorded service area.
+  app.get('/api/admin/marketing/intelligence', auth, (req, res) => handle(res, () => {
+    const days = Math.min(Math.max(parseInt(req.query.days, 10) || 30, 1), 365);
+    const since = new Date(Date.now() - days * 86400000).toISOString();
+    const leads = db.prepare('SELECT id, address FROM leads WHERE created_at >= ?').all(since);
+    const spend = db.prepare('SELECT COALESCE(SUM(amount),0) v FROM marketing_spend WHERE spend_date >= ?').get(since.slice(0, 10)).v;
+    const campaignLeads = db.prepare('SELECT COUNT(DISTINCT a.lead_id) n FROM marketing_attribution a JOIN leads l ON l.id = a.lead_id WHERE l.created_at >= ? AND a.first_campaign_id IS NOT NULL').get(since).n;
+    const cities = new Set();
+    db.prepare("SELECT cities FROM marketing_service_areas WHERE cities <> ''").all().forEach(r => String(r.cities).split(/[,;\n]/).forEach(c => { const t = c.trim(); if (t) cities.add(t); }));
+    const cityList = [...cities].sort((a, b) => b.length - a.length);
+    const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const cityRes = cityList.map(c => [c, new RegExp('\\b' + esc(c) + '\\b', 'i')]);
+    const places = new Map();
+    let unplaced = 0;
+    for (const l of leads) {
+      const text = String(l.address || '');
+      const zip = (text.match(/\b(\d{5})\b/) || [])[1] || '';
+      const hit = cityRes.find(([, re]) => re.test(text));
+      const city = hit ? hit[0] : '';
+      if (!zip && !city) { unplaced++; continue; }
+      const label = [city, zip].filter(Boolean).join(' ');
+      places.set(label, (places.get(label) || 0) + 1);
+    }
+    const geography = [...places.entries()].map(([location, n]) => ({ location, leads: n })).sort((a, b) => b.leads - a.leads).slice(0, 15);
+    res.json({
+      period_days: days,
+      headline: {
+        impressions: null, reach: null, website_visits: null, ad_clicks: null,
+        leads_generated: leads.length,
+        spend: Math.round(spend * 100) / 100,
+        cost_per_lead: spend > 0 && campaignLeads > 0 ? Math.round((spend / campaignLeads) * 100) / 100 : null,
+      },
+      geography, total_leads: leads.length, unplaced_leads: unplaced,
+    });
+  }));
+
   app.get('/api/admin/marketing/summary', auth, (req, res) => handle(res, () => {
     const campaigns = db.prepare("SELECT COUNT(*) total, COALESCE(SUM(CASE WHEN status='active' THEN 1 ELSE 0 END),0) active FROM marketing_campaigns").get();
     // Campaign-attributed only: a lead counts here when its first touch carries a campaign. Leads that arrived
