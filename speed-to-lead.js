@@ -1,5 +1,8 @@
 // Speed to lead: how long a new lead waits for its first contact by a person on our team.
-// Built from the lead history (lead_activity), which is append-only and already timestamps every contact.
+// Contact comes from three stored records, all append-only or already timestamped:
+//   - lead_activity: calls, texts and emails a person logged on the lead
+//   - calls: phone calls tied to the lead. An outbound call is a team member dialing; an inbound call counts once answered
+//   - email_log: sent email to the lead's address, counted only when a person (an email address) sent it
 // Automated entries (System, the customer's own messages, opening a lead) are not contact and are not counted.
 // No schema change, no model call, and nothing is written.
 
@@ -42,25 +45,59 @@ function summarize(leads, targetMinutes) {
   };
 }
 
-// Reads the lead history for leads created in the window and finds each lead's first person contact.
+const marksFor = (ids) => ids.map(() => '?').join(',');
+
+// Calls tied to a lead. Outbound means a team member dialed; inbound counts only once someone answered it.
+function callContacts(db, ids) {
+  try {
+    return db.prepare(`SELECT lead_id, direction, outcome, created_at FROM calls WHERE lead_id IN (${marksFor(ids)})`).all(...ids)
+      .filter((c) => c.direction === 'Outbound' || c.outcome === 'Answered')
+      .map((c) => ({ lead_id: c.lead_id, created_at: c.created_at }));
+  } catch { return []; }
+}
+
+// Sent email to the lead's address (exact address in the recipient list), counted only when a person sent it.
+function emailContacts(db, leads, ids) {
+  let extra = [];
+  try { extra = db.prepare(`SELECT lead_id, email FROM lead_emails WHERE lead_id IN (${marksFor(ids)})`).all(...ids); } catch { extra = []; }
+  const out = [];
+  for (const l of leads) {
+    const addrs = [l.email, ...extra.filter((x) => x.lead_id === l.id).map((x) => x.email)]
+      .map((x) => String(x || '').trim().toLowerCase()).filter(Boolean);
+    for (const a of new Set(addrs)) {
+      let mail = [];
+      try {
+        mail = db.prepare("SELECT to_addr, created_at, sent_by FROM email_log WHERE status='sent' AND lower(to_addr) LIKE ?").all('%' + a + '%');
+      } catch { mail = []; }
+      for (const m of mail) {
+        const recipients = String(m.to_addr || '').toLowerCase().split(/[\s,;]+/);
+        if (recipients.includes(a) && String(m.sent_by || '').includes('@')) out.push({ lead_id: l.id, created_at: m.created_at });
+      }
+    }
+  }
+  return out;
+}
+
+// Reads leads created in the window and finds each lead's first person contact across the three records.
 function speedToLead(db, { days = 30, targetMinutes = 60 } = {}) {
   const since = new Date(Date.now() - days * 24 * 3600 * 1000).toISOString();
   let leads;
   try {
-    leads = db.prepare('SELECT id, created_at, kind FROM leads WHERE created_at >= ? ORDER BY created_at DESC').all(since);
+    leads = db.prepare('SELECT id, created_at, kind, email FROM leads WHERE created_at >= ? ORDER BY created_at DESC').all(since);
   } catch { return summarize([], targetMinutes); }
   if (!leads.length) return summarize([], targetMinutes);
   const ids = leads.map((l) => l.id);
-  const marks = ids.map(() => '?').join(',');
   let rows = [];
   try {
-    rows = db.prepare(`SELECT lead_id, kind, actor, created_at FROM lead_activity WHERE lead_id IN (${marks}) ORDER BY created_at, id`).all(...ids);
+    rows = db.prepare(`SELECT lead_id, kind, actor, created_at FROM lead_activity WHERE lead_id IN (${marksFor(ids)}) ORDER BY created_at, id`).all(...ids);
   } catch { rows = []; }
+  const contacts = [
+    ...rows.filter(isPersonContact).map((r) => ({ lead_id: r.lead_id, created_at: r.created_at })),
+    ...callContacts(db, ids),
+    ...emailContacts(db, leads, ids),
+  ].sort((x, y) => Date.parse(x.created_at) - Date.parse(y.created_at));
   const firstContact = new Map();
-  for (const r of rows) {
-    if (firstContact.has(r.lead_id) || !isPersonContact(r)) continue;
-    firstContact.set(r.lead_id, r.created_at);
-  }
+  for (const c of contacts) if (!firstContact.has(c.lead_id)) firstContact.set(c.lead_id, c.created_at);
   const perLead = leads.map((l) => {
     const at = firstContact.get(l.id) || null;
     return { lead_id: l.id, created_at: l.created_at, first_contact_at: at, minutes: at ? minutesBetween(l.created_at, at) : null };
