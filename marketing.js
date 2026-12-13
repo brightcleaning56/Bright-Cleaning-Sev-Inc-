@@ -911,7 +911,9 @@ function mount(app, ctx) {
     const dailySpend = Object.fromEntries(db.prepare("SELECT spend_date d, SUM(amount) amt FROM marketing_spend WHERE spend_date>=? GROUP BY spend_date").all(day(29)).map(r => [r.d, Number(r.amt)]));
     const daily = dayKeys.map(d => ({ date: d, leads: dailyLeads[d] || 0, spend: dailySpend[d] || 0 }));
     const sources = db.prepare("SELECT COALESCE(NULLIF(TRIM(a.first_source),''),'Unknown') source, COUNT(*) n FROM marketing_attribution a JOIN leads l ON l.id=a.lead_id WHERE l.created_at>=? GROUP BY source ORDER BY n DESC LIMIT 8").all(back(30));
-    return { window_days: 30, leads30, prior30, byService, areas, campaigns, crm, attributed, unattributed, connections, opportunities: opportunities.slice(0, 8), history, daily, sources };
+    // Intent score per recent lead (rules only, no model call). Ranked for follow-up.
+    const intent = require('./lead-intent').scoreRecent(db, { days: 30, limit: 50 });
+    return { window_days: 30, leads30, prior30, byService, areas, campaigns, crm, attributed, unattributed, connections, opportunities: opportunities.slice(0, 8), history, daily, sources, intent };
   };
 
   // A brief turns one opportunity into a structured campaign brief. Fields the data cannot support are left for the owner.

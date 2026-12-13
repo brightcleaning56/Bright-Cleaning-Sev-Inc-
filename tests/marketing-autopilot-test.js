@@ -24,7 +24,7 @@ function setup(db = new Database(':memory:')) {
     patch: (p, ...h) => { routes['PATCH ' + p] = h[h.length - 1]; },
     put: () => {}, delete: () => {}, use: () => {},
   };
-  db.exec(`CREATE TABLE IF NOT EXISTS leads(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, contact_name TEXT, status TEXT, created_at TEXT, service TEXT, address TEXT);
+  db.exec(`CREATE TABLE IF NOT EXISTS leads(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, contact_name TEXT, company TEXT, phone TEXT, project_name TEXT, status TEXT, created_at TEXT, service TEXT, address TEXT, square_footage REAL, bid_due_date TEXT, start_date TEXT, walkthrough TEXT, frequency TEXT);
     CREATE TABLE IF NOT EXISTS estimates(id INTEGER PRIMARY KEY AUTOINCREMENT, lead_id INTEGER);
     CREATE TABLE IF NOT EXISTS contracts(id INTEGER PRIMARY KEY AUTOINCREMENT, estimate_id INTEGER);
     CREATE TABLE IF NOT EXISTS projects(id INTEGER PRIMARY KEY AUTOINCREMENT, contract_id INTEGER);
