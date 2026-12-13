@@ -57,6 +57,16 @@ const SYNCABLE = ['google_ads', 'meta_ads'];
 // Google Ads create plan. Always PAUSED: nothing in this file enables a campaign. No ad group, ad or keyword is created,
 // so a campaign made here cannot serve ads until they are built and the campaign is enabled in Google Ads by the owner.
 // Refused unless the owner set a daily budget above zero, the server sets a daily cap (MARKETING_MAX_DAILY_BUDGET), and the budget is within it.
+// A Google Ads budget change: a positive daily amount, no more than the server cap (MARKETING_MAX_DAILY_BUDGET).
+function googleBudgetPlan({ budgetAmount, maxDailyBudget }) {
+  const amount = Number(budgetAmount);
+  if (!Number.isFinite(amount) || amount <= 0) return { error: 'Set a daily budget above zero.' };
+  const cap = Number(maxDailyBudget);
+  if (!Number.isFinite(cap) || cap <= 0) return { error: 'No daily budget cap is set on the server. Set MARKETING_MAX_DAILY_BUDGET before changing a Google Ads budget.' };
+  if (amount > cap) return { error: `The daily budget is above the server cap of $${cap.toFixed(2)}.` };
+  return { budget_amount: Math.round(amount * 100) / 100 };
+}
+
 function googleCreatePlan(campaign, { budgetAmount, customerId, maxDailyBudget }) {
   const amount = Number(budgetAmount);
   if (!Number.isFinite(amount) || amount <= 0) return { error: 'Set a daily budget above zero before creating the campaign in Google Ads.' };
@@ -649,6 +659,39 @@ function mountProviders(app, ctx) {
     }
   });
 
+  // Owner only. Changes the daily budget of a campaign already linked to Google Ads. dry_run returns the change and sends nothing.
+  app.post('/api/admin/marketing/providers/google_ads/campaigns/:id/budget', auth, async (req, res) => {
+    const id = Number(req.params.id);
+    const c = Number.isInteger(id) && id > 0 ? db.prepare('SELECT * FROM marketing_campaigns WHERE id=?').get(id) : null;
+    if (!c) return res.status(404).json({ error: 'Campaign not found' });
+    if (!c.provider_campaign_id) return res.status(409).json({ error: 'This campaign is not linked to Google Ads. Its budget is set on the campaign itself.' });
+    const conn = row('google_ads');
+    if (!conn || conn.status !== 'connected' || !conn.account_external_id) return res.status(409).json({ error: 'Connect and choose the Google Ads account first.' });
+    const body = req.body || {};
+    const plan = googleBudgetPlan({ budgetAmount: body.budget_amount, maxDailyBudget: process.env.MARKETING_MAX_DAILY_BUDGET });
+    if (plan.error) return res.status(409).json({ error: plan.error });
+    try {
+      let token = open(conn.token_ciphertext); if (!token) return res.status(409).json({ error: 'Stored token could not be read. Disconnect and connect again.' });
+      token = await freshGoogleToken('google_ads', token);
+      const headers = { ...googleHeaders(creds('google_ads'), token), 'Content-Type': 'application/json' };
+      const api = `${PROVIDERS.google_ads.api()}/customers/${conn.account_external_id}`;
+      const batches = await call(`${api}/googleAds:searchStream`, { method: 'POST', headers, body: JSON.stringify({ query: `SELECT campaign.id, campaign.campaign_budget, campaign_budget.amount_micros FROM campaign WHERE campaign.id = ${Number(c.provider_campaign_id)}` }) });
+      const hit = (Array.isArray(batches) ? batches : []).flatMap(b => b.results || [])[0];
+      const budgetRes = hit && hit.campaign && hit.campaign.campaignBudget;
+      if (!budgetRes) return res.status(409).json({ error: 'Google did not return the budget for this campaign.' });
+      const before = Number(hit.campaignBudget && hit.campaignBudget.amountMicros || 0) / 1e6;
+      const change = { from_daily_budget: Math.round(before * 100) / 100, to_daily_budget: plan.budget_amount, google_budget: budgetRes };
+      if (body.dry_run) return res.json({ dry_run: true, sent_to_google: false, will_change: change });
+      const m = await call(`${api}/campaignBudgets:mutate`, { method: 'POST', headers, body: JSON.stringify({ operations: [{ update: { resourceName: budgetRes, amountMicros: String(Math.round(plan.budget_amount * 1e6)) }, updateMask: 'amountMicros' }] }) });
+      if (!(m && m.results && m.results[0])) throw new Error('Google did not confirm the budget change.');
+      db.prepare('UPDATE marketing_campaigns SET budget_amount=?, updated_at=? WHERE id=?').run(plan.budget_amount, now(), id);
+      audit(req, 'Google Ads budget changed', 'campaign', id, { from_daily_budget: change.from_daily_budget, to_daily_budget: plan.budget_amount, provider_campaign_id: c.provider_campaign_id });
+      res.json({ ok: true, sent_to_google: true, changed: change });
+    } catch (e) {
+      res.status(502).json({ error: 'Google Ads did not change the budget: ' + e.message });
+    }
+  });
+
   app.post('/api/admin/marketing/providers/:p/sync', auth, async (req, res) => {
     const p = req.params.p; if (!isProvider(p)) return res.status(404).json({ error: 'Unknown provider' });
     try {
@@ -667,5 +710,6 @@ module.exports.PROVIDERS = PROVIDERS;
 module.exports.applyGoogleAds = applyGoogleAds;
 module.exports.googleCreatePlan = googleCreatePlan;
 module.exports.googlePerformance = googlePerformance;
+module.exports.googleBudgetPlan = googleBudgetPlan;
 module.exports.applyGoogleBreakdowns = applyGoogleBreakdowns;
 module.exports.applyGoogleInsights = applyGoogleInsights;

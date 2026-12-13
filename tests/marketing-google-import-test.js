@@ -3,7 +3,7 @@
 // Run: node tests/marketing-google-import-test.js
 const Database = require('better-sqlite3');
 const mk = require('../marketing');
-const { applyGoogleAds, googlePerformance, applyGoogleBreakdowns, applyGoogleInsights } = require('../marketing-providers');
+const { applyGoogleAds, googlePerformance, applyGoogleBreakdowns, applyGoogleInsights, googleBudgetPlan } = require('../marketing-providers');
 
 const results = [];
 const assert = (c, m) => { if (!c) throw new Error(m); };
@@ -101,6 +101,14 @@ check('insights replace by kind and come back in the summary', () => {
   const perf = googlePerformance(db, { days: 30, now: Date.parse('2027-01-20T00:00:00Z') });
   assert(perf.insights.change.length === 1 && perf.insights.change[0].operation === 'REMOVE', 'change not replaced');
   assert(perf.insights.recommendation.length === 1, 'other kinds should be kept');
+});
+
+check('a Google budget change needs a positive amount within the server cap', () => {
+  assert(googleBudgetPlan({ budgetAmount: 20, maxDailyBudget: 50 }).budget_amount === 20, 'valid amount refused');
+  assert(googleBudgetPlan({ budgetAmount: 0, maxDailyBudget: 50 }).error, 'zero should be refused');
+  assert(googleBudgetPlan({ budgetAmount: 60, maxDailyBudget: 50 }).error, 'above cap should be refused');
+  assert(googleBudgetPlan({ budgetAmount: 20 }).error, 'missing cap should be refused');
+  assert(googleBudgetPlan({ budgetAmount: 'abc', maxDailyBudget: 50 }).error, 'non-number should be refused');
 });
 
 const failed = results.filter(x => x === 'FAIL').length;
