@@ -186,6 +186,23 @@ check('audit: the Google budget route is owner-only in the server role rules', (
   assert(re.test(keywordPath), 'AI keyword draft must be owner-only');
 });
 
+check('audit: every write route in the provider module is owner-only in the server role rules', () => {
+  const fs = require('fs'), path = require('path');
+  const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const rule = server.split('\n').find(l => l.includes("roles:['owner'],why:'Budgets, approvals"));
+  assert(rule, 'owner rule not found');
+  const re = new RegExp(rule.match(/p:\/(.*)\/,roles/)[1]);
+  const prov = fs.readFileSync(path.join(__dirname, '..', 'marketing-providers.js'), 'utf8');
+  const writes = [...prov.matchAll(/app\.(post|patch|put|delete)\('([^']+)'/g)];
+  assert(writes.length >= 10, 'expected the provider write routes, found ' + writes.length);
+  const missing = [];
+  for (const m of writes) {
+    const concrete = '/api' + m[2].replace(/^\/api/, '').replace(/:id/g, '12').replace(/:p\b/g, 'google_ads');
+    if (!re.test(concrete)) missing.push(m[1].toUpperCase() + ' ' + concrete);
+  }
+  assert(missing.length === 0, 'not owner-only: ' + missing.join('; '));
+});
+
 const failed = results.filter(x => x === 'FAIL').length;
 console.log(`\n${results.length - failed} PASS, ${failed} FAIL`);
 process.exit(failed ? 1 : 0);

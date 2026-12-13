@@ -808,23 +808,28 @@ function mountProviders(app, ctx) {
     if (creatingCampaigns.has(id)) return res.status(409).json({ error: 'A create is already running for this campaign. Wait for it to finish, then check Google Ads before trying again.' });
     creatingCampaigns.add(id);
     res.once('finish', () => creatingCampaigns.delete(id));
+    let budgetRes = null, googleId = null;
     try {
       let token = open(conn.token_ciphertext); if (!token) return res.status(409).json({ error: 'Stored token could not be read. Disconnect and connect again.' });
       token = await freshGoogleToken('google_ads', token);
       const headers = { ...googleHeaders(creds('google_ads'), token), 'Content-Type': 'application/json' };
       const api = `${PROVIDERS.google_ads.api()}/customers/${conn.account_external_id}`;
       const b = await call(`${api}/campaignBudgets:mutate`, { method: 'POST', headers, body: JSON.stringify(plan.budget) });
-      const budgetRes = b && b.results && b.results[0] && b.results[0].resourceName;
+      budgetRes = b && b.results && b.results[0] && b.results[0].resourceName;
       if (!budgetRes) throw new Error('Google did not return a budget.');
       const k = await call(`${api}/campaigns:mutate`, { method: 'POST', headers, body: JSON.stringify(plan.campaignBody(budgetRes)) });
       const campRes = k && k.results && k.results[0] && k.results[0].resourceName;
-      const googleId = campRes ? String(campRes).split('/').pop() : '';
+      googleId = campRes ? String(campRes).split('/').pop() : null;
       if (!googleId) throw new Error('Google did not return a campaign.');
       db.prepare('UPDATE marketing_campaigns SET provider=?, provider_campaign_id=?, budget_amount=?, updated_at=? WHERE id=?').run('google_ads', googleId, plan.budget_amount, now(), id);
       audit(req, 'created paused in Google Ads', 'campaign', id, { provider_campaign_id: googleId, daily_budget: plan.budget_amount });
       res.json({ ok: true, provider_campaign_id: googleId, status: 'PAUSED', note: 'Paused. Ad groups, ads and keywords are not created, and the campaign is not enabled.' });
     } catch (e) {
-      res.status(502).json({ error: 'Google Ads did not create the campaign: ' + e.message });
+      // Say exactly what exists in Google, so a retry does not create a second campaign.
+      let note = '';
+      if (googleId) note = ` Google did create campaign ${googleId} (paused), but Bright Clean could not record the link. Link it in Campaign manager before trying again.`;
+      else if (budgetRes) note = ` Google kept an unused budget ${budgetRes}. It spends nothing; remove it in Google Ads if you do not need it.`;
+      res.status(502).json({ error: 'Google Ads did not create the campaign: ' + e.message + note, provider_campaign_id: googleId });
     }
   });
 
