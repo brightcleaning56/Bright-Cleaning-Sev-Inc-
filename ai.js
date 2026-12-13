@@ -355,6 +355,8 @@ Only report what you can read on a sheet, and always give the sheet. Never guess
     } catch (e) { fail(res, e); }
   });
 
+  app.locals.aiCall = call; // used by marketing drafts; no key or cap bypass
+
   // AI inspection summary: explains findings and suggests corrective actions. Suggestion only; it cannot sign or pass work.
   app.post('/api/admin/ai/qc/:id/summary', auth, async (req, res) => {
     const r = db.prepare('SELECT * FROM inspections WHERE id=?').get(Number(req.params.id)); if (!r) return res.status(404).json({ error: 'Inspection not found.' });

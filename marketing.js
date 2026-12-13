@@ -534,6 +534,43 @@ function mount(app, ctx) {
   }));
 
   // Attribution detail for one lead (for the Lead Portal detail panel). Contact fields are not included.
+  // Lead detail for the attribution screen: history, quotes and contracts. Reads existing records only.
+  app.get('/api/admin/marketing/leads/:id/detail', auth, (req, res) => handle(res, () => {
+    const id = positiveId(req.params.id);
+    const lead = id ? db.prepare('SELECT id, kind, contact_name, company, status, address, created_at FROM leads WHERE id=?').get(id) : null;
+    if (!lead) return res.status(404).json({ error: 'Lead not found' });
+    res.json({
+      lead,
+      activity: db.prepare('SELECT id, kind, summary, detail, actor, created_at FROM lead_activity WHERE lead_id=? ORDER BY created_at DESC, id DESC LIMIT 100').all(id),
+      quotes: db.prepare('SELECT id, project_name, status, proposal_total, created_at FROM estimates WHERE lead_id=? ORDER BY id DESC').all(id),
+      contracts: db.prepare('SELECT c.id, c.title, c.status, c.signature_status, c.value, c.created_at FROM contracts c JOIN estimates e ON e.id=c.estimate_id WHERE e.lead_id=? ORDER BY c.id DESC').all(id),
+    });
+  }));
+
+  // AI draft for a post or an improved local page. Returns text for a person to review; saves nothing.
+  app.post('/api/admin/marketing/ai/draft', auth, async (req, res) => {
+    const b = req.body || {};
+    if (typeof app.locals.aiCall !== 'function') return res.status(503).json({ error: 'AI is off: add ANTHROPIC_API_KEY in Render to turn it on.' });
+    const kind = b.kind === 'location_page' ? 'location_page' : 'content';
+    const brief = clean(b.brief, 3000), title = clean(b.title, 200), metaIn = clean(b.meta_description, 400), bodyIn = clean(b.body, 8000), area = clean(b.area, 200);
+    if (kind === 'content' && brief.length < 10) return res.status(400).json({ error: 'Describe what the post should say: the offer, proof points or instructions.' });
+    if (kind === 'location_page' && !bodyIn) return res.status(400).json({ error: 'The page needs text before it can be improved. Write a draft first.' });
+    const task = kind === 'content'
+      ? `Write one ${clean(b.asset, 80) || 'social post'} for Bright Cleaning Sev Inc.\nGoal: ${clean(b.objective, 120) || 'generate quote requests'}\nLocation: ${clean(b.location, 120) || 'Des Moines, Iowa'}\nOffer, proof points or instructions from staff:\n${brief}`
+      : `Improve this local service page for ${area || 'the service area'}. Keep every fact; make it clearer and more specific.\nCurrent title: ${title}\nCurrent meta description: ${metaIn}\nCurrent body:\n${bodyIn}`;
+    const system = 'You write marketing copy for Bright Cleaning Sev Inc., a cleaning company in Iowa. Use only facts in the input. Never state a price, a guarantee, a license, insurance, certification, award, "best", "#1", "cheapest" or "lowest price", and never a number that is not in the input. Return ONLY JSON: {"title":"","body":"","meta_description":""}.';
+    try {
+      const out = String(await app.locals.aiCall([{ role: 'user', content: task }], system, 1200) || '');
+      const found = out.match(/\{[\s\S]*\}/);
+      let j = {};
+      try { j = found ? JSON.parse(found[0]) : {}; } catch { j = {}; }
+      const draft = { title: clean(j.title, 200), body: clean(j.body, 8000).trim(), meta_description: clean(j.meta_description, 400) };
+      if (!draft.body) return res.status(502).json({ error: 'The AI returned no text. Try again with more detail.' });
+      res.json({ draft });
+    } catch (e) { res.status(e.code === 'AI_OFF' ? 503 : 502).json({ error: e.message }); }
+  });
+
+
   app.get('/api/admin/marketing/leads/:id/attribution', auth, (req, res) => handle(res, () => {
     const id = positiveId(req.params.id);
     const a = id && db.prepare('SELECT * FROM marketing_attribution WHERE lead_id=?').get(id);
