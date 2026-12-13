@@ -32,7 +32,8 @@ const fmtWhen=v=>{if(!v)return NA;const d=new Date(v);return Number.isNaN(d.getT
 const kpi=(icon,label,value,note,tint)=>`<div class="kpi"><div class="kpi-icon" style="color:${tint[0]};background:${tint[1]}">${icon}</div><div class="kpi-body"><span>${esc(label)}</span><b>${typeof value==='string'&&value.startsWith('<')?value:esc(value)}</b><small>${esc(note)}</small></div></div>`;
 const TINTS=[['#2563eb','#e8f0ff'],['#059669','#e7f8ef'],['#7c3aed','#f1e9ff'],['#ea580c','#fff0e6'],['#0d9488','#e3f7f4'],['#4f46e5','#eceafe']];
 
-function dashboard(){return Promise.all([api('/summary'),api('/campaigns?limit=200'),api('/connections').catch(()=>({connections:[]})),api('/intelligence').catch(()=>null)]).then(([s,cd,cn,intel])=>{
+let ovDays=30;
+function dashboard(){return Promise.all([api('/summary'),api('/campaigns?limit=200'),api('/connections').catch(()=>({connections:[]})),api(`/intelligence?days=${ovDays}`).catch(()=>null)]).then(([s,cd,cn,intel])=>{
   mode.textContent='Connected to Bright Clean';mode.classList.add('live');
   const conns=cn.connections||[];
   const on=p=>conns.some(c=>c.provider===p&&c.status==='connected');
@@ -88,7 +89,9 @@ function dashboard(){return Promise.all([api('/summary'),api('/campaigns?limit=2
   const hRow=(label,ok,note)=>`<div class="conn-row"><span>${esc(label)}</span><span>${ok?'Connected':'Not connected'}</span><span class="muted">${esc(note)}</span></div>`;
   const health=panel('Integration and data health','Shows whether the data behind each figure is connected.',`<div class="conn-list">${hRow('Google Ads',on('google_ads'),'Spend and campaign data')}${hRow('Meta Ads',on('meta_ads'),'Impressions, reach, spend')}${hRow('Google Analytics',false,'Visits, pages, traffic sources')}${hRow('Search Console',on('search_console'),'Search impressions and clicks')}${hRow('Business Profile',on('google_business_profile'),'Profile views and actions')}${hRow('Website tracking',false,'Page and form events')}${hRow('CRM attribution',true,'Leads linked to first campaign')}</div>`);
 
-  view.innerHTML=`<div class="notice info">${esc(providerNote)}</div>${tiles}${totals}<div class="screen-grid">${geoPanel}${trafficPanel}</div><div class="screen-grid">${campPanel}${analyst}</div><div class="screen-grid">${visitor}${funnel}</div><div class="screen-grid">${servicesPanel}${health}</div>`;
+  const periods=`<div class="chips" style="margin:6px 0 14px">${[7,30,90,365].map(d=>`<button type="button" class="chip${ovDays===d?' on':''}" data-ov-days="${d}">Last ${d} days</button>`).join('')}</div>`;
+  view.innerHTML=`${periods}<div class="notice info">${esc(providerNote)}</div>${tiles}${totals}<div class="screen-grid">${geoPanel}${trafficPanel}</div><div class="screen-grid">${campPanel}${analyst}</div><div class="screen-grid">${visitor}${funnel}</div><div class="screen-grid">${servicesPanel}${health}</div>`;
+  view.querySelectorAll('[data-ov-days]').forEach(b=>b.addEventListener('click',()=>{ovDays=Number(b.dataset.ovDays);render();}));
   view.querySelectorAll('[data-chan]').forEach(b=>b.addEventListener('click',()=>{view.querySelectorAll('[data-chan]').forEach(x=>x.classList.toggle('on',x===b));const k=b.dataset.chan;view.querySelectorAll('[data-chan-row]').forEach(r=>{r.hidden=!!k&&r.dataset.chanRow!==k;});}));
 });}
 
