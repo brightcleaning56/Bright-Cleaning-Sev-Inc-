@@ -51,6 +51,39 @@ const isGoogle = p => p === 'google_ads' || p === 'google_business_profile' || p
 // Only these providers have spend sync. The Local SEO providers are connect-only in this release.
 const SYNCABLE = ['google_ads', 'meta_ads'];
 
+// Writes Google Ads campaigns and daily metrics into Bright Clean. Database work only, so it can be tested without Google.
+// Campaigns match on the Google campaign id and take Google's status (ENABLED active, PAUSED paused, REMOVED archived).
+// A campaign created here records an existing Google campaign; nothing is launched or changed in Google.
+function applyGoogleAds(db, { campaigns = [], metrics = [], accountId = null, batch, at }) {
+  const STATUS = { ENABLED: 'active', PAUSED: 'paused', REMOVED: 'archived' };
+  const find = db.prepare("SELECT id FROM marketing_campaigns WHERE provider='google_ads' AND provider_campaign_id=?");
+  const updCamp = db.prepare('UPDATE marketing_campaigns SET name=?, status=?, provider_account_id=?, updated_at=? WHERE id=?');
+  const insCamp = db.prepare("INSERT INTO marketing_campaigns(name, channel, status, provider, provider_account_id, provider_campaign_id, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?)");
+  const insSpend = db.prepare(`INSERT INTO marketing_spend(campaign_id,provider,spend_date,amount,currency,provider_record_id,import_batch,created_at,impressions,clicks,conversions)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(provider,campaign_id,spend_date,provider_record_id) DO UPDATE SET amount=excluded.amount, import_batch=excluded.import_batch, impressions=excluded.impressions, clicks=excluded.clicks, conversions=excluded.conversions`);
+  let created = 0, updated = 0, written = 0;
+  const unmatched = new Set();
+  db.transaction(() => {
+    for (const c of campaigns) {
+      if (!c || !c.id) continue;
+      const status = STATUS[c.status] || 'paused';
+      const name = String(c.name || '').trim().slice(0, 200) || ('Google Ads campaign ' + c.id);
+      const hit = find.get(String(c.id));
+      if (hit) { updCamp.run(name, status, accountId, at, hit.id); updated++; }
+      else { insCamp.run(name, 'google_ads', status, 'google_ads', accountId, String(c.id), at, at); created++; }
+    }
+    for (const m of metrics) {
+      const day = String(m.date || '');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(m.cost) || m.cost < 0) continue;
+      const hit = find.get(String(m.campaign));
+      if (!hit) { unmatched.add(String(m.campaign)); continue; }
+      insSpend.run(hit.id, 'google_ads', day, Math.round(m.cost * 100) / 100, 'USD', `${m.campaign}:${day}`, batch, at, Math.round(m.impressions || 0), Math.round(m.clicks || 0), Number(m.conversions) || 0);
+      written++;
+    }
+  })();
+  return { campaigns_created: created, campaigns_updated: updated, rows_written: written, metric_campaigns_unmatched: unmatched.size };
+}
+
 function mountProviders(app, ctx) {
   const { db, auth, logAction, audit, now = () => new Date().toISOString() } = ctx;
   const base = () => (process.env.PUBLIC_BASE_URL || 'https://brightclean.net').replace(/\/$/, '');
@@ -266,14 +299,27 @@ function mountProviders(app, ctx) {
     const byProvider = new Map(linked.map(x => [String(x.provider_campaign_id), x.id]));
     let token = open(conn.token_ciphertext); if (!token) throw new Error('Stored token could not be read. Disconnect and connect again.');
     if (p === 'google_ads') token = await freshGoogleToken('google_ads', token);
-    const rows = [];
     if (p === 'google_ads') {
       const c = creds(p);
-      const q = 'SELECT campaign.id, segments.date, metrics.cost_micros FROM campaign WHERE segments.date DURING LAST_30_DAYS';
       const customerId = conn.account_external_id;
-      const batches = await call(`${PROVIDERS.google_ads.api()}/customers/${customerId}/googleAds:searchStream`, { method: 'POST', headers: { ...googleHeaders(c, token), 'Content-Type': 'application/json' }, body: JSON.stringify({ query: q }) });
-      for (const batch of Array.isArray(batches) ? batches : []) for (const r of batch.results || []) rows.push({ campaign: String(r.campaign.id), date: r.segments.date, amount: Number(r.metrics.costMicros || 0) / 1e6 });
-    } else {
+      const headers = { ...googleHeaders(c, token), 'Content-Type': 'application/json' };
+      const search = async (query) => {
+        const batches = await call(`${PROVIDERS.google_ads.api()}/customers/${customerId}/googleAds:searchStream`, { method: 'POST', headers, body: JSON.stringify({ query }) });
+        return (Array.isArray(batches) ? batches : []).flatMap(b => b.results || []);
+      };
+      const campRows = await search('SELECT campaign.id, campaign.name, campaign.status FROM campaign');
+      const metricRows = await search('SELECT campaign.id, segments.date, metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions FROM campaign WHERE segments.date DURING LAST_30_DAYS');
+      const batch = 'sync-' + Date.now();
+      const at = now();
+      const result = applyGoogleAds(db, {
+        campaigns: campRows.map(r => ({ id: r.campaign.id, name: r.campaign.name, status: r.campaign.status })),
+        metrics: metricRows.map(r => ({ campaign: r.campaign.id, date: r.segments.date, cost: Number(r.metrics.costMicros || 0) / 1e6, impressions: Number(r.metrics.impressions || 0), clicks: Number(r.metrics.clicks || 0), conversions: Number(r.metrics.conversions || 0) })),
+        accountId: customerId, batch, at });
+      db.prepare('UPDATE marketing_connections SET last_sync_at=?, last_error=NULL, updated_at=? WHERE provider=?').run(at, at, p);
+      return { provider: p, rows_read: metricRows.length, ...result, batch };
+    }
+    const rows = [];
+    {
       let url = `${PROVIDERS.meta_ads.api()}/${conn.account_external_id}/insights?` + new URLSearchParams({ level: 'campaign', time_increment: '1', date_preset: 'last_30d', fields: 'campaign_id,spend,date_start', limit: '500', access_token: token.access_token });
       for (let page = 0; url && page < 20; page++) {
         const j = await call(url);
@@ -439,3 +485,4 @@ function mountProviders(app, ctx) {
 
 module.exports = mountProviders;
 module.exports.PROVIDERS = PROVIDERS;
+module.exports.applyGoogleAds = applyGoogleAds;

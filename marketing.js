@@ -25,6 +25,9 @@ const QUALIFIED_STATUSES = ['Site Walkthrough', 'Proposal in Progress', 'Proposa
 
 function migrate(db) {
   db.exec(fs.readFileSync(SCHEMA_FILE, 'utf8'));
+  for (const col of ['impressions', 'clicks', 'conversions']) {
+    if (!db.prepare("PRAGMA table_info(marketing_spend)").all().some(x => x.name === col)) db.exec(`ALTER TABLE marketing_spend ADD COLUMN ${col} REAL`);
+  }
   db.exec(`CREATE TABLE IF NOT EXISTS lead_files(id INTEGER PRIMARY KEY AUTOINCREMENT, lead_id INTEGER NOT NULL, file TEXT NOT NULL, original_name TEXT NOT NULL, size INTEGER, uploaded_by TEXT, created_at TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS lead_files_lead ON lead_files(lead_id);`);
   // ZIP codes for service areas (added after the table first shipped).
@@ -324,6 +327,7 @@ function mount(app, ctx) {
     const since = new Date(Date.now() - days * 86400000).toISOString();
     const leads = db.prepare('SELECT id, address FROM leads WHERE created_at >= ?').all(since);
     const spend = db.prepare('SELECT COALESCE(SUM(amount),0) v FROM marketing_spend WHERE spend_date >= ?').get(since.slice(0, 10)).v;
+    const adTotals = db.prepare("SELECT COUNT(impressions) AS ni, COALESCE(SUM(impressions),0) AS imp, COUNT(clicks) AS nc, COALESCE(SUM(clicks),0) AS clk FROM marketing_spend WHERE provider='google_ads' AND spend_date >= ?").get(since.slice(0, 10));
     const campaignLeads = db.prepare('SELECT COUNT(DISTINCT a.lead_id) n FROM marketing_attribution a JOIN leads l ON l.id = a.lead_id WHERE l.created_at >= ? AND a.first_campaign_id IS NOT NULL').get(since).n;
     const cities = new Set();
     db.prepare("SELECT cities FROM marketing_service_areas WHERE cities <> ''").all().forEach(r => String(r.cities).split(/[,;\n]/).forEach(c => { const t = c.trim(); if (t) cities.add(t); }));
@@ -347,7 +351,7 @@ function mount(app, ctx) {
     res.json({
       period_days: days,
       headline: {
-        impressions: null, reach: null, website_visits: null, ad_clicks: null,
+        impressions: adTotals.ni ? adTotals.imp : null, reach: null, website_visits: null, ad_clicks: adTotals.nc ? adTotals.clk : null,
         leads_generated: leads.length,
         spend: Math.round(spend * 100) / 100,
         cost_per_lead: spend > 0 && campaignLeads > 0 ? Math.round((spend / campaignLeads) * 100) / 100 : null,
