@@ -156,9 +156,13 @@ function recordKeywordOwnerDecision(db, term, decision, at) {
   db.prepare("INSERT OR IGNORE INTO marketing_keyword_memory(term, first_seen, last_seen, source, productive) VALUES(?,?,?,'owner',0)").run(term, at, at);
   db.prepare("UPDATE marketing_keyword_memory SET source='owner', productive=? WHERE term=?").run(decision === 'keep' ? 1 : 0, term);
 }
-function listLearnedKeywords(db) {
+// A term the sync has not seen for 60 days is no longer learned, so old results do not steer new campaigns. Owner decisions never expire.
+const KW_MEMORY_DAYS = 60;
+function listLearnedKeywords(db, { now = Date.now() } = {}) {
   ensureKeywordMemoryTable(db);
-  const all = db.prepare('SELECT term, spend, clicks, conversions, syncs_seen, productive, source, last_seen FROM marketing_keyword_memory').all();
+  const cutoff = now - KW_MEMORY_DAYS * 86400000;
+  const all = db.prepare('SELECT term, spend, clicks, conversions, syncs_seen, productive, source, last_seen FROM marketing_keyword_memory').all()
+    .filter(x => x.source === 'owner' || (Date.parse(x.last_seen) || 0) >= cutoff);
   const productive = all.filter(x => x.productive === 1).sort((a, b) => (b.conversions - a.conversions) || (b.clicks - a.clicks)).slice(0, 50);
   // Avoid: spent at least the no-conversion threshold with no result, or the owner ruled it out. Terms with a small spend stay in review.
   const avoid = all.filter(x => x.productive === 0 && ((x.spend >= AVOID_MIN_SPEND && x.conversions === 0) || x.source === 'owner')).sort((a, b) => b.spend - a.spend).slice(0, 50);
@@ -552,6 +556,21 @@ function mountProviders(app, ctx) {
   });
 
   // Read-only spend sync. Re-running updates today's figures; it never creates a duplicate row.
+  // Every Google Ads query the sync runs. The field check route validates these same strings against Google, so a bad field is found before a sync fails.
+  const GQ_WHEN = 'WHERE segments.date DURING LAST_30_DAYS';
+  const GQ = {
+    device: `SELECT segments.device, metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions FROM campaign ${GQ_WHEN}`,
+    day_of_week: `SELECT segments.day_of_week, metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions FROM campaign ${GQ_WHEN}`,
+    hour: `SELECT segments.hour, metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions FROM campaign ${GQ_WHEN}`,
+    search_term: `SELECT search_term_view.search_term, metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions FROM search_term_view ${GQ_WHEN} ORDER BY metrics.cost_micros DESC LIMIT 200`,
+    change: 'SELECT change_event.change_date_time, change_event.change_resource_type, change_event.user_email, change_event.resource_change_operation, change_event.changed_fields, change_event.campaign FROM change_event WHERE change_event.change_date_time DURING LAST_14_DAYS ORDER BY change_event.change_date_time DESC LIMIT 200',
+    recommendation: 'SELECT recommendation.type, recommendation.campaign, recommendation.dismissed FROM recommendation LIMIT 200',
+    optimization: "SELECT campaign.id, campaign.name, campaign.optimization_score FROM campaign WHERE campaign.status = 'ENABLED'",
+    ad_group: 'SELECT ad_group.name, ad_group.status, campaign.name FROM ad_group LIMIT 500',
+    ad: 'SELECT ad_group_ad.status, ad_group_ad.ad.type, ad_group_ad.ad_strength, ad_group.name, campaign.name FROM ad_group_ad LIMIT 500',
+    keyword: "SELECT ad_group_criterion.keyword.text, ad_group_criterion.keyword.match_type, ad_group_criterion.status, ad_group.name, campaign.name FROM ad_group_criterion WHERE ad_group_criterion.type = 'KEYWORD' LIMIT 500",
+    negative: "SELECT campaign_criterion.keyword.text, campaign_criterion.keyword.match_type, campaign_criterion.status, campaign.name FROM campaign_criterion WHERE campaign_criterion.type = 'KEYWORD' AND campaign_criterion.negative = TRUE LIMIT 500",
+  };
   async function sync(p) {
     try { return await syncInner(p); } catch (e) {
       if (p === 'google_ads' && /PERMISSION_DENIED/.test(String(e.message || '')) && !creds('google_ads').loginCustomer) {
@@ -596,11 +615,10 @@ function mountProviders(app, ctx) {
           dims[dim] = (await search(query)).map(r => ({ value: String(pick(r)), cost: Number(r.metrics.costMicros || 0) / 1e6, impressions: Number(r.metrics.impressions || 0), clicks: Number(r.metrics.clicks || 0), conversions: Number(r.metrics.conversions || 0) }));
         } catch (e) { breakdownErrors[dim] = String(e.message || '').slice(0, 200); }
       };
-      const WHEN = 'WHERE segments.date DURING LAST_30_DAYS';
-      await pull('device', `SELECT segments.device, metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions FROM campaign ${WHEN}`, r => r.segments.device);
-      await pull('day_of_week', `SELECT segments.day_of_week, metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions FROM campaign ${WHEN}`, r => r.segments.dayOfWeek);
-      await pull('hour', `SELECT segments.hour, metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions FROM campaign ${WHEN}`, r => r.segments.hour);
-      await pull('search_term', `SELECT search_term_view.search_term, metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions FROM search_term_view ${WHEN} ORDER BY metrics.cost_micros DESC LIMIT 200`, r => r.searchTermView.searchTerm);
+      await pull('device', GQ.device, r => r.segments.device);
+      await pull('day_of_week', GQ.day_of_week, r => r.segments.dayOfWeek);
+      await pull('hour', GQ.hour, r => r.segments.hour);
+      await pull('search_term', GQ.search_term, r => r.searchTermView.searchTerm);
       applyGoogleBreakdowns(db, { dims, at });
       // Change history, recommendations and optimization score: best effort, like the breakdowns.
       const insightErrors = {};
@@ -610,20 +628,20 @@ function mountProviders(app, ctx) {
       const pullInsight = async (kind, query, map) => {
         try { kinds[kind] = (await search(query)).map(map); } catch (e) { insightErrors[kind] = String(e.message || '').slice(0, 200); }
       };
-      await pullInsight('change', 'SELECT change_event.change_date_time, change_event.change_resource_type, change_event.user_email, change_event.resource_change_operation, change_event.changed_fields, change_event.campaign FROM change_event WHERE change_event.change_date_time DURING LAST_14_DAYS ORDER BY change_event.change_date_time DESC LIMIT 200',
+      await pullInsight('change', GQ.change,
         r => ({ at: r.changeEvent.changeDateTime, resource: r.changeEvent.changeResourceType, by: r.changeEvent.userEmail || '', operation: r.changeEvent.resourceChangeOperation, fields: String(r.changeEvent.changedFields || ''), campaign: nameOf(r.changeEvent.campaign) }));
-      await pullInsight('recommendation', 'SELECT recommendation.type, recommendation.campaign, recommendation.dismissed FROM recommendation LIMIT 200',
+      await pullInsight('recommendation', GQ.recommendation,
         r => ({ type: r.recommendation.type, campaign: nameOf(r.recommendation.campaign), dismissed: !!r.recommendation.dismissed }));
-      await pullInsight('optimization', "SELECT campaign.id, campaign.name, campaign.optimization_score FROM campaign WHERE campaign.status = 'ENABLED'",
+      await pullInsight('optimization', GQ.optimization,
         r => ({ campaign: r.campaign.name, score: r.campaign.optimizationScore == null ? null : Number(r.campaign.optimizationScore) }));
       // Read-only status of what the Google build created: ad groups, ads, keywords and campaign negatives.
-      await pullInsight('ad_group', 'SELECT ad_group.name, ad_group.status, campaign.name FROM ad_group LIMIT 500',
+      await pullInsight('ad_group', GQ.ad_group,
         r => ({ name: r.adGroup.name, status: r.adGroup.status, campaign: r.campaign.name }));
-      await pullInsight('ad', 'SELECT ad_group_ad.status, ad_group_ad.ad.type, ad_group_ad.ad_strength, ad_group.name, campaign.name FROM ad_group_ad LIMIT 500',
+      await pullInsight('ad', GQ.ad,
         r => ({ status: r.adGroupAd.status, type: r.adGroupAd.ad && r.adGroupAd.ad.type, strength: r.adGroupAd.adStrength || null, ad_group: r.adGroup.name, campaign: r.campaign.name }));
-      await pullInsight('keyword', "SELECT ad_group_criterion.keyword.text, ad_group_criterion.keyword.match_type, ad_group_criterion.status, ad_group.name, campaign.name FROM ad_group_criterion WHERE ad_group_criterion.type = 'KEYWORD' LIMIT 500",
+      await pullInsight('keyword', GQ.keyword,
         r => ({ text: r.adGroupCriterion.keyword.text, match: r.adGroupCriterion.keyword.matchType, status: r.adGroupCriterion.status, ad_group: r.adGroup.name, campaign: r.campaign.name }));
-      await pullInsight('negative', "SELECT campaign_criterion.keyword.text, campaign_criterion.keyword.match_type, campaign_criterion.status, campaign.name FROM campaign_criterion WHERE campaign_criterion.type = 'KEYWORD' AND campaign_criterion.negative = TRUE LIMIT 500",
+      await pullInsight('negative', GQ.negative,
         r => ({ text: r.campaignCriterion.keyword.text, match: r.campaignCriterion.keyword.matchType, status: r.campaignCriterion.status, campaign: r.campaign.name }));
       applyGoogleInsights(db, { kinds, at });
       rememberSearchTerms(db, dims.search_term || [], at);
@@ -808,12 +826,12 @@ function mountProviders(app, ctx) {
     if (creatingCampaigns.has(id)) return res.status(409).json({ error: 'A create is already running for this campaign. Wait for it to finish, then check Google Ads before trying again.' });
     creatingCampaigns.add(id);
     res.once('finish', () => creatingCampaigns.delete(id));
-    let budgetRes = null, googleId = null;
+    let budgetRes = null, googleId = null, headers = null, api = null;
     try {
       let token = open(conn.token_ciphertext); if (!token) return res.status(409).json({ error: 'Stored token could not be read. Disconnect and connect again.' });
       token = await freshGoogleToken('google_ads', token);
-      const headers = { ...googleHeaders(creds('google_ads'), token), 'Content-Type': 'application/json' };
-      const api = `${PROVIDERS.google_ads.api()}/customers/${conn.account_external_id}`;
+      headers = { ...googleHeaders(creds('google_ads'), token), 'Content-Type': 'application/json' };
+      api = `${PROVIDERS.google_ads.api()}/customers/${conn.account_external_id}`;
       const b = await call(`${api}/campaignBudgets:mutate`, { method: 'POST', headers, body: JSON.stringify(plan.budget) });
       budgetRes = b && b.results && b.results[0] && b.results[0].resourceName;
       if (!budgetRes) throw new Error('Google did not return a budget.');
@@ -828,7 +846,15 @@ function mountProviders(app, ctx) {
       // Say exactly what exists in Google, so a retry does not create a second campaign.
       let note = '';
       if (googleId) note = ` Google did create campaign ${googleId} (paused), but Bright Clean could not record the link. Link it in Campaign manager before trying again.`;
-      else if (budgetRes) note = ` Google kept an unused budget ${budgetRes}. It spends nothing; remove it in Google Ads if you do not need it.`;
+      else if (budgetRes) {
+        // The budget was created a moment ago by this request and no campaign uses it, so remove it rather than leave it behind.
+        try {
+          await call(`${api}/campaignBudgets:mutate`, { method: 'POST', headers, body: JSON.stringify({ operations: [{ remove: budgetRes }] }) });
+          note = ' The unused budget it created was removed from Google Ads, so nothing is left behind.';
+        } catch (re) {
+          note = ` Google kept an unused budget ${budgetRes}, and removing it failed (${String(re.message || '').slice(0, 120)}). It spends nothing; remove it in Google Ads.`;
+        }
+      }
       res.status(502).json({ error: 'Google Ads did not create the campaign: ' + e.message + note, provider_campaign_id: googleId });
     }
   });
@@ -959,6 +985,29 @@ function mountProviders(app, ctx) {
       res.json({ ok: true, status: 'PAUSED', done, ad_group: ctx.adGroup, note: 'Everything was created paused. Nothing is enabled.' });
     } catch (e) {
       res.status(502).json({ error: 'Google Ads stopped during the build: ' + e.message, completed_steps: done, note: 'Completed steps are paused. Check the campaign in Google Ads before retrying.' });
+    }
+  });
+
+  // Read-only. Checks every field the sync queries against Google's field catalogue, so a wrong name is found here instead of in a failed sync.
+  app.get('/api/admin/marketing/providers/google_ads/query-check', auth, async (req, res) => {
+    const conn = row('google_ads');
+    if (!conn || conn.status !== 'connected') return res.status(409).json({ error: 'Google Ads is not connected.' });
+    const names = new Set();
+    for (const q of Object.values(GQ)) for (const m of q.matchAll(/\b([a-z_]+\.[a-z_.]+)\b/g)) names.add(m[1]);
+    const list = [...names].sort();
+    try {
+      let token = open(conn.token_ciphertext); if (!token) throw new Error('Stored token could not be read.');
+      token = await freshGoogleToken('google_ads', token);
+      const headers = { ...googleHeaders(creds('google_ads'), token), 'Content-Type': 'application/json' };
+      const quoted = list.map(n => `'${n.replace(/'/g, '')}'`).join(', ');
+      const j = await call(`${PROVIDERS.google_ads.api()}/googleAdsFields:search`, { method: 'POST', headers, body: JSON.stringify({ query: `SELECT name, selectable WHERE name IN (${quoted})` }) });
+      const found = new Map((j.results || []).map(r => [r.name, r.selectable === true]));
+      const missing = list.filter(n => !found.has(n));
+      const unselectable = list.filter(n => found.get(n) === false);
+      res.json({ checked: list.length, queries: Object.keys(GQ), missing, unselectable, ok: missing.length === 0 && unselectable.length === 0,
+        note: 'Read-only. Checks the field names the sync uses against Google Ads. Nothing is changed.' });
+    } catch (e) {
+      res.status(502).json({ error: 'Could not check the query fields: ' + String(e.message || e).slice(0, 300) });
     }
   });
 

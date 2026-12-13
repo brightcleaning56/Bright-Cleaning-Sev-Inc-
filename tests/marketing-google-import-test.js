@@ -186,6 +186,17 @@ check('audit: the Google budget route is owner-only in the server role rules', (
   assert(re.test(keywordPath), 'AI keyword draft must be owner-only');
 });
 
+check('audit: a learned term expires after 60 days unseen, but an owner decision does not', () => {
+  const db = fresh();
+  rememberSearchTerms(db, [{ value: 'apartment cleaning Waukee', spend: 4, clicks: 3, impressions: 20, conversions: 2 }], '2027-01-01T00:00:00Z');
+  recordKeywordOwnerDecision(db, 'house cleaning waukee', 'keep', '2027-01-01T00:00:00Z');
+  let L = listLearnedKeywords(db, { now: Date.parse('2027-01-20T00:00:00Z') });
+  assert(L.productive.some(x => x.term === 'apartment cleaning waukee'), 'recent term should be learned');
+  L = listLearnedKeywords(db, { now: Date.parse('2027-04-01T00:00:00Z') });
+  assert(!L.productive.some(x => x.term === 'apartment cleaning waukee'), 'term unseen for 60 days should expire');
+  assert(L.productive.some(x => x.term === 'house cleaning waukee' && x.source === 'owner'), 'owner keep should not expire');
+});
+
 check('audit: every write route in the provider module is owner-only in the server role rules', () => {
   const fs = require('fs'), path = require('path');
   const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
