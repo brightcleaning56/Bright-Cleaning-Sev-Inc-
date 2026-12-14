@@ -1035,6 +1035,34 @@ function mountProviders(app, ctx) {
     }
   });
 
+  // Read-only: are conversions reaching Google Ads? Lists the conversion actions and counts conversions per campaign over 30 days.
+  app.get('/api/admin/marketing/providers/google_ads/conversion-check', auth, async (req, res) => {
+    const conn = row('google_ads');
+    if (!conn || conn.status !== 'connected' || !conn.account_external_id) return res.status(409).json({ error: 'Google Ads is not connected to an account.' });
+    try {
+      let token = open(conn.token_ciphertext); if (!token) throw new Error('Stored token could not be read.');
+      token = await freshGoogleToken('google_ads', token);
+      const headers = { ...googleHeaders(creds('google_ads'), token), 'Content-Type': 'application/json' };
+      const customerId = conn.account_external_id;
+      const search = async (query) => {
+        const batches = await call(`${PROVIDERS.google_ads.api()}/customers/${customerId}/googleAds:searchStream`, { method: 'POST', headers, body: JSON.stringify({ query }) });
+        return (Array.isArray(batches) ? batches : []).flatMap(b => b.results || []);
+      };
+      const actionRows = await search('SELECT conversion_action.name, conversion_action.status, conversion_action.primary_for_goal FROM conversion_action');
+      const campRows = await search("SELECT campaign.id, campaign.name, metrics.conversions, metrics.all_conversions FROM campaign WHERE segments.date DURING LAST_30_DAYS AND campaign.status != 'REMOVED'");
+      const actions = actionRows.map(r => ({ name: r.conversionAction.name, status: r.conversionAction.status, primary: !!r.conversionAction.primaryForGoal }));
+      const enabled = actions.filter(a => a.status === 'ENABLED');
+      const campaigns = campRows.map(r => ({ id: r.campaign.id, name: r.campaign.name, conversions: Number(r.metrics.conversions || 0), all_conversions: Number(r.metrics.allConversions || 0) }));
+      const total = campaigns.reduce((s, c) => s + c.conversions, 0);
+      const notes = [];
+      if (!enabled.length) notes.push('No conversion action is enabled in Google Ads, so no conversions can be counted.');
+      else if (!total) notes.push('Conversion actions are enabled, but no conversions were recorded in the last 30 days. Check that the website tag fires on the form confirmation.');
+      res.json({ account_id: customerId, conversion_actions: actions, enabled_actions: enabled.length, campaigns, conversions_30d: total, ok: enabled.length > 0 && total > 0, notes, note: 'Read-only. Nothing is changed in Google Ads.' });
+    } catch (e) {
+      res.status(502).json({ error: 'Could not check conversions: ' + String(e.message || e).slice(0, 300) });
+    }
+  });
+
   // Spend is read from each connected ad account every 6 hours, so the screens and Autopilot do not go stale.
   // The read only pulls numbers; nothing is changed in Google Ads or Meta. "Sync spend now" still works at any time.
   if (!process.env.DISABLE_SCHEDULER) {

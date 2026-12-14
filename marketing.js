@@ -897,12 +897,19 @@ function mount(app, ctx) {
       const slug = String(a.state || '').toLowerCase().replace(/\s+/g, '-');
       return { id: a.id, name: a.name, state: a.state, zip_codes: a.zip_codes, services: a.services, leads30: count(back(30), t), prior30: count(back(60), back(30)), page: pages.includes(slug + '.html') ? slug + '.html' : null };
     });
+    // Revenue = fully paid invoices on jobs from leads a campaign first brought in. Null when the invoice columns are not in this database.
+    const invCols = new Set(db.prepare('PRAGMA table_info(invoices)').all().map(r => r.name));
+    const revenueSql = ['amount', 'status', 'project_id'].every(c => invCols.has(c))
+      ? "(SELECT ROUND(COALESCE(SUM(x.amt),0),2) FROM (SELECT DISTINCT i.id, i.amount amt FROM invoices i JOIN projects p ON p.id=i.project_id JOIN contracts k ON k.id=p.contract_id JOIN estimates e ON e.id=k.estimate_id JOIN marketing_attribution a ON a.lead_id=e.lead_id WHERE a.first_campaign_id=c.id AND i.status='Paid') x)"
+      : 'NULL';
     const campaigns = db.prepare(`SELECT c.id, c.name, c.channel, c.status, c.service_label,
         (SELECT COALESCE(SUM(s.amount),0) FROM marketing_spend s WHERE s.campaign_id=c.id AND s.spend_date>=?) spend30,
         (SELECT SUM(s.impressions) FROM marketing_spend s WHERE s.campaign_id=c.id AND s.spend_date>=?) impressions30,
         (SELECT SUM(s.clicks) FROM marketing_spend s WHERE s.campaign_id=c.id AND s.spend_date>=?) clicks30,
         (SELECT SUM(s.conversions) FROM marketing_spend s WHERE s.campaign_id=c.id AND s.spend_date>=?) conversions30,
-        (SELECT COUNT(*) FROM marketing_attribution a WHERE a.first_campaign_id=c.id) leads
+        (SELECT COUNT(*) FROM marketing_attribution a WHERE a.first_campaign_id=c.id) leads,
+        (SELECT COALESCE(SUM(s.amount),0) FROM marketing_spend s WHERE s.campaign_id=c.id) spend_all,
+        ${revenueSql} revenue
       FROM marketing_campaigns c ORDER BY c.id`).all(day(30), day(30), day(30), day(30));
     // Ad platform totals for the window, from the synced campaign days. Null when no sync has stored any day.
     const adTotals = db.prepare('SELECT COUNT(*) days, COALESCE(SUM(amount),0) spend, COALESCE(SUM(impressions),0) impressions, COALESCE(SUM(clicks),0) clicks, COALESCE(SUM(conversions),0) conversions FROM marketing_spend WHERE spend_date>=? AND impressions IS NOT NULL').get(day(30));
