@@ -123,6 +123,22 @@ function fetchResults(routes) {
     assert(attr && attr.evidence.figures.find(f => f.label === 'CRM leads').value === 1, 'attribution evidence should count the CRM lead: ' + JSON.stringify(attr));
   });
 
+  await check('A UTM campaign that is the Google campaign ID, or the exact campaign name, links the lead to that campaign', async () => {
+    const db = fixture('id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER, amount REAL, status TEXT');
+    const t = new Date().toISOString();
+    db.prepare("INSERT INTO marketing_campaigns(id,name,channel,budget_amount,status,provider,provider_campaign_id,created_at,updated_at) VALUES(7,'BC Search - Des Moines metro','google_ads',0,'active','google_ads','24600345559',?,?)").run(t, t);
+    db.prepare("INSERT INTO leads(id,kind,contact_name,status,created_at,service,address) VALUES(1,'bid','By Google id','New',?,NULL,NULL)").run(t);
+    db.prepare("INSERT INTO leads(id,kind,contact_name,status,created_at,service,address) VALUES(2,'bid','By name','New',?,NULL,NULL)").run(t);
+    db.prepare("INSERT INTO leads(id,kind,contact_name,status,created_at,service,address) VALUES(3,'bid','Unknown campaign','New',?,NULL,NULL)").run(t);
+    mk.recordTouch(db, 1, { utm_source: 'google', utm_medium: 'cpc', utm_campaign: '24600345559' }, t);
+    mk.recordTouch(db, 2, { utm_source: 'google', utm_medium: 'cpc', utm_campaign: 'bc search - des moines metro' }, t);
+    mk.recordTouch(db, 3, { utm_source: 'google', utm_medium: 'cpc', utm_campaign: 'some other campaign' }, t);
+    const first = id => db.prepare('SELECT first_campaign_id c FROM marketing_attribution WHERE lead_id=?').get(id).c;
+    assert(first(1) === 7, 'lead 1 should link by Google campaign id, got ' + first(1));
+    assert(first(2) === 7, 'lead 2 should link by exact name, got ' + first(2));
+    assert(first(3) === null, 'an unknown campaign must not be attributed, got ' + first(3));
+  });
+
   const failed = results.filter(r => r === 'FAIL').length;
   console.log(`\n${results.length - failed} PASS, ${failed} FAIL`);
   if (failed) process.exit(1);

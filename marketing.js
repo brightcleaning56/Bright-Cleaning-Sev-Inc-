@@ -108,9 +108,15 @@ function referrerHost(v) {
 function normalizeTouch(db, touch) {
   const campaignId = positiveId(touch.campaign_id);
   const validCampaign = campaignId && db.prepare('SELECT id FROM marketing_campaigns WHERE id=?').get(campaignId) ? campaignId : null;
+  // A UTM campaign value links to our campaign when it is the ad platform's campaign ID (for example Google's {campaignid})
+  // or the campaign's exact name. Without a link, the lead still counts as a touch but not as campaign-attributed.
+  const utmCampaign = text(touch.utm_campaign, 200);
+  const linked = !validCampaign && utmCampaign
+    ? db.prepare('SELECT id FROM marketing_campaigns WHERE provider_campaign_id=? OR lower(name)=lower(?) ORDER BY id LIMIT 1').get(utmCampaign, utmCampaign)
+    : null;
   return {
-    source: text(touch.utm_source, 120), medium: text(touch.utm_medium, 120), campaign: text(touch.utm_campaign, 200),
-    content: text(touch.utm_content, 200), term: text(touch.utm_term, 200), campaign_id: validCampaign,
+    source: text(touch.utm_source, 120), medium: text(touch.utm_medium, 120), campaign: utmCampaign,
+    content: text(touch.utm_content, 200), term: text(touch.utm_term, 200), campaign_id: validCampaign || (linked ? linked.id : null),
     landing_path: landingPath(touch.landing_path), referrer: referrerHost(touch.referrer),
   };
 }
