@@ -249,6 +249,7 @@ function applyGoogleAds(db, { campaigns = [], metrics = [], accountId = null, ba
   const find = db.prepare("SELECT id FROM marketing_campaigns WHERE provider='google_ads' AND provider_campaign_id=?");
   const updCamp = db.prepare('UPDATE marketing_campaigns SET name=?, status=?, provider_account_id=?, updated_at=? WHERE id=?');
   const insCamp = db.prepare("INSERT INTO marketing_campaigns(name, channel, status, provider, provider_account_id, provider_campaign_id, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?)");
+  const updBudget = db.prepare("UPDATE marketing_campaigns SET budget_amount=?, budget_period='daily', updated_at=? WHERE id=?");
   const insSpend = db.prepare(`INSERT INTO marketing_spend(campaign_id,provider,spend_date,amount,currency,provider_record_id,import_batch,created_at,impressions,clicks,conversions)
     VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(provider,campaign_id,spend_date,provider_record_id) DO UPDATE SET amount=excluded.amount, import_batch=excluded.import_batch, impressions=excluded.impressions, clicks=excluded.clicks, conversions=excluded.conversions`);
   let created = 0, updated = 0, written = 0;
@@ -259,8 +260,10 @@ function applyGoogleAds(db, { campaigns = [], metrics = [], accountId = null, ba
       const status = STATUS[c.status] || 'paused';
       const name = String(c.name || '').trim().slice(0, 200) || ('Google Ads campaign ' + c.id);
       const hit = find.get(String(c.id));
-      if (hit) { updCamp.run(name, status, accountId, at, hit.id); updated++; }
-      else { insCamp.run(name, 'google_ads', status, 'google_ads', accountId, String(c.id), at, at); created++; }
+      // Google's daily budget is the live budget, so the local figure follows it (only when Google returned one).
+      const budget = c.budget == null || !Number.isFinite(Number(c.budget)) || Number(c.budget) < 0 ? null : Math.round(Number(c.budget) * 100) / 100;
+      if (hit) { updCamp.run(name, status, accountId, at, hit.id); if (budget != null) updBudget.run(budget, at, hit.id); updated++; }
+      else { const r = insCamp.run(name, 'google_ads', status, 'google_ads', accountId, String(c.id), at, at); if (budget != null) updBudget.run(budget, at, r.lastInsertRowid); created++; }
     }
     for (const m of metrics) {
       const day = String(m.date || '');
@@ -600,12 +603,12 @@ function mountProviders(app, ctx) {
         const batches = await call(`${PROVIDERS.google_ads.api()}/customers/${customerId}/googleAds:searchStream`, { method: 'POST', headers, body: JSON.stringify({ query }) });
         return (Array.isArray(batches) ? batches : []).flatMap(b => b.results || []);
       };
-      const campRows = await search('SELECT campaign.id, campaign.name, campaign.status FROM campaign');
+      const campRows = await search('SELECT campaign.id, campaign.name, campaign.status, campaign_budget.amount_micros FROM campaign');
       const metricRows = await search('SELECT campaign.id, segments.date, metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions FROM campaign WHERE segments.date DURING LAST_30_DAYS');
       const batch = 'sync-' + Date.now();
       const at = now();
       const result = applyGoogleAds(db, {
-        campaigns: campRows.map(r => ({ id: r.campaign.id, name: r.campaign.name, status: r.campaign.status })),
+        campaigns: campRows.map(r => ({ id: r.campaign.id, name: r.campaign.name, status: r.campaign.status, budget: r.campaignBudget ? Number(r.campaignBudget.amountMicros || 0) / 1e6 : null })),
         metrics: metricRows.map(r => ({ campaign: r.campaign.id, date: r.segments.date, cost: Number(r.metrics.costMicros || 0) / 1e6, impressions: Number(r.metrics.impressions || 0), clicks: Number(r.metrics.clicks || 0), conversions: Number(r.metrics.conversions || 0) })),
         accountId: customerId, batch, at });
       db.prepare('UPDATE marketing_connections SET last_sync_at=?, last_error=NULL, updated_at=? WHERE provider=?').run(at, at, p);

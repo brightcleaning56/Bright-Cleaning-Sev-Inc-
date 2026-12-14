@@ -47,6 +47,16 @@ check('a campaign linked by hand is updated, not duplicated, and REMOVED maps to
   assert(c.name === 'Renamed in Google' && c.status === 'archived', 'linked campaign not updated ' + JSON.stringify(c));
 });
 
+check('Google daily budget becomes the local budget; a campaign with no budget keeps its local one', () => {
+  const db = fresh();
+  db.prepare("INSERT INTO marketing_campaigns(name, channel, status, provider, provider_campaign_id, budget_amount, budget_period, created_at, updated_at) VALUES('Des Moines','google_ads','active','google_ads','111',600,'monthly','2027-01-01','2027-01-01')").run();
+  applyGoogleAds(db, { campaigns: [{ id: '111', name: 'Des Moines', status: 'ENABLED', budget: 20 }, { id: '222', name: 'No budget back', status: 'PAUSED', budget: null }], metrics: [], accountId: 'a', batch: 'b', at: '2027-01-11T00:00:00Z' });
+  const b1 = db.prepare("SELECT budget_amount a, budget_period p FROM marketing_campaigns WHERE provider_campaign_id='111'").get();
+  assert(b1.a === 20 && b1.p === 'daily', 'budget not synced ' + JSON.stringify(b1));
+  const b2 = db.prepare("SELECT budget_amount a FROM marketing_campaigns WHERE provider_campaign_id='222'").get();
+  assert(b2.a === 0, 'a campaign with no budget from Google should not get one written ' + JSON.stringify(b2));
+});
+
 check('impressions stay unset for rows that carry none, so the overview cannot show a false zero', () => {
   const db = fresh();
   db.prepare("INSERT INTO marketing_campaigns(id, name, channel, status, created_at, updated_at) VALUES(1,'Meta one','meta_ads','active','2027-01-01','2027-01-01')").run();
