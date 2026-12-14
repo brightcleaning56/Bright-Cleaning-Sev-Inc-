@@ -151,7 +151,7 @@ const base = { service_label: 'Move-out cleaning', service_key: 'move_out', chan
     const spring = b.campaigns.find(c => c.id === 1), empty = b.campaigns.find(c => c.id === 2);
     assert(spring.attributed === 4 && spring.qualified === 2 && spring.won === 1, 'counts ' + JSON.stringify(spring));
     assert(spring.cost_per_qualified_lead === 150 && spring.cost_per_attributed_lead === 75, 'per-lead ' + JSON.stringify(spring));
-    assert(empty.spend === 0 && empty.cost_per_attributed_lead === null, 'empty campaign ' + JSON.stringify(empty));
+    assert(empty.spend === null && empty.cost_per_attributed_lead === null, 'empty campaign shows no spend (dash, not zero) ' + JSON.stringify(empty));
     assert(b.total.spend === 300 && b.total.attributed === 4 && b.total.qualified === 2, 'totals ' + JSON.stringify(b.total));
     assert(b.total.cost_per_attributed_lead === 75, 'total cost per lead ' + b.total.cost_per_attributed_lead);
     assert(b.financials === 'paid_basis', 'financials flag');

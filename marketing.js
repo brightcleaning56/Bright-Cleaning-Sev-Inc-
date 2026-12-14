@@ -661,12 +661,13 @@ function mount(app, ctx) {
   app.get('/api/admin/marketing/results', auth, (req, res) => handle(res, () => {
     const q = QUALIFIED_STATUSES.map(() => '?').join(',');
     const rows = db.prepare(`SELECT c.id, c.name, c.channel, c.status,
-        COALESCE((SELECT SUM(s.amount) FROM marketing_spend s WHERE s.campaign_id=c.id),0) spend,
+        (SELECT SUM(s.amount) FROM marketing_spend s WHERE s.campaign_id=c.id) spend,
         (SELECT COUNT(DISTINCT a.lead_id) FROM marketing_attribution a WHERE a.first_campaign_id=c.id) attributed,
         (SELECT COUNT(DISTINCT a.lead_id) FROM marketing_attribution a JOIN leads l ON l.id=a.lead_id WHERE a.first_campaign_id=c.id AND l.status IN (${q})) qualified,
         (SELECT COUNT(DISTINCT a.lead_id) FROM marketing_attribution a JOIN leads l ON l.id=a.lead_id WHERE a.first_campaign_id=c.id AND l.status='Won') won
       FROM marketing_campaigns c ORDER BY c.id DESC`).all(...QUALIFIED_STATUSES);
-    const per = (n, s) => (n > 0 ? Math.round((s / n) * 100) / 100 : null);
+    // Null spend means no synced or imported spend exists for the campaign: show a dash, not zero.
+    const per = (n, s) => (n > 0 && s != null ? Math.round((s / n) * 100) / 100 : null);
     // Revenue for ROI and gross profit is fully paid invoices (same basis as Autopilot ROAS). revenue_paid is cash received, kept for the Collected revenue figure.
     const fin = financialsByCampaign(db);
     const paidInv = paidInvoiceRevenueByCampaign(db);
