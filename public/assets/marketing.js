@@ -406,6 +406,11 @@ function apOverviewSpec(x){
     ['Best creative', 'Not measured yet. Creative results need ad data.']
   ].map(([t,v])=>`<div class="apx-card"><span>${t}</span><b>${v}</b></div>`).join('');
   const steps4=[['1','Select',ins.opportunities.length+' opportunity(ies) open'],['2','Generate',briefs.length+' brief(s) saved'],['3','Review','Owner reviews in AI Studio'],['4','Deploy',ctrl.external_execution_enabled?'Enabled':'Off until owner approves']];
+  // ROAS uses the same paid-invoice revenue as Performance & ROI, divided by all-time synced spend (the campaign rows' spend_all).
+  const roasRev=ins.campaigns.every(c=>c.revenue==null)?null:ins.campaigns.reduce((s,c)=>s+Number(c.revenue||0),0);
+  const roasSpend=ins.campaigns.reduce((s,c)=>s+Number(c.spend_all||0),0);
+  const roasV=roasRev==null?'Not reconciled':(roasRev>0&&roasSpend>0?(roasRev/roasSpend).toFixed(2)+'x':'—');
+  const roasS=roasRev==null?'Invoice amounts are not in this database':(roasRev>0?'Paid invoices from campaign leads ÷ all-time synced spend':'No paid invoices from campaign leads yet');
   const loop=[['Data collected',ins.leads30+' request(s), last 30 days'],['Analysis',ins.opportunities.length+' finding(s)'],['Approved changes',briefs.filter(b=>b.status==='approved').length+' approved brief(s)'],['Measured results',ins.campaigns.filter(c=>c.spend30>0).length+' campaign(s) with spend'],['Learning history',ins.history.length+' recorded change(s)']].map(([a,b])=>`<li><span>${a}</span><b>${esc(b)}</b></li>`).join('');
   const health=[['Google Ads','google_ads'],['Meta Ads','meta_ads'],['Search Console','search_console'],['Business Profile','google_business_profile']].map(([l,p])=>`<li><span>${l}</span><b class="${isOn(p)?'apx-ok':'apx-off'}">${isOn(p)?'Connected':'Not connected'}</b><small>Last sync: ${lastSync(p)}</small></li>`).join('')+`<li><span>Google Analytics</span><b class="apx-off">Not connected</b><small>Not set up in Bright Clean</small></li><li><span>Bright Clean CRM</span><b class="apx-ok">Connected</b><small>Last lead: ${latestLead?esc(latestLead.date):'—'}</small></li>`;
   const kpis=[
@@ -414,7 +419,7 @@ function apOverviewSpec(x){
     ['Campaign leads',attribLeads,'First touch from a tracked campaign'],
     ['Cost per lead',cpl,'Spend ÷ attributed leads'],
     ['Search Console clicks',isOn('search_console')?'See Search Console tab':'Not connected','Read on request from Google'],
-    ['ROAS','Not reconciled','Needs revenue matched to campaign leads']
+    ['ROAS',roasV,roasS]
   ].map(([l,v,s])=>`<div class="apx-kpi"><span>${l}</span><b>${esc(String(v))}</b><small>${esc(s)}</small></div>`).join('');
   const stageBtns=[['1','Learn','learning'],['2','Understand','performance'],['3','Recommend','recommendations'],['4','Generate','briefs'],['5','Deploy','briefs'],['6','Improve','history']].map(([n,t,tab],i)=>`<button type="button" class="apx-stage" data-ap-stage="${tab}"><span>${n}</span><b>${t}</b><small>${esc(steps[i][2])}</small></button>`).join('');
   return `<style>
@@ -467,8 +472,8 @@ function apOverviewSpec(x){
   <div class="apx-stages">${stageBtns}</div>
   <div class="apx-kpis">${kpis}</div>
   <div class="apx-grid">
-    <section class="apx-panel apx-p1"><h3>Campaign Performance &amp; Trend</h3><p>Requests (blue) and spend (green), last 30 days. Each line uses its own scale. Revenue is not reconciled yet.</p>${chart}<div style="display:flex;justify-content:space-between;font-size:10px;color:#718096"><span>${esc(ins.daily[0]?ins.daily[0].date:'')}</span><span>${esc(ins.daily.length?ins.daily[ins.daily.length-1].date:'')}</span></div></section>
-    <section class="apx-panel apx-p2"><h3>Campaign Results</h3><p>Attributed leads and cost per lead. ROAS needs matched revenue.</p>${ins.campaigns.length?`<table class="apx-table"><thead><tr><th>Campaign</th><th>Channel</th><th>Leads</th><th>CPL</th></tr></thead><tbody>${campRows}</tbody></table>`:'<p class="apx-muted">No campaigns recorded yet.</p>'}</section>
+    <section class="apx-panel apx-p1"><h3>Campaign Performance &amp; Trend</h3><p>Requests (blue) and spend (green), last 30 days. Each line uses its own scale. Revenue is fully paid invoices from campaign leads.</p>${chart}<div style="display:flex;justify-content:space-between;font-size:10px;color:#718096"><span>${esc(ins.daily[0]?ins.daily[0].date:'')}</span><span>${esc(ins.daily.length?ins.daily[ins.daily.length-1].date:'')}</span></div></section>
+    <section class="apx-panel apx-p2"><h3>Campaign Results</h3><p>Attributed leads and cost per lead. ROAS uses fully paid invoices from campaign leads.</p>${ins.campaigns.length?`<table class="apx-table"><thead><tr><th>Campaign</th><th>Channel</th><th>Leads</th><th>CPL</th></tr></thead><tbody>${campRows}</tbody></table>`:'<p class="apx-muted">No campaigns recorded yet.</p>'}</section>
     <section class="apx-panel apx-p3"><h3>AI Campaign Analyst</h3><p>Every finding names its evidence and whether approval is needed.</p>
       <div class="apx-tabs" role="tablist"><button type="button" class="on" data-analyst="findings">Findings (${ins.opportunities.length})</button><button type="button" data-analyst="opps">Opportunities</button><button type="button" data-analyst="next">Next Actions</button></div>
       <div data-pane="findings">${findings}</div><div data-pane="opps" hidden>${oppsList}</div><div data-pane="next" hidden>${nextActions}</div></section>
