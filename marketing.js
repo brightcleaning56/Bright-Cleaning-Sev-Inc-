@@ -257,6 +257,16 @@ function financialsByCampaign(db) {
   return out;
 }
 
+// Fully paid invoices by campaign, on the same basis as the Autopilot ROAS: each invoice counted once, for the lead's first campaign.
+// Returns null when this database has no invoice amount or status columns, so the screens show a dash, not zero.
+function paidInvoiceRevenueByCampaign(db) {
+  const cols = new Set(db.prepare('PRAGMA table_info(invoices)').all().map(r => r.name));
+  if (!['amount', 'status', 'project_id'].every(c => cols.has(c))) return null;
+  const out = new Map();
+  for (const r of db.prepare(`SELECT x.c, ROUND(COALESCE(SUM(x.amt),0),2) s FROM (SELECT DISTINCT a.first_campaign_id c, i.id, i.amount amt FROM invoices i JOIN projects p ON p.id=i.project_id JOIN contracts k ON k.id=p.contract_id JOIN estimates e ON e.id=k.estimate_id JOIN marketing_attribution a ON a.lead_id=e.lead_id WHERE i.status='Paid' AND a.first_campaign_id IS NOT NULL) x GROUP BY x.c`).all()) out.set(r.c, r.s);
+  return out;
+}
+
 // ---------- Routes ----------
 // ZIP codes: five-digit numbers only, separated by commas or spaces, de-duplicated and sorted.
 function listText(v, max) {
@@ -647,35 +657,39 @@ function mount(app, ctx) {
         (SELECT COUNT(DISTINCT a.lead_id) FROM marketing_attribution a JOIN leads l ON l.id=a.lead_id WHERE a.first_campaign_id=c.id AND l.status='Won') won
       FROM marketing_campaigns c ORDER BY c.id DESC`).all(...QUALIFIED_STATUSES);
     const per = (n, s) => (n > 0 ? Math.round((s / n) * 100) / 100 : null);
-    // Revenue is cash received. Gross profit and ROI show only when the campaign has both spend and payments received.
+    // Revenue for ROI and gross profit is fully paid invoices (same basis as Autopilot ROAS). revenue_paid is cash received, kept for the Collected revenue figure.
     const fin = financialsByCampaign(db);
+    const paidInv = paidInvoiceRevenueByCampaign(db);
     const roiOf = (spend, revenue, cost) => (spend > 0 && revenue > 0 ? Math.round((((revenue - cost) - spend) / spend) * 1000) / 10 : null);
     const campaigns = rows.map(r => {
       const f = fin.get(r.id) || { revenue_paid: 0, direct_cost: 0 };
-      const reconciled = r.spend > 0 && f.revenue_paid > 0;
+      const paid = paidInv == null ? null : Math.round((paidInv.get(r.id) || 0) * 100) / 100;
+      const reconciled = r.spend > 0 && paid > 0;
       return { ...r, cost_per_attributed_lead: per(r.attributed, r.spend), cost_per_qualified_lead: per(r.qualified, r.spend),
-        revenue_paid: f.revenue_paid, direct_cost: f.direct_cost,
-        gross_profit: reconciled ? Math.round((f.revenue_paid - f.direct_cost) * 100) / 100 : null,
-        roi_pct: roiOf(r.spend, f.revenue_paid, f.direct_cost) };
+        revenue_paid: f.revenue_paid, paid_invoice_revenue: paid, direct_cost: f.direct_cost,
+        gross_profit: reconciled ? Math.round((paid - f.direct_cost) * 100) / 100 : null,
+        roi_pct: roiOf(r.spend, paid || 0, f.direct_cost) };
     });
     const sum = campaigns.reduce((t, c) => ({ spend: t.spend + c.spend, attributed: t.attributed + c.attributed, qualified: t.qualified + c.qualified, won: t.won + c.won,
-      revenue_paid: t.revenue_paid + c.revenue_paid, direct_cost: t.direct_cost + c.direct_cost }), { spend: 0, attributed: 0, qualified: 0, won: 0, revenue_paid: 0, direct_cost: 0 });
+      revenue_paid: t.revenue_paid + c.revenue_paid, paid_invoice_revenue: t.paid_invoice_revenue + (c.paid_invoice_revenue || 0), direct_cost: t.direct_cost + c.direct_cost }), { spend: 0, attributed: 0, qualified: 0, won: 0, revenue_paid: 0, paid_invoice_revenue: 0, direct_cost: 0 });
     sum.revenue_paid = Math.round(sum.revenue_paid * 100) / 100;
+    sum.paid_invoice_revenue = paidInv == null ? null : Math.round(sum.paid_invoice_revenue * 100) / 100;
     sum.direct_cost = Math.round(sum.direct_cost * 100) / 100;
     res.json({
       campaigns,
       total: { ...sum, cost_per_attributed_lead: per(sum.attributed, sum.spend), cost_per_qualified_lead: per(sum.qualified, sum.spend),
-        gross_profit: sum.revenue_paid > 0 && sum.spend > 0 ? Math.round((sum.revenue_paid - sum.direct_cost) * 100) / 100 : null,
-        roi_pct: roiOf(sum.spend, sum.revenue_paid, sum.direct_cost) },
+        gross_profit: sum.paid_invoice_revenue > 0 && sum.spend > 0 ? Math.round((sum.paid_invoice_revenue - sum.direct_cost) * 100) / 100 : null,
+        roi_pct: roiOf(sum.spend, sum.paid_invoice_revenue || 0, sum.direct_cost) },
       definitions: {
         spend: 'Imported provider spend recorded against the campaign.',
         attributed: 'Leads whose first touch carries this campaign.',
         qualified: 'Attributed leads whose lead status is ' + QUALIFIED_STATUSES.join(', ') + '.',
         cost_per_lead: 'Spend divided by the lead count. Null when there is nothing to divide by.',
-        revenue_paid: 'Payments received on invoices for leads from this campaign (cash collected).',
+        revenue_paid: 'Payments received on invoices for leads from this campaign (cash collected, including partial payments).',
+        paid_invoice_revenue: 'Fully paid invoices on jobs from leads whose first touch is this campaign. Same basis as Autopilot ROAS. Null when this database has no invoice amounts.',
         direct_cost: 'Costs recorded on the projects of those leads.',
-        gross_profit: 'Revenue paid minus direct cost. Shown only when the campaign has spend and payments.',
-        roi_pct: '(Gross profit minus spend) divided by spend, as a percentage. Shown only when the campaign has spend and payments.',
+        gross_profit: 'Paid invoice revenue minus direct cost. Shown only when the campaign has spend and paid invoices.',
+        roi_pct: '(Gross profit minus spend) divided by spend, as a percentage. Shown only when the campaign has spend and paid invoices.',
       },
       attribution_model: 'first_touch', attribution_window_days: ATTRIBUTION_WINDOW_DAYS, financials: 'paid_basis',
     });
@@ -1132,3 +1146,4 @@ module.exports.CHANNELS = CHANNELS;
 module.exports.EVENT_TYPES = EVENT_TYPES;
 module.exports.purgeVisitRecords = purgeVisitRecords;
 module.exports.financialsByCampaign = financialsByCampaign;
+module.exports.paidInvoiceRevenueByCampaign = paidInvoiceRevenueByCampaign;
