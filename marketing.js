@@ -878,12 +878,21 @@ function mount(app, ctx) {
     const proposal = proposeContent(t);
     const connections = db.prepare("SELECT COUNT(*) n FROM marketing_connections WHERE status='connected'").get().n;
     const recommendations = [];
-    if (crm > attributed) recommendations.push({type:'attribution_review',title:'Review unattributed CRM leads',description:`${crm-attributed} CRM lead(s) have no first-touch campaign attribution. Review phone, referral, website and portal intake mappings.`,priority:'high',route:'/admin#leads'});
-    if (Number(campaigns.drafts||0)>0) recommendations.push({type:'campaign_approval',title:'Review campaign drafts',description:`${campaigns.drafts} campaign draft(s) need owner review before activation.`,priority:'high',route:'/admin/marketing'});
-    if (contentDrafts>0) recommendations.push({type:'content_review',title:'Review creative drafts',description:`${contentDrafts} content item(s) are still drafts and are not publishable.`,priority:'medium',route:'/admin/marketing'});
-    if (proposal.drafts.length) recommendations.push({type:'content_proposal',title:`Review ${proposal.drafts.length} content draft(s) from today's data`,description:proposal.reasons.join(' ')+' Drafts are saved for review and are not published.',priority:'medium',route:'/admin/marketing',content_ids:proposal.drafts});
-    if (connections===0) recommendations.push({type:'provider_setup',title:'Connect marketing providers',description:'No marketing provider connection is verified. Connect authorized accounts before scheduling ads or social publishing.',priority:'high',route:'/admin/marketing'});
-    if (!recommendations.length) recommendations.push({type:'performance_review',title:'Review campaign performance',description:'No immediate setup gaps were found in the current marketing records. Review qualified leads and downstream outcomes before increasing spend.',priority:'medium',route:'/admin/marketing'});
+    // Every recommendation carries its evidence: the data source, when it was analysed, the counted figures, and whether those
+    // figures are verified (counted from stored records) or derived. Nothing here is a forecast.
+    const ev = (source, figures, kind = 'verified') => ({ data_source: source, analysed_at: t, kind, figures });
+    if (crm > attributed) recommendations.push({type:'attribution_review',title:'Review unattributed CRM leads',description:`${crm-attributed} CRM lead(s) have no first-touch campaign attribution. Review phone, referral, website and portal intake mappings.`,priority:'high',route:'/admin#leads',
+      evidence: ev('CRM leads and marketing attribution', [{label:'CRM leads',value:crm},{label:'Attributed to a campaign',value:attributed},{label:'Without a campaign',value:crm-attributed}])});
+    if (Number(campaigns.drafts||0)>0) recommendations.push({type:'campaign_approval',title:'Review campaign drafts',description:`${campaigns.drafts} campaign draft(s) need owner review before activation.`,priority:'high',route:'/admin/marketing',
+      evidence: ev('Marketing campaigns', [{label:'Drafts awaiting approval',value:Number(campaigns.drafts)}])});
+    if (contentDrafts>0) recommendations.push({type:'content_review',title:'Review creative drafts',description:`${contentDrafts} content item(s) are still drafts and are not publishable.`,priority:'medium',route:'/admin/marketing',
+      evidence: ev('Marketing content records', [{label:'Content drafts',value:contentDrafts}])});
+    if (proposal.drafts.length) recommendations.push({type:'content_proposal',title:`Review ${proposal.drafts.length} content draft(s) from today's data`,description:proposal.reasons.join(' ')+' Drafts are saved for review and are not published.',priority:'medium',route:'/admin/marketing',content_ids:proposal.drafts,
+      evidence: ev('Records analysed for content proposals', [{label:'Drafts saved',value:proposal.drafts.length}], 'derived')});
+    if (connections===0) recommendations.push({type:'provider_setup',title:'Connect marketing providers',description:'No marketing provider connection is verified. Connect authorized accounts before scheduling ads or social publishing.',priority:'high',route:'/admin/marketing',
+      evidence: ev('Marketing provider connections', [{label:'Verified connections',value:connections}])});
+    if (!recommendations.length) recommendations.push({type:'performance_review',title:'Review campaign performance',description:'No immediate setup gaps were found in the current marketing records. Review qualified leads and downstream outcomes before increasing spend.',priority:'medium',route:'/admin/marketing',
+      evidence: ev('CRM leads and marketing attribution', [{label:'CRM leads',value:crm},{label:'Attributed to a campaign',value:attributed}])});
     // A task is created only when no open task of that type exists and none of that type was closed in the
     // last 7 days, so repeated runs do not pile up duplicates. Open tasks whose condition has cleared are resolved.
     const ALL_TYPES = ['attribution_review','campaign_approval','content_review','content_proposal','provider_setup','performance_review'];

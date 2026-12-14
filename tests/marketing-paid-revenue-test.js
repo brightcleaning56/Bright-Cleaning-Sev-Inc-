@@ -14,7 +14,7 @@ function check(name, fn) {
 
 function fixture(invoiceColumns) {
   const db = new Database(':memory:');
-  db.exec(`CREATE TABLE leads(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, contact_name TEXT, status TEXT, created_at TEXT);
+  db.exec(`CREATE TABLE leads(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, contact_name TEXT, status TEXT, created_at TEXT, service TEXT, address TEXT);
     CREATE TABLE estimates(id INTEGER PRIMARY KEY AUTOINCREMENT, lead_id INTEGER);
     CREATE TABLE contracts(id INTEGER PRIMARY KEY AUTOINCREMENT, estimate_id INTEGER);
     CREATE TABLE projects(id INTEGER PRIMARY KEY AUTOINCREMENT, contract_id INTEGER);
@@ -102,6 +102,25 @@ function fetchResults(routes) {
     const all = await summary({});
     assert(all.spend === 130 && all.crm_leads === 3 && all.attributed_leads === 2 && all.unattributed_leads === 1 && all.period === 'All time', 'all time wrong: ' + JSON.stringify(all));
     assert(all.crm_leads === all.attributed_leads + all.unattributed_leads, 'all-time leads must add up');
+  });
+
+  await check('Every Autopilot recommendation carries evidence: source, analysis time, counted figures and verified or derived', async () => {
+    const db = fixture('id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER, amount REAL, status TEXT');
+    const t = new Date().toISOString();
+    db.prepare("INSERT INTO marketing_campaigns(id,name,channel,budget_amount,status,created_at,updated_at) VALUES(1,'Spring','google_ads',0,'active',?,?)").run(t, t);
+    db.prepare("INSERT INTO leads(id,kind,contact_name,status,created_at) VALUES(1,'bid','No campaign lead','New',?)").run(t);
+    const routes = mount(db);
+    const res = { code: 200, body: null, status(c) { this.code = c; return this; }, json(o) { this.body = o; return this; } };
+    await Promise.resolve(routes['POST /api/admin/marketing/autopilot/run']({ params: {}, body: {}, user: { email: 'owner@example.test' } }, res));
+    const recs = res.body.recommendations;
+    assert(recs.length >= 1, 'expected at least one recommendation');
+    for (const r of recs) {
+      const e = r.evidence;
+      assert(e && e.data_source && e.analysed_at && (e.kind === 'verified' || e.kind === 'derived'), 'missing evidence on ' + r.type + ': ' + JSON.stringify(e));
+      assert(Array.isArray(e.figures) && e.figures.length > 0 && e.figures.every(f => f.label && f.value !== undefined), 'figures missing on ' + r.type);
+    }
+    const attr = recs.find(r => r.type === 'attribution_review');
+    assert(attr && attr.evidence.figures.find(f => f.label === 'CRM leads').value === 1, 'attribution evidence should count the CRM lead: ' + JSON.stringify(attr));
   });
 
   const failed = results.filter(r => r === 'FAIL').length;
