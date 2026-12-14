@@ -378,21 +378,31 @@ function mount(app, ctx) {
   }));
 
   app.get('/api/admin/marketing/summary', auth, (req, res) => handle(res, () => {
+    // Every figure here uses the same window: ?days=N (last N days), or all time when not given. The Overview sends its period,
+    // so spend, leads, unattributed leads and payments all describe the same period on the screen.
+    const days = Math.min(Math.max(parseInt(req.query.days, 10) || 0, 0), 3650);
+    const sinceIso = days ? new Date(Date.now() - days * 864e5).toISOString() : '';
+    const sinceDay = days ? sinceIso.slice(0, 10) : '0000-00-00';
     const campaigns = db.prepare("SELECT COUNT(*) total, COALESCE(SUM(CASE WHEN status='active' THEN 1 ELSE 0 END),0) active FROM marketing_campaigns").get();
     // Campaign-attributed only: a lead counts here when its first touch carries a campaign. Leads that arrived
     // from a source with no campaign (for example an external bot feed) are not marketing-attributed.
-    const attributed = db.prepare('SELECT COUNT(*) n FROM marketing_attribution WHERE first_campaign_id IS NOT NULL').get().n;
-    const qualified = db.prepare(`SELECT COUNT(*) n FROM marketing_attribution a JOIN leads l ON l.id=a.lead_id WHERE a.first_campaign_id IS NOT NULL AND l.status IN (${QUALIFIED_STATUSES.map(() => '?').join(',')})`).get(...QUALIFIED_STATUSES).n;
-    const spend = db.prepare('SELECT COALESCE(SUM(amount),0) amount FROM marketing_spend').get().amount;
-    // Count-only context for the funnel: every CRM lead (not just attributed ones), and lifecycle events that resolved to a lead.
-    const crmLeads = db.prepare('SELECT COUNT(*) n FROM leads').get().n;
-    const contractsCreated = db.prepare("SELECT COUNT(DISTINCT lead_id) n FROM marketing_events WHERE event_type='contract_created' AND lead_id IS NOT NULL").get().n;
-    const paymentsRecorded = db.prepare("SELECT COALESCE(SUM(value_amount),0) amount, COUNT(*) n FROM marketing_events WHERE event_type='payment_received' AND lead_id IS NOT NULL").get();
+    const attributed = db.prepare(`SELECT COUNT(DISTINCT l.id) n FROM leads l JOIN marketing_attribution a ON a.lead_id=l.id
+      WHERE a.first_campaign_id IS NOT NULL AND (?='' OR l.created_at>=?)`).get(sinceIso, sinceIso).n;
+    const qualified = db.prepare(`SELECT COUNT(DISTINCT l.id) n FROM leads l JOIN marketing_attribution a ON a.lead_id=l.id
+      WHERE a.first_campaign_id IS NOT NULL AND (?='' OR l.created_at>=?) AND l.status IN (${QUALIFIED_STATUSES.map(() => '?').join(',')})`).get(sinceIso, sinceIso, ...QUALIFIED_STATUSES).n;
+    const spend = db.prepare('SELECT COALESCE(SUM(amount),0) amount FROM marketing_spend WHERE spend_date>=?').get(sinceDay).amount;
+    // CRM leads in the window, and the ones in it that have no campaign on their first touch (the same leads the Overview counts).
+    const crmLeads = db.prepare("SELECT COUNT(*) n FROM leads WHERE (?='' OR created_at>=?)").get(sinceIso, sinceIso).n;
+    const unattributed = db.prepare(`SELECT COUNT(*) n FROM leads l WHERE (?='' OR l.created_at>=?)
+      AND NOT EXISTS (SELECT 1 FROM marketing_attribution a WHERE a.lead_id=l.id AND a.first_campaign_id IS NOT NULL)`).get(sinceIso, sinceIso).n;
+    const contractsCreated = db.prepare("SELECT COUNT(DISTINCT lead_id) n FROM marketing_events WHERE event_type='contract_created' AND lead_id IS NOT NULL AND (?='' OR created_at>=?)").get(sinceIso, sinceIso).n;
+    const paymentsRecorded = db.prepare("SELECT COALESCE(SUM(value_amount),0) amount, COUNT(*) n FROM marketing_events WHERE event_type='payment_received' AND lead_id IS NOT NULL AND (?='' OR created_at>=?)").get(sinceIso, sinceIso);
     res.json({
       campaigns, attributed_leads: attributed, qualified_leads: qualified, spend,
-      crm_leads: crmLeads, unattributed_leads: Math.max(0, crmLeads - attributed),
+      crm_leads: crmLeads, unattributed_leads: unattributed,
       contracts_created: contractsCreated, payments_recorded: { count: paymentsRecorded.n, amount: paymentsRecorded.amount },
-      definitions: { qualified_leads: 'Attributed leads whose lead status is ' + QUALIFIED_STATUSES.join(', ') + '.', spend: 'Imported provider spend (not yet reconciled to provider invoices).' },
+      window_days: days || null, period: days ? 'Last ' + days + ' days' : 'All time',
+      definitions: { qualified_leads: 'Attributed leads whose lead status is ' + QUALIFIED_STATUSES.join(', ') + '.', spend: 'Imported provider spend (not yet reconciled to provider invoices).', unattributed_leads: 'Leads in the period whose first touch has no campaign.' },
       financials: 'not_reconciled',
     });
   }));

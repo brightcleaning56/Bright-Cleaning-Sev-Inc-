@@ -76,6 +76,34 @@ function fetchResults(routes) {
     assert(b.campaigns[0].gross_profit === null && b.campaigns[0].roi_pct === null, 'no gross profit or ROI without the figure');
   });
 
+  await check('Overview summary: every figure follows the period (leads, unattributed, spend), so the numbers agree on one screen', async () => {
+    const db = fixture('id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER, amount REAL, status TEXT');
+    const now = new Date();
+    const recent = now.toISOString(), old = '2020-01-01T00:00:00.000Z';
+    const recentDay = recent.slice(0, 10), oldDay = '2020-01-01';
+    db.prepare("INSERT INTO marketing_campaigns(id,name,channel,budget_amount,status,created_at,updated_at) VALUES(1,'Spring','google_ads',0,'active',?,?)").run(old, old);
+    db.prepare("INSERT INTO marketing_spend(campaign_id,provider,spend_date,amount,created_at) VALUES(1,'google_ads',?,100,?)").run(oldDay, old);
+    db.prepare("INSERT INTO marketing_spend(campaign_id,provider,spend_date,amount,created_at) VALUES(1,'google_ads',?,30,?)").run(recentDay, recent);
+    db.prepare("INSERT INTO leads(id,kind,contact_name,status,created_at) VALUES(1,'bid','Old lead','New',?)").run(old);
+    db.prepare("INSERT INTO leads(id,kind,contact_name,status,created_at) VALUES(2,'bid','New lead, campaign','Won',?)").run(recent);
+    db.prepare("INSERT INTO leads(id,kind,contact_name,status,created_at) VALUES(3,'bid','New lead, no campaign','New',?)").run(recent);
+    mk.recordTouch(db, 1, { utm_source: 'google', utm_campaign: 'spring', campaign_id: 1 }, old);
+    mk.recordTouch(db, 2, { utm_source: 'google', utm_campaign: 'spring', campaign_id: 1 }, recent);
+    mk.recordTouch(db, 3, { utm_source: 'direct' }, recent);
+    const routes = mount(db);
+    const summary = (q) => {
+      const res = { code: 200, body: null, status(c) { this.code = c; return this; }, json(o) { this.body = o; return this; } };
+      return Promise.resolve(routes['GET /api/admin/marketing/summary']({ params: {}, user: {}, query: q }, res)).then(() => res.body);
+    };
+    const d30 = await summary({ days: '30' });
+    assert(d30.spend === 30 && d30.window_days === 30, 'last 30 days spend should be 30, got ' + JSON.stringify(d30));
+    assert(d30.crm_leads === 2 && d30.attributed_leads === 1 && d30.unattributed_leads === 1, 'last 30 days leads wrong: ' + JSON.stringify(d30));
+    assert(d30.crm_leads === d30.attributed_leads + d30.unattributed_leads, 'leads must add up: crm = attributed + unattributed');
+    const all = await summary({});
+    assert(all.spend === 130 && all.crm_leads === 3 && all.attributed_leads === 2 && all.unattributed_leads === 1 && all.period === 'All time', 'all time wrong: ' + JSON.stringify(all));
+    assert(all.crm_leads === all.attributed_leads + all.unattributed_leads, 'all-time leads must add up');
+  });
+
   const failed = results.filter(r => r === 'FAIL').length;
   console.log(`\n${results.length - failed} PASS, ${failed} FAIL`);
   if (failed) process.exit(1);
