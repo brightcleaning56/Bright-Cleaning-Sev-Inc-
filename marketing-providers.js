@@ -1035,6 +1035,32 @@ function mountProviders(app, ctx) {
     }
   });
 
+  // Spend is read from each connected ad account every 6 hours, so the screens and Autopilot do not go stale.
+  // The read only pulls numbers; nothing is changed in Google Ads or Meta. "Sync spend now" still works at any time.
+  if (!process.env.DISABLE_SCHEDULER) {
+    let syncing = false;
+    const scheduledSync = async () => {
+      if (syncing) return;
+      syncing = true;
+      try {
+        for (const p of SYNCABLE) {
+          const c = row(p);
+          if (!c || c.status !== 'connected' || !c.account_external_id) continue;
+          try {
+            const out = await sync(p);
+            db.prepare('INSERT INTO marketing_audit(actor,action,entity_type,entity_id,details_json,created_at) VALUES(?,?,?,?,?,?)')
+              .run('system', 'synced spend', 'provider', null, JSON.stringify({ provider: p, rows_written: out.rows_written, scheduled: true }), now());
+          } catch (e) {
+            setError(p, e.message);
+            console.error('scheduled ' + p + ' sync failed:', e.message);
+          }
+        }
+      } finally { syncing = false; }
+    };
+    const timer = setInterval(scheduledSync, 6 * 3600e3); timer.unref();
+    setTimeout(scheduledSync, 60e3).unref();
+  }
+
   app.post('/api/admin/marketing/providers/:p/sync', auth, async (req, res) => {
     const p = req.params.p; if (!isProvider(p)) return res.status(404).json({ error: 'Unknown provider' });
     try {
