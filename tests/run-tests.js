@@ -6038,12 +6038,15 @@ await check('Proposals', 'Customer view carries every line item (description, qu
       const nokeyOk = /outbound-press/.test(nokeyXml) && !/ai-turn/.test(nokeyXml);
       // The automatic sweep records the dialed call (with the Twilio call id), so the AI conversation and its callback request are saved to it.
       const f0 = global.fetch;
-      global.fetch = async (url, opts) => { if (/\/Calls\.json$/.test(String(url))) return { ok: true, status: 201, text: async () => '', json: async () => ({ sid: 'CAswept1' }) }; return f0(url, opts); };
+      // A lead with no stage set must still be called (a NULL stage used to be skipped).
+      udb.prepare("INSERT INTO leads(id, phone, stage, callback_requested, created_at) VALUES(2,'5155550122',NULL,1,?)").run(new Date().toISOString());
+      global.fetch = async (url, opts) => { if (/\/Calls\.json$/.test(String(url))) return { ok: true, status: 201, text: async () => '', json: async () => ({ sid: 'CAswept-' + new URLSearchParams(String(opts.body)).get('To') }) }; return f0(url, opts); };
       setSettings({ enabled: true, legal_review_confirmed: true, start_hour: 0, end_hour: 24, daily_limit: 50, ai_conversation: true });
       await app.locals.runOutboundSweep();
       global.fetch = f0;
-      const swept = udb.prepare("SELECT lead_id, source FROM calls WHERE provider_sid='CAswept1'").get();
-      const chk = { aiOnOpensConversation: !!onOk, aiOffPressOne: offOk, noKeyFallsBackToPressOne: nokeyOk, sweepRecordsDialedCall: !!swept && swept.lead_id === 1 && swept.source === 'Automatic callback' };
+      const swept = udb.prepare("SELECT lead_id, source FROM calls WHERE provider_sid='CAswept-+15155550111'").get();
+      const nullStage = udb.prepare("SELECT lead_id FROM calls WHERE provider_sid='CAswept-+15155550122'").get();
+      const chk = { aiOnOpensConversation: !!onOk, aiOffPressOne: offOk, noKeyFallsBackToPressOne: nokeyOk, sweepRecordsDialedCall: !!swept && swept.lead_id === 1 && swept.source === 'Automatic callback', leadWithNoStageIsCalled: !!nullStage && nullStage.lead_id === 2 };
       const failed = Object.entries(chk).filter(([, v]) => !v).map(([k]) => k);
       assert(!failed.length, 'failed: ' + failed.join(', ') + ' | on xml ' + onXml.slice(0, 300));
     } finally {

@@ -586,7 +586,7 @@ ${sess.reason === 'outbound callback' ? `This is an outbound callback: the perso
     if (!remaining) return { skipped: 'daily limit reached' };
     const day = new Date(Date.now() - 86400000).toISOString();
     // Attempt cap: a lead that has had OB_MAX_ATTEMPTS automatic calls placed is not called again by the sweep (staff can still call).
-    const leads = db.prepare("SELECT id, phone FROM leads WHERE callback_requested=1 AND phone IS NOT NULL AND phone<>'' AND stage NOT IN ('done','converted') AND (follow_up_date IS NULL OR follow_up_date='' OR follow_up_date<=?) AND (last_callback_at IS NULL OR last_callback_at<?) AND COALESCE(callback_calls,0)<? ORDER BY id LIMIT ?").all(today(), day, OB_MAX_ATTEMPTS, remaining);
+    const leads = db.prepare("SELECT id, phone FROM leads WHERE callback_requested=1 AND phone IS NOT NULL AND phone<>'' AND COALESCE(stage,'') NOT IN ('done','converted') AND (follow_up_date IS NULL OR follow_up_date='' OR follow_up_date<=?) AND (last_callback_at IS NULL OR last_callback_at<?) AND COALESCE(callback_calls,0)<? ORDER BY id LIMIT ?").all(today(), day, OB_MAX_ATTEMPTS, remaining);
     const placed = [];
     const api = (process.env.TWILIO_API_BASE || 'https://api.twilio.com').replace(/\/$/, '');
     for (const l of leads) {
