@@ -17,8 +17,13 @@ function init(db) {
     CREATE INDEX IF NOT EXISTS lead_activity_lead ON lead_activity(lead_id, created_at);
     CREATE TRIGGER IF NOT EXISTS lead_activity_no_update BEFORE UPDATE ON lead_activity BEGIN SELECT RAISE(ABORT, 'Lead history cannot be changed.'); END;
     CREATE TRIGGER IF NOT EXISTS lead_activity_no_delete BEFORE DELETE ON lead_activity BEGIN SELECT RAISE(ABORT, 'Lead history cannot be deleted.'); END;`);
+  try { db.exec('ALTER TABLE lead_activity ADD COLUMN angle TEXT'); } catch { /* already there */ }
   READY.add(db);
 }
+
+// The outreach angles or templates an owner can pick for a manual email or text. Anything else is stored as not tagged.
+const ANGLES = ['Manual email', 'Manual text', 'Estimate follow-up', 'Introduction', 'Scheduling', 'Price question', 'Referral follow-up', 'AI intro email', 'AI follow-up email'];
+const angleOf = v => ANGLES.includes(String(v || '').trim()) ? String(v).trim() : null;
 
 // Outreach moves a brand-new lead out of "New": once we have reached out (a call, text, email, meeting,
 // voicemail or conversation), it shows as "In Review" (the Contacting step), so it is not left looking untouched.
@@ -55,10 +60,10 @@ function followUpPlan(db, lead, today) {
 // New lead to In Review, and sets a follow-up date so the lead comes back on its own. If a follow-up date is already set
 // (a person chose it), that date is kept. The email has already gone out when this runs, so a failure here is logged
 // and never reported as a failed send.
-function markContacted(db, app, leadId, summary, actor) {
+function markContacted(db, app, leadId, summary, actor, angle) {
   const n = Number(leadId);
   if (!n) return;
-  try { record(db, n, 'email_out', summary, actor || 'System'); }
+  try { record(db, n, 'email_out', summary, actor || 'System', undefined, undefined, angle); }
   catch (e) { console.error('lead history not saved:', e.message); }
   scheduleAfterOutreach(db, app, n, summary, actor);
 }
@@ -79,12 +84,12 @@ function scheduleAfterOutreach(db, app, leadId, summary, actor) {
 }
 
 // Records one entry. actor is the signed-in person's email, or 'System'.
-function record(db, leadId, kind, summary, actor, detail, at) {
+function record(db, leadId, kind, summary, actor, detail, at, angle) {
   if (OUTREACH.includes(kind)) advanceOnOutreach(db, leadId);
   init(db);
   if (!Number(leadId)) return;
-  db.prepare('INSERT INTO lead_activity(lead_id, kind, summary, detail, actor, created_at) VALUES(?,?,?,?,?,?)')
-    .run(Number(leadId), kind, String(summary || '').slice(0, 500), detail ? String(detail).slice(0, 2000) : null, actor || 'System', at || new Date().toISOString());
+  db.prepare('INSERT INTO lead_activity(lead_id, kind, summary, detail, actor, created_at, angle) VALUES(?,?,?,?,?,?,?)')
+    .run(Number(leadId), kind, String(summary || '').slice(0, 500), detail ? String(detail).slice(0, 2000) : null, actor || 'System', at || new Date().toISOString(), angleOf(angle));
 }
 
 // The full history of a lead, oldest first, with the summary fields the screen needs.
@@ -195,4 +200,4 @@ function mount(app, { db, auth, roleOf, touchLead, logAction }) {
   });
 }
 
-module.exports = { mount, record, timeline, MEANINGFUL, advanceOnOutreach, markContacted, scheduleAfterOutreach, addBusinessDays, followUpPlan };
+module.exports = { ANGLES, angleOf, mount, record, timeline, MEANINGFUL, advanceOnOutreach, markContacted, scheduleAfterOutreach, addBusinessDays, followUpPlan };

@@ -235,6 +235,8 @@ async function sendFollowUp(db, mailer, l, touch) {
     const r = await mailer.sendMail({ from: process.env.FROM_EMAIL || process.env.SMTP_USER || 'info@brightclean.net', to: l.email, subject: draft.subject, text: draft.body, automated: true });
     if (r && r.suppressed) return { sent: false, reason: 'blocked: ' + r.reason };
     require('./automation-guard').record(db, l.email, 'lead_followup', l.id);
+    // The follow-up is outreach too: it goes on the lead's history under its own angle, so replies can be compared.
+    try { require('./leadlog').record(db, l.id, 'email_out', 'Follow-up email sent: ' + draft.subject, 'System', draft.body, undefined, 'AI follow-up email'); } catch { /* history is best effort */ }
     db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run('automation', 'sent follow-up email', 'lead', l.id, draft.subject, new Date().toISOString());
     // Schedule the next check (a new date, spread across days), so the lead comes back on its own.
     try { if (touch) { const plan = require('./leadlog').followUpPlan(db, l, require('./bizdate').today()); touch(l.id, plan.date, 'Follow-up email sent: ' + draft.subject, 'automation'); } }
@@ -273,7 +275,7 @@ function mount(app, ctx) {
   const { db, auth, getMailer, logAction } = ctx;
   const introOn = () => { const r = db.prepare("SELECT value FROM ai_settings WHERE key='auto_intro_email'").get(); return r ? r.value === '1' : false; };
   const { markContacted } = require('./leadlog');
-  const afterSend = (lead, subject) => markContacted(db, app, lead.id, 'Intro email sent: ' + subject, 'System');
+  const afterSend = (lead, subject) => markContacted(db, app, lead.id, 'Intro email sent: ' + subject, 'System', 'AI intro email');
   if (process.env.INTRO_SWEEP_MS !== '0') startIntroSweep(db, getMailer, introOn, afterSend);
   // Follow-ups are on by default (owner decision). Turn off with the setting auto_followup_email = 0.
   const followUpOn = () => { try { const r = db.prepare("SELECT value FROM ai_settings WHERE key='auto_followup_email'").get(); return r ? r.value === '1' : true; } catch { return true; } };

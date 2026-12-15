@@ -320,7 +320,7 @@ module.exports = function mountCRM(app, ctx) {
     try { await m.sendMail({ from: process.env.FROM_EMAIL || 'info@brightclean.net', to: toList.join(', '), cc: ccList.length ? ccList.join(', ') : undefined, subject, text: body }); }
     catch (e) { return res.status(502).json({ error: 'Email could not be sent: ' + e.message }); }
     logAction(req, 'emailed', 'lead', l.id, `${toList.join(', ')}${ccList.length ? ' cc ' + ccList.join(', ') : ''}: ${subject}`);
-    try { require('./leadlog').record(db, l.id, 'email_out', 'Email sent to ' + toList.join(', ') + (ccList.length ? ' (cc ' + ccList.join(', ') + ')' : '') + ': ' + subject, who(req) || 'admin', body, now()); } catch { /* history is best effort */ }
+    try { require('./leadlog').record(db, l.id, 'email_out', 'Email sent to ' + toList.join(', ') + (ccList.length ? ' (cc ' + ccList.join(', ') + ')' : '') + ': ' + subject, who(req) || 'admin', body, now(), b.angle); } catch { /* history is best effort */ }
     require('./leadlog').scheduleAfterOutreach(db, app, l.id, 'Email sent: ' + subject, who(req) || 'admin');
     res.json({ ok: true });
   });

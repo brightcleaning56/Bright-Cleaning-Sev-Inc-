@@ -4,6 +4,14 @@
 // sends nothing. It does not depend on the AI service. Owner and manager only (see role rules in server.js).
 
 const MIN_SAMPLE = 10;   // fewer decided proposals than this: report the numbers, but no suggestion is made from them
+
+// The reasons an owner or manager can pick for each outcome. Kept short so the answers can be counted.
+const OUTCOME_REASONS = {
+  won: ['Price fit', 'Scope clear', 'Fast response', 'Trust or reviews', 'Referral', 'Timing', 'Other'],
+  lost: ['Price too high', 'Chose another company', 'No response', 'Postponed', 'Scope mismatch', 'Other'],
+  open: ['Waiting on customer', 'Waiting on budget', 'Needs site visit', 'Other'],
+};
+const outcomeKind = status => status === 'Approved' ? 'won' : status === 'Declined' ? 'lost' : ['Sent', 'Viewed'].includes(status) ? 'open' : null;
 const DAY = 864e5;
 const days = (a, b) => (a && b) ? Math.round((Date.parse(b) - Date.parse(a)) / DAY) : null;
 const round = (v, d = 1) => (v === null || v === undefined || !Number.isFinite(v)) ? null : Math.round(v * 10 ** d) / 10 ** d;
@@ -23,6 +31,7 @@ function outcome(r) {
     area: Number(r.area_sqft) || 0,
     margin: Number(r.margin_pct),
     reason: String(r.decline_reason || '').trim(),
+    chosen: String(r.outcome_reason || '').trim(),
     days_to_view: days(r.sent_at, r.viewed_at),
     days_to_decide: days(r.sent_at, r.decided_at),
     days_open: r.sent_at && !r.decided_at ? days(r.sent_at, new Date().toISOString()) : null,
@@ -46,8 +55,22 @@ function review(rows) {
   const wonMargin = median(won.map(p => p.margin)), lostMargin = median(lost.map(p => p.margin));
   const wonDecide = median(won.map(p => p.days_to_decide)), lostDecide = median(lost.map(p => p.days_to_decide));
 
+  // Reasons given for each outcome. A declined proposal's reason may be the old free-text decline reason or the new pick.
+  const reasonCounts = { won: {}, lost: {}, open: {} };
+  for (const p of sent) {
+    const kind = outcomeKind(p.status);
+    if (!kind || !p.chosen) continue;
+    reasonCounts[kind][p.chosen] = (reasonCounts[kind][p.chosen] || 0) + 1;
+  }
+  const missing = { won: won.filter(p => !p.chosen).length, lost: lost.filter(p => !p.chosen && !p.reason).length, open: open.filter(p => !p.chosen).length };
+
   const suggestions = [];
   const enough = decided >= MIN_SAMPLE;
+  if (won.length >= 3 && missing.won / won.length >= 0.5) {
+    suggestions.push({ kind: 'data', priority: 'high', title: 'Most won proposals have no win reason recorded',
+      evidence: `${missing.won} of ${won.length} won proposals have no reason.`,
+      try: 'Pick a win reason on each won proposal. Without it, the review cannot say why we win.' });
+  }
   if (enough && wonPsf !== null && lostPsf !== null && lostPsf > wonPsf * 1.1) {
     suggestions.push({ kind: 'price', priority: 'high', title: 'Lost proposals are priced higher than won ones',
       evidence: `Won median $${round(wonPsf, 2)} per sq ft (${won.length}); lost median $${round(lostPsf, 2)} (${lost.length}).`,
@@ -105,6 +128,8 @@ function review(rows) {
     price_per_sqft: { won_median: round(wonPsf, 2), lost_median: round(lostPsf, 2) },
     margin_pct: { won_median: round(wonMargin), lost_median: round(lostMargin) },
     decline_reasons: lost.filter(p => p.reason).map(p => ({ id: p.id, reason: p.reason })).slice(0, 50),
+    reasons: reasonCounts,
+    reasons_missing: missing,
     open_over_7_days: stale.length,
     by_salesperson: byPerson,
     suggestions,
@@ -112,10 +137,9 @@ function review(rows) {
     note: 'Read-only. Nothing here changes a price, a proposal, a campaign or a rule.',
   };
 }
-
 function mount(app, { db, auth, handle }) {
   app.get('/api/admin/sales/learning', auth, (req, res) => handle(res, () => {
-    const rows = db.prepare('SELECT id,status,proposal_total,area_sqft,margin_pct,created_by,sent_at,viewed_at,view_count,decided_at,decline_reason FROM estimates').all();
+    const rows = db.prepare('SELECT id,status,proposal_total,area_sqft,margin_pct,created_by,sent_at,viewed_at,view_count,decided_at,decline_reason,outcome_reason FROM estimates').all();
     res.json(review(rows));
   }));
 }
@@ -124,3 +148,5 @@ module.exports = mount;
 module.exports.review = review;
 module.exports.outcome = outcome;
 module.exports.MIN_SAMPLE = MIN_SAMPLE;
+module.exports.OUTCOME_REASONS = OUTCOME_REASONS;
+module.exports.outcomeKind = outcomeKind;
