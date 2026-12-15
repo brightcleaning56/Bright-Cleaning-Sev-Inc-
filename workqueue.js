@@ -64,6 +64,14 @@ function callBucket(row, today) {
 
 // Leads. "contact_today" = never contacted and received today; an untouched lead from an earlier day is "overdue".
 // Qualified = a site walkthrough or proposal is in progress. Converted = now a customer (or won). Lost/archived = closed.
+// Review rule: every active lead needs a next step (a due follow-up, an open step on the work engine, or a waiting check-back).
+// A lead still awaiting its first contact already has that step, so it is not counted again here.
+function leadNeedsNextStep(row, bucket, hasStep) {
+  if (['converted', 'closed'].includes(bucket)) return false;
+  if (bucket === 'contact_today' || bucket === 'overdue') return false;
+  return !hasStep;
+}
+
 function leadBucket(row, today, bizDayOf) {
   if (row.stage === 'converted' || row.customer_id || row.status === 'Won') return 'converted';
   if (row.status === 'Lost' || row.status === 'Archived' || row.stage === 'done') return 'closed';
@@ -172,7 +180,7 @@ module.exports = function (app, { db, auth, logAction, clean }) {
           return {
             dept, id: r.id, title: r.company || r.contact_name || `Lead #${r.id}`, who: r.contact_name || r.email || r.phone || '', when: r.created_at,
             assigned_to: r.assigned_to, lead_id: r.id, customer_id: r.customer_id, due: due || null,
-            bucket, note: r.follow_up_note || '', needs_next_action: r.stage === 'worked' && !r.follow_up_date && !['converted', 'done'].includes(r.stage)
+            bucket, note: r.follow_up_note || '', needs_next_action: leadNeedsNextStep(r, bucket, !!st || validDate(r.follow_up_date))
           };
         });
     }
@@ -615,6 +623,7 @@ module.exports.dateBucket = dateBucket;
 module.exports.emailBucket = emailBucket;
 module.exports.callBucket = callBucket;
 module.exports.leadBucket = leadBucket;
+module.exports.leadNeedsNextStep = leadNeedsNextStep;
 module.exports.isEscalated = isEscalated;
 module.exports.bizDayOf = bizDayOf;
 module.exports.taskBucket = taskBucket;
