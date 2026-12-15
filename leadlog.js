@@ -22,7 +22,7 @@ function init(db) {
 
 // Outreach moves a brand-new lead out of "New": once we have reached out (a call, text, email, meeting,
 // voicemail or conversation), it shows as "In Review" (the Contacting step), so it is not left looking untouched.
-const OUTREACH = ['call', 'call_attempt', 'conversation', 'voicemail', 'text_out', 'email', 'email_out', 'meeting'];
+const OUTREACH = ['call', 'call_attempt', 'conversation', 'voicemail', 'text_out', 'email', 'email_out', 'meeting', 'no_answer'];
 function advanceOnOutreach(db, leadId) {
   if (!Number(leadId)) return;
   db.prepare("UPDATE leads SET status='In Review' WHERE id=? AND status='New'").run(Number(leadId));

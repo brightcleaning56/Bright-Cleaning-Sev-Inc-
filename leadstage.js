@@ -230,8 +230,17 @@ module.exports = function (app, { db, auth, logAction, clean, roleOf, ops }) {
     try {
       if (action === 'complete') {
         if (!clean(b.note, 2000)) return res.status(400).json({ error: 'To complete this next step, add a completion note.' });
+        // An attempt that got no answer follows the no-answer cadence (lead-sequence.js) instead of the generic rule.
+        const noAnswer = clean(b.outcome, 20) === 'no_answer';
+        const seq = noAnswer ? require('./lead-sequence') : null;
+        const plan = noAnswer ? seq.planNoAnswer(db, lead.id, require('./bizdate').today()) : null;
         if (WE.activeLeadItem(db, lead.id)) WE.leadComplete(db, lead.id, clean(b.note, 2000), who);
         clearFollowUp(lead, who);
+        if (noAnswer) {
+          require('./leadlog').record(db, lead.id, 'no_answer', `No answer (attempt ${plan.attempt} of ${seq.MAX_ATTEMPTS}): ${clean(b.note, 300)}`, who);
+          if (plan.date) scheduleFollowUp(lead, plan.date, `No answer, try again (attempt ${plan.attempt + 1} of ${seq.MAX_ATTEMPTS})`, who);
+          else require('./leadlog').record(db, lead.id, 'sequence_exhausted', `No answer after ${plan.attempt} attempts. No new date set; a manager decides the next step.`, who);
+        }
         logAction(req, 'completed next step', 'lead', lead.id, clean(b.note, 200));
       } else if (action === 'wait' || action === 'waiting') {
         const waitingOn = clean(b.waiting_on, 300);
