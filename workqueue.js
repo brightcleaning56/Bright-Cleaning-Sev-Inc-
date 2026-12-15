@@ -612,6 +612,8 @@ module.exports = function (app, { db, auth, logAction, clean }) {
     if (report.unassigned_open) report.exceptions.push(report.unassigned_open + ' open item(s) with no owner');
     if (report.missed_calls_escalated) report.exceptions.push(report.missed_calls_escalated + ' missed call(s) not returned within ' + ESCALATE_MIN + ' minutes');
     if (d === t && report.calls_handled === 0) report.exceptions.push('No calls handled yet today');
+    // Business rules the closeout checks for this day (overdue invoices, expiring contracts, unclocked crew, labor overruns).
+    for (const x of require('./closeout-exceptions')(db, { date: d })) report.exceptions.push(x.text);
     if (d < t) report.note = 'Past day: overdue and needs-attention counts show the current state, not the state on that day.';
     res.json(report);
   });
