@@ -6106,7 +6106,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
       const vmCall = udb.prepare("SELECT outcome, summary FROM calls WHERE provider_sid='CAvend-+15155550131'").get();
       const chk = {
         voicemailLeavesMessage: /<Say[^>]*>[^<]*vendor list[^<]*515-303-3024[^<]*info@brightclean\.net/.test(vmXml) && /<Hangup\/>/.test(vmXml) && !/ai-turn/.test(vmXml),
-        voicemailLogged: !!vmCall && vmCall.outcome === 'Voicemail' && /Left a voicemail/.test(vmCall.summary || ''),
+        voicemailLogged: !!vmCall && vmCall.outcome === 'Voicemail' && /Machine answered \(Twilio: machine_end_beep\)[^]*not confirmed by listening/.test(vmCall.summary || ''),
         offByDefault: offResult.skipped === 'off',
         dialsOnceToday: first.placed === 1 && second.placed === 0 && vcall && vcall.source === 'Vendor outreach',
         introducesPurpose: /automated assistant/.test(greeting) && /vendor list/.test(greeting) && !!sess && sess.reason === 'vendor outreach',

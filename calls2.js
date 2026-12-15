@@ -679,7 +679,8 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
     const text = lead && lead.kind === 'vendor'
       ? `Hello, this is an AI assistant with Bright Cleaning Sev Inc. I was reaching out to see if we can get on your vendor list for janitorial services or construction final cleaning. Please call us back at ${num}, or email ${mail}. Thank you, goodbye.`
       : `Hello, this is an AI assistant with Bright Cleaning Sev Inc. I was calling to follow up on your callback request. Please call us back at ${num}, or email ${mail}. Thank you, goodbye.`;
-    if (sid) db.prepare("UPDATE calls SET outcome='Voicemail', summary=? WHERE provider_sid=?").run(('Left a voicemail: ' + text).slice(0, 1000), sid);
+    // Only what the system knows: Twilio said a machine answered and our message was sent. It is not confirmed that anyone heard it.
+    if (sid) db.prepare("UPDATE calls SET outcome='Voicemail', summary=? WHERE provider_sid=?").run((`Machine answered (Twilio: ${clean(b.AnsweredBy, 40) || 'unknown'}). Message sent; not confirmed by listening. Message: ` + text).slice(0, 1000), sid);
     return `<?xml version="1.0" encoding="UTF-8"?><Response><Say voice="${VOICE()}">${esc(text)}</Say><Hangup/></Response>`;
   }
   app.post('/api/webhooks/twilio/outbound', hook((req, res) => {
