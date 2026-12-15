@@ -6014,7 +6014,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     try {
       Object.assign(process.env, { TWILIO_AUTH_TOKEN: 'tw-unit-token', TWILIO_ACCOUNT_SID: 'AC' + 'a'.repeat(32), TWILIO_NUMBER: '+15153033024', DISABLE_SCHEDULER: '1', PUBLIC_BASE_URL: 'https://brightclean.net', ANTHROPIC_API_KEY: 'sk-unit-test' });
       udb.exec(`CREATE TABLE leads(id INTEGER PRIMARY KEY AUTOINCREMENT, phone TEXT, stage TEXT, status TEXT, callback_requested INTEGER NOT NULL DEFAULT 0, follow_up_date TEXT, last_callback_at TEXT, callback_calls INTEGER DEFAULT 0, created_at TEXT, updated_at TEXT);
-        CREATE TABLE calls(id INTEGER PRIMARY KEY AUTOINCREMENT, provider_sid TEXT, transcript TEXT, direction TEXT, created_at TEXT);
+        CREATE TABLE calls(id INTEGER PRIMARY KEY AUTOINCREMENT, provider_sid TEXT, transcript TEXT, direction TEXT, created_at TEXT, phone TEXT, lead_id INTEGER, outcome TEXT, purpose TEXT, summary TEXT, created_by TEXT, source TEXT);
         CREATE TABLE audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT, action TEXT, entity TEXT, entity_id INTEGER, details TEXT, created_at TEXT);`);
       udb.prepare("INSERT INTO leads(id, phone, stage, callback_requested, created_at) VALUES(1,'5155550111','new',1,?)").run(new Date().toISOString());
       const routes = {}, app = { locals: {}, use() {}, patch: (p, ...f) => { routes['PATCH ' + p] = f[f.length - 1]; }, delete: (p, ...f) => { routes['DELETE ' + p] = f[f.length - 1]; }, get: (p, ...f) => { routes['GET ' + p] = f[f.length - 1]; }, post: (p, ...f) => { routes['POST ' + p] = f[f.length - 1]; }, put: (p, ...f) => { routes['PUT ' + p] = f[f.length - 1]; } };
@@ -6036,7 +6036,14 @@ await check('Proposals', 'Customer view carries every line item (description, qu
       delete process.env.ANTHROPIC_API_KEY;
       const nokeyXml = await callAnswered('CAai3');
       const nokeyOk = /outbound-press/.test(nokeyXml) && !/ai-turn/.test(nokeyXml);
-      const chk = { aiOnOpensConversation: !!onOk, aiOffPressOne: offOk, noKeyFallsBackToPressOne: nokeyOk };
+      // The automatic sweep records the dialed call (with the Twilio call id), so the AI conversation and its callback request are saved to it.
+      const f0 = global.fetch;
+      global.fetch = async (url, opts) => { if (/\/Calls\.json$/.test(String(url))) return { ok: true, status: 201, text: async () => '', json: async () => ({ sid: 'CAswept1' }) }; return f0(url, opts); };
+      setSettings({ enabled: true, legal_review_confirmed: true, start_hour: 0, end_hour: 24, daily_limit: 50, ai_conversation: true });
+      await app.locals.runOutboundSweep();
+      global.fetch = f0;
+      const swept = udb.prepare("SELECT lead_id, source FROM calls WHERE provider_sid='CAswept1'").get();
+      const chk = { aiOnOpensConversation: !!onOk, aiOffPressOne: offOk, noKeyFallsBackToPressOne: nokeyOk, sweepRecordsDialedCall: !!swept && swept.lead_id === 1 && swept.source === 'Automatic callback' };
       const failed = Object.entries(chk).filter(([, v]) => !v).map(([k]) => k);
       assert(!failed.length, 'failed: ' + failed.join(', ') + ' | on xml ' + onXml.slice(0, 300));
     } finally {

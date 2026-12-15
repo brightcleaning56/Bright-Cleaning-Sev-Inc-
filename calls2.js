@@ -597,6 +597,9 @@ ${sess.reason === 'outbound callback' ? `This is an outbound callback: the perso
           body: new URLSearchParams({ To: to, From: twNumber(), Url: `${base()}/api/webhooks/twilio/outbound?lead=${l.id}`, StatusCallback: `${base()}/api/webhooks/twilio/status`, Timeout: '25' }) });
         if (!r.ok) { console.error('Automatic callback to lead', l.id, 'failed:', r.status, (await r.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 300)); continue; }
         const t = new Date().toISOString();
+        // Record the call at dial time, so an AI conversation on it is saved to a call record and its callback request is not lost.
+        const sid = clean((await r.json().catch(() => ({}))).sid, 64);
+        if (sid) db.prepare("INSERT INTO calls(direction,phone,lead_id,outcome,purpose,summary,created_by,created_at,provider_sid,source) VALUES('Outbound',?,?,'Dialing','Other','Automatic callback','automation',?,?,'Automatic callback')").run(to, l.id, t, sid);
         db.prepare('UPDATE leads SET last_callback_at=?, callback_calls=COALESCE(callback_calls,0)+1 WHERE id=?').run(t, l.id);
         db.prepare("INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES('automation','outbound callback placed','lead',?,?,?)").run(l.id, to, t);
         placed.push(l.id);
