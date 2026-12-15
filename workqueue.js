@@ -568,8 +568,13 @@ module.exports = function (app, { db, auth, logAction, clean }) {
     const list = [...new Set(addresses.map(a => String(a || '').trim().toLowerCase()).filter(a => a.includes('@')))];
     if (!list.length) return { addresses: [], inbox_connected: inboxConnected(), messages: [] };
     const q = list.map(() => '?').join(',');
+    // Open tracking columns are read separately so an older schema still lists the sent emails.
+    const opens = {};
+    try { for (const r of db.prepare(`SELECT id, open_token, open_count, opened_at, human_open_count, human_opened_at FROM email_log WHERE LOWER(to_addr) IN (${q})`).all(...list)) opens[r.id] = r; } catch { /* columns not there yet */ }
+    const { openLabel } = require('./email-tracking');
     const sent = db.prepare(`SELECT id, to_addr, subject, body, status, error, created_at AS at FROM email_log WHERE LOWER(to_addr) IN (${q}) ORDER BY created_at DESC LIMIT 500`).all(...list)
-      .map(r => ({ kind: 'sent', id: r.id, who: r.to_addr, subject: r.subject, text: r.body, status: r.status, error: r.error, at: r.at }));
+      .map(r => { const o = opens[r.id] || {}; return { kind: 'sent', id: r.id, who: r.to_addr, subject: r.subject, text: r.body, status: r.status, error: r.error, at: r.at,
+        tracked: !!o.open_token, open_label: openLabel(o) || null }; });
     const received = db.prepare(`SELECT id, from_addr, from_name, subject, preview, received_at AS at FROM inbox_messages WHERE LOWER(from_addr) IN (${q}) ORDER BY received_at DESC LIMIT 500`).all(...list)
       .map(r => ({ kind: 'reply', id: r.id, who: r.from_name || r.from_addr, subject: r.subject, text: r.preview, at: r.at }));
     return { addresses: list, inbox_connected: inboxConnected(), messages: [...sent, ...received].sort((a, b) => String(b.at).localeCompare(String(a.at))) };

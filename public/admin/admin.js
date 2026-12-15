@@ -1465,9 +1465,9 @@
     if (!list.length) { box.innerHTML = '<p class="muted">Add an email address to see the conversation.</p>'; return; }
     try {
       const j = await api('/api/admin/conversation?addresses=' + encodeURIComponent(list.join(',')));
-      const note = j.inbox_connected ? '' : '<p class="muted">New replies appear here only while the Outlook inbox is connected (Settings → Integrations).</p>';
+      const note = j.inbox_connected ? '' : '<p style="color:#a46a00;margin:6px 0"><b>Replies are not being captured.</b> The company inbox is not connected, so a reply from this customer will not appear here. Connect Outlook in Settings to see replies.</p>';
       box.innerHTML = note + (j.messages.length
-        ? '<table class="t"><thead><tr><th>When</th><th></th><th>Who</th><th>Subject</th></tr></thead><tbody>' + j.messages.map(m => `<tr class="click" data-conv="${m.kind}:${m.id}"><td>${esc(fmtWhen(m.at))}</td><td>${m.kind === 'sent' ? '<span class="badge teal">Sent</span>' : '<span class="badge green">Reply</span>'}${m.status === 'failed' ? ' <span class="badge red">Failed</span>' : ''}</td><td>${esc(m.who || '')}</td><td>${esc(m.subject || '')}</td></tr>`).join('') + '</tbody></table>'
+        ? '<table class="t"><thead><tr><th>When</th><th></th><th>Who</th><th>Subject</th><th>Opened</th></tr></thead><tbody>' + j.messages.map(m => `<tr class="click" data-conv="${m.kind}:${m.id}"><td>${esc(fmtWhen(m.at))}</td><td>${m.kind === 'sent' ? '<span class="badge teal">Sent</span>' : '<span class="badge green">Reply</span>'}${m.status === 'failed' ? ' <span class="badge red">Failed</span>' : ''}</td><td>${esc(m.who || '')}</td><td>${esc(m.subject || '')}</td><td>${m.kind !== 'sent' ? '—' : m.open_label ? esc(m.open_label) : m.tracked ? '<span class="muted">No open recorded</span>' : '<span class="muted">Not tracked</span>'}</td></tr>`).join('') + '</tbody></table>'
         : '<p class="muted">No emails with this address yet.</p>');
       box.querySelectorAll('[data-conv]').forEach(row => row.addEventListener('click', () => {
         const [kind, id] = row.dataset.conv.split(':');
