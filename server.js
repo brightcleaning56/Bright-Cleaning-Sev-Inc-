@@ -235,6 +235,8 @@ require('./invoices2')(app,{db,auth,logAction,clean,adminEmail,getMailer:()=>mai
 require('./unit-requests')(app,{db,auth,logAction,clean,roleOf:roleFor});
 require('./change-orders')(app,{db,auth,logAction,clean,roleOf:roleFor});
 require('./capacity-report').mount(app,{db,auth,roleOf:roleFor});
+// Nightly review of AI calls: suggestions only, owner only, off until the owner turns it on.
+{ const cr = require('./call-review'); cr.mount(app,{db,auth,roleOf:roleFor,logAction}); if (!process.env.DISABLE_SCHEDULER) cr.startScheduler(db,{aiKey:process.env.ANTHROPIC_API_KEY||''}); }
 require('./subscriptions')(app,{db,auth,logAction,clean,adminEmail});
 require('./workqueue')(app,{db,auth,logAction,clean});require('./maintenance')(app,{db,auth,logAction});require('./work-engine').mount(app,{db,auth});
 // Owner or manager: record that the customer approved a proposal outside the portal (signed paper copy, email, phone).

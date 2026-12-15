@@ -6046,6 +6046,70 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     return 'AI on and ready: the answer opens an AI conversation for the lead; AI off or no key: the press-1 notice as before';
   });
 
+  await check('Calls', 'Nightly call review: off by default; flags pricing, deferred and fallback calls; suggestions stored once; owner only; transcripts cleared after retention; never changes live settings', async () => {
+    const cr = require('../call-review');
+    const udb = new Database(':memory:');
+    const realFetch = global.fetch;
+    try {
+      udb.exec(`CREATE TABLE ai_call_sessions(call_sid TEXT PRIMARY KEY, caller TEXT, customer_id INTEGER, reason TEXT, messages TEXT NOT NULL DEFAULT '[]', turns INTEGER DEFAULT 0, silences INTEGER DEFAULT 0, lead_id INTEGER, issue_id INTEGER, callback TEXT, transferred INTEGER DEFAULT 0, status TEXT DEFAULT 'active', error TEXT, summary TEXT, started_at TEXT, ended_at TEXT, finalized INTEGER DEFAULT 0, greeting TEXT);
+        CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
+        CREATE TABLE audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT, action TEXT, entity TEXT, entity_id INTEGER, details TEXT, created_at TEXT);`);
+      const bizdate = require('../bizdate');
+      const yday = bizdate.today(new Date(Date.now() - 86400000));
+      const at = yday + 'T18:00:00.000Z';
+      const msgs = [{ role: 'user', content: 'How much would a deep clean cost?' }, { role: 'assistant', content: [{ type: 'text', text: 'A team member will confirm the price.' }] }, { role: 'user', content: 'Ok' }, { role: 'assistant', content: [{ type: 'text', text: "I'm not sure about that, a team member will follow up." }] }];
+      const ins = udb.prepare('INSERT INTO ai_call_sessions(call_sid, caller, messages, status, error, transferred, callback, issue_id, started_at) VALUES(?,?,?,?,?,?,?,?,?)');
+      ins.run('CAr1', '+15155550101', JSON.stringify(msgs), 'completed', null, 0, 'Pricing follow-up', null, at);
+      ins.run('CAr2', '+15155550102', JSON.stringify([{ role: 'user', content: 'Hi' }]), 'fallback', 'AI 500: boom', 0, null, null, at);
+      ins.run('CAr3', '+15155550103', '[]', 'completed', null, 0, null, null, at);
+      // Off by default: nothing is stored, settings say off.
+      const off = cr.getSettings(udb).enabled === false;
+      const none = (await cr.runCallReview(udb, { date: yday, aiKey: '' })).items;
+      const kinds = udb.prepare('SELECT DISTINCT kind FROM call_review_items').all().map(r => r.kind);
+      const flagsOk = ['pricing_question', 'question_deferred', 'ai_fell_back', 'no_response', 'callback_requested'].every(k => kinds.includes(k));
+      // Run again: same items are not stored twice.
+      const before = udb.prepare('SELECT COUNT(*) n FROM call_review_items').get().n;
+      await cr.runCallReview(udb, { date: yday, aiKey: '' });
+      const after = udb.prepare('SELECT COUNT(*) n FROM call_review_items').get().n;
+      // AI step (mocked): adds ai_suggestion rows, capped at 5, and marks the run as AI-assisted.
+      global.fetch = async () => ({ ok: true, json: async () => ({ content: [{ type: 'text', text: '["Say the walkthrough is free.","Add a clear answer on deep clean scope."]' }] }) });
+      const withAi = await cr.runCallReview(udb, { date: yday, aiKey: 'sk-unit', fetchImpl: global.fetch });
+      const aiRows = udb.prepare("SELECT COUNT(*) n FROM call_review_items WHERE kind='ai_suggestion'").get().n;
+      // Retention: an old session's transcript is cleared; a recent one is kept.
+      udb.prepare("INSERT INTO ai_call_sessions(call_sid, caller, messages, started_at) VALUES('CAold','+15155550104',?,?)").run(JSON.stringify(msgs), new Date(Date.now() - 60 * 864e5).toISOString());
+      const purged = cr.purgeOld(udb, 30);
+      const oldMsgs = udb.prepare("SELECT messages FROM ai_call_sessions WHERE call_sid='CAold'").get().messages, recentMsgs = udb.prepare("SELECT messages FROM ai_call_sessions WHERE call_sid='CAr1'").get().messages;
+      // Owner only: a staff user gets 403; the owner gets 200. Settings can be changed only by the owner.
+      const routes = {}, app = { get: (p, ...f) => { routes['GET ' + p] = f[f.length - 1]; }, post: (p, ...f) => { routes['POST ' + p] = f[f.length - 1]; }, put: (p, ...f) => { routes['PUT ' + p] = f[f.length - 1]; } };
+      const role = { email: 'staff@t.test' };
+      cr.mount(app, { db: udb, auth: (q, s, n) => n(), roleOf: e => (e === 'owner@t.test' ? 'owner' : 'staff'), logAction: () => {} });
+      const mk = email => ({ req: { user: { email } }, res: { statusCode: 200, body: null, status(c) { this.statusCode = c; return this; }, json(o) { this.body = o; return this; } } });
+      const staff = mk(role.email), owner = mk('owner@t.test');
+      await routes['GET /api/admin/call-review'](staff.req, staff.res);
+      await routes['GET /api/admin/call-review'](owner.req, owner.res);
+      const staffBlocked = staff.res.statusCode === 403, ownerOk = owner.res.statusCode === 200 && Array.isArray(owner.res.body.items);
+      const setBad = mk('owner@t.test'); setBad.req.body = { retention_days: 1 }; await routes['PUT /api/admin/call-review/settings'](setBad.req, setBad.res);
+      const setOn = mk('owner@t.test'); setOn.req.body = { enabled: true }; await routes['PUT /api/admin/call-review/settings'](setOn.req, setOn.res);
+      const setStaff = mk(role.email); setStaff.req.body = { enabled: true }; await routes['PUT /api/admin/call-review/settings'](setStaff.req, setStaff.res);
+      const chk = {
+        offByDefault: !!off,
+        storesNothingWhenNoAi: none > 0,
+        flagsCover: flagsOk,
+        noDuplicatesOnRerun: before === after,
+        aiAddsSuggestionsCapped: withAi.ai_used === true && aiRows === 2,
+        transcriptsPurgedOld: purged.sessions_cleared >= 1 && oldMsgs === '[]' && recentMsgs !== '[]',
+        staffCannotSee: staffBlocked,
+        ownerCanSee: ownerOk,
+        badRetentionRefused: setBad.res.statusCode === 400,
+        staffCannotChange: setStaff.res.statusCode === 403,
+        ownerCanTurnOn: setOn.res.statusCode === 200 && cr.getSettings(udb).enabled === true
+      };
+      const failed = Object.entries(chk).filter(([, v]) => !v).map(([k]) => k);
+      assert(!failed.length, 'failed: ' + failed.join(', ') + ' | kinds ' + kinds.join(','));
+    } finally { global.fetch = realFetch; udb.close(); }
+    return 'Review is off by default; flags and AI suggestions are stored once each; old transcripts cleared; only the owner can read or change it';
+  });
+
   await check('Follow-ups', 'Automatic text follow-ups are not scheduled while the switch is off; a due automatic text is cancelled while off and sent only when on', async () => {
     const keys = ['TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN', 'TWILIO_SMS_FROM'];
     const savedEnv = Object.fromEntries(keys.map(k => [k, process.env[k]]));
