@@ -6206,7 +6206,7 @@
         : `${btn('handle', 'Complete', '')}${btn('waiting', 'Waiting')}${btn('cancel', 'Cancel')}<div class="wqrow-act">${dateIn}${btn('schedule', 'Schedule callback')}</div>`;
     } else if (d === 'leads') {
       // A lead's next step is completed or put on hold from here; setting a new date starts a new step.
-      next = `${it.due ? btn('complete', 'Complete', '') + btn('waiting', 'Waiting') : ''}<div class="wqrow-act">${dateIn}${btn('schedule', 'Set next step', '')}</div>${it.due ? btn('clear', 'Clear next step') : ''}<a class="btn ghost" href="#leads">Open lead</a>`;
+      next = `${it.due ? btn('complete', 'Complete', '') + btn('no_answer', 'No answer', '') + btn('waiting', 'Waiting') : ''}<div class="wqrow-act">${dateIn}${btn('schedule', 'Set next step', '')}</div>${it.due ? btn('clear', 'Clear next step') : ''}<a class="btn ghost" href="#leads">Open lead</a>`;
     } else if (d === 'messages') {
       // Closing needs a note, reopening needs a reason, waiting needs who and when. The conversation keeps its own record.
       next = it.bucket === 'closed' ? btn('reopen', 'Reopen')
@@ -6352,6 +6352,12 @@
       return openForm({ title: 'Promise to pay', sub: 'Who promised, and the date the payment is promised for. The invoice itself does not change.', defs: [{ name: 'waiting_on', label: 'Who promised and what', wide: true }, { name: 'date', label: 'Promised for', type: 'date' }],
         submit: f => api(`/api/admin/work-queue/invoices/${id}/work`, { method: 'POST', json: { action: 'wait', ...f } }),
         after: () => { toast('Promise recorded'); loadWorkQueue(); } });
+    }
+    // No answer: the note says what was tried. The next try is set by the server on the no-answer cadence (lead-sequence.js).
+    if (d === 'leads' && act === 'no_answer') {
+      return openForm({ title: 'No answer on this lead', sub: 'What was tried (call, text, email). The next try is set automatically; after four tries with no answer, a manager is asked to decide.', defs: [{ name: 'note', label: 'What was tried', type: 'textarea', wide: true }],
+        submit: f => api(`/api/admin/leads/${id}/work`, { method: 'POST', json: { action: 'complete', outcome: 'no_answer', ...f } }),
+        after: () => { toast('No answer recorded'); loadWorkQueue(); } });
     }
     if (d === 'leads' && (act === 'complete' || act === 'waiting')) {
       const defs = act === 'complete' ? [{ name: 'note', label: 'Completion note (what was done)', type: 'textarea', wide: true }]

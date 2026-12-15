@@ -49,4 +49,9 @@ assert.ok(src.includes("require('./lead-sequence')"), 'leadstage uses lead-seque
 assert.ok(src.includes("'sequence_exhausted'"), 'leadstage records sequence_exhausted');
 assert.ok(/OUTREACH = \[[^\]]*'no_answer'/.test(fs.readFileSync(path.join(__dirname, '..', 'leadlog.js'), 'utf8')), 'no_answer counts as outreach');
 
+// The work queue shows a "No answer" button on a lead's next step and sends it as a no_answer completion.
+const adm = fs.readFileSync(path.join(__dirname, '..', 'public', 'admin', 'admin.js'), 'utf8');
+assert.ok(adm.includes("btn('no_answer', 'No answer'"), 'the lead next step has a No answer button');
+assert.ok(adm.includes("act === 'no_answer'") && adm.includes("outcome: 'no_answer'"), 'the No answer button sends outcome no_answer');
+
 console.log('lead-sequence: all checks passed');
