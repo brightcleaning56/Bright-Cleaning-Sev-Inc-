@@ -19,6 +19,10 @@ function fixture() {
     CREATE TABLE estimates(id INTEGER PRIMARY KEY, lead_id INTEGER, status TEXT, proposal_total REAL, sent_at TEXT, viewed_at TEXT, view_count INTEGER, decided_at TEXT, version INTEGER, root_id INTEGER);`);
   return db;
 }
+const connectInbox = db => {
+  db.exec('CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT, updated_at TEXT)');
+  db.prepare("INSERT INTO settings(key,value) VALUES('m365_token','x')").run();
+};
 const lead = (db, id, extra = {}) => db.prepare('INSERT INTO leads(id,status,email,contact_name,company,customer_id,follow_up_date) VALUES(?,?,?,?,?,?,?)')
   .run(id, extra.status || 'New', extra.email || `p${id}@example.test`, 'Ann', 'Acme', extra.customer_id || null, extra.follow_up_date || '2026-12-20');
 const est = (db, row) => db.prepare('INSERT INTO estimates(id,lead_id,status,proposal_total,sent_at,viewed_at,view_count,decided_at,version,root_id) VALUES(?,?,?,?,?,?,?,?,?,?)')
@@ -33,16 +37,24 @@ check('a new lead with no outreach is allowed an automatic email and says so', (
   assert(s.next_step.includes('2026-12-20'), 'next step: ' + s.next_step);
 });
 
-check('a contacted lead with no reply and no proposal is still allowed', () => {
-  const db = fixture(); lead(db, 2, { status: 'In Review' });
+check('a contacted lead with no reply and no proposal is still allowed when the inbox is connected', () => {
+  const db = fixture(); connectInbox(db); lead(db, 2, { status: 'In Review' });
   db.prepare("INSERT INTO lead_activity(lead_id,kind,summary,created_at,angle) VALUES(2,'email_out','Email sent: hi','2026-12-01T10:00:00Z','Manual email')").run();
   const s = DS.dealState(db, 2);
   assert(s.stage === 'Contacted' && s.automatic_allowed, 'stage ' + s.stage + ' allowed ' + s.automatic_allowed);
   assert(s.facts.outreach_count === 1, 'outreach count');
 });
 
+check('a contacted lead holds automatic email when the company inbox is not connected', () => {
+  const db = fixture(); lead(db, 10, { status: 'In Review' });
+  db.prepare("INSERT INTO lead_activity(lead_id,kind,summary,created_at,angle) VALUES(10,'email_out','Email sent: hi','2026-12-01T10:00:00Z','Manual email')").run();
+  const s = DS.dealState(db, 10);
+  assert(s.automatic_allowed === false, 'allowed ' + s.automatic_allowed);
+  assert(DS.automaticHold(db, 10).includes('company inbox is not connected'), 'hold: ' + DS.automaticHold(db, 10));
+});
+
 check('a reply, even from the email address with no lead link, holds automatic email', () => {
-  const db = fixture(); lead(db, 3, { email: 'Kim@Example.test', status: 'In Review' });
+  const db = fixture(); connectInbox(db); lead(db, 3, { email: 'Kim@Example.test', status: 'In Review' });
   db.prepare("INSERT INTO lead_activity(lead_id,kind,summary,created_at) VALUES(3,'email_out','Email sent: hi','2026-12-01T10:00:00Z')").run();
   db.prepare("INSERT INTO inbox_messages(lead_id,from_addr,received_at) VALUES(NULL,'kim@example.test','2026-12-03T09:00:00Z')").run();
   const s = DS.dealState(db, 3);

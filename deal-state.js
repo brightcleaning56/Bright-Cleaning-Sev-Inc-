@@ -33,7 +33,9 @@ function facts(db, leadId) {
   const estimates = rows(db, 'SELECT id, status, proposal_total, sent_at, viewed_at, view_count, decided_at, version, root_id FROM estimates WHERE lead_id=? ORDER BY id DESC', leadId);
   // The latest proposal in the chain is the one that counts: a revision replaces the earlier version.
   const current = estimates.find(e => !['Withdrawn', 'Superseded'].includes(e.status)) || null;
-  return { lead, outreach, replies, estimates, current };
+  // Replies by email only reach the system through the connected Outlook inbox. Without it, a reply cannot be seen.
+  const inbox = rows(db, "SELECT key FROM settings WHERE key='m365_token'").length > 0;
+  return { lead, outreach, replies, estimates, current, inbox };
 }
 
 const STEPS = ['Lead received', 'Contacted', 'Proposal drafted', 'Proposal sent', 'Proposal viewed', 'Customer replied', 'Decided', 'Customer'];
@@ -42,7 +44,7 @@ const STEPS = ['Lead received', 'Contacted', 'Proposal drafted', 'Proposal sent'
 function dealState(db, leadId) {
   const f = facts(db, leadId);
   if (!f) return null;
-  const { lead, outreach, replies, current } = f;
+  const { lead, outreach, replies, current, inbox } = f;
   const cur = current || null;
   const sent = !!(cur && cur.sent_at || (cur && ['Sent', 'Viewed', 'Approved', 'Declined', 'Expired'].includes(cur.status)));
   const viewed = !!(cur && (cur.viewed_at || Number(cur.view_count) > 0));
@@ -76,6 +78,7 @@ function dealState(db, leadId) {
   if (decided && cur) holds.push(`The proposal was ${cur.status.toLowerCase()}${cur.decided_at ? ' on ' + when(cur.decided_at) : ''}. Automatic follow-up is off.`);
   else if (lead.customer_id) holds.push('This is already a customer. Automatic follow-up is off.');
   if (cur && sent && !decided) holds.push(`A proposal is open (${cur.status.toLowerCase()}, sent ${when(cur.sent_at) || 'recently'}${viewed ? ', viewed ' + (cur.view_count || 1) + ' time(s)' : ', not viewed yet'}). A generic follow-up would not fit it, so a person follows up.`);
+  if (outreach.length && !inbox) holds.push('The company inbox is not connected, so replies to our emails cannot be seen. A person checks for replies before any automatic email.');
   if (replies.length && REPLY_HOLD_FOREVER) holds.push(`The customer replied on ${when(lastReply)}. A person answers the reply before any automatic email.`);
   if (['Won', 'Lost', 'Archived'].includes(lead.status)) holds.push(`The lead is ${lead.status}. No automatic email.`);
 
