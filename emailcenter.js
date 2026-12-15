@@ -1,6 +1,7 @@
 // Email Center: one list of the emails the system sent and the mail received from the connected Outlook inbox, grouped
 // into mailboxes, linked to the customer, lead, proposal or contract they belong to, with delivery and reply status.
 // Read-only over email_log and inbox_messages. Drafts and scheduled emails are listed from their own records.
+const { openLabel: openLabelOf } = require('./email-tracking');
 module.exports = function (app, { db, auth }) {
   const low = s => String(s || '').trim().toLowerCase();
   const isAddr = s => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(s || ''));
@@ -10,7 +11,7 @@ module.exports = function (app, { db, auth }) {
     CREATE TABLE IF NOT EXISTS email_archive(key TEXT PRIMARY KEY, archived_at TEXT NOT NULL, archived_by TEXT);
     CREATE TABLE IF NOT EXISTS email_flags(key TEXT PRIMARY KEY, read_at TEXT, starred INTEGER NOT NULL DEFAULT 0);`);
   const who = req => String((req.user && req.user.email) || '');
-  for (const col of ['provider_id TEXT', 'delivered_at TEXT', 'bounced_at TEXT', 'bounce_reason TEXT', 'open_token TEXT', 'opened_at TEXT', 'open_count INTEGER DEFAULT 0']) { try { db.exec('ALTER TABLE email_log ADD COLUMN ' + col); } catch { /* already there */ } }
+  for (const col of ['provider_id TEXT', 'delivered_at TEXT', 'bounced_at TEXT', 'bounce_reason TEXT', 'open_token TEXT', 'opened_at TEXT', 'open_count INTEGER DEFAULT 0', 'human_opened_at TEXT', 'human_open_count INTEGER DEFAULT 0']) { try { db.exec('ALTER TABLE email_log ADD COLUMN ' + col); } catch { /* already there */ } }
   const ES = require('./emailsuppress');
 
   function safe(sql, args = []) { try { return db.prepare(sql).all(...args); } catch { return []; } }
@@ -45,14 +46,14 @@ module.exports = function (app, { db, auth }) {
 
   function build() {
     const cache = new Map();
-    const sent = safe("SELECT id, to_addr, subject, body, status, error, created_at, sent_by, provider_id, delivered_at, bounced_at, bounce_reason, opened_at, open_count FROM email_log ORDER BY id DESC LIMIT 500");
+    const sent = safe("SELECT id, to_addr, subject, body, status, error, created_at, sent_by, provider_id, delivered_at, bounced_at, bounce_reason, opened_at, open_count, human_opened_at, human_open_count FROM email_log ORDER BY id DESC LIMIT 500");
     const inbound = safe("SELECT id, from_addr, from_name, subject, preview, received_at, lead_id, customer_id, conversation_id FROM inbox_messages ORDER BY id DESC LIMIT 500");
     const suppressed = new Map(safe('SELECT address, reason FROM email_suppression').map(r => [low(r.address), r.reason]));
     const out = sent.map(m => {
       const addr = m.to_addr;
       const bounced = !!m.bounced_at || suppressed.get(low(addr)) === 'bounced';
       const replied = inbound.some(i => low(i.from_addr) === low(addr) && String(i.received_at || '') > String(m.created_at || ''));
-      const row = { key: 'out-' + m.id, id: m.id, direction: 'out', source: 'system', at: m.created_at, from: 'Bright Clean', to: addr, subject: m.subject || '(no subject)', status: m.status, delivery: m.status === 'failed' ? 'Failed' : bounced ? 'Bounced' : m.delivered_at ? 'Delivered' : 'Sent', opened: m.opened_at ? ('Opened ' + (m.open_count || 1) + (m.open_count > 1 ? ' times' : ' time')) : (m.delivered_at ? 'Not opened yet' : null), opened_at: m.opened_at || null, reply: replied ? 'Customer replied' : 'No reply yet', sent_by: m.sent_by || 'System' };
+      const row = { key: 'out-' + m.id, id: m.id, direction: 'out', source: 'system', at: m.created_at, from: 'Bright Clean', to: addr, subject: m.subject || '(no subject)', status: m.status, delivery: m.status === 'failed' ? 'Failed' : bounced ? 'Bounced' : m.delivered_at ? 'Delivered' : 'Sent', opened: openLabelOf(m), opened_at: m.human_opened_at || null, scanner_opens: m.opened_at && !m.human_opened_at ? (m.open_count || 1) : 0, reply: replied ? 'Customer replied' : 'No reply yet', sent_by: m.sent_by || 'System' };
       row.link = linkFor(addr, cache);
       row.category = categoryOf(row);
       return row;
