@@ -608,7 +608,7 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
       if (require('./work-engine').isDoNotCall(db, to)) continue; // asked us not to call: the automatic sweep skips them
       try {
         const r = await fetch(`${api}/2010-04-01/Accounts/${acctSid()}/Calls.json`, { method: 'POST', headers: { Authorization: 'Basic ' + Buffer.from(acctSid() + ':' + token()).toString('base64'), 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: new URLSearchParams({ To: to, From: twNumber(), Url: `${base()}/api/webhooks/twilio/outbound?lead=${l.id}`, StatusCallback: `${base()}/api/webhooks/twilio/status`, Timeout: '25' }) });
+          body: new URLSearchParams({ To: to, From: twNumber(), Url: `${base()}/api/webhooks/twilio/outbound?lead=${l.id}`, StatusCallback: `${base()}/api/webhooks/twilio/status`, MachineDetection: 'DetectMessageEnd', Timeout: '25' }) });
         if (!r.ok) { console.error('Automatic callback to lead', l.id, 'failed:', r.status, (await r.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 300)); continue; }
         const t = new Date().toISOString();
         // Record the call at dial time, so an AI conversation on it is saved to a call record and its callback request is not lost.
@@ -643,7 +643,7 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
       if (require('./work-engine').isDoNotCall(db, to)) continue;
       try {
         const r = await fetch(`${api}/2010-04-01/Accounts/${acctSid()}/Calls.json`, { method: 'POST', headers: { Authorization: 'Basic ' + Buffer.from(acctSid() + ':' + token()).toString('base64'), 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: new URLSearchParams({ To: to, From: twNumber(), Url: `${base()}/api/webhooks/twilio/outbound?lead=${l.id}`, StatusCallback: `${base()}/api/webhooks/twilio/status`, Timeout: '25' }) });
+          body: new URLSearchParams({ To: to, From: twNumber(), Url: `${base()}/api/webhooks/twilio/outbound?lead=${l.id}`, StatusCallback: `${base()}/api/webhooks/twilio/status`, MachineDetection: 'DetectMessageEnd', Timeout: '25' }) });
         if (!r.ok) { console.error('Vendor call to lead', l.id, 'failed:', r.status); continue; }
         const t = new Date().toISOString(), sid = clean((await r.json().catch(() => ({}))).sid, 64);
         if (sid) db.prepare("INSERT INTO calls(direction,phone,lead_id,outcome,purpose,summary,created_by,created_at,provider_sid,source) VALUES('Outbound',?,?,'Dialing','Other','Vendor and bid-list inquiry','automation',?,?,'Vendor outreach')").run(to, l.id, t, sid);
@@ -670,8 +670,21 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
     db.prepare('INSERT OR IGNORE INTO ai_call_sessions(call_sid, caller, reason, lead_id, started_at, greeting) VALUES(?,?,?,?,?,?)').run(sid, e164(lead.phone) || clean(b.To, 40), vendor ? 'vendor outreach' : 'outbound callback', lead.id, now(), hello);
     return `<?xml version="1.0" encoding="UTF-8"?><Response><Start><Recording recordingStatusCallback="${base()}/api/webhooks/twilio/recording"/></Start>${gather(hello)}<Redirect method="POST">${base()}/api/webhooks/twilio/ai-turn</Redirect></Response>`;
   }
+  // Answering machine (Twilio detects it before this runs): leave the message with our callback number and email, then hang up.
+  // The AI never tries to talk to a machine, so the call is not left hanging.
+  function voicemailXml(leadId, b) {
+    const lead = leadId ? db.prepare('SELECT kind FROM leads WHERE id=?').get(leadId) : null, sid = clean(b.CallSid, 64);
+    const d = String(twNumber() || '').replace(/\D/g, '').slice(-10), num = d.length === 10 ? `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}` : '';
+    const mail = process.env.CALLBACK_EMAIL || 'info@brightclean.net';
+    const text = lead && lead.kind === 'vendor'
+      ? `Hello, this is an AI assistant with Bright Cleaning Sev Inc. I was reaching out to see if we can get on your vendor list for janitorial services or construction final cleaning. Please call us back at ${num}, or email ${mail}. Thank you, goodbye.`
+      : `Hello, this is an AI assistant with Bright Cleaning Sev Inc. I was calling to follow up on your callback request. Please call us back at ${num}, or email ${mail}. Thank you, goodbye.`;
+    if (sid) db.prepare("UPDATE calls SET outcome='Voicemail', summary=? WHERE provider_sid=?").run(('Left a voicemail: ' + text).slice(0, 1000), sid);
+    return `<?xml version="1.0" encoding="UTF-8"?><Response><Say voice="${VOICE()}">${esc(text)}</Say><Hangup/></Response>`;
+  }
   app.post('/api/webhooks/twilio/outbound', hook((req, res) => {
-    const lead = Number(req.query.lead) || 0;
+    const lead = Number(req.query.lead) || 0, answeredBy = String((req.body || {}).AnsweredBy || '');
+    if (!req.query.test && /^(machine|fax)/.test(answeredBy)) return res.type('text/xml').send(voicemailXml(lead, req.body || {}));
     if (!req.query.test && obGet().ai_conversation && aiReady()) { const xml = outboundAi(lead, req.body || {}); if (xml) return res.type('text/xml').send(xml); }
     res.type('text/xml').send(`<?xml version="1.0" encoding="UTF-8"?><Response>${req.query.test ? '<Say voice="Polly.Joanna">This is a test call from Bright Cleaning Sev Inc. This is an automated assistant. This call may be recorded. You can hang up now. Goodbye.</Say>' : ''}${req.query.test ? '' : `<Gather numDigits="1" timeout="8" action="${base()}/api/webhooks/twilio/outbound-press?lead=${lead}" method="POST"><Say voice="Polly.Joanna">Hello. This is an automated assistant calling for Bright Cleaning Sev Inc. This call may be recorded. You asked us to call you back. Press 1 to be connected to our team now, or hang up and we will follow up.</Say></Gather><Say voice="Polly.Joanna">Thank you. Our team will follow up with you. Goodbye.</Say>`}</Response>`);
   }));

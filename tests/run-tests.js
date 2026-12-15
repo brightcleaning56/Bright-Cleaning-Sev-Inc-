@@ -6099,7 +6099,14 @@ await check('Proposals', 'Customer view carries every line item (description, qu
       dialed.length = 0;
       udb.prepare("UPDATE leads SET last_callback_at=NULL WHERE id=1").run();
       await app.locals.runVendorSweep();
+      // Voicemail: the message with the callback number and email is left, then the call hangs up (no AI conversation on a machine).
+      const vp = '/api/webhooks/twilio/outbound?lead=1', vparams = { CallSid: 'CAvend-+15155550131', To: '+15155550131', From: '+15153033024', AnsweredBy: 'machine_end_beep' };
+      let vmXml = ''; const vres = { statusCode: 200, headersSent: false, status(c) { this.statusCode = c; return this; }, type() { return this; }, send(x) { vmXml = String(x); return this; } };
+      await routes['POST /api/webhooks/twilio/outbound']({ originalUrl: vp, path: '/api/webhooks/twilio/outbound', query: { lead: '1' }, headers: { 'x-twilio-signature': sign(vp, vparams) }, body: vparams }, vres);
+      const vmCall = udb.prepare("SELECT outcome, summary FROM calls WHERE provider_sid='CAvend-+15155550131'").get();
       const chk = {
+        voicemailLeavesMessage: /<Say[^>]*>[^<]*vendor list[^<]*515-303-3024[^<]*info@brightclean\.net/.test(vmXml) && /<Hangup\/>/.test(vmXml) && !/ai-turn/.test(vmXml),
+        voicemailLogged: !!vmCall && vmCall.outcome === 'Voicemail' && /Left a voicemail/.test(vmCall.summary || ''),
         offByDefault: offResult.skipped === 'off',
         dialsOnceToday: first.placed === 1 && second.placed === 0 && vcall && vcall.source === 'Vendor outreach',
         introducesPurpose: /automated assistant/.test(greeting) && /vendor list/.test(greeting) && !!sess && sess.reason === 'vendor outreach',

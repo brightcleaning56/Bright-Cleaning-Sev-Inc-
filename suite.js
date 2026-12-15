@@ -58,7 +58,8 @@ module.exports = function mountSuite(app, ctx) {
   // ---------- Manual lead entry (phone, walk-in, referral) ----------
   app.post('/api/admin/leads', auth, (req, res) => {
     const b = req.body || {}, errs = [];
-    const kind = pick(b.kind, ['bid', 'inquiry'], 'bid');
+    // "vendor" = a company to ask about getting on its vendor or bid list (called by the vendor outreach, not counted as a lead).
+    const kind = pick(b.kind, ['bid', 'inquiry', 'vendor'], 'bid');
     if (!clean(b.contact_name, 150) && !clean(b.company, 200)) errs.push('Enter a contact name or company.');
     if (b.email && !isEmail(b.email)) errs.push('Enter a valid email address.');
     if (!b.email && !clean(b.phone, 60)) errs.push('Enter an email or a phone number.');
