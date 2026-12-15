@@ -138,8 +138,11 @@ module.exports = function mountInvoices(app, ctx) {
   app.get('/api/admin/invoices/:id/activity', auth, (req, res) => {
     const inv = get(req.params.id); if (!inv) return res.status(404).json({ error: 'Invoice not found.' });
     const rows = db.prepare("SELECT actor, action, details, created_at FROM audit_log WHERE entity='invoice' AND entity_id=? ORDER BY id DESC LIMIT 200").all(inv.id);
+    // Customer views: the invoice PDF is emailed, so a view shows as that email being opened (open tracking).
+    let emailOpens = [];
+    try { emailOpens = db.prepare("SELECT to_addr, created_at AS sent_at, opened_at, open_count FROM email_log WHERE subject LIKE ? AND status='sent' ORDER BY id DESC LIMIT 20").all('Invoice ' + inv.invoice_number + ' from%'); } catch { /* table or columns not there yet */ }
     res.json({ invoice: { id: inv.id, number: inv.invoice_number, status: inv.status, sent_at: inv.sent_at, sent_to: inv.sent_to, send_count: inv.send_count || 0, recipients: inv.recipients || '',
-      amount: money2(inv.amount), tax_amount: money2(inv.tax_amount), due_date: inv.due_date || '', lines: parseLines(inv) }, activity: rows });
+      amount: money2(inv.amount), tax_amount: money2(inv.tax_amount), due_date: inv.due_date || '', lines: parseLines(inv) }, activity: rows, email_opens: emailOpens });
   });
   // Stored as text, one address per line (commas and semicolons also work when typed).
   const recipientsOf = inv => String(inv.recipients || '').split(/[\s,;]+/).map(x => x.trim().toLowerCase()).filter(Boolean);

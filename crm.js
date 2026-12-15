@@ -58,7 +58,7 @@ module.exports = function mountCRM(app, ctx) {
       payments = payments.concat(refunds.map(r => ({ id: 'refund-' + r.id, invoice_id: r.invoice_id, amount: -Number(r.amount), note: 'Refund: ' + r.reason, received_at: r.refund_date + 'T12:00:00.000Z', recorded_by: r.recorded_by, created_at: r.created_at })));
     } catch { /* no refunds table yet */ }
     const calls = db.prepare('SELECT * FROM calls ORDER BY id DESC').all().filter(x => x.customer_id === c.id || (x.phone && phones.has(String(x.phone).replace(/\D/g, '').slice(-10))) || (company && String(x.company || '').toLowerCase().trim() === company));
-    let mail = []; try { mail = db.prepare('SELECT id,to_addr,subject,body,status,error,created_at FROM email_log ORDER BY id DESC LIMIT 500').all().filter(m => String(m.to_addr || '').toLowerCase().split(/,\s*/).some(e => emails.has(e))); } catch { /* */ }
+    let mail = []; try { mail = db.prepare('SELECT id,to_addr,subject,body,status,error,created_at,opened_at,open_count FROM email_log ORDER BY id DESC LIMIT 500').all().filter(m => String(m.to_addr || '').toLowerCase().split(/,\s*/).some(e => emails.has(e))); } catch { /* */ }
     const replies = [...emails].length ? db.prepare(`SELECT id,from_addr,from_name,subject,preview,received_at FROM inbox_messages WHERE LOWER(from_addr) IN (${[...emails].map(() => '?').join(',')}) ORDER BY received_at DESC LIMIT 500`).all(...emails) : [];
     const issues = db.prepare('SELECT * FROM customer_issues WHERE customer_id=? ORDER BY id DESC').all(c.id);
     const docs = db.prepare('SELECT id,title,kind,revision,file_name,file_url,size,analysis_status,created_at FROM documents WHERE customer_id=? OR project_id IN (' + ([...pids].join(',') || '0') + ') ORDER BY id DESC').all(c.id);
