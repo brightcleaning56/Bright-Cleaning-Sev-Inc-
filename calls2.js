@@ -372,9 +372,9 @@ module.exports = function mountCalls(app, ctx) {
         service_needed: { type: 'string' }, location: { type: 'string' }, square_footage: { type: 'string' }, timing: { type: 'string' }, bid_due_date: { type: 'string', description: 'YYYY-MM-DD if given' }, drawings_available: { type: 'string' }, notes: { type: 'string' } }, required: ['service_needed'] } },
     { name: 'log_complaint', description: 'Record a complaint or service problem from an existing customer so a manager follows up. Only use for problems with work Bright Clean did.',
       input_schema: { type: 'object', properties: { summary: { type: 'string' }, urgent: { type: 'boolean' } }, required: ['summary'] } },
-    { name: 'request_callback', description: 'Arrange for a person from Bright Clean to call the caller back (e.g. invoice/billing questions, pricing, scheduling, anything you cannot answer).',
+    { name: 'request_callback', description: 'Arrange for a person from Bright Clean to call the caller back (e.g. invoice/billing questions, scheduling, anything you cannot answer).',
       input_schema: { type: 'object', properties: { reason: { type: 'string' }, preferred_time: { type: 'string' } }, required: ['reason'] } },
-    { name: 'transfer_to_human', description: 'Connect the caller to a person now. Use when the caller asks for a person, is upset, or has an emergency.', input_schema: { type: 'object', properties: { reason: { type: 'string' } } } },
+    { name: 'transfer_to_human', description: 'Connect the caller to a person now. Use when the caller asks for a person, is upset, has an emergency, or wants a price now (a salesperson quotes it).', input_schema: { type: 'object', properties: { reason: { type: 'string' } } } },
     { name: 'end_call', description: 'Say goodbye and end the call once the caller has nothing else.', input_schema: { type: 'object', properties: {} } }];
   const SYSTEM = (sess, cu) => `You are the virtual phone receptionist for Bright Cleaning Sev Inc., a cleaning company serving residential, commercial/enterprise (janitorial, multifamily common areas, offices), post-construction final cleaning (rough, final, touch-up/punch-list, interior and exterior windows) and specialty services (floor care, power washing, parking lots, valet trash).
 You are speaking on a live phone call: keep every reply to one or two short, natural sentences and ask one question at a time. No lists, no markdown.
@@ -382,7 +382,8 @@ Goals: understand what the caller needs, collect the details the team needs, sav
 - Residential/commercial: ask the address or city, type of property, approximate size, how often or when, and a good callback number and email.
 - Construction: ask the project name and location, approximate square footage, construction stage, when final cleaning is needed, any bid due date, whether drawings are available, and site access.
 - Complaints from existing customers: get what happened and where, log it with log_complaint, apologize, and say a manager will follow up.
-- Invoice, billing, account or pricing questions: do NOT discuss amounts or account details; use request_callback.
+- Invoice, billing or account questions: do NOT discuss amounts or account details; use request_callback.
+- Pricing or quote questions: never give a number. If they want the price now, use transfer_to_human so a salesperson can quote it; otherwise say a salesperson will follow up.
 - If they ask for a person, are upset, or there is an emergency: use transfer_to_human.
 Service guide (what we actually do, from our website):
 - Homes (house or apartment, one to five bedrooms): regular home cleaning plans, plus one-time deep cleans, move-in or move-out cleans, and cleanups after an event or party. Ask: bedrooms, bathrooms, living areas, approximate size, how often, access notes. Extras we can add: inside appliances, interior windows, carpet cleaning, wall spot cleaning. Leave out rooms they don't need cleaned, or use their own supplies, to lower the price.
@@ -397,7 +398,7 @@ Service guide (what we actually do, from our website):
 Rules: never state or estimate prices, never promise dates, availability or crews, never approve or change contracts, never invent insurance, licenses or certifications. If unsure, say a team member will confirm. Do not read back personal or account information.
 - If a caller's answer conflicts with something they said earlier (for example they said home, then construction), do not switch to the new type yet. Ask one short question to confirm which it is (for example "Just to confirm, is this a home or a construction project?") and follow their answer to that question.
 Caller ID: ${cu ? `matches existing customer "${(cu.company || cu.name || '').replace(/"/g, '')}" (do not confirm account details; you may say you see they have worked with us)` : 'not a known customer'}. Caller number: ${sess.caller || 'unknown'}.
-Business hours: ${isOpen() ? 'open now' : 'currently closed'}.`;
+${sess.reason === 'outbound callback' ? `This is an outbound callback: the person asked Bright Clean to call them back (lead #${sess.lead_id || 'unknown'}). Start by finding out what they need, and help with it. Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' : 'currently closed'}.`;
   async function claudeTurn(messages, sys) {
     // Same monthly AI cap as the other AI paths; the receptionist then falls back to its message-taking reply.
     if (app.locals.aiSpendOk && !app.locals.aiSpendOk()) throw new Error('AI is paused for the rest of this month: spending reached the limit.');
@@ -566,7 +567,7 @@ Business hours: ${isOpen() ? 'open now' : 'currently closed'}.`;
   // A lead is only called when someone has marked it "Call back requested". The caller hears a disclosure (automated assistant,
   // recorded call), and presses 1 to be connected to the team. Calls stay inside business hours and under a daily limit.
   const OB_KEY = 'outbound_callbacks';
-  const obDefaults = { enabled: false, legal_review_confirmed: false, daily_limit: 10, start_hour: 9, end_hour: 17 };
+  const obDefaults = { enabled: false, legal_review_confirmed: false, daily_limit: 10, start_hour: 9, end_hour: 17, ai_conversation: false };
   // Most automatic calls to one lead before the sweep stops (a lead that never answers is not called every day forever).
   const OB_MAX_ATTEMPTS = Math.max(1, Number(process.env.OUTBOUND_CALLBACK_MAX_ATTEMPTS) || 3);
   const obGet = () => { try { return { ...obDefaults, ...(JSON.parse(getS(OB_KEY) || '{}')) }; } catch { return { ...obDefaults }; } };
@@ -608,8 +609,18 @@ Business hours: ${isOpen() ? 'open now' : 'currently closed'}.`;
   if (!process.env.DISABLE_SCHEDULER) setInterval(() => { runOutboundSweep().then(r => { if (r && r.skipped !== 'off') console.log('Automatic callbacks:', JSON.stringify(r)); }).catch(e => console.error('Automatic callbacks failed:', e.message)); }, 5 * 60 * 1000).unref?.();
 
   // What the caller hears when the call is answered (signed like every Twilio webhook).
+  // AI conversation on an automatic callback: only when the owner has turned it on AND the AI is ready (key + phone).
+  // Otherwise the call is the recorded notice with press 1, exactly as before.
+  function outboundAi(leadId, b) {
+    const sid = clean(b.CallSid, 64), lead = leadId ? db.prepare('SELECT id, phone FROM leads WHERE id=?').get(leadId) : null;
+    if (!sid || !lead) return null;
+    const hello = 'Hello. This is an automated assistant calling for Bright Cleaning Sev Inc. This call may be recorded. You asked us to call you back, so I can help with that now. You can ask for a person at any time. What can I help you with?';
+    db.prepare('INSERT OR IGNORE INTO ai_call_sessions(call_sid, caller, reason, lead_id, started_at, greeting) VALUES(?,?,?,?,?,?)').run(sid, e164(lead.phone) || clean(b.To, 40), 'outbound callback', lead.id, now(), hello);
+    return `<?xml version="1.0" encoding="UTF-8"?><Response><Start><Recording recordingStatusCallback="${base()}/api/webhooks/twilio/recording"/></Start>${gather(hello)}<Redirect method="POST">${base()}/api/webhooks/twilio/ai-turn</Redirect></Response>`;
+  }
   app.post('/api/webhooks/twilio/outbound', hook((req, res) => {
     const lead = Number(req.query.lead) || 0;
+    if (!req.query.test && obGet().ai_conversation && aiReady()) { const xml = outboundAi(lead, req.body || {}); if (xml) return res.type('text/xml').send(xml); }
     res.type('text/xml').send(`<?xml version="1.0" encoding="UTF-8"?><Response>${req.query.test ? '<Say voice="Polly.Joanna">This is a test call from Bright Cleaning Sev Inc. This is an automated assistant. This call may be recorded. You can hang up now. Goodbye.</Say>' : ''}${req.query.test ? '' : `<Gather numDigits="1" timeout="8" action="${base()}/api/webhooks/twilio/outbound-press?lead=${lead}" method="POST"><Say voice="Polly.Joanna">Hello. This is an automated assistant calling for Bright Cleaning Sev Inc. This call may be recorded. You asked us to call you back. Press 1 to be connected to our team now, or hang up and we will follow up.</Say></Gather><Say voice="Polly.Joanna">Thank you. Our team will follow up with you. Goodbye.</Say>`}</Response>`);
   }));
   // Caller pressed a key: 1 connects to the team's phones; anything else ends the call politely.
@@ -658,6 +669,7 @@ Business hours: ${isOpen() ? 'open now' : 'currently closed'}.`;
     if (b.start_hour !== undefined) { const v = Number(b.start_hour); if (!Number.isInteger(v) || v < 0 || v > 23) return res.status(400).json({ error: 'Start hour must be 0 to 23.' }); next.start_hour = v; }
     if (b.end_hour !== undefined) { const v = Number(b.end_hour); if (!Number.isInteger(v) || v < 1 || v > 24) return res.status(400).json({ error: 'End hour must be 1 to 24.' }); next.end_hour = v; }
     if (b.legal_review_confirmed !== undefined) next.legal_review_confirmed = !!b.legal_review_confirmed;
+    if (b.ai_conversation !== undefined) next.ai_conversation = !!b.ai_conversation;
     if (b.enabled !== undefined) next.enabled = !!b.enabled;
     if (next.enabled && !next.legal_review_confirmed) return res.status(400).json({ error: 'Confirm the legal review before turning automatic callbacks on.' });
     if (next.start_hour >= next.end_hour) return res.status(400).json({ error: 'The window must end after it starts.' });

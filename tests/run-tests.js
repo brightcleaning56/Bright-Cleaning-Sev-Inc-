@@ -6007,6 +6007,45 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     return 'capped lead (3 calls) not called again; leads under the cap called; voicemail transcription and live text all kept on the call';
   });
 
+  await check('Calls', 'Automatic callback opens an AI conversation only when the owner turns it on and the AI is ready; otherwise the recorded press-1 notice as before', async () => {
+    const keys = ['TWILIO_AUTH_TOKEN', 'TWILIO_ACCOUNT_SID', 'TWILIO_NUMBER', 'DISABLE_SCHEDULER', 'PUBLIC_BASE_URL', 'ANTHROPIC_API_KEY'];
+    const savedEnv = Object.fromEntries(keys.map(k => [k, process.env[k]]));
+    const udb = new Database(':memory:');
+    try {
+      Object.assign(process.env, { TWILIO_AUTH_TOKEN: 'tw-unit-token', TWILIO_ACCOUNT_SID: 'AC' + 'a'.repeat(32), TWILIO_NUMBER: '+15153033024', DISABLE_SCHEDULER: '1', PUBLIC_BASE_URL: 'https://brightclean.net', ANTHROPIC_API_KEY: 'sk-unit-test' });
+      udb.exec(`CREATE TABLE leads(id INTEGER PRIMARY KEY AUTOINCREMENT, phone TEXT, stage TEXT, status TEXT, callback_requested INTEGER NOT NULL DEFAULT 0, follow_up_date TEXT, last_callback_at TEXT, callback_calls INTEGER DEFAULT 0, created_at TEXT, updated_at TEXT);
+        CREATE TABLE calls(id INTEGER PRIMARY KEY AUTOINCREMENT, provider_sid TEXT, transcript TEXT, direction TEXT, created_at TEXT);
+        CREATE TABLE audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT, action TEXT, entity TEXT, entity_id INTEGER, details TEXT, created_at TEXT);`);
+      udb.prepare("INSERT INTO leads(id, phone, stage, callback_requested, created_at) VALUES(1,'5155550111','new',1,?)").run(new Date().toISOString());
+      const routes = {}, app = { locals: {}, use() {}, patch: (p, ...f) => { routes['PATCH ' + p] = f[f.length - 1]; }, delete: (p, ...f) => { routes['DELETE ' + p] = f[f.length - 1]; }, get: (p, ...f) => { routes['GET ' + p] = f[f.length - 1]; }, post: (p, ...f) => { routes['POST ' + p] = f[f.length - 1]; }, put: (p, ...f) => { routes['PUT ' + p] = f[f.length - 1]; } };
+      require('../calls2')(app, { db: udb, auth: (q, s, n) => n(), logAction: () => {}, clean: (v, n) => String(v == null ? '' : v).slice(0, n || 10000) });
+      const setSettings = obj => udb.prepare("INSERT OR REPLACE INTO settings(key,value,updated_at) VALUES('outbound_callbacks', ?, ?)").run(JSON.stringify(obj), new Date().toISOString());
+      const sign = (p, params) => require('crypto').createHmac('sha1', 'tw-unit-token').update('https://brightclean.net' + p + Object.keys(params).sort().map(k => k + params[k]).join('')).digest('base64');
+      const callAnswered = async (sid) => { const p = '/api/webhooks/twilio/outbound?lead=1', params = { CallSid: sid, To: '+15155550111', From: '+15153033024' }; let out = ''; const res = { statusCode: 200, headersSent: false, status(c) { this.statusCode = c; return this; }, type() { return this; }, send(x) { out = String(x); return this; } }; await routes['POST /api/webhooks/twilio/outbound']({ originalUrl: p, path: '/api/webhooks/twilio/outbound', query: { lead: '1' }, headers: { 'x-twilio-signature': sign(p, params) }, body: params }, res); return out; };
+      // 1) Switch on, AI ready: the answer is the disclosure plus the AI conversation, and the lead is linked to the session.
+      setSettings({ enabled: true, legal_review_confirmed: true, start_hour: 0, end_hour: 24, daily_limit: 50, ai_conversation: true });
+      const onXml = await callAnswered('CAai1');
+      const sess = udb.prepare("SELECT lead_id, reason FROM ai_call_sessions WHERE call_sid='CAai1'").get();
+      const onOk = /ai-turn/.test(onXml) && /automated assistant/.test(onXml) && !/outbound-press/.test(onXml) && sess && sess.lead_id === 1 && sess.reason === 'outbound callback';
+      // 2) Switch off: the recorded notice with press 1, no AI session.
+      setSettings({ enabled: true, legal_review_confirmed: true, start_hour: 0, end_hour: 24, daily_limit: 50, ai_conversation: false });
+      const offXml = await callAnswered('CAai2');
+      const offOk = /outbound-press/.test(offXml) && !/ai-turn/.test(offXml) && !udb.prepare("SELECT 1 FROM ai_call_sessions WHERE call_sid='CAai2'").get();
+      // 3) Switch on but no AI key: falls back to the press-1 notice, not a dead AI call.
+      setSettings({ enabled: true, legal_review_confirmed: true, start_hour: 0, end_hour: 24, daily_limit: 50, ai_conversation: true });
+      delete process.env.ANTHROPIC_API_KEY;
+      const nokeyXml = await callAnswered('CAai3');
+      const nokeyOk = /outbound-press/.test(nokeyXml) && !/ai-turn/.test(nokeyXml);
+      const chk = { aiOnOpensConversation: !!onOk, aiOffPressOne: offOk, noKeyFallsBackToPressOne: nokeyOk };
+      const failed = Object.entries(chk).filter(([, v]) => !v).map(([k]) => k);
+      assert(!failed.length, 'failed: ' + failed.join(', ') + ' | on xml ' + onXml.slice(0, 300));
+    } finally {
+      udb.close();
+      for (const k of keys) { if (savedEnv[k] === undefined) delete process.env[k]; else process.env[k] = savedEnv[k]; }
+    }
+    return 'AI on and ready: the answer opens an AI conversation for the lead; AI off or no key: the press-1 notice as before';
+  });
+
   await check('Follow-ups', 'Automatic text follow-ups are not scheduled while the switch is off; a due automatic text is cancelled while off and sent only when on', async () => {
     const keys = ['TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN', 'TWILIO_SMS_FROM'];
     const savedEnv = Object.fromEntries(keys.map(k => [k, process.env[k]]));
