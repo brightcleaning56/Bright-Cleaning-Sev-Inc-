@@ -6935,7 +6935,10 @@
       const sug = x.suggestions.map(s => `<li class="${s.kind === 'review' ? 'warn' : ''}">${esc(s.text)}</li>`).join('');
       host.innerHTML = `<h2 style="font-size:16px">What the results suggest</h2>
         <p class="muted">${x.decided} decided proposal(s) in this period${x.overall_win_rate != null ? `, ${x.overall_win_rate}% won` : ''}${x.avg_days_to_decision != null ? `, ${x.avg_days_to_decision} day(s) on average to decide` : ''}. ${esc(x.note)}</p>
-        <ul class="mini">${sug || '<li class="muted">No suggestions yet.</li>'}</ul>`;
+        <ul class="mini">${sug || '<li class="muted">No suggestions yet.</li>'}</ul>
+        ${Array.isArray(x.revenue_by_source) ? `<h2 style="font-size:16px">Paid revenue by lead source</h2>
+        <p class="muted">Fully paid invoices on jobs, grouped by where the lead came from. Leads created in this period. Each invoice counts once.</p>
+        <table><thead><tr><th>Lead source</th><th class="num">Paid invoices</th><th class="num">Paid revenue</th></tr></thead><tbody>${x.revenue_by_source.map(g => `<tr><td>${esc(g.name)}</td><td class="num">${g.invoices}</td><td class="num">${money(g.paid_revenue)}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">No paid invoices yet.</td></tr>'}</tbody></table>` : ''}`;
     } catch (err) { host.remove(); }
   }
   // Owner-only crew facts (counts and rates; see crew-metrics.js). The server refuses everyone else.

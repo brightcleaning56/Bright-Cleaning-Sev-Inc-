@@ -59,3 +59,8 @@ h2({ user: { email: 'owner@example.com' }, query: { months: '12' } }, { status()
 assert.strictEqual(out2.revenue_by_source, null, 'no invoices table: null');
 console.log('PASS  no invoices table: null');
 console.log('insights-revenue: all checks passed');
+
+// The Reports screen shows the table when the API returns it.
+const adminSrc = require('fs').readFileSync(require('path').join(__dirname, '..', 'public', 'admin', 'admin.js'), 'utf8');
+assert.ok(adminSrc.includes('Paid revenue by lead source') && adminSrc.includes('x.revenue_by_source'), 'the insights screen renders revenue by lead source');
+console.log('PASS  insights screen renders revenue by lead source');
