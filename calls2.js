@@ -398,7 +398,11 @@ Service guide (what we actually do, from our website):
 Rules: never state or estimate prices, never promise dates, availability or crews, never approve or change contracts, never invent insurance, licenses or certifications. If unsure, say a team member will confirm. Do not read back personal or account information.
 - If a caller's answer conflicts with something they said earlier (for example they said home, then construction), do not switch to the new type yet. Ask one short question to confirm which it is (for example "Just to confirm, is this a home or a construction project?") and follow their answer to that question.
 Caller ID: ${cu ? `matches existing customer "${(cu.company || cu.name || '').replace(/"/g, '')}" (do not confirm account details; you may say you see they have worked with us)` : 'not a known customer'}. Caller number: ${sess.caller || 'unknown'}.
-${sess.reason === 'outbound callback' ? `This is an outbound callback: the person asked Bright Clean to call them back (lead #${sess.lead_id || 'unknown'}). Start by finding out what they need, and help with it. Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' : 'currently closed'}.`;
+${sess.reason === 'outbound callback' ? `YOU ARE THE ONE CALLING. This is an outbound call to follow up on a callback the person requested (lead #${sess.lead_id || 'unknown'}). Your first reply must say you are an automated assistant calling for Bright Clean Sev Inc. about their callback request. Never say you are a particular person, and never claim to be the owner.
+If the person is a company asking about vendor lists or bids for cleaning services: say you are calling to see how Bright Clean can get on their vendor list for janitorial or commercial final cleaning, and ask whether there is someone you can talk to about that.
+If the person is a construction company: ask whether you can talk with someone about the final cleaning bid list.
+If they say yes: ask for that person's name and the best email or phone, save it with save_caller_details, and use transfer_to_human if they want to talk now.
+Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' : 'currently closed'}.`;
   async function claudeTurn(messages, sys) {
     // Same monthly AI cap as the other AI paths; the receptionist then falls back to its message-taking reply.
     if (app.locals.aiSpendOk && !app.locals.aiSpendOk()) throw new Error('AI is paused for the rest of this month: spending reached the limit.');
@@ -617,7 +621,7 @@ ${sess.reason === 'outbound callback' ? `This is an outbound callback: the perso
   function outboundAi(leadId, b) {
     const sid = clean(b.CallSid, 64), lead = leadId ? db.prepare('SELECT id, phone FROM leads WHERE id=?').get(leadId) : null;
     if (!sid || !lead) return null;
-    const hello = 'Hello. This is an automated assistant calling for Bright Cleaning Sev Inc. This call may be recorded. You asked us to call you back, so I can help with that now. You can ask for a person at any time. What can I help you with?';
+    const hello = 'Hello. This is an automated assistant calling for Bright Cleaning Sev Inc. This call may be recorded. I am calling to follow up on the callback you requested. Is now a good time to talk? You can ask for a person at any time.';
     db.prepare('INSERT OR IGNORE INTO ai_call_sessions(call_sid, caller, reason, lead_id, started_at, greeting) VALUES(?,?,?,?,?,?)').run(sid, e164(lead.phone) || clean(b.To, 40), 'outbound callback', lead.id, now(), hello);
     return `<?xml version="1.0" encoding="UTF-8"?><Response><Start><Recording recordingStatusCallback="${base()}/api/webhooks/twilio/recording"/></Start>${gather(hello)}<Redirect method="POST">${base()}/api/webhooks/twilio/ai-turn</Redirect></Response>`;
   }
