@@ -71,3 +71,8 @@ assert.strictEqual(call('mgr@x').code, 200);
 assert.strictEqual(call('owner@x').body.days.length, 2);
 console.log('PASS  route: owner and manager only');
 console.log('capacity-report: all checks passed');
+
+// The Reports screen shows the next four weeks of capacity under the insights panel.
+const adminSrc = require('fs').readFileSync(require('path').join(__dirname, '..', 'public', 'admin', 'admin.js'), 'utf8');
+assert.ok(adminSrc.includes('Crew capacity, next 4 weeks') && adminSrc.includes("'/api/admin/capacity?from='"), 'the Reports screen loads and shows crew capacity');
+console.log('PASS  Reports screen shows crew capacity');

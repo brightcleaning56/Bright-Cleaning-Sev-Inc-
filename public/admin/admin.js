@@ -6949,7 +6949,20 @@
         ${Array.isArray(x.revenue_by_source) ? `<h2 style="font-size:16px">Paid revenue by lead source</h2>
         <p class="muted">Fully paid invoices on jobs, grouped by where the lead came from. Leads created in this period. Each invoice counts once.</p>
         <table><thead><tr><th>Lead source</th><th class="num">Paid invoices</th><th class="num">Paid revenue</th></tr></thead><tbody>${x.revenue_by_source.map(g => `<tr><td>${esc(g.name)}</td><td class="num">${g.invoices}</td><td class="num">${money(g.paid_revenue)}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">No paid invoices yet.</td></tr>'}</tbody></table>` : ''}`;
+      await loadCapacity(host);
     } catch (err) { host.remove(); }
+  }
+  // Crew capacity for the next 4 weeks of business days (read-only; capacity-report.js). Shown only to owners and managers.
+  async function loadCapacity(host) {
+    try {
+      const start = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Chicago' });
+      const end = new Date(start + 'T12:00:00Z'); end.setUTCDate(end.getUTCDate() + 27);
+      const c = await api('/api/admin/capacity?from=' + start + '&to=' + end.toISOString().slice(0, 10));
+      const rows = c.days.map(d => `<tr${d.overbooked ? ' class="warn"' : ''}><td>${esc(new Date(d.date + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' }))}</td><td class="num">${d.headcount}</td><td class="num">${d.available_hours}</td><td class="num">${d.booked_hours}</td><td class="num">${d.utilization_pct == null ? '—' : d.utilization_pct + '%'}</td><td>${d.overbooked ? 'Overbooked' : ''}${d.visits_unassigned ? (d.overbooked ? ' · ' : '') + d.visits_unassigned + ' visit(s) with nobody assigned' : ''}</td></tr>`).join('');
+      host.insertAdjacentHTML('beforeend', `<h2 style="font-size:16px">Crew capacity, next 4 weeks</h2>
+        <p class="muted">${esc(c.note)} ${esc(c.definitions.available)} ${esc(c.definitions.booked)}</p>
+        <table><thead><tr><th>Day</th><th class="num">Crew</th><th class="num">Available h</th><th class="num">Booked h</th><th class="num">Use</th><th>Flags</th></tr></thead><tbody>${rows || '<tr><td colspan="6" class="muted">No business days in range.</td></tr>'}</tbody></table>`);
+    } catch { /* capacity is optional on this panel */ }
   }
   // Owner-only crew facts (counts and rates; see crew-metrics.js). The server refuses everyone else.
   async function loadCrewFacts() {
