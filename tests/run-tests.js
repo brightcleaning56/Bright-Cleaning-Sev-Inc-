@@ -6056,6 +6056,69 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     return 'AI on and ready: the answer opens an AI conversation for the lead; AI off or no key: the press-1 notice as before';
   });
 
+  await check('Calls', 'Live call monitor: listen puts the customer in a room and calls the browser phone in muted; take over unmutes; hand back returns the customer to the AI; owner or manager only', async () => {
+    const keys = ['TWILIO_AUTH_TOKEN', 'TWILIO_ACCOUNT_SID', 'TWILIO_NUMBER', 'DISABLE_SCHEDULER', 'PUBLIC_BASE_URL', 'TWILIO_API_KEY', 'TWILIO_API_SECRET', 'ADMIN_EMAIL'];
+    const savedEnv = Object.fromEntries(keys.map(k => [k, process.env[k]]));
+    const udb = new Database(':memory:'), f0 = global.fetch, twCalls = [];
+    try {
+      Object.assign(process.env, { TWILIO_AUTH_TOKEN: 'tw-unit-token', TWILIO_ACCOUNT_SID: 'AC' + 'a'.repeat(32), TWILIO_NUMBER: '+15153033024', DISABLE_SCHEDULER: '1', PUBLIC_BASE_URL: 'https://brightclean.net', TWILIO_API_KEY: 'SKunit', TWILIO_API_SECRET: 'unit-secret', ADMIN_EMAIL: 'owner@t.test' });
+      udb.exec(`CREATE TABLE leads(id INTEGER PRIMARY KEY AUTOINCREMENT, phone TEXT, stage TEXT, status TEXT, kind TEXT, callback_requested INTEGER NOT NULL DEFAULT 0, follow_up_date TEXT, last_callback_at TEXT, callback_calls INTEGER DEFAULT 0, created_at TEXT, updated_at TEXT);
+        CREATE TABLE customers(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, company TEXT, email TEXT, phone TEXT);
+        CREATE TABLE calls(id INTEGER PRIMARY KEY AUTOINCREMENT, provider_sid TEXT, transcript TEXT, direction TEXT, created_at TEXT, phone TEXT, contact_name TEXT, company TEXT, customer_id INTEGER, lead_id INTEGER, outcome TEXT, purpose TEXT, summary TEXT, follow_up_date TEXT, created_by TEXT, duration_s INTEGER, source TEXT, handling TEXT, live_status TEXT);
+        CREATE TABLE audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT, action TEXT, entity TEXT, entity_id INTEGER, details TEXT, created_at TEXT);
+        CREATE TABLE admin_users(id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT, role TEXT);`);
+      udb.prepare("INSERT INTO admin_users(email, role) VALUES('staff@t.test','staff')").run();
+      udb.prepare("INSERT INTO calls(provider_sid, direction, phone, source, purpose, created_at, live_status) VALUES('CAmon1','Outbound','+15155550161','Automatic callback','Other',?,'in-progress')").run(new Date().toISOString());
+      const routes = {}, app = { locals: {}, use() {}, patch: (p, ...f) => { routes['PATCH ' + p] = f[f.length - 1]; }, delete: (p, ...f) => { routes['DELETE ' + p] = f[f.length - 1]; }, get: (p, ...f) => { routes['GET ' + p] = f[f.length - 1]; }, post: (p, ...f) => { routes['POST ' + p] = f[f.length - 1]; }, put: (p, ...f) => { routes['PUT ' + p] = f[f.length - 1]; } };
+      require('../calls2')(app, { db: udb, auth: (q, s, n) => n(), logAction: () => {}, clean: (v, n) => String(v == null ? '' : v).slice(0, n || 10000) });
+      udb.prepare("INSERT INTO ai_call_sessions(call_sid, caller, reason, started_at, status) VALUES('CAmon1','+15155550161','outbound callback',?,'active')").run(new Date().toISOString());
+      global.fetch = async (url, opts) => {
+        const u = String(url), method = (opts && opts.method) || 'GET';
+        if (/Conferences\.json\?/.test(u)) return { ok: true, status: 200, json: async () => ({ conferences: [{ sid: 'CFconf1' }] }) };
+        if (/\/Calls\.json$/.test(u)) { twCalls.push({ method, url: u, body: String(opts.body) }); return { ok: true, status: 201, json: async () => ({ sid: 'CAstaff1' }) }; }
+        if (/\/Calls\/[^/]+\.json$/.test(u) || /Participants\/[^/]+\.json$/.test(u)) { twCalls.push({ method, url: u, body: String((opts && opts.body) || '') }); return { ok: true, status: 200, json: async () => ({}) }; }
+        return f0(url, opts);
+      };
+      const adminCall = async (route, email, params = {}) => { let st = 0, out = null; const res = { statusCode: 200, status(c) { this.statusCode = c; return this; }, json(o) { st = this.statusCode; out = o; return this; } }; await routes[route]({ params, user: { email }, body: {} }, res); return { status: st || res.statusCode, body: out }; };
+      const hitTw = async (route, p, query, params) => { let out = ''; const res = { statusCode: 200, headersSent: false, status(c) { this.statusCode = c; return this; }, type() { return this; }, send(x) { out = String(x); return this; } }; await routes[route]({ originalUrl: p, path: p.split('?')[0], query, headers: { 'x-twilio-signature': sign(p, params) }, body: params }, res); return out; };
+      const sign = (p, params) => require('crypto').createHmac('sha1', 'tw-unit-token').update('https://brightclean.net' + p + Object.keys(params).sort().map(k => k + params[k]).join('')).digest('base64');
+      // Staff cannot listen; the owner can.
+      const staffListen = await adminCall('POST /api/admin/calls/live/:sid/listen', 'staff@t.test', { sid: 'CAmon1' });
+      const listen = await adminCall('POST /api/admin/calls/live/:sid/listen', 'owner@t.test', { sid: 'CAmon1' });
+      const monitor = udb.prepare("SELECT * FROM call_monitor WHERE provider_sid='CAmon1'").get();
+      const custMove = twCalls.find(c => /Calls\/CAmon1\.json$/.test(c.url) && /monitor%2Fcustomer|monitor\/customer/.test(decodeURIComponent(c.body)));
+      const staffDial = twCalls.find(c => /\/Calls\.json$/.test(c.url) && /client%3Aoffice|client:office/.test(decodeURIComponent(c.body)) && /muted%3D1|muted=1/.test(decodeURIComponent(c.body)));
+      const custTwiml = await hitTw('POST /api/webhooks/twilio/monitor/customer', '/api/webhooks/twilio/monitor/customer?room=bc-CAmon1', { room: 'bc-CAmon1' }, { CallSid: 'CAmon1' });
+      const takeOver = await adminCall('POST /api/admin/calls/live/:sid/take-over', 'owner@t.test', { sid: 'CAmon1' });
+      const unmute = twCalls.find(c => /Conferences\/CFconf1\/Participants\/CAstaff1\.json$/.test(c.url) && /Muted=false/.test(c.body));
+      const stateAfterTakeOver = udb.prepare("SELECT state FROM call_monitor WHERE provider_sid='CAmon1'").get().state;
+      const live = await adminCall('GET /api/admin/calls/live', 'owner@t.test');
+      const staffLive = await adminCall('GET /api/admin/calls/live', 'staff@t.test');
+      const handBack = await adminCall('POST /api/admin/calls/live/:sid/hand-back', 'owner@t.test', { sid: 'CAmon1' });
+      const backCust = twCalls.find(c => /Calls\/CAmon1\.json$/.test(c.url) && /monitor%2Fresume%3Fsid%3DCAmon1|monitor\/resume\?sid=CAmon1/.test(decodeURIComponent(c.body)));
+      const backStaff = twCalls.find(c => /Calls\/CAstaff1\.json$/.test(c.url) && /Status=completed/.test(c.body));
+      const resumeTwiml = await hitTw('POST /api/webhooks/twilio/monitor/resume', '/api/webhooks/twilio/monitor/resume?sid=CAmon1', { sid: 'CAmon1' }, { CallSid: 'CAmon1' });
+      const chk = {
+        staffCannotListen: staffListen.status === 403,
+        ownerListens: listen.status === 200 && monitor && monitor.state === 'listening' && monitor.staff_call_sid === 'CAstaff1',
+        customerMovedToRoom: !!custMove,
+        browserPhoneCalledMuted: !!staffDial,
+        customerTwimlUsesRoom: /startConferenceOnEnter="true"/.test(custTwiml) && /bc-CAmon1/.test(custTwiml),
+        takeOverUnmutes: takeOver.status === 200 && !!unmute && stateAfterTakeOver === 'live',
+        liveListShowsCall: live.status === 200 && live.body.calls.some(c => c.provider_sid === 'CAmon1' && c.mode === 'With you'),
+        staffCannotSeeLive: staffLive.status === 403,
+        handBackToAi: handBack.status === 200 && !!backCust && !!backStaff,
+        resumeReturnsToAi: /ai-turn/.test(resumeTwiml) && /<Gather/.test(resumeTwiml)
+      };
+      const failed = Object.entries(chk).filter(([, v]) => !v).map(([k]) => k);
+      assert(!failed.length, 'failed: ' + failed.join(', ') + ' | takeOver ' + JSON.stringify(takeOver) + ' | listen ' + JSON.stringify(listen) + ' | calls ' + JSON.stringify(twCalls.map(c => [c.method, c.url.replace(/^.*Accounts\/AC[a]+\//, ''), c.body])).slice(0, 1200));
+    } finally {
+      global.fetch = f0; udb.close();
+      for (const k of keys) { if (savedEnv[k] === undefined) delete process.env[k]; else process.env[k] = savedEnv[k]; }
+    }
+    return 'listen joins the customer and the browser phone muted; take over unmutes; hand back returns the customer to the AI; only owner and manager';
+  });
+
   await check('Calls', 'Vendor and bid-list calls: off by default; once a day per company; the AI introduces itself and the purpose; a company that says no is never called again', async () => {
     const keys = ['TWILIO_AUTH_TOKEN', 'TWILIO_ACCOUNT_SID', 'TWILIO_NUMBER', 'DISABLE_SCHEDULER', 'PUBLIC_BASE_URL', 'ANTHROPIC_API_KEY'];
     const savedEnv = Object.fromEntries(keys.map(k => [k, process.env[k]]));

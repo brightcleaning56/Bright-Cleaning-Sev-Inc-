@@ -73,6 +73,8 @@ module.exports = function mountCalls(app, ctx) {
   // Call status callback: completed / no-answer / busy / failed / canceled.
   app.post('/api/webhooks/twilio/status', hook((req, res) => {
     const b = req.body || {}, sid = clean(b.CallSid, 64); if (!sid) return res.status(400).send('CallSid required');
+    // Live status for the Calls screen; when the customer's call ends, the browser phone's leg in a monitored call ends too.
+    try { db.prepare('UPDATE calls SET live_status=? WHERE provider_sid=?').run(clean(b.CallStatus, 30), sid); if (String(b.CallStatus || '') === 'completed') endMonitorStaff(sid); } catch { /* */ }
     const inbound = String(b.Direction || 'inbound').startsWith('inbound'), other = inbound ? b.From : b.To;
     const st = String(b.CallStatus || ''), outcome = st === 'completed' ? 'Answered' : ['no-answer', 'busy', 'canceled', 'failed'].includes(st) ? 'Missed' : null;
     if (!outcome) return res.type('text/xml').send('<Response/>');
@@ -296,6 +298,111 @@ module.exports = function mountCalls(app, ctx) {
     if (sid && b.TranscriptionEvent === 'transcription-stopped') mergeTranscript(sid);
     res.type('text/xml').send('<Response/>');
   }));
+  // ---- Live call monitor: see the calls the system is placing, listen in, take over, hand back to the AI, or end. ----
+  // Owner and manager only. Listen moves the customer's call into a conference room and calls the browser phone into it, muted.
+  // Take over unmutes the browser phone. Hand back sends the customer to the AI and hangs up the browser phone.
+  db.exec(`CREATE TABLE IF NOT EXISTS call_monitor(provider_sid TEXT PRIMARY KEY, room TEXT NOT NULL, staff_call_sid TEXT, state TEXT NOT NULL, by_user TEXT, updated_at TEXT)`);
+  try { if (!db.prepare('PRAGMA table_info(calls)').all().some(c => c.name === 'live_status')) db.exec('ALTER TABLE calls ADD COLUMN live_status TEXT'); } catch { /* */ }
+  const monitorAllowed = req => ['owner', 'manager'].includes(roleOfEmail(req.user && req.user.email));
+  const twBase = () => (process.env.TWILIO_API_BASE || 'https://api.twilio.com').replace(/\/$/, '');
+  const twAuth = () => 'Basic ' + Buffer.from(acctSid() + ':' + token()).toString('base64');
+  async function twPost(path, params) {
+    const r = await fetch(`${twBase()}/2010-04-01/Accounts/${acctSid()}/${path}`, { method: 'POST', headers: { Authorization: twAuth(), 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(params) });
+    if (!r.ok) throw new Error('Twilio answered ' + r.status);
+    return r.json().catch(() => ({}));
+  }
+  async function twGet(path) {
+    const r = await fetch(`${twBase()}/2010-04-01/Accounts/${acctSid()}/${path}`, { headers: { Authorization: twAuth() } });
+    if (!r.ok) throw new Error('Twilio answered ' + r.status);
+    return r.json();
+  }
+  const monitorRoom = sid => 'bc-' + String(sid).replace(/[^A-Za-z0-9]/g, '');
+  // Ends the browser phone's leg when the customer's call has ended.
+  function endMonitorStaff(sid) {
+    const m = db.prepare("SELECT staff_call_sid FROM call_monitor WHERE provider_sid=? AND state<>'ended'").get(sid);
+    if (!m) return;
+    db.prepare("UPDATE call_monitor SET state='ended', updated_at=? WHERE provider_sid=?").run(now(), sid);
+    if (m.staff_call_sid) twPost(`Calls/${m.staff_call_sid}.json`, { Status: 'completed' }).catch(e => console.error('monitor: could not end the browser leg:', e.message));
+  }
+  app.get('/api/admin/calls/live', auth, (req, res) => {
+    if (!monitorAllowed(req)) return res.status(403).json({ error: 'Only the owner or a manager can see live calls.' });
+    const rows = db.prepare(`SELECT c.id, c.provider_sid, c.phone, c.contact_name, c.company, c.source, c.purpose, c.live_status, c.created_at,
+        m.state AS monitor_state, s.transferred, s.status AS ai_status, s.reason
+      FROM calls c LEFT JOIN call_monitor m ON m.provider_sid = c.provider_sid LEFT JOIN ai_call_sessions s ON s.call_sid = c.provider_sid
+      WHERE c.provider_sid IS NOT NULL AND c.source IN ('Automatic callback','Vendor outreach') AND c.created_at >= ?
+        AND (c.live_status IS NULL OR c.live_status IN ('queued','initiated','ringing','in-progress'))
+      ORDER BY c.id DESC LIMIT 20`).all(new Date(Date.now() - 60 * 60 * 1000).toISOString());
+    const modeOf = r => r.monitor_state === 'listening' ? 'Listening' : r.monitor_state === 'live' ? 'With you' : r.monitor_state === 'ai' ? 'Back with AI' : r.transferred ? 'With a person' : r.ai_status === 'fallback' ? 'AI could not answer' : r.reason ? 'AI talking' : 'Connecting';
+    res.json({ calls: rows.map(r => ({ ...r, mode: modeOf(r) })) });
+  });
+  app.post('/api/admin/calls/live/:sid/listen', auth, async (req, res) => {
+    if (!monitorAllowed(req)) return res.status(403).json({ error: 'Only the owner or a manager can listen in.' });
+    const sid = clean(req.params.sid, 64), c = db.prepare('SELECT id FROM calls WHERE provider_sid=?').get(sid);
+    if (!c) return res.status(404).json({ error: 'Call not found.' });
+    if (!softphone()) return res.status(400).json({ error: 'The browser phone is not set up, so there is nowhere to listen. Check the phone setup.' });
+    const room = monitorRoom(sid);
+    try {
+      await twPost(`Calls/${sid}.json`, { Url: `${base()}/api/webhooks/twilio/monitor/customer?room=${room}`, Method: 'POST' });
+      const staff = await twPost('Calls.json', { To: 'client:office', From: twNumber(), Url: `${base()}/api/webhooks/twilio/monitor/staff?room=${room}&muted=1`, Method: 'POST' });
+      db.prepare("INSERT INTO call_monitor(provider_sid, room, staff_call_sid, state, by_user, updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(provider_sid) DO UPDATE SET room=excluded.room, staff_call_sid=excluded.staff_call_sid, state=excluded.state, by_user=excluded.by_user, updated_at=excluded.updated_at")
+        .run(sid, room, staff.sid || null, 'listening', (req.user && req.user.email) || '', now());
+      logAction(req, 'listened to a live call', 'call', c.id, sid);
+      res.json({ ok: true, state: 'listening' });
+    } catch (e) { res.status(502).json({ error: 'Could not start listening: ' + e.message }); }
+  });
+  app.post('/api/admin/calls/live/:sid/take-over', auth, async (req, res) => {
+    if (!monitorAllowed(req)) return res.status(403).json({ error: 'Only the owner or a manager can take over a call.' });
+    const sid = clean(req.params.sid, 64), m = db.prepare("SELECT * FROM call_monitor WHERE provider_sid=? AND state='listening'").get(sid);
+    if (!m || !m.staff_call_sid) return res.status(409).json({ error: 'Listen first, then take over.' });
+    try {
+      const conf = await twGet(`Conferences.json?FriendlyName=${encodeURIComponent(m.room)}&Status=in-progress`);
+      const cf = (conf.conferences || [])[0];
+      if (!cf) throw new Error('the call is not in the conference');
+      await twPost(`Conferences/${cf.sid}/Participants/${m.staff_call_sid}.json`, { Muted: 'false' });
+      db.prepare("UPDATE call_monitor SET state='live', by_user=?, updated_at=? WHERE provider_sid=?").run((req.user && req.user.email) || '', now(), sid);
+      logAction(req, 'took over a live call', 'call', 0, sid);
+      res.json({ ok: true, state: 'live' });
+    } catch (e) { res.status(502).json({ error: 'Could not take over: ' + e.message }); }
+  });
+  app.post('/api/admin/calls/live/:sid/hand-back', auth, async (req, res) => {
+    if (!monitorAllowed(req)) return res.status(403).json({ error: 'Only the owner or a manager can hand a call back.' });
+    const sid = clean(req.params.sid, 64), m = db.prepare("SELECT * FROM call_monitor WHERE provider_sid=? AND state<>'ended'").get(sid);
+    if (!m) return res.status(409).json({ error: 'This call is not being monitored.' });
+    try {
+      // Customer first: moving them back to the AI takes them out of the conference. Then the browser phone leaves.
+      await twPost(`Calls/${sid}.json`, { Url: `${base()}/api/webhooks/twilio/monitor/resume?sid=${sid}`, Method: 'POST' });
+      if (m.staff_call_sid) await twPost(`Calls/${m.staff_call_sid}.json`, { Status: 'completed' }).catch(() => {});
+      db.prepare("UPDATE call_monitor SET state='ai', by_user=?, updated_at=? WHERE provider_sid=?").run((req.user && req.user.email) || '', now(), sid);
+      logAction(req, 'handed a live call back to the AI', 'call', 0, sid);
+      res.json({ ok: true, state: 'ai' });
+    } catch (e) { res.status(502).json({ error: 'Could not hand back: ' + e.message }); }
+  });
+  app.post('/api/admin/calls/live/:sid/end', auth, async (req, res) => {
+    if (!monitorAllowed(req)) return res.status(403).json({ error: 'Only the owner or a manager can end a call.' });
+    const sid = clean(req.params.sid, 64), m = db.prepare('SELECT staff_call_sid FROM call_monitor WHERE provider_sid=?').get(sid);
+    try {
+      await twPost(`Calls/${sid}.json`, { Status: 'completed' });
+      if (m && m.staff_call_sid) await twPost(`Calls/${m.staff_call_sid}.json`, { Status: 'completed' }).catch(() => {});
+      db.prepare("UPDATE call_monitor SET state='ended', by_user=?, updated_at=? WHERE provider_sid=?").run((req.user && req.user.email) || '', now(), sid);
+      logAction(req, 'ended a live call', 'call', 0, sid);
+      res.json({ ok: true, state: 'ended' });
+    } catch (e) { res.status(502).json({ error: 'Could not end the call: ' + e.message }); }
+  });
+  // Twilio-facing (signed): what each leg of a monitored call runs.
+  app.post('/api/webhooks/twilio/monitor/customer', hook((req, res) => {
+    const room = clean(req.query.room, 80);
+    res.type('text/xml').send(`<?xml version="1.0" encoding="UTF-8"?><Response><Dial><Conference startConferenceOnEnter="true" endConferenceOnExit="false" beep="false">${esc(room)}</Conference></Dial></Response>`);
+  }));
+  app.post('/api/webhooks/twilio/monitor/staff', hook((req, res) => {
+    const room = clean(req.query.room, 80), muted = String(req.query.muted) === '1';
+    res.type('text/xml').send(`<?xml version="1.0" encoding="UTF-8"?><Response><Dial><Conference muted="${muted}" startConferenceOnEnter="false" endConferenceOnExit="false" beep="false">${esc(room)}</Conference></Dial></Response>`);
+  }));
+  app.post('/api/webhooks/twilio/monitor/resume', hook((req, res) => {
+    const sid = clean(req.query.sid, 64), s = db.prepare('SELECT 1 FROM ai_call_sessions WHERE call_sid=?').get(sid);
+    if (!s) return res.type('text/xml').send(`<?xml version="1.0" encoding="UTF-8"?><Response><Say voice="${VOICE()}">Thank you for your time. Goodbye.</Say><Hangup/></Response>`);
+    res.type('text/xml').send(`<?xml version="1.0" encoding="UTF-8"?><Response>${gather('Sorry about that. How can I help you?')}<Redirect method="POST">${base()}/api/webhooks/twilio/ai-turn</Redirect></Response>`);
+  }));
+
   // ---- Save a caller as a customer (or link to an existing one). Links every unlinked call from that number. ----
   app.post('/api/admin/calls/:id/customer', auth, (req, res) => {
     const c = db.prepare('SELECT * FROM calls WHERE id=?').get(Number(req.params.id)); if (!c) return res.status(404).json({ error: 'Call not found.' });
