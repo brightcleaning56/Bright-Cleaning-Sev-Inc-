@@ -219,6 +219,7 @@ require('./insurance')(app,{db,auth,logAction,clean,adminEmail,getMailer:()=>mai
 require('./pricing-review')(app,{db,auth,handle:(res,fn)=>{try{fn()}catch(e){res.status(500).json({error:e.message})}}});
 require('./sales-learning')(app,{db,auth,handle:(res,fn)=>{try{fn()}catch(e){res.status(500).json({error:e.message})}}});
 require('./outcome-reason')(app,{db,auth,handle:(res,fn)=>{try{fn()}catch(e){res.status(500).json({error:e.message})}}});
+require('./deal-state').mount(app,{db,auth,handle:(res,fn)=>{try{fn()}catch(e){res.status(500).json({error:e.message})}}});
 require('./outreach-learning')(app,{db,auth,handle:(res,fn)=>{try{fn()}catch(e){res.status(500).json({error:e.message})}}});
 require('./setup-gate').sync(db, process.env);
 require('./sched')(app,{db,auth,logAction,clean,adminEmail,uploadDir,getMailer:()=>mailer});

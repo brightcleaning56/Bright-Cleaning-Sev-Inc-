@@ -74,8 +74,16 @@ function build(db, review) {
   const sentRows = outreach.filter(o => sentOk(o.summary));
   const untagged = sentRows.filter(o => !o.angle).length;
   const suggestions = [...(review ? review.suggestions : []), ...outreachSuggestions(by_angle, sentRows.length, untagged)];
+  // The owner's edits to AI-written lead replies: what the AI drafted, and what was actually sent.
+  let corrections = { counts: { sent_as_drafted: 0, edited: 0 }, recent: [] };
+  try {
+    const since = new Date(Date.now() - 90 * 864e5).toISOString();
+    for (const r of db.prepare("SELECT outcome, COUNT(*) n FROM ai_outcomes WHERE kind='lead_reply' AND created_at>=? GROUP BY outcome").all(since)) corrections.counts[r.outcome] = r.n;
+    corrections.recent = db.prepare("SELECT ref_id AS lead_id, created_at, outcome, draft, final FROM ai_outcomes WHERE kind='lead_reply' AND outcome='edited' ORDER BY id DESC LIMIT 20").all();
+  } catch { /* the outcome log is optional */ }
   return {
     generated_at: new Date().toISOString(),
+    corrections,
     approval: 'Suggestions only. Nothing changes until the owner approves it. No price, template, campaign or rule is changed here.',
     reply_window_days: REPLY_WINDOW_DAYS,
     outreach: { sent: sentRows.length, untagged, by_angle },

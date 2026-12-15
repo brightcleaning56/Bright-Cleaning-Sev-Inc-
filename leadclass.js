@@ -161,6 +161,8 @@ async function sendIntro(db, mailer, l, afterSend) {
   if (!c.complete || c.recipient_type !== 'person') return { sent: false, reason: 'contact incomplete' };
   if (!autoIntroAllowed(l)) return { sent: false, reason: 'not an eligible source' };
   if (db.prepare("SELECT COUNT(*) n FROM email_log WHERE lower(to_addr)=lower(?) AND status='sent'").get(l.email).n > 0 || introAlready(db, l.id)) return { sent: false, reason: 'already contacted' };
+  // A reply, an open or decided proposal, or a customer record means a person is already handling it: no automatic intro.
+  const holdIntro = require('./deal-state').automaticHold(db, l.id); if (holdIntro) return { sent: false, reason: holdIntro };
   // The first email answers what THIS lead wrote: the AI's reading of their message (ai.js triage). No template is used
   // for an automatic send, so a lead is never sent a pitch that does not match their request. No reading yet means wait.
   let reading = {}; try { reading = JSON.parse(l.ai || '{}') || {}; } catch { reading = {}; }
@@ -223,6 +225,9 @@ async function sendFollowUp(db, mailer, l, touch) {
   if (!autoIntroAllowed(l)) return { sent: false, reason: 'not an eligible source' };
   const sentCount = db.prepare("SELECT COUNT(*) n FROM email_log WHERE lower(to_addr)=lower(?) AND status='sent'").get(l.email).n;
   if (sentCount === 0) return { sent: false, reason: 'no earlier email to follow up on' };
+  // Where the deal stands before anything is written: a reply, an open proposal, or a decision holds the email for a person.
+  const ds = require('./deal-state').dealState(db, l.id);
+  if (ds && ds.holds.length) return { sent: false, reason: ds.holds[0].reason };
   const followUps = db.prepare("SELECT COUNT(*) n FROM audit_log WHERE entity='lead' AND entity_id=? AND action='sent follow-up email'").get(l.id).n;
   if (followUps >= FOLLOWUP_MAX_PER_LEAD) return { sent: false, reason: 'third follow-up reached; a person follows up' };
   const last = db.prepare("SELECT MAX(created_at) t FROM email_log WHERE lower(to_addr)=lower(?) AND status='sent'").get(l.email).t;
@@ -236,7 +241,7 @@ async function sendFollowUp(db, mailer, l, touch) {
     if (r && r.suppressed) return { sent: false, reason: 'blocked: ' + r.reason };
     require('./automation-guard').record(db, l.email, 'lead_followup', l.id);
     // The follow-up is outreach too: it goes on the lead's history under its own angle, so replies can be compared.
-    try { require('./leadlog').record(db, l.id, 'email_out', 'Follow-up email sent: ' + draft.subject, 'System', draft.body, undefined, 'AI follow-up email'); } catch { /* history is best effort */ }
+    try { require('./leadlog').record(db, l.id, 'email_out', 'Follow-up email sent: ' + draft.subject, 'System', draft.body + (ds ? '\n\n[Where it stood when sent: ' + ds.summary + ']' : ''), undefined, 'AI follow-up email'); } catch { /* history is best effort */ }
     db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run('automation', 'sent follow-up email', 'lead', l.id, draft.subject, new Date().toISOString());
     // Schedule the next check (a new date, spread across days), so the lead comes back on its own.
     try { if (touch) { const plan = require('./leadlog').followUpPlan(db, l, require('./bizdate').today()); touch(l.id, plan.date, 'Follow-up email sent: ' + draft.subject, 'automation'); } }

@@ -1701,6 +1701,7 @@
           <div class="card lpcard lpsumm"><div class="lpheadrow"><h3 class="secth" style="margin:0">Lead Summary</h3><button type="button" class="btn small ghost" id="lEditTop">Edit</button></div><dl class="facts">${summary.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>${flagBox}<div id="leadRecLatest" style="margin-top:6px"></div></div>
           <div class="lpmid">
             <div class="card lpcard lpprog"><h3 class="secth" style="margin-top:0">Pipeline Progress</h3><div class="lwstep">${stepsHtml}</div></div>
+              <div class="card lpcard" id="leadStands"><h3 class="secth" style="margin-top:0">Where this stands</h3><p class="muted">Loading…</p></div>
             <div class="lpmidrow">
               <div class="card lpcard lpnext"><h3 class="secth" style="margin-top:0">Next Action</h3>
                 <p class="muted" style="margin:0 0 8px">${l.follow_up_date ? 'Due ' + esc(fmtDate(l.follow_up_date)) + '. The lead stays out of the open list until then, and a task is kept in Issues &amp; tasks.' : 'No follow-up set yet. Set a date and what to do, so the lead is picked up and a task is kept.'}</p>
@@ -1752,6 +1753,8 @@
     const openEmailFromLead = async () => { let addrs = []; try { const r = await api('/api/admin/leads/' + l.id + '/emails'); addrs = [r.primary, ...((r && r.emails) || []).map(x => x.email)].filter(Boolean); } catch { /* fall back below */ } if (!addrs.length) addrs = [l.email].filter(Boolean); openLeadEmail(l.id, addrs); };
     if (lEm) lEm.onclick = openEmailFromLead;
     const lEA = $('#lEmailAddr'); if (lEA) lEA.onclick = ev => { ev.preventDefault(); openEmailFromLead(); };
+    // The notice: what has happened, where it stands, what is held for a person, and the steps done so far.
+    (async () => { const box = $('#leadStands'); if (!box) return; try { const s = await api('/api/admin/leads/' + l.id + '/deal-status'); box.innerHTML = `<h3 class="secth" style="margin-top:0">Where this stands: ${esc(s.stage)}</h3><p>${esc(s.summary)}</p><p><b>Next:</b> ${esc(s.next_step)}</p>${s.holds.length ? '<ul class="flagl">' + s.holds.map(h => `<li class="warn">${esc(h.reason)}</li>`).join('') + '</ul>' : ''}<ol class="mini">${s.steps.map(x => `<li>${x.done ? '✓ ' : ''}${x.current ? '<b>' + esc(x.name) + ' (now)</b>' : esc(x.name)}</li>`).join('')}</ol><p class="muted"><small>${esc(s.note)}</small></p>`; } catch (err) { box.innerHTML = '<p class="muted">' + esc(err.message) + '</p>'; } })();
     $('#lSched').onclick = () => { showTab('overview'); const f = $('#lFu'); if (f) { f.scrollIntoView({ block: 'center' }); f.focus(); } };
     const goIssues = $('#lGoIssues'); if (goIssues) goIssues.onclick = () => { closeLeadWorkspace(); go('issues'); };
     $$('[data-file]').forEach(b => b.onclick = () => downloadFile(files[b.dataset.file]));
