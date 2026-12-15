@@ -6013,7 +6013,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     const udb = new Database(':memory:');
     try {
       Object.assign(process.env, { TWILIO_AUTH_TOKEN: 'tw-unit-token', TWILIO_ACCOUNT_SID: 'AC' + 'a'.repeat(32), TWILIO_NUMBER: '+15153033024', DISABLE_SCHEDULER: '1', PUBLIC_BASE_URL: 'https://brightclean.net', ANTHROPIC_API_KEY: 'sk-unit-test' });
-      udb.exec(`CREATE TABLE leads(id INTEGER PRIMARY KEY AUTOINCREMENT, phone TEXT, stage TEXT, status TEXT, callback_requested INTEGER NOT NULL DEFAULT 0, follow_up_date TEXT, last_callback_at TEXT, callback_calls INTEGER DEFAULT 0, created_at TEXT, updated_at TEXT);
+      udb.exec(`CREATE TABLE leads(id INTEGER PRIMARY KEY AUTOINCREMENT, phone TEXT, stage TEXT, status TEXT, kind TEXT, callback_requested INTEGER NOT NULL DEFAULT 0, follow_up_date TEXT, last_callback_at TEXT, callback_calls INTEGER DEFAULT 0, created_at TEXT, updated_at TEXT);
         CREATE TABLE calls(id INTEGER PRIMARY KEY AUTOINCREMENT, provider_sid TEXT, transcript TEXT, direction TEXT, created_at TEXT, phone TEXT, lead_id INTEGER, outcome TEXT, purpose TEXT, summary TEXT, created_by TEXT, source TEXT);
         CREATE TABLE audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT, action TEXT, entity TEXT, entity_id INTEGER, details TEXT, created_at TEXT);`);
       udb.prepare("INSERT INTO leads(id, phone, stage, callback_requested, created_at) VALUES(1,'5155550111','new',1,?)").run(new Date().toISOString());
@@ -6054,6 +6054,64 @@ await check('Proposals', 'Customer view carries every line item (description, qu
       for (const k of keys) { if (savedEnv[k] === undefined) delete process.env[k]; else process.env[k] = savedEnv[k]; }
     }
     return 'AI on and ready: the answer opens an AI conversation for the lead; AI off or no key: the press-1 notice as before';
+  });
+
+  await check('Calls', 'Vendor and bid-list calls: off by default; once a day per company; the AI introduces itself and the purpose; a company that says no is never called again', async () => {
+    const keys = ['TWILIO_AUTH_TOKEN', 'TWILIO_ACCOUNT_SID', 'TWILIO_NUMBER', 'DISABLE_SCHEDULER', 'PUBLIC_BASE_URL', 'ANTHROPIC_API_KEY'];
+    const savedEnv = Object.fromEntries(keys.map(k => [k, process.env[k]]));
+    const udb = new Database(':memory:');
+    const f0 = global.fetch;
+    try {
+      Object.assign(process.env, { TWILIO_AUTH_TOKEN: 'tw-unit-token', TWILIO_ACCOUNT_SID: 'AC' + 'a'.repeat(32), TWILIO_NUMBER: '+15153033024', DISABLE_SCHEDULER: '1', PUBLIC_BASE_URL: 'https://brightclean.net', ANTHROPIC_API_KEY: 'sk-unit-test' });
+      udb.exec(`CREATE TABLE leads(id INTEGER PRIMARY KEY AUTOINCREMENT, phone TEXT, stage TEXT, status TEXT, kind TEXT, contact_name TEXT, email TEXT, details TEXT, callback_requested INTEGER NOT NULL DEFAULT 0, follow_up_date TEXT, last_callback_at TEXT, callback_calls INTEGER DEFAULT 0, created_at TEXT, updated_at TEXT);
+        CREATE TABLE calls(id INTEGER PRIMARY KEY AUTOINCREMENT, provider_sid TEXT, transcript TEXT, direction TEXT, created_at TEXT, phone TEXT, lead_id INTEGER, outcome TEXT, purpose TEXT, summary TEXT, created_by TEXT, source TEXT);
+        CREATE TABLE audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT, action TEXT, entity TEXT, entity_id INTEGER, details TEXT, created_at TEXT);`);
+      udb.prepare("INSERT INTO leads(id, phone, stage, kind, callback_requested, created_at) VALUES(1,'5155550131',NULL,'vendor',0,?)").run(new Date().toISOString());
+      const routes = {}, app = { locals: {}, use() {}, patch: (p, ...f) => { routes['PATCH ' + p] = f[f.length - 1]; }, delete: (p, ...f) => { routes['DELETE ' + p] = f[f.length - 1]; }, get: (p, ...f) => { routes['GET ' + p] = f[f.length - 1]; }, post: (p, ...f) => { routes['POST ' + p] = f[f.length - 1]; }, put: (p, ...f) => { routes['PUT ' + p] = f[f.length - 1]; } };
+      require('../calls2')(app, { db: udb, auth: (q, s, n) => n(), logAction: () => {}, clean: (v, n) => String(v == null ? '' : v).slice(0, n || 10000) });
+      const setSettings = obj => udb.prepare("INSERT OR REPLACE INTO settings(key,value,updated_at) VALUES('outbound_callbacks', ?, ?)").run(JSON.stringify(obj), new Date().toISOString());
+      const sign = (p, params) => require('crypto').createHmac('sha1', 'tw-unit-token').update('https://brightclean.net' + p + Object.keys(params).sort().map(k => k + params[k]).join('')).digest('base64');
+      const dialed = [];
+      global.fetch = async (url, opts) => {
+        if (/\/Calls\.json$/.test(String(url))) { const to = new URLSearchParams(String(opts.body)).get('To'); dialed.push(to); return { ok: true, status: 201, text: async () => '', json: async () => ({ sid: 'CAvend-' + to }) }; }
+        if (/api\.anthropic\.com/.test(String(url))) return { ok: true, status: 200, json: async () => ({ content: [{ type: 'tool_use', id: 't1', name: 'not_interested', input: { reason: 'no new bids' } }, { type: 'text', text: 'Thank you, goodbye.' }] }) };
+        return f0(url, opts);
+      };
+      const off = { enabled: true, legal_review_confirmed: true, start_hour: 0, end_hour: 24, daily_limit: 50, ai_conversation: true, vendor_enabled: false, vendor_daily_limit: 0 };
+      setSettings(off);
+      const offResult = await app.locals.runVendorSweep();
+      setSettings({ ...off, vendor_enabled: true, vendor_daily_limit: 5 });
+      const first = await app.locals.runVendorSweep();
+      const second = await app.locals.runVendorSweep();
+      const vcall = udb.prepare("SELECT source FROM calls WHERE provider_sid='CAvend-+15155550131'").get();
+      // The company is greeted with its purpose, and the session is marked as vendor outreach.
+      const p = '/api/webhooks/twilio/outbound?lead=1', params = { CallSid: 'CAvend-+15155550131', To: '+15155550131', From: '+15153033024' };
+      let greeting = ''; const res = { statusCode: 200, headersSent: false, status(c) { this.statusCode = c; return this; }, type() { return this; }, send(x) { greeting = String(x); return this; } };
+      await routes['POST /api/webhooks/twilio/outbound']({ originalUrl: p, path: '/api/webhooks/twilio/outbound', query: { lead: '1' }, headers: { 'x-twilio-signature': sign(p, params) }, body: params }, res);
+      const sess = udb.prepare("SELECT reason FROM ai_call_sessions WHERE call_sid='CAvend-+15155550131'").get();
+      // The company says no: not_interested marks the lead done, and the sweep does not call it again.
+      const tp = '/api/webhooks/twilio/ai-turn', tparams = { CallSid: 'CAvend-+15155550131', From: '+15155550131', SpeechResult: 'No, we are not taking new bids right now.' };
+      let tbody = ''; const tres = { statusCode: 200, headersSent: false, status(c) { this.statusCode = c; return this; }, type() { return this; }, send(x) { tbody = String(x); return this; } };
+      routes['POST /api/webhooks/twilio/ai-turn']({ originalUrl: tp, path: tp, headers: { 'x-twilio-signature': sign(tp, tparams) }, body: tparams }, tres);
+      // The AI turn is async: wait for its reply before reading the lead.
+      for (let i = 0; i < 100 && !tbody; i++) await new Promise(r => setTimeout(r, 50));
+      const after = udb.prepare("SELECT stage, details FROM leads WHERE id=1").get();
+      dialed.length = 0;
+      udb.prepare("UPDATE leads SET last_callback_at=NULL WHERE id=1").run();
+      await app.locals.runVendorSweep();
+      const chk = {
+        offByDefault: offResult.skipped === 'off',
+        dialsOnceToday: first.placed === 1 && second.placed === 0 && vcall && vcall.source === 'Vendor outreach',
+        introducesPurpose: /automated assistant/.test(greeting) && /vendor list/.test(greeting) && !!sess && sess.reason === 'vendor outreach',
+        notInterestedStops: after.stage === 'done' && /not interested/i.test(after.details || '') && dialed.length === 0
+      };
+      const failed = Object.entries(chk).filter(([, v]) => !v).map(([k]) => k);
+      assert(!failed.length, 'failed: ' + failed.join(', ') + ' | first ' + JSON.stringify(first) + ' second ' + JSON.stringify(second) + ' greeting ' + greeting.slice(0, 200) + ' lead ' + JSON.stringify(after) + ' turn ' + tres.statusCode + ' ' + tbody.slice(0, 300) + ' session ' + JSON.stringify(udb.prepare("SELECT status, error, messages FROM ai_call_sessions WHERE call_sid='CAvend-+15155550131'").get()).slice(0, 600));
+    } finally {
+      global.fetch = f0; udb.close();
+      for (const k of keys) { if (savedEnv[k] === undefined) delete process.env[k]; else process.env[k] = savedEnv[k]; }
+    }
+    return 'vendor calls are off by default, dial each company once a day, introduce the purpose, and stop after a no';
   });
 
   await check('Calls', 'Nightly call review: off by default; flags pricing, deferred and fallback calls; suggestions stored once; owner only; transcripts cleared after retention; never changes live settings', async () => {

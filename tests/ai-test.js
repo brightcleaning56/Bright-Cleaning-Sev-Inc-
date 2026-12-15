@@ -224,7 +224,7 @@ async function check(name, fn) { try { const ev = await fn(); results.push({ nam
       tx: tx.includes('connect you') && tx.includes('<Number>+15155550199</Number>') && tx.includes('ai=done'),
       c3: c3 && c3.handling === 'AI' && c3.customer_id === cu && !!c3.issue_id, iss: iss && iss.priority === 'High', fb: fb.includes('<Dial') && fb.includes('+15155550199'),
       s1: /catch that/.test(s1), s2: /call you back/.test(s2) && s2.includes('<Hangup/>'), naFirst: !na.includes('ai-turn') && na.includes('<Number>'), naMissed: naMissed.includes('virtual assistant'), fromAi: !fromAi.includes('virtual assistant'),
-      bad: bad.status === 400, tools: rcpt.every(x => x.tools.join() === 'save_caller_details,log_complaint,request_callback,transfer_to_human,end_call') };
+      bad: bad.status === 400, tools: rcpt.every(x => x.tools.join() === 'save_caller_details,log_complaint,request_callback,transfer_to_human,not_interested,end_call') };
     const failed = Object.entries(chk).filter(([, v]) => !v).map(([k]) => k);
     assert(!failed.length, 'failed: ' + failed.join(', ') + ' | na=' + na.slice(0, 160) + ' | naMissed=' + naMissed.slice(0, 160) + ' | fromAi=' + fromAi.slice(0, 120) + ' | s1=' + s1.slice(0, 100));
     return `AI answered, saved 1 lead (Dana Ruiz, construction, bid due 2026-12-10), transferred, logged a complaint, ended politely, fell back on outage, handled silence; call shows Handling AI`;

@@ -375,6 +375,7 @@ module.exports = function mountCalls(app, ctx) {
     { name: 'request_callback', description: 'Arrange for a person from Bright Clean to call the caller back (e.g. invoice/billing questions, scheduling, anything you cannot answer).',
       input_schema: { type: 'object', properties: { reason: { type: 'string' }, preferred_time: { type: 'string' } }, required: ['reason'] } },
     { name: 'transfer_to_human', description: 'Connect the caller to a person now. Use when the caller asks for a person, is upset, has an emergency, or wants a price now (a salesperson quotes it).', input_schema: { type: 'object', properties: { reason: { type: 'string' } } } },
+    { name: 'not_interested', description: 'Use when a company says it does not take new vendors or bids, or asks us not to call again. Stops calls to this company.', input_schema: { type: 'object', properties: { reason: { type: 'string' } } } },
     { name: 'end_call', description: 'Say goodbye and end the call once the caller has nothing else.', input_schema: { type: 'object', properties: {} } }];
   const SYSTEM = (sess, cu) => `You are the virtual phone receptionist for Bright Cleaning Sev Inc., a cleaning company serving residential, commercial/enterprise (janitorial, multifamily common areas, offices), post-construction final cleaning (rough, final, touch-up/punch-list, interior and exterior windows) and specialty services (floor care, power washing, parking lots, valet trash).
 You are speaking on a live phone call: keep every reply to one or two short, natural sentences and ask one question at a time. No lists, no markdown.
@@ -398,7 +399,11 @@ Service guide (what we actually do, from our website):
 Rules: never state or estimate prices, never promise dates, availability or crews, never approve or change contracts, never invent insurance, licenses or certifications. If unsure, say a team member will confirm. Do not read back personal or account information.
 - If a caller's answer conflicts with something they said earlier (for example they said home, then construction), do not switch to the new type yet. Ask one short question to confirm which it is (for example "Just to confirm, is this a home or a construction project?") and follow their answer to that question.
 Caller ID: ${cu ? `matches existing customer "${(cu.company || cu.name || '').replace(/"/g, '')}" (do not confirm account details; you may say you see they have worked with us)` : 'not a known customer'}. Caller number: ${sess.caller || 'unknown'}.
-${sess.reason === 'outbound callback' ? `YOU ARE THE ONE CALLING. This is an outbound call to follow up on a callback the person requested (lead #${sess.lead_id || 'unknown'}). Your first reply must say you are an automated assistant calling for Bright Clean Sev Inc. about their callback request. Never say you are a particular person, and never claim to be the owner.
+${sess.reason === 'vendor outreach' ? `YOU ARE THE ONE CALLING, to a company, about getting Bright Clean on its vendor list or bid list for construction final cleaning and janitorial services (lead #${sess.lead_id || 'unknown'}). Your first reply must say you are an automated assistant calling for Bright Clean Sev Inc. Never say you are a particular person.
+Ask who handles vendor lists or bid lists for cleaning, and whether you can speak with them or leave the details for them. Ask for the best email and phone for the bid list, and save them with save_caller_details.
+If they ask for a contact name for the bid list, say: Eric Moore, Bright Clean Sev Inc. Say that Eric Moore is the contact for the bid list; do not say you are Eric Moore.
+If they say they do not take new vendors or bids, or ask you not to call again: thank them and use not_interested.
+Do not quote prices. Do not read back their details.\n` : ''}${sess.reason === 'outbound callback' ? `YOU ARE THE ONE CALLING. This is an outbound call to follow up on a callback the person requested (lead #${sess.lead_id || 'unknown'}). Your first reply must say you are an automated assistant calling for Bright Clean Sev Inc. about their callback request. Never say you are a particular person, and never claim to be the owner.
 If the person is a company asking about vendor lists or bids for cleaning services: say you are calling to see how Bright Clean can get on their vendor list for janitorial or commercial final cleaning, and ask whether there is someone you can talk to about that.
 If the person is a construction company: ask whether you can talk with someone about the final cleaning bid list.
 If they say yes: ask for that person's name and the best email or phone, save it with save_caller_details, and use transfer_to_human if they want to talk now.
@@ -447,6 +452,11 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
       const m = getMailer && getMailer(), to = process.env.NOTIFY_EMAIL || adminEmail;
       if (m && to) m.sendMail({ from: process.env.FROM_EMAIL || process.env.SMTP_USER || adminEmail, to, subject: `${inp.urgent ? 'URGENT ' : ''}Complaint by phone: ${str(inp.summary, 80)}`, text: `The AI receptionist logged a complaint from ${sess.caller}:\n\n${str(inp.summary, 2000)}\n\nOpen Issues in the admin to follow up.` }).catch(() => {});
       return 'Complaint logged as a quality case and the quality manager notified.';
+    }
+    if (name === 'not_interested') {
+      const note = 'Not interested in a vendor or bid list' + (inp.reason ? ': ' + str(inp.reason, 200) : '') + ` (AI call ${today()}).`;
+      if (sess.lead_id) db.prepare("UPDATE leads SET stage='done', details=COALESCE(details,'') || ? WHERE id=?").run('\n\n' + note, sess.lead_id);
+      return 'Recorded. We will not call this company again.';
     }
     if (name === 'request_callback') { const cb = [str(inp.reason, 300), inp.preferred_time && 'Preferred: ' + str(inp.preferred_time, 100)].filter(Boolean).join(' — '); sess.callback = sess.callback ? sess.callback + ' | ' + cb : cb; db.prepare('UPDATE ai_call_sessions SET callback=? WHERE call_sid=?').run(sess.callback, sess.call_sid); return 'Callback arranged for today.'; }
     return 'Unknown action.';
@@ -571,7 +581,7 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
   // A lead is only called when someone has marked it "Call back requested". The caller hears a disclosure (automated assistant,
   // recorded call), and presses 1 to be connected to the team. Calls stay inside business hours and under a daily limit.
   const OB_KEY = 'outbound_callbacks';
-  const obDefaults = { enabled: false, legal_review_confirmed: false, daily_limit: 10, start_hour: 9, end_hour: 17, ai_conversation: false };
+  const obDefaults = { enabled: false, legal_review_confirmed: false, daily_limit: 10, start_hour: 9, end_hour: 17, ai_conversation: false, vendor_enabled: false, vendor_daily_limit: 0, vendor_max_attempts: 10 };
   // Most automatic calls to one lead before the sweep stops (a lead that never answers is not called every day forever).
   const OB_MAX_ATTEMPTS = Math.max(1, Number(process.env.OUTBOUND_CALLBACK_MAX_ATTEMPTS) || 3);
   const obGet = () => { try { return { ...obDefaults, ...(JSON.parse(getS(OB_KEY) || '{}')) }; } catch { return { ...obDefaults }; } };
@@ -613,16 +623,51 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
     return { placed: placed.length };
   }
   app.locals.runOutboundSweep = runOutboundSweep;
-  if (!process.env.DISABLE_SCHEDULER) setInterval(() => { runOutboundSweep().then(r => { if (r && r.skipped !== 'off') console.log('Automatic callbacks:', JSON.stringify(r)); }).catch(e => console.error('Automatic callbacks failed:', e.message)); }, 5 * 60 * 1000).unref?.();
+  // Vendor and bid-list calls: the AI calls companies (leads of kind "vendor") once a day to ask how Bright Clean can get on
+  // their vendor or bid list for construction final cleaning and janitorial work. Needs the AI conversation on and a daily limit
+  // above 0. A company that says no is marked done and never called again. Off until the owner sets vendor_enabled and a limit.
+  async function runVendorSweep() {
+    const s = obGet();
+    if (!s.enabled || !s.legal_review_confirmed || !s.vendor_enabled || !s.ai_conversation || !(s.vendor_daily_limit > 0)) return { skipped: 'off' };
+    if (!aiReady()) return { skipped: 'AI not ready' };
+    const h = localHour();
+    if (h < s.start_hour || h >= s.end_hour) return { skipped: 'outside business hours' };
+    if (!token() || !acctSid() || !twNumber()) return { skipped: 'phone provider not connected' };
+    const sentToday = (db.prepare("SELECT COUNT(*) n FROM audit_log WHERE action='vendor call placed' AND created_at>=?").get(startOfToday()) || {}).n || 0;
+    const remaining = Math.max(0, s.vendor_daily_limit - sentToday);
+    if (!remaining) return { skipped: 'daily limit reached' };
+    const leads = db.prepare("SELECT id, phone FROM leads WHERE kind='vendor' AND phone IS NOT NULL AND phone<>'' AND COALESCE(stage,'') NOT IN ('done','converted') AND (last_callback_at IS NULL OR last_callback_at<?) AND COALESCE(callback_calls,0)<? ORDER BY id LIMIT ?").all(startOfToday(), s.vendor_max_attempts, remaining);
+    const api = (process.env.TWILIO_API_BASE || 'https://api.twilio.com').replace(/\/$/, ''), placed = [];
+    for (const l of leads) {
+      const to = e164(l.phone); if (!to) continue;
+      if (require('./work-engine').isDoNotCall(db, to)) continue;
+      try {
+        const r = await fetch(`${api}/2010-04-01/Accounts/${acctSid()}/Calls.json`, { method: 'POST', headers: { Authorization: 'Basic ' + Buffer.from(acctSid() + ':' + token()).toString('base64'), 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({ To: to, From: twNumber(), Url: `${base()}/api/webhooks/twilio/outbound?lead=${l.id}`, StatusCallback: `${base()}/api/webhooks/twilio/status`, Timeout: '25' }) });
+        if (!r.ok) { console.error('Vendor call to lead', l.id, 'failed:', r.status); continue; }
+        const t = new Date().toISOString(), sid = clean((await r.json().catch(() => ({}))).sid, 64);
+        if (sid) db.prepare("INSERT INTO calls(direction,phone,lead_id,outcome,purpose,summary,created_by,created_at,provider_sid,source) VALUES('Outbound',?,?,'Dialing','Other','Vendor and bid-list inquiry','automation',?,?,'Vendor outreach')").run(to, l.id, t, sid);
+        db.prepare('UPDATE leads SET last_callback_at=?, callback_calls=COALESCE(callback_calls,0)+1 WHERE id=?').run(t, l.id);
+        db.prepare("INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES('automation','vendor call placed','lead',?,?,?)").run(l.id, to, t);
+        placed.push(l.id);
+      } catch (e) { console.error('vendor call failed:', e.message); }
+    }
+    return { placed: placed.length };
+  }
+  app.locals.runVendorSweep = runVendorSweep;
+  if (!process.env.DISABLE_SCHEDULER) setInterval(() => { runOutboundSweep().then(r => { if (r && r.skipped !== 'off') console.log('Automatic callbacks:', JSON.stringify(r)); }).catch(e => console.error('Automatic callbacks failed:', e.message)); runVendorSweep().then(r => { if (r && r.placed) console.log('Vendor calls:', JSON.stringify(r)); }).catch(e => console.error('Vendor calls failed:', e.message)); }, 5 * 60 * 1000).unref?.();
 
   // What the caller hears when the call is answered (signed like every Twilio webhook).
   // AI conversation on an automatic callback: only when the owner has turned it on AND the AI is ready (key + phone).
   // Otherwise the call is the recorded notice with press 1, exactly as before.
   function outboundAi(leadId, b) {
-    const sid = clean(b.CallSid, 64), lead = leadId ? db.prepare('SELECT id, phone FROM leads WHERE id=?').get(leadId) : null;
+    const sid = clean(b.CallSid, 64), lead = leadId ? db.prepare('SELECT id, phone, kind FROM leads WHERE id=?').get(leadId) : null;
     if (!sid || !lead) return null;
-    const hello = 'Hello. This is an automated assistant calling for Bright Cleaning Sev Inc. This call may be recorded. I am calling to follow up on the callback you requested. Is now a good time to talk? You can ask for a person at any time.';
-    db.prepare('INSERT OR IGNORE INTO ai_call_sessions(call_sid, caller, reason, lead_id, started_at, greeting) VALUES(?,?,?,?,?,?)').run(sid, e164(lead.phone) || clean(b.To, 40), 'outbound callback', lead.id, now(), hello);
+    const vendor = lead.kind === 'vendor';
+    const hello = vendor
+      ? 'Hello. This is an automated assistant calling for Bright Cleaning Sev Inc. This call may be recorded. I am calling to ask how Bright Cleaning Sev Inc. can get on your vendor list or bid list for construction final cleaning or janitorial services. Is there someone I can speak with about that?'
+      : 'Hello. This is an automated assistant calling for Bright Cleaning Sev Inc. This call may be recorded. I am calling to follow up on the callback you requested. Is now a good time to talk? You can ask for a person at any time.';
+    db.prepare('INSERT OR IGNORE INTO ai_call_sessions(call_sid, caller, reason, lead_id, started_at, greeting) VALUES(?,?,?,?,?,?)').run(sid, e164(lead.phone) || clean(b.To, 40), vendor ? 'vendor outreach' : 'outbound callback', lead.id, now(), hello);
     return `<?xml version="1.0" encoding="UTF-8"?><Response><Start><Recording recordingStatusCallback="${base()}/api/webhooks/twilio/recording"/></Start>${gather(hello)}<Redirect method="POST">${base()}/api/webhooks/twilio/ai-turn</Redirect></Response>`;
   }
   app.post('/api/webhooks/twilio/outbound', hook((req, res) => {
@@ -677,6 +722,9 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
     if (b.end_hour !== undefined) { const v = Number(b.end_hour); if (!Number.isInteger(v) || v < 1 || v > 24) return res.status(400).json({ error: 'End hour must be 1 to 24.' }); next.end_hour = v; }
     if (b.legal_review_confirmed !== undefined) next.legal_review_confirmed = !!b.legal_review_confirmed;
     if (b.ai_conversation !== undefined) next.ai_conversation = !!b.ai_conversation;
+    if (b.vendor_enabled !== undefined) next.vendor_enabled = !!b.vendor_enabled;
+    if (b.vendor_daily_limit !== undefined) { const v = Number(b.vendor_daily_limit); if (!Number.isInteger(v) || v < 0 || v > 50) return res.status(400).json({ error: 'Vendor daily limit must be a whole number from 0 to 50.' }); next.vendor_daily_limit = v; }
+    if (b.vendor_max_attempts !== undefined) { const v = Number(b.vendor_max_attempts); if (!Number.isInteger(v) || v < 1 || v > 20) return res.status(400).json({ error: 'Vendor attempts must be 1 to 20.' }); next.vendor_max_attempts = v; }
     if (b.enabled !== undefined) next.enabled = !!b.enabled;
     if (next.enabled && !next.legal_review_confirmed) return res.status(400).json({ error: 'Confirm the legal review before turning automatic callbacks on.' });
     if (next.start_hour >= next.end_hour) return res.status(400).json({ error: 'The window must end after it starts.' });
