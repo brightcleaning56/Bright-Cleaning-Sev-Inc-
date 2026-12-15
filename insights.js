@@ -27,6 +27,28 @@ module.exports = function mountInsights(app, ctx) {
     return [...m.values()].map(g => ({ ...g, win_rate: pct(g.won, g.decided) })).sort((a, b) => b.decided - a.decided);
   }
 
+  // Paid revenue by where the lead came from: fully paid invoices on jobs (invoice > project > contract > proposal > lead),
+  // for leads created since the window. Each invoice counts once. Null when the tables are not in this database.
+  function revenueBySource(sinceIso) {
+    try {
+      const cols = new Set(db.prepare('PRAGMA table_info(invoices)').all().map(r => r.name));
+      if (!['amount', 'status', 'project_id'].every(c => cols.has(c))) return null;
+      const rows = db.prepare(`SELECT COALESCE(l.origin, 'Not set') origin, i.id invoice_id, i.amount amt
+        FROM invoices i JOIN projects p ON p.id = i.project_id JOIN contracts k ON k.id = p.contract_id
+        JOIN estimates e ON e.id = k.estimate_id JOIN leads l ON l.id = e.lead_id
+        WHERE i.status = 'Paid' AND l.created_at >= ?`).all(sinceIso);
+      const m = new Map();
+      for (const r of rows) {
+        const g = m.get(r.origin) || { name: r.origin, paid_revenue: 0, invoices: new Set() };
+        if (g.invoices.has(r.invoice_id)) continue;
+        g.invoices.add(r.invoice_id); g.paid_revenue += Number(r.amt) || 0;
+        m.set(r.origin, g);
+      }
+      return [...m.values()].map(g => ({ name: g.name, paid_revenue: Math.round(g.paid_revenue * 100) / 100, invoices: g.invoices.size }))
+        .sort((a, b) => b.paid_revenue - a.paid_revenue);
+    } catch { return null; }
+  }
+
   function compute(sinceIso) {
     const rows = db.prepare(`SELECT e.id, e.status, e.scope_category, e.proposal_total, e.sent_at, e.decided_at, e.lead_id, l.origin
       FROM estimates e LEFT JOIN leads l ON l.id = e.lead_id
@@ -68,7 +90,7 @@ module.exports = function mountInsights(app, ctx) {
     const since = new Date(Date.now() - months * 30.4 * 864e5).toISOString();
     const intake = db.prepare(`SELECT COALESCE(l.origin, 'Not set') AS origin, COUNT(DISTINCT l.id) AS leads, COUNT(DISTINCT e.lead_id) AS with_estimate
       FROM leads l LEFT JOIN estimates e ON e.lead_id = l.id WHERE l.created_at >= ? GROUP BY COALESCE(l.origin, 'Not set') ORDER BY leads DESC`).all(since);
-    res.json({ months, ...compute(since), intake,
+    res.json({ months, ...compute(since), intake, revenue_by_source: revenueBySource(since),
       note: 'Suggestions only. Nothing is changed automatically; prices, proposals and customers stay as they are until someone edits them.' });
   });
 };
