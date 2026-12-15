@@ -35,8 +35,11 @@ module.exports = function mountAdminExt(app, ctx) {
   app.delete('/api/admin/leads/:id', auth, (req, res) => {
     const lead = db.prepare('SELECT * FROM leads WHERE id=?').get(id(req));
     if (!lead) return res.status(404).json({ error: 'Not found' });
-    for (const f of JSON.parse(lead.files || '[]')) {
-      const p = path.join(uploadDir, path.basename(f.url || ''));
+    // A lead whose attachment list is damaged must still be deletable: skip the files it cannot read.
+    let files = [];
+    try { files = JSON.parse(lead.files || '[]'); } catch { files = []; }
+    for (const f of Array.isArray(files) ? files : []) {
+      const p = path.join(uploadDir, path.basename((f && f.url) || ''));
       try { if (p.startsWith(path.resolve(uploadDir)) && fs.existsSync(p)) fs.unlinkSync(p); } catch (e) { /* ignore */ }
     }
     db.prepare('DELETE FROM leads WHERE id=?').run(lead.id);

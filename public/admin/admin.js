@@ -1810,11 +1810,13 @@
       try { await api(`/api/admin/leads/${l.id}/follow-up`, { method: 'DELETE' }); toast('Follow-up cleared'); closeDrawer(); load(state.view); }
       catch (err) { toast(err.message, true); }
     };
-    $('#lDel').onclick = async () => {
+    // Only owners and managers can delete (the server enforces it too). Other roles do not see the button.
+    if (!['owner', 'manager'].includes(state.me && state.me.role)) { const d = $('#lDel'); if (d) d.remove(); }
+    $('#lDel') && ($('#lDel').onclick = async () => {
       if (!confirm(`Delete this lead from ${l.contact_name || 'this contact'}? Attachments are deleted too. This can’t be undone.`)) return;
       try { await api('/api/admin/leads/' + l.id, { method: 'DELETE' }); toast('Lead deleted'); closeDrawer(); load(state.view); }
-      catch (err) { toast(err.message, true); }
-    };
+      catch (err) { toast('Could not delete this lead: ' + (err.message || 'unknown error'), true); }
+    });
     markBounced();
   }
 
