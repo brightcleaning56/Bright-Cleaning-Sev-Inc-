@@ -271,6 +271,7 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
       if (callRow.callback_issue_id) { try { db.prepare('INSERT INTO issue_comments(issue_id,body,author,created_at) VALUES(?,?,?,?)').run(callRow.callback_issue_id, line, me(req), now); } catch { /* best effort */ } }
     }
     if (lead) { try { require('./leadlog').record(db, lead.id, 'text_out', status === 'Sent' ? 'Text sent: ' + body.slice(0, 120) : 'Text not sent: ' + error, me(req), body, now); } catch { /* history is best effort */ } }
+    if (lead && status === 'Sent') require('./leadlog').scheduleAfterOutreach(db, app, lead.id, 'Text sent: ' + body.slice(0, 100), me(req));
     logAction(req, 'texted ' + (cust ? 'customer' : lead ? 'lead' : 'number'), cust ? 'customer' : lead ? 'lead' : 'call', cust ? cust.id : lead ? lead.id : null, status === 'Sent' ? 'text sent' : 'text failed: ' + error);
     if (status === 'Failed') return res.status(502).json({ error });
     res.json({ ok: true, sid });

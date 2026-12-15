@@ -60,10 +60,18 @@ function markContacted(db, app, leadId, summary, actor) {
   if (!n) return;
   try { record(db, n, 'email_out', summary, actor || 'System'); }
   catch (e) { console.error('lead history not saved:', e.message); }
+  scheduleAfterOutreach(db, app, n, summary, actor);
+}
+
+// Sets the next follow-up for a lead after any outreach (email, text or call) when no follow-up date is set yet.
+// A date a person already chose is kept. Used by every outreach path so no send leaves a lead without a next step.
+function scheduleAfterOutreach(db, app, leadId, summary, actor) {
+  const n = Number(leadId);
+  if (!n) return;
   try {
-    const lead = db.prepare('SELECT id, follow_up_date, ai FROM leads WHERE id=?').get(n);
+    const lead = db.prepare('SELECT id, status, follow_up_date, ai FROM leads WHERE id=?').get(n);
     const touch = app && app.locals && app.locals.touchLead;
-    if (touch && lead && !lead.follow_up_date) {
+    if (touch && lead && !lead.follow_up_date && !['Won', 'Lost', 'Archived'].includes(lead.status)) {
       const plan = followUpPlan(db, lead, require('./bizdate').today());
       touch(n, plan.date, 'Follow up after: ' + String(summary).slice(0, 200), actor || 'System');
     }
@@ -187,4 +195,4 @@ function mount(app, { db, auth, roleOf, touchLead, logAction }) {
   });
 }
 
-module.exports = { mount, record, timeline, MEANINGFUL, advanceOnOutreach, markContacted, addBusinessDays, followUpPlan };
+module.exports = { mount, record, timeline, MEANINGFUL, advanceOnOutreach, markContacted, scheduleAfterOutreach, addBusinessDays, followUpPlan };

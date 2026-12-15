@@ -321,6 +321,7 @@ module.exports = function mountCRM(app, ctx) {
     catch (e) { return res.status(502).json({ error: 'Email could not be sent: ' + e.message }); }
     logAction(req, 'emailed', 'lead', l.id, `${toList.join(', ')}${ccList.length ? ' cc ' + ccList.join(', ') : ''}: ${subject}`);
     try { require('./leadlog').record(db, l.id, 'email_out', 'Email sent to ' + toList.join(', ') + (ccList.length ? ' (cc ' + ccList.join(', ') + ')' : '') + ': ' + subject, who(req) || 'admin', body, now()); } catch { /* history is best effort */ }
+    require('./leadlog').scheduleAfterOutreach(db, app, l.id, 'Email sent: ' + subject, who(req) || 'admin');
     res.json({ ok: true });
   });
   return { profile };
