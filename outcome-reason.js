@@ -29,7 +29,7 @@ function mount(app, { db, auth, handle }) {
     try { db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run(who, 'recorded outcome reason', 'estimate', id, reason + (note ? ': ' + note : ''), at); } catch { /* audit is best effort */ }
     res.json({ ok: true, status: est.status, reason, note: note || null });
   }));
-  app.get('/api/admin/sales/outcome-reasons', auth, (req, res) => res.json({ options: OUTCOME_REASONS }));
+  app.get('/api/admin/sales/outcome-reasons', auth, (req, res) => res.json({ options: OUTCOME_REASONS, angles: require('./leadlog').ANGLES }));
 }
 
 module.exports = mount;

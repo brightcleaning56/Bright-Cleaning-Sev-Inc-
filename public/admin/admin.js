@@ -6658,10 +6658,12 @@
     if (box.querySelector('#lEmailCompose')) box.querySelector('#lEmailCompose').onclick = () => openLeadEmail(id, addrs);
   }
   // Email a lead to one or more of its addresses, with optional CC. Nothing is sent until Send is pressed.
-  function openLeadEmail(id, addrs) {
+  async function openLeadEmail(id, addrs) {
+    let angles = []; try { angles = (await api('/api/admin/sales/outcome-reasons')).angles || []; } catch { /* no list: sent as not tagged */ }
     openDrawer({ title: 'Email this lead', sub: 'Tick every address to reach, then add CC if needed. Nothing is sent until you press Send.', body:
       '<div class="f wide"><label>To</label>' + addrs.map((a, i) => '<label style="display:block;font-weight:400"><input type="checkbox" class="leTo" value="' + esc(a) + '"' + (i === 0 ? ' checked' : '') + '> ' + esc(a) + '</label>').join('') + '</div>' +
       '<div class="f wide"><label for="leCc">CC (optional, separate with commas)</label><input id="leCc" placeholder="manager@example.com"></div>' +
+      '<div class="f wide"><label for="leAngle">Angle (how this email is written; used to compare replies)</label><select id="leAngle"><option value="">Not tagged</option>' + angles.map(a => '<option' + (a === 'Manual email' ? ' selected' : '') + '>' + esc(a) + '</option>').join('') + '</select></div>' +
       '<div class="f wide"><label for="leSub">Subject</label><input id="leSub"></div>' +
       '<div class="f wide"><label for="leBody">Message</label><textarea id="leBody" rows="8"></textarea></div>',
       footer: '<button class="btn ghost" data-close>Cancel</button><button class="btn" id="leSend">Send</button>' });
@@ -6671,7 +6673,7 @@
       if (!to.length) return toast('Choose at least one address.', true);
       if (!subject || body.length < 2) return toast('Add a subject and a message.', true);
       if (!confirm('Send this email to ' + to.join(', ') + (cc ? ' with CC to ' + cc : '') + ' now?')) return;
-      try { await api('/api/admin/leads/' + id + '/email', { method: 'POST', json: { to: to.join(','), cc, subject, body } }); closeDrawer(); toast('Sent'); loadComms({ lead_id: id }, 'leadComms', 'leadCommsSum'); loadLeadHistory(id); }
+      try { await api('/api/admin/leads/' + id + '/email', { method: 'POST', json: { to: to.join(','), cc, subject, body, angle: $('#leAngle').value || undefined } }); closeDrawer(); toast('Sent'); loadComms({ lead_id: id }, 'leadComms', 'leadCommsSum'); loadLeadHistory(id); }
       catch (e) { toast(e.message, true); }
     };
   }
