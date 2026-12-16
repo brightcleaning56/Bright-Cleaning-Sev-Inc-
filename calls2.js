@@ -878,7 +878,7 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
     } catch (e) { return res.status(500).json({ error: 'Could not set up the test lead: ' + e.message }); }
     try {
       const r = await fetch(`${api}/2010-04-01/Accounts/${acctSid()}/Calls.json`, { method: 'POST', headers: { Authorization: 'Basic ' + Buffer.from(acctSid() + ':' + token()).toString('base64'), 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({ To: to, From: twNumber(), Url: `${base()}/api/webhooks/twilio/outbound?lead=${leadId}`, MachineDetection: 'DetectMessageEnd', StatusCallback: `${base()}/api/webhooks/twilio/status`, StatusCallbackEvent: 'initiated ringing answered completed', Timeout: '25' }) });
+        body: new URLSearchParams({ To: to, From: twNumber(), Url: `${base()}/api/webhooks/twilio/outbound?lead=${leadId}`, StatusCallback: `${base()}/api/webhooks/twilio/status`, StatusCallbackEvent: 'initiated ringing answered completed', Timeout: '25' }) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) return res.status(502).json({ error: 'The call could not be placed: ' + (j.message || r.status) });
       // Record the call so it shows on the live panel while it rings and talks.
