@@ -76,7 +76,12 @@ module.exports = function mountCalls(app, ctx) {
   app.post('/api/webhooks/twilio/status', hook((req, res) => {
     const b = req.body || {}, sid = clean(b.CallSid, 64); if (!sid) return res.status(400).send('CallSid required');
     // Live status for the Calls screen; when the customer's call ends, the browser phone's leg in a monitored call ends too.
-    try { db.prepare('UPDATE calls SET live_status=? WHERE provider_sid=?').run(clean(b.CallStatus, 30), sid); if (String(b.CallStatus || '') === 'completed') endMonitorStaff(sid); } catch { /* */ }
+    try {
+      db.prepare('UPDATE calls SET live_status=? WHERE provider_sid=?').run(clean(b.CallStatus, 30), sid);
+      if (String(b.CallStatus || '') === 'completed') endMonitorStaff(sid);
+      // A call that ends while on hold (or after a takeover) must not stay on the live panel as "Takeover requested".
+      if (['completed', 'busy', 'failed', 'no-answer', 'canceled'].includes(String(b.CallStatus || ''))) db.prepare("UPDATE call_handoffs SET status='ended', updated_at=? WHERE call_sid=? AND status IN ('waiting','accepting','accepted')").run(now(), sid);
+    } catch { /* */ }
     const inbound = String(b.Direction || 'inbound').startsWith('inbound'), other = inbound ? b.From : b.To;
     const st = String(b.CallStatus || ''), outcome = st === 'completed' ? 'Answered' : ['no-answer', 'busy', 'canceled', 'failed'].includes(st) ? 'Missed' : null;
     if (!outcome) return res.type('text/xml').send('<Response/>');
@@ -425,7 +430,8 @@ module.exports = function mountCalls(app, ctx) {
     if (!monitorAllowed(req)) return res.status(403).json({ error: 'Only the owner or a manager can accept a takeover.' });
     const sid = clean(req.params.sid, 64), me = (req.user && req.user.email) || '';
     if (!softphone()) return res.status(400).json({ error: 'The browser phone is not set up, so there is nowhere to join the call. Check the phone setup.' });
-    const claim = db.prepare("UPDATE call_handoffs SET status='accepting', accepted_by=?, updated_at=? WHERE call_sid=? AND status='waiting'").run(me, now(), sid);
+    // A claim left in 'accepting' for over a minute (for example after a crash) can be taken again.
+    const claim = db.prepare("UPDATE call_handoffs SET status='accepting', accepted_by=?, updated_at=? WHERE call_sid=? AND (status='waiting' OR (status='accepting' AND updated_at < ?))").run(me, now(), sid, new Date(Date.now() - 60000).toISOString());
     if (!claim.changes) return res.status(409).json({ error: 'This caller is no longer waiting: someone else took it, or the hold timed out.' });
     const room = monitorRoom(sid);
     try {
