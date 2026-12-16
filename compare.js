@@ -21,7 +21,8 @@ function existingFigures(db, from, to) {
     const refs = db.prepare('SELECT id FROM project_costs WHERE cost_date BETWEEN ? AND ?').all(from, to).map(r => 'burden:project-cost:' + r.id);
     burden = Object.values(require('./job-cost').burdenNetByRef(db, refs)).reduce((s, v) => s + v, 0);
   }
-  return { invoiced, collected: r2(collected), costs: r2(Number(costs) + Number(unposted) + burden) };
+  // Approved time not on a project is unassigned payroll: the ledger books it as an operating expense (6100), not as job cost, so it is left out here.
+  return { invoiced, collected: r2(collected), costs: r2(Number(costs) + burden) };
 }
 
 function ledgerFigures(db, from, to) {
@@ -42,7 +43,7 @@ function compare(db, { from, to }) {
   const rows = [
     row('Invoiced (revenue)', ex.invoiced, lg.invoiced, 'Existing counts invoice amounts by issue day, excluding tax. The ledger posts the same amounts, except voided and tax-bearing invoices, which the ledger books to tax payable.'),
     row('Collected', ex.collected, lg.collected, 'Existing uses the paid amount stored on each invoice. The ledger uses payment entries. They differ when a payment was recorded but the invoice paid amount was not updated, or when a payment is not yet on the ledger.'),
-    row('Costs', ex.costs, lg.costs, 'Existing counts project costs by cost date plus approved time not on a project. The ledger counts job costs (5xxx). Unassigned payroll (6100) and vendor bills (6000) are operating expenses on the ledger, so they are not in this line; burden appears only when the owner sets a rate.'),
+    row('Costs', ex.costs, lg.costs, 'Existing counts project costs by cost date plus the labor burden posted on them. The ledger counts job costs (5xxx). Approved time not on a job (6100) and vendor bills (6000) are operating expenses on the ledger, so they are not in this line.'),
   ];
   return { from, to, rows,
     not_in_existing_reports: [
