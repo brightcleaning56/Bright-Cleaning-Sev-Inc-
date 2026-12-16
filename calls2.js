@@ -320,7 +320,9 @@ module.exports = function mountCalls(app, ctx) {
   // A supervisor is "online" for AI handoffs only when BOTH hold: they switched "available" on, and their browser phone
   // sent a heartbeat in the last 90 seconds. Without a supervisor online, the AI books a callback instead of transferring.
   db.exec(`CREATE TABLE IF NOT EXISTS supervisor_presence(email TEXT PRIMARY KEY, available INTEGER NOT NULL DEFAULT 0, phone_seen_ms INTEGER NOT NULL DEFAULT 0)`);
-  const PHONE_FRESH_MS = 90000;
+  // The browser phone sends a heartbeat every 30s. Background tabs are throttled by the browser (about once a minute), so a 90s window
+  // read a working phone as off. 180s tolerates that; a phone that has really gone is still reported off within 3 minutes.
+  const PHONE_FRESH_MS = 180000;
   // A listen or takeover rings the supervisor's browser phone: refuse when that phone is not connected, instead of ringing nobody.
   const phoneConnected = email => { const r = db.prepare('SELECT phone_seen_ms FROM supervisor_presence WHERE email=?').get(email); return !!(r && r.phone_seen_ms > Date.now() - PHONE_FRESH_MS); };
   const supervisorOnline = () => db.prepare('SELECT email FROM supervisor_presence WHERE available=1 AND phone_seen_ms>?').all(Date.now() - PHONE_FRESH_MS).some(r => ['owner', 'manager'].includes(roleOfEmail(r.email)));
