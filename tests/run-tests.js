@@ -6112,6 +6112,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
       udb.prepare("INSERT INTO calls(provider_sid, direction, phone, source, purpose, created_at, live_status) VALUES('CAhand1','Inbound','+15155550170','Twilio','Other',?,'in-progress')").run(new Date().toISOString());
       const routes = {}, app = { locals: {}, use() {}, get: (p, ...f) => { routes['GET ' + p] = f[f.length - 1]; }, post: (p, ...f) => { routes['POST ' + p] = f[f.length - 1]; }, put() {}, patch() {}, delete(p, ...f) { routes['DELETE ' + p] = f[f.length - 1]; } };
       require('../calls2')(app, { db: udb, auth: (q, s, n) => n(), logAction: () => {}, clean: (v, n) => String(v == null ? '' : v).slice(0, n || 10000) });
+      udb.prepare("INSERT INTO supervisor_presence(email, available, phone_seen_ms) VALUES('owner@t.test',1,?),('mgr@t.test',1,?) ON CONFLICT(email) DO UPDATE SET phone_seen_ms=excluded.phone_seen_ms").run(Date.now(), Date.now());
       // The AI put the caller on hold: a waiting handoff row exists.
       udb.prepare("INSERT INTO call_handoffs(call_sid, status, reason, requested_at, updated_at) VALUES('CAhand1','waiting','Caller asked for a manager',?,?)").run(new Date().toISOString(), new Date().toISOString());
       global.fetch = async (url, opts) => {
@@ -6296,6 +6297,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
       };
       const call = async (key, email, sid) => { let st = 200, out = null; const res = { status(c) { st = c; return this; }, json(o) { out = o; return this; } }; await routes[key]({ user: { email }, params: { sid }, body: {} }, res); return { status: st, body: out }; };
       // Owner's browser phone is quiet (stale), so the manager may take the listen over.
+      udb.prepare("INSERT INTO supervisor_presence(email, available, phone_seen_ms) VALUES('mgr@t.test',1,?) ON CONFLICT(email) DO UPDATE SET phone_seen_ms=excluded.phone_seen_ms").run(Date.now());
       const takeover = await call('POST /api/admin/calls/live/:sid/listen', 'mgr@t.test', 'CAlock1');
       const oldLegEnded = twCalls.some(c => /Calls\/CAstaffOld\.json$/.test(c.url) && /Status=completed/.test(c.body));
       const holder = udb.prepare("SELECT by_user, state FROM call_monitor WHERE provider_sid='CAlock1'").get();
@@ -6331,6 +6333,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
       udb.prepare("INSERT INTO calls(provider_sid, direction, phone, source, purpose, created_at, live_status) VALUES('CAmon1','Outbound','+15155550161','Automatic callback','Other',?,'in-progress')").run(new Date().toISOString());
       const routes = {}, app = { locals: {}, use() {}, patch: (p, ...f) => { routes['PATCH ' + p] = f[f.length - 1]; }, delete: (p, ...f) => { routes['DELETE ' + p] = f[f.length - 1]; }, get: (p, ...f) => { routes['GET ' + p] = f[f.length - 1]; }, post: (p, ...f) => { routes['POST ' + p] = f[f.length - 1]; }, put: (p, ...f) => { routes['PUT ' + p] = f[f.length - 1]; } };
       require('../calls2')(app, { db: udb, auth: (q, s, n) => n(), logAction: () => {}, clean: (v, n) => String(v == null ? '' : v).slice(0, n || 10000) });
+      udb.prepare("INSERT INTO supervisor_presence(email, available, phone_seen_ms) VALUES('owner@t.test',1,?) ON CONFLICT(email) DO UPDATE SET phone_seen_ms=excluded.phone_seen_ms").run(Date.now());
       udb.prepare("INSERT INTO ai_call_sessions(call_sid, caller, reason, started_at, status) VALUES('CAmon1','+15155550161','outbound callback',?,'active')").run(new Date().toISOString());
       global.fetch = async (url, opts) => {
         const u = String(url), method = (opts && opts.method) || 'GET';
