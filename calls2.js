@@ -324,7 +324,7 @@ module.exports = function mountCalls(app, ctx) {
     db.prepare("UPDATE call_monitor SET state='ended', updated_at=? WHERE provider_sid=?").run(now(), sid);
     if (m.staff_call_sid) twPost(`Calls/${m.staff_call_sid}.json`, { Status: 'completed' }).catch(e => console.error('monitor: could not end the browser leg:', e.message));
   }
-  app.get('/api/admin/calls/live', auth, (req, res) => {
+  app.get('/api/admin/calls/live', auth, async (req, res) => {
     if (!monitorAllowed(req)) return res.status(403).json({ error: 'Only the owner or a manager can see live calls.' });
     const rows = db.prepare(`SELECT c.id, c.provider_sid, c.phone, c.contact_name, c.company, c.source, c.purpose, c.live_status, c.created_at,
         m.state AS monitor_state, s.transferred, s.status AS ai_status, s.reason
@@ -332,6 +332,14 @@ module.exports = function mountCalls(app, ctx) {
       WHERE c.provider_sid IS NOT NULL AND c.source IN ('Automatic callback','Vendor outreach','Click-to-call','Browser','Test call') AND c.created_at >= ?
         AND (c.live_status IS NULL OR c.live_status IN ('queued','initiated','ringing','in-progress'))
       ORDER BY c.id DESC LIMIT 20`).all(new Date(Date.now() - 60 * 60 * 1000).toISOString());
+    // Callbacks from Twilio can be missed, so the panel also asks Twilio directly for each open call's status.
+    await Promise.all(rows.map(async r => {
+      if (!r.provider_sid || !token() || !acctSid()) return;
+      try {
+        const j = await twGet(`Calls/${encodeURIComponent(r.provider_sid)}.json`);
+        if (j && j.status) { r.live_status = String(j.status).slice(0, 30); db.prepare('UPDATE calls SET live_status=? WHERE provider_sid=?').run(r.live_status, r.provider_sid); }
+      } catch { /* keep what we have */ }
+    }));
     const modeOf = r => r.monitor_state === 'listening' ? 'Listening' : r.monitor_state === 'live' ? 'With you' : r.monitor_state === 'ai' ? 'Back with AI' : r.transferred ? 'With a person' : r.ai_status === 'fallback' ? 'AI could not answer' : r.reason ? 'AI talking' : 'Connecting';
     res.json({ calls: rows.map(r => ({ ...r, mode: modeOf(r) })) });
   });
