@@ -869,9 +869,16 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
     if (!to) return res.status(400).json({ error: 'Enter a US phone number with area code.' });
     if (!token() || !acctSid() || !twNumber()) return res.status(503).json({ error: 'The phone provider is not connected.' });
     const api = (process.env.TWILIO_API_BASE || 'https://api.twilio.com').replace(/\/$/, '');
+    // The test runs the real AI conversation, so it needs a lead to hang the call on: a test lead of kind 'vendor' for this number.
+    if (!aiReady() || !obGet().ai_conversation) return res.status(409).json({ error: 'The AI is off or has no key, so a test would not run the AI. Turn on the AI conversation and check the AI key first.' });
+    let leadId;
+    try {
+      const existing = db.prepare("SELECT id FROM leads WHERE kind='vendor' AND company='Owner test call (TEST)' AND phone=?").get(to);
+      leadId = existing ? existing.id : db.prepare("INSERT INTO leads(kind,company,contact_name,phone,status,created_at,updated_at,origin) VALUES('vendor','Owner test call (TEST)','Owner test',?,'New',?,?,'owner-test')").run(to, now(), now()).lastInsertRowid;
+    } catch (e) { return res.status(500).json({ error: 'Could not set up the test lead: ' + e.message }); }
     try {
       const r = await fetch(`${api}/2010-04-01/Accounts/${acctSid()}/Calls.json`, { method: 'POST', headers: { Authorization: 'Basic ' + Buffer.from(acctSid() + ':' + token()).toString('base64'), 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({ To: to, From: twNumber(), Url: `${base()}/api/webhooks/twilio/outbound?test=1`, StatusCallback: `${base()}/api/webhooks/twilio/status`, StatusCallbackEvent: 'initiated ringing answered completed', Timeout: '25' }) });
+        body: new URLSearchParams({ To: to, From: twNumber(), Url: `${base()}/api/webhooks/twilio/outbound?lead=${leadId}`, MachineDetection: 'DetectMessageEnd', StatusCallback: `${base()}/api/webhooks/twilio/status`, StatusCallbackEvent: 'initiated ringing answered completed', Timeout: '25' }) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) return res.status(502).json({ error: 'The call could not be placed: ' + (j.message || r.status) });
       // Record the call so it shows on the live panel while it rings and talks.
