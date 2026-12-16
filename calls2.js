@@ -762,7 +762,7 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
     const sentToday = (db.prepare("SELECT COUNT(*) n FROM audit_log WHERE action='vendor call placed' AND created_at>=?").get(startOfToday()) || {}).n || 0;
     const remaining = Math.max(0, s.vendor_daily_limit - sentToday);
     if (!remaining) return { skipped: 'daily limit reached' };
-    const leads = db.prepare("SELECT id, phone FROM leads WHERE kind='vendor' AND COALESCE(origin,'')<>'owner-test' AND phone IS NOT NULL AND phone<>'' AND COALESCE(stage,'') NOT IN ('done','converted') AND (last_callback_at IS NULL OR last_callback_at<?) AND COALESCE(callback_calls,0)<? ORDER BY id LIMIT ?").all(startOfToday(), s.vendor_max_attempts, remaining);
+    const leads = db.prepare("SELECT id, phone FROM leads WHERE kind='vendor' AND phone IS NOT NULL AND phone<>'' AND COALESCE(stage,'') NOT IN ('done','converted') AND (last_callback_at IS NULL OR last_callback_at<?) AND COALESCE(callback_calls,0)<? ORDER BY id LIMIT ?").all(startOfToday(), s.vendor_max_attempts, remaining);
     const api = (process.env.TWILIO_API_BASE || 'https://api.twilio.com').replace(/\/$/, ''), placed = [];
     for (const l of leads) {
       const to = e164(l.phone); if (!to) continue;
@@ -894,7 +894,7 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
     let leadId;
     try {
       const existing = db.prepare("SELECT id FROM leads WHERE kind='vendor' AND company='Owner test call (TEST)' AND phone=?").get(to);
-      leadId = existing ? existing.id : db.prepare("INSERT INTO leads(kind,company,contact_name,phone,status,created_at,updated_at,origin) VALUES('vendor','Owner test call (TEST)','Owner test',?,'New',?,?,'owner-test')").run(to, now(), now()).lastInsertRowid;
+      leadId = existing ? existing.id : db.prepare("INSERT INTO leads(kind,company,contact_name,phone,status,stage,created_at,updated_at,origin) VALUES('vendor','Owner test call (TEST)','Owner test',?,'New','done',?,?,'owner-test')").run(to, now(), now()).lastInsertRowid;
     } catch (e) { return res.status(500).json({ error: 'Could not set up the test lead: ' + e.message }); }
     try {
       const r = await fetch(`${api}/2010-04-01/Accounts/${acctSid()}/Calls.json`, { method: 'POST', headers: { Authorization: 'Basic ' + Buffer.from(acctSid() + ':' + token()).toString('base64'), 'Content-Type': 'application/x-www-form-urlencoded' },
