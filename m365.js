@@ -7,7 +7,10 @@ module.exports = function mountM365(app, ctx) {
   db.exec(`CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
     CREATE TABLE IF NOT EXISTS inbox_messages(id INTEGER PRIMARY KEY AUTOINCREMENT, graph_id TEXT UNIQUE NOT NULL, from_addr TEXT, from_name TEXT, subject TEXT, preview TEXT,
       received_at TEXT, conversation_id TEXT, web_link TEXT, lead_id INTEGER, customer_id INTEGER, created_at TEXT NOT NULL);
-    CREATE INDEX IF NOT EXISTS inbox_from ON inbox_messages(from_addr); CREATE INDEX IF NOT EXISTS inbox_recv ON inbox_messages(received_at);`);
+    CREATE INDEX IF NOT EXISTS inbox_from ON inbox_messages(from_addr); CREATE INDEX IF NOT EXISTS inbox_recv ON inbox_messages(received_at);
+    CREATE TABLE IF NOT EXISTS sent_messages(id INTEGER PRIMARY KEY AUTOINCREMENT, graph_id TEXT UNIQUE NOT NULL, to_addr TEXT, to_name TEXT, subject TEXT, preview TEXT,
+      sent_at TEXT, conversation_id TEXT, lead_id INTEGER, customer_id INTEGER, created_at TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS sent_to ON sent_messages(to_addr); CREATE INDEX IF NOT EXISTS sent_at ON sent_messages(sent_at);`);
   const cfg = () => ({ id: process.env.MS365_CLIENT_ID || '', secret: process.env.MS365_CLIENT_SECRET || '', tenant: process.env.MS365_TENANT_ID || 'organizations',
     login: (process.env.MS365_LOGIN_BASE || 'https://login.microsoftonline.com').replace(/\/$/, ''), graph: (process.env.MS365_GRAPH_BASE || 'https://graph.microsoft.com').replace(/\/$/, '') });
   const configured = () => !!(cfg().id && cfg().secret);
@@ -43,6 +46,24 @@ module.exports = function mountM365(app, ctx) {
     if (!cu) { try { cu = db.prepare('SELECT customer_id id FROM customer_contacts WHERE lower(email)=? LIMIT 1').get(a); } catch { /* table may not exist */ } }
     return { lead_id: lead ? lead.id : null, customer_id: cu ? cu.id : null };
   }
+  // The owner's sent mail, read-only (Mail.Read). Copied so the system can see how the owner writes first emails and follow-ups, and how long they wait.
+  // Only the first 180 days on the first run; each later run starts where the last one ended. Preview text only, not full bodies.
+  async function syncSent() {
+    const since = getS('m365_sent_since') || new Date(Date.now() - 180 * 864e5).toISOString();
+    let path = `/v1.0/me/mailFolders/sentitems/messages?$top=100&$orderby=sentDateTime asc&$select=id,subject,toRecipients,sentDateTime,bodyPreview,conversationId&$filter=sentDateTime ge ${since}`;
+    let last = since, pages = 0;
+    while (path && pages < 30) {
+      const j = await graph(path); pages++;
+      for (const m of j.value || []) {
+        const to = (m.toRecipients && m.toRecipients[0] && m.toRecipients[0].emailAddress) || {}, mm = match(to.address);
+        db.prepare('INSERT OR IGNORE INTO sent_messages(graph_id,to_addr,to_name,subject,preview,sent_at,conversation_id,lead_id,customer_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
+          .run(String(m.id).slice(0, 300), String(to.address || '').toLowerCase().slice(0, 254), String(to.name || '').slice(0, 150), String(m.subject || '').slice(0, 300), String(m.bodyPreview || '').slice(0, 1000), m.sentDateTime, m.conversationId || null, mm.lead_id, mm.customer_id, now());
+        if (m.sentDateTime > last) last = m.sentDateTime;
+      }
+      path = j['@odata.nextLink'] ? j['@odata.nextLink'].replace(cfg().graph, '') : null;
+    }
+    setS('m365_sent_since', last);
+  }
   let syncing = false;
   let replyChain = Promise.resolve(); // automatic customer replies run one after another
   let draftChain = Promise.resolve(); // reply drafts for the owner also run one at a time
@@ -73,6 +94,7 @@ module.exports = function mountM365(app, ctx) {
         if (m.receivedDateTime > last) last = m.receivedDateTime;
       }
       setS('m365_last_received', last); setS('m365_last_sync', now()); setS('m365_last_error', '');
+      try { await syncSent(); } catch (e) { console.error('sent mail sync failed', e.message); }
       return { added };
     } catch (e) { setS('m365_last_error', String(e.message).slice(0, 300)); if (ctx.monitoring && ctx.monitoring.recordError) ctx.monitoring.recordError('m365', { message: e.message }); return { error: e.message }; }
     finally { syncing = false; }
@@ -109,6 +131,25 @@ module.exports = function mountM365(app, ctx) {
   app.post('/api/admin/m365/disconnect', auth, (req, res) => {
     if (roleOf(req) !== 'owner') return res.status(403).json({ error: 'Only the owner can disconnect the company inbox.' });
     db.prepare("DELETE FROM settings WHERE key IN ('m365_token')").run(); logAction(req, 'disconnected Outlook inbox', 'settings', 0, ''); res.json({ ok: true });
+  });
+  // What the owner's sent mail shows about follow-ups: how many people were written to again, how long the owner waited, and whether they replied.
+  app.get('/api/admin/sent-mail/summary', auth, (req, res) => {
+    const rows = db.prepare('SELECT to_addr, subject, preview, sent_at FROM sent_messages ORDER BY sent_at ASC').all();
+    const byTo = new Map();
+    for (const r of rows) { if (!byTo.has(r.to_addr)) byTo.set(r.to_addr, []); byTo.get(r.to_addr).push(r); }
+    const replyStmt = db.prepare('SELECT received_at FROM inbox_messages WHERE lower(from_addr)=? ORDER BY received_at ASC');
+    let followedUp = 0, replied = 0; const gaps = [], examples = [];
+    for (const [addr, list] of byTo) {
+      const first = list[0].sent_at;
+      if (replyStmt.all(addr).some(x => x.received_at > first)) replied++;
+      if (list.length < 2) continue;
+      followedUp++;
+      for (let i = 1; i < list.length; i++) gaps.push(Math.round((Date.parse(list[i].sent_at) - Date.parse(list[i - 1].sent_at)) / 864e5 * 10) / 10);
+      if (examples.length < 10) examples.push({ to: addr, sent_on: list.map(x => x.sent_at.slice(0, 10)), subjects: list.map(x => x.subject), previews: list.slice(1).map(x => String(x.preview || '').slice(0, 200)) });
+    }
+    const sorted = [...gaps].sort((a, b) => a - b), median = sorted.length ? sorted[Math.floor(sorted.length / 2)] : null;
+    res.json({ messages_sent: rows.length, people_written_to: byTo.size, people_written_to_more_than_once: followedUp, people_who_replied: replied, median_days_between_messages: median, gap_days: gaps, examples,
+      last_sent_sync: getS('m365_sent_since') });
   });
   app.get('/api/admin/inbox', auth, (req, res) => {
     const w = [], a = []; for (const k of ['lead_id', 'customer_id']) if (req.query[k]) { w.push(`${k}=?`); a.push(Number(req.query[k])); }
