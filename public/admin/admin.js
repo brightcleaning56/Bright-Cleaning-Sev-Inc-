@@ -103,6 +103,13 @@
     // Keep the colour honest: the browser phone may connect or drop after the page loads.
     setInterval(() => { api('/api/admin/supervisor/status').then(s => { cur = s; paint(s); }).catch(() => {}); }, 10000);
   }
+  // True when this incoming call is one of our own monitor legs (a listen or takeover started from the Calls screen).
+  async function monitorLegCall(call) {
+    const p = call.parameters || {};
+    const ids = [p.CallSid, p.ParentCallSid].filter(Boolean);
+    if (!ids.length) return false;
+    try { const r = await api('/api/admin/supervisor/monitor-legs'); return (r.sids || []).some(s => ids.includes(s)); } catch { return false; }
+  }
   async function initPhone() {
     if (phoneStarted) return; // started once per page: the session check and the timer may both call this
     phoneStarted = true;
@@ -115,7 +122,9 @@
       const t = await api('/api/admin/voice/token');
       device = new window.Twilio.Device(t.token, { codecPreferences: ['opus', 'pcmu'], closeProtection: 'A call is in progress. Leave anyway?' });
       device.on('tokenWillExpire', async () => { try { device.updateToken((await api('/api/admin/voice/token')).token); } catch { /* retried next time */ } });
-      device.on('incoming', call => {
+      device.on('incoming', async call => {
+        // Our own listen or takeover legs are answered at once: the supervisor asked to hear the call, so nothing waits on a click.
+        if (await monitorLegCall(call)) { call.accept(); wireCall(call, 'Monitoring call'); return; }
         const from = call.parameters && call.parameters.From;
         showPanel(`<b>📞 Incoming call</b><div style="margin:4px 0 10px">${esc(fmtNum(from))}<div class="muted" id="phWho"></div></div><button class="btn small" id="phAns">Answer</button> <button class="btn small ghost" id="phDec">Decline</button>`);
         api('/api/admin/customers').then(r => { const d = String(from || '').replace(/\D/g, '').slice(-10), m = (r.customers || []).filter(c => String(c.phone || '').replace(/\D/g, '').slice(-10) === d); const w = document.getElementById('phWho'); if (w && m.length === 1) w.textContent = m[0].company || m[0].name; }).catch(() => {});

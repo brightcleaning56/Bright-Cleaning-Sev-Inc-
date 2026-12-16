@@ -477,6 +477,7 @@ module.exports = function mountCalls(app, ctx) {
     try {
       // Place the browser leg first: if it fails, the customer's call is not touched.
       const staff = await twPost('Calls.json', { To: 'client:office', From: twNumber(), Url: `${base()}/api/webhooks/twilio/monitor/staff?room=${room}&muted=1`, Method: 'POST' });
+      db.prepare("UPDATE call_monitor SET staff_call_sid=?, updated_at=? WHERE provider_sid=? AND state='starting'").run(staff.sid || null, now(), sid);
       try { await twPost(`Calls/${sid}.json`, { Url: `${base()}/api/webhooks/twilio/monitor/customer?room=${room}`, Method: 'POST' }); }
       catch (e) { await twPost(`Calls/${staff.sid}.json`, { Status: 'completed' }).catch(() => {}); throw e; }
       db.prepare("UPDATE call_monitor SET state='listening', staff_call_sid=?, updated_at=? WHERE provider_sid=?").run(staff.sid || null, now(), sid);
@@ -499,6 +500,8 @@ module.exports = function mountCalls(app, ctx) {
     const room = monitorRoom(sid);
     try {
       const staff = await twPost('Calls.json', { To: 'client:office', From: twNumber(), Url: `${base()}/api/webhooks/twilio/monitor/staff?room=${room}&muted=0`, Method: 'POST' });
+      // Record the browser leg now, so the phone can recognise it when it rings (it is answered without a click).
+      db.prepare("INSERT INTO call_monitor(provider_sid, room, staff_call_sid, state, by_user, updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(provider_sid) DO UPDATE SET room=excluded.room, staff_call_sid=excluded.staff_call_sid, state=excluded.state, by_user=excluded.by_user, updated_at=excluded.updated_at").run(sid, room, staff.sid || null, 'starting', me, now());
       try { await twPost(`Calls/${sid}.json`, { Url: `${base()}/api/webhooks/twilio/monitor/customer?room=${room}`, Method: 'POST' }); }
       catch (e) { await twPost(`Calls/${staff.sid}.json`, { Status: 'completed' }).catch(() => {}); throw e; }
       db.prepare("INSERT INTO call_monitor(provider_sid, room, staff_call_sid, state, by_user, updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(provider_sid) DO UPDATE SET room=excluded.room, staff_call_sid=excluded.staff_call_sid, state=excluded.state, by_user=excluded.by_user, updated_at=excluded.updated_at")
@@ -509,9 +512,17 @@ module.exports = function mountCalls(app, ctx) {
       res.json({ ok: true, state: 'live' });
     } catch (e) {
       // Could not join: the caller is still on hold, so it can be accepted again.
+      db.prepare("UPDATE call_monitor SET state='ended', updated_at=? WHERE provider_sid=? AND state='starting'").run(now(), sid);
       db.prepare("UPDATE call_handoffs SET status='waiting', accepted_by=NULL, updated_at=? WHERE call_sid=? AND status='accepting'").run(now(), sid);
       res.status(502).json({ error: 'Could not join the call: ' + e.message });
     }
+  });
+  // The browser phone asks which incoming calls are its own listen or takeover legs, so it can answer them without a click.
+  app.get('/api/admin/supervisor/monitor-legs', auth, (req, res) => {
+    if (!monitorAllowed(req)) return res.json({ sids: [] });
+    const me = (req.user && req.user.email) || '';
+    const rows = db.prepare("SELECT staff_call_sid FROM call_monitor WHERE by_user=? AND state IN ('starting','listening','live') AND staff_call_sid IS NOT NULL AND staff_call_sid<>''").all(me);
+    res.json({ sids: rows.map(r => r.staff_call_sid) });
   });
   app.post('/api/admin/calls/live/:sid/take-over', auth, async (req, res) => {
     if (!monitorAllowed(req)) return res.status(403).json({ error: 'Only the owner or a manager can take over a call.' });

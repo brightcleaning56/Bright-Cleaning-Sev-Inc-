@@ -6234,6 +6234,36 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     }
     return 'listen refused on hold; join waits; whisper refused while live and accepted after a hand-back';
   });
+  await check('Calls', 'Listen legs ring in by themselves: the owner sees only their own live legs; a manager sees theirs; ended legs are not listed', async () => {
+    const keys = ['TWILIO_AUTH_TOKEN', 'DISABLE_SCHEDULER', 'PUBLIC_BASE_URL', 'ADMIN_EMAIL'];
+    const savedEnv = Object.fromEntries(keys.map(k => [k, process.env[k]]));
+    const udb = new Database(':memory:');
+    try {
+      Object.assign(process.env, { TWILIO_AUTH_TOKEN: 'tw-unit-token', DISABLE_SCHEDULER: '1', PUBLIC_BASE_URL: 'https://brightclean.net', ADMIN_EMAIL: 'owner@t.test' });
+      udb.exec(`CREATE TABLE leads(id INTEGER PRIMARY KEY AUTOINCREMENT, phone TEXT, stage TEXT, status TEXT, kind TEXT, callback_requested INTEGER NOT NULL DEFAULT 0, follow_up_date TEXT, last_callback_at TEXT, callback_calls INTEGER DEFAULT 0, created_at TEXT, updated_at TEXT);
+        CREATE TABLE customers(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, company TEXT, email TEXT, phone TEXT);
+        CREATE TABLE calls(id INTEGER PRIMARY KEY AUTOINCREMENT, provider_sid TEXT, transcript TEXT, direction TEXT, created_at TEXT, phone TEXT, contact_name TEXT, company TEXT, customer_id INTEGER, lead_id INTEGER, outcome TEXT, purpose TEXT, summary TEXT, follow_up_date TEXT, created_by TEXT, duration_s INTEGER, source TEXT, handling TEXT, live_status TEXT);
+        CREATE TABLE audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT, action TEXT, entity TEXT, entity_id INTEGER, details TEXT, created_at TEXT);
+        CREATE TABLE admin_users(id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT, role TEXT);`);
+      const routes = {}, app = { locals: {}, use() {}, get: (p, ...f) => { routes['GET ' + p] = f[f.length - 1]; }, post: (p, ...f) => { routes['POST ' + p] = f[f.length - 1]; }, put() {}, patch() {}, delete() {} };
+      require('../calls2')(app, { db: udb, auth: (q, s, n) => n(), logAction: () => {}, clean: (v, n) => String(v == null ? '' : v).slice(0, n || 10000) });
+      udb.prepare("INSERT INTO admin_users(email, role) VALUES('mgr@t.test','manager')").run();
+      const now = new Date().toISOString();
+      udb.prepare("INSERT INTO call_monitor(provider_sid, room, staff_call_sid, state, by_user, updated_at) VALUES('CAlegA','room-a','CAlegStaffA','listening','owner@t.test',?), ('CAlegB','room-b','CAlegStaffB','ended','owner@t.test',?), ('CAlegC','room-c','CAlegStaffC','live','mgr@t.test',?)").run(now, now, now);
+      const get = async user => { const out = { statusCode: 200, body: null, status(c) { this.statusCode = c; return this; }, json(x) { this.body = x; return this; } }; await routes['GET /api/admin/supervisor/monitor-legs']({ user, params: {}, query: {}, body: {} }, out); return out.body; };
+      const ownerLegs = await get({ email: 'owner@t.test' });
+      const mgrLegs = await get({ email: 'mgr@t.test' });
+      const other = await get({ email: 'staff@t.test' });
+      const okOwner = JSON.stringify(ownerLegs.sids) === JSON.stringify(['CAlegStaffA']);
+      const okMgr = JSON.stringify(mgrLegs.sids) === JSON.stringify(['CAlegStaffC']);
+      const okOther = Array.isArray(other.sids) && other.sids.length === 0;
+      assert(okOwner && okMgr && okOther, 'owner ' + JSON.stringify(ownerLegs) + ' manager ' + JSON.stringify(mgrLegs) + ' other ' + JSON.stringify(other));
+    } finally {
+      udb.close();
+      for (const k of keys) { if (savedEnv[k] === undefined) delete process.env[k]; else process.env[k] = savedEnv[k]; }
+    }
+    return 'owner sees own live leg only; manager sees theirs; outsiders see none';
+  });
   await check('Calls', 'Live call monitor: a listener whose browser phone went quiet is released for the next manager; a fresh listener still blocks', async () => {
     const keys = ['TWILIO_AUTH_TOKEN', 'TWILIO_ACCOUNT_SID', 'TWILIO_NUMBER', 'DISABLE_SCHEDULER', 'PUBLIC_BASE_URL', 'TWILIO_API_KEY', 'TWILIO_API_SECRET', 'ADMIN_EMAIL'];
     const savedEnv = Object.fromEntries(keys.map(k => [k, process.env[k]]));
