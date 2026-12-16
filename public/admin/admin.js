@@ -5264,7 +5264,7 @@
         <div class="st"><span>Hot leads (score 70+)</span><b>${x.hot_leads.length}</b><small>${x.hot_leads.slice(0, 2).map(h => esc(h.company || h.contact_name || '')).join(', ')}</small></div>`; el.querySelectorAll('[data-go-settings]').forEach(b => b.onclick = () => { location.hash = '#settings'; }); }).catch(() => {});
   }
   // Live calls the system is placing: see them, listen in, take over, hand back to the AI, or end. Owner and manager only.
-  let callsPanelTimer = null;
+  let callsPanelTimer = null, callsPanelBusy = false;
   const LIVE_ACTIONS = { listen: 'Listen', 'take-over': 'Take over', 'hand-back': 'Hand back to AI', end: 'End call' };
   function liveButtons(c) {
     const b = (act, label, cls) => `<button type="button" class="btn small${cls ? ' ' + cls : ''}" data-live="${act}" data-sid="${esc(c.provider_sid)}">${esc(label)}</button>`;
@@ -5275,8 +5275,12 @@
     const host = document.getElementById('callsKpis'); if (!host) return;
     let el = document.getElementById('liveCalls');
     if (!el) { el = document.createElement('div'); el.id = 'liveCalls'; el.className = 'card'; el.style.margin = '6px 0 10px'; el.hidden = true; host.parentNode.insertBefore(el, host); el.onclick = async e => { const btn = e.target.closest('[data-live]'); if (!btn) return; const act = btn.dataset.live; if (act === 'end' && !confirm('End this call for both the customer and your phone?')) return; btn.disabled = true; try { await api('/api/admin/calls/live/' + encodeURIComponent(btn.dataset.sid) + '/' + act, { method: 'POST', json: {} }); toast(LIVE_ACTIONS[act] + ': done'); } catch (err) { toast(err.message || 'Could not do that'); } refreshLiveCalls(); }; }
+    if (callsPanelBusy) return;
+    callsPanelBusy = true;
     let list = [];
-    try { list = (await api('/api/admin/calls/live')).calls || []; } catch { el.hidden = true; return; }
+    try { list = (await api('/api/admin/calls/live')).calls || []; }
+    catch { el.hidden = true; clearInterval(callsPanelTimer); callsPanelTimer = null; return; }
+    finally { callsPanelBusy = false; }
     el.hidden = !list.length;
     if (!list.length) return;
     el.innerHTML = `<h4 style="margin:0 0 6px">Live calls the system is placing</h4><table class="tbl"><thead><tr><th>Who</th><th>Number</th><th>Line</th><th>Mode</th><th></th></tr></thead><tbody>${list.map(c => `<tr><td>${esc(c.company || c.contact_name || 'Lead')}</td><td>${esc(c.phone || '')}</td><td>${esc(c.live_status || 'connecting')}</td><td><b>${esc(c.mode)}</b></td><td>${liveButtons(c)}</td></tr>`).join('')}</tbody></table><small class="muted">Listen joins you to the call muted. Take over lets you speak to the customer. Hand back sends them to the AI.</small>`;

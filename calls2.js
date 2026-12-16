@@ -339,7 +339,7 @@ module.exports = function mountCalls(app, ctx) {
       if (!r.provider_sid || !token() || !acctSid()) return;
       try {
         const j = await twGet(`Calls/${encodeURIComponent(r.provider_sid)}.json`);
-        if (j && j.status) { r.live_status = String(j.status).slice(0, 30); db.prepare('UPDATE calls SET live_status=? WHERE provider_sid=?').run(r.live_status, r.provider_sid); }
+        if (j && j.status) { r.live_status = String(j.status).slice(0, 30); db.prepare('UPDATE calls SET live_status=? WHERE provider_sid=?').run(r.live_status, r.provider_sid); if (r.live_status === 'completed') endMonitorStaff(r.provider_sid); }
       } catch { /* keep what we have */ }
     }));
     const modeOf = r => r.monitor_state === 'listening' ? 'Listening' : r.monitor_state === 'live' ? 'With you' : r.monitor_state === 'ai' ? 'Back with AI' : r.transferred ? 'With a person' : r.ai_status === 'fallback' ? 'AI could not answer' : r.reason ? 'AI talking' : 'Connecting';
@@ -352,8 +352,10 @@ module.exports = function mountCalls(app, ctx) {
     if (!softphone()) return res.status(400).json({ error: 'The browser phone is not set up, so there is nowhere to listen. Check the phone setup.' });
     const room = monitorRoom(sid);
     try {
-      await twPost(`Calls/${sid}.json`, { Url: `${base()}/api/webhooks/twilio/monitor/customer?room=${room}`, Method: 'POST' });
+      // Place the browser leg first: if it fails, the customer's call is not touched.
       const staff = await twPost('Calls.json', { To: 'client:office', From: twNumber(), Url: `${base()}/api/webhooks/twilio/monitor/staff?room=${room}&muted=1`, Method: 'POST' });
+      try { await twPost(`Calls/${sid}.json`, { Url: `${base()}/api/webhooks/twilio/monitor/customer?room=${room}`, Method: 'POST' }); }
+      catch (e) { await twPost(`Calls/${staff.sid}.json`, { Status: 'completed' }).catch(() => {}); throw e; }
       db.prepare("INSERT INTO call_monitor(provider_sid, room, staff_call_sid, state, by_user, updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(provider_sid) DO UPDATE SET room=excluded.room, staff_call_sid=excluded.staff_call_sid, state=excluded.state, by_user=excluded.by_user, updated_at=excluded.updated_at")
         .run(sid, room, staff.sid || null, 'listening', (req.user && req.user.email) || '', now());
       logAction(req, 'listened to a live call', 'call', c.id, sid);
@@ -760,7 +762,7 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
     const sentToday = (db.prepare("SELECT COUNT(*) n FROM audit_log WHERE action='vendor call placed' AND created_at>=?").get(startOfToday()) || {}).n || 0;
     const remaining = Math.max(0, s.vendor_daily_limit - sentToday);
     if (!remaining) return { skipped: 'daily limit reached' };
-    const leads = db.prepare("SELECT id, phone FROM leads WHERE kind='vendor' AND phone IS NOT NULL AND phone<>'' AND COALESCE(stage,'') NOT IN ('done','converted') AND (last_callback_at IS NULL OR last_callback_at<?) AND COALESCE(callback_calls,0)<? ORDER BY id LIMIT ?").all(startOfToday(), s.vendor_max_attempts, remaining);
+    const leads = db.prepare("SELECT id, phone FROM leads WHERE kind='vendor' AND COALESCE(origin,'')<>'owner-test' AND phone IS NOT NULL AND phone<>'' AND COALESCE(stage,'') NOT IN ('done','converted') AND (last_callback_at IS NULL OR last_callback_at<?) AND COALESCE(callback_calls,0)<? ORDER BY id LIMIT ?").all(startOfToday(), s.vendor_max_attempts, remaining);
     const api = (process.env.TWILIO_API_BASE || 'https://api.twilio.com').replace(/\/$/, ''), placed = [];
     for (const l of leads) {
       const to = e164(l.phone); if (!to) continue;
