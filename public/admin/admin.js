@@ -77,8 +77,34 @@
     call.on('disconnect', done); call.on('cancel', done); call.on('reject', done); call.on('error', e => { toast('Call error: ' + (e.message || e), true); done(); });
   }
   function loadSdk() { return new Promise((ok, bad) => { if (window.Twilio && window.Twilio.Device) return ok(); const sc = document.createElement('script'); sc.src = SDK.src; sc.integrity = SDK.sri; sc.crossOrigin = 'anonymous'; sc.onload = ok; sc.onerror = () => bad(new Error('Could not load the phone software')); document.head.appendChild(sc); }); }
+  // One-click "AI handoffs on/off" chip on every admin page, for the owner and managers (staff get no chip).
+  // Green = on and the browser phone is connected; amber = on but the phone is off; grey = off.
+  async function initAvailChip() {
+    if (document.getElementById('availChip')) return;
+    let cur; try { cur = await api('/api/admin/supervisor/status'); } catch { return; }
+    const chip = document.createElement('button');
+    chip.id = 'availChip'; chip.type = 'button';
+    chip.style.cssText = 'position:fixed;right:18px;bottom:60px;z-index:9998;border:0;border-radius:999px;padding:6px 12px;font-size:12px;line-height:1.2;cursor:pointer;color:#fff;box-shadow:0 4px 12px rgba(0,0,0,.2)';
+    const paint = s => {
+      chip.style.background = !s.available ? '#6b7280' : s.phone ? '#1e8e3e' : '#b06d00';
+      chip.textContent = !s.available ? 'AI handoffs: off' : s.phone ? 'AI handoffs: on' : 'AI handoffs: on (phone off)';
+      chip.title = (s.available ? 'Click to turn AI handoffs off' : 'Click to turn AI handoffs on') + '. The AI hands a caller to you only when this is on and your browser phone is connected.';
+      chip.setAttribute('aria-pressed', String(!!s.available));
+    };
+    paint(cur);
+    chip.onclick = async () => {
+      chip.disabled = true;
+      try { cur = await api('/api/admin/supervisor/available', { method: 'POST', json: { available: !cur.available } }); paint(cur); }
+      catch (e) { toast(e.message, true); }
+      finally { chip.disabled = false; }
+    };
+    document.body.appendChild(chip);
+    // Keep the colour honest: the browser phone may connect or drop after the page loads.
+    setInterval(() => { api('/api/admin/supervisor/status').then(s => { cur = s; paint(s); }).catch(() => {}); }, 30000);
+  }
   async function initPhone() {
     try { phoneCfg = await api('/api/admin/phone/settings'); } catch { return; }
+    initAvailChip(); // shown even without the browser phone, so it can be switched on and off in one click
     if (!phoneCfg.softphone) return;
     if (device) return; // already registered in this page: do not create a second device
     try {
