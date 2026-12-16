@@ -6185,6 +6185,55 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     }
     return 'timeout books a callback and hangs up; an accepted caller is left alone; a hang-up on hold closes the request';
   });
+  await check('Calls', 'Hold and Listen: a caller on hold cannot be listened in on; a join in progress is not hung up; whisper works again after a hand-back', async () => {
+    const keys = ['TWILIO_AUTH_TOKEN', 'DISABLE_SCHEDULER', 'PUBLIC_BASE_URL', 'ADMIN_EMAIL'];
+    const savedEnv = Object.fromEntries(keys.map(k => [k, process.env[k]]));
+    const udb = new Database(':memory:');
+    try {
+      Object.assign(process.env, { TWILIO_AUTH_TOKEN: 'tw-unit-token', DISABLE_SCHEDULER: '1', PUBLIC_BASE_URL: 'https://brightclean.net', ADMIN_EMAIL: 'owner@t.test' });
+      udb.exec(`CREATE TABLE leads(id INTEGER PRIMARY KEY AUTOINCREMENT, phone TEXT, stage TEXT, status TEXT, kind TEXT, callback_requested INTEGER NOT NULL DEFAULT 0, follow_up_date TEXT, last_callback_at TEXT, callback_calls INTEGER DEFAULT 0, created_at TEXT, updated_at TEXT);
+        CREATE TABLE customers(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, company TEXT, email TEXT, phone TEXT);
+        CREATE TABLE calls(id INTEGER PRIMARY KEY AUTOINCREMENT, provider_sid TEXT, transcript TEXT, direction TEXT, created_at TEXT, phone TEXT, contact_name TEXT, company TEXT, customer_id INTEGER, lead_id INTEGER, outcome TEXT, purpose TEXT, summary TEXT, follow_up_date TEXT, created_by TEXT, duration_s INTEGER, source TEXT, handling TEXT, live_status TEXT);
+        CREATE TABLE audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT, action TEXT, entity TEXT, entity_id INTEGER, details TEXT, created_at TEXT);
+        CREATE TABLE admin_users(id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT, role TEXT);`);
+      const routes = {}, app = { locals: {}, use() {}, get: (p, ...f) => { routes['GET ' + p] = f[f.length - 1]; }, post: (p, ...f) => { routes['POST ' + p] = f[f.length - 1]; }, put() {}, patch() {}, delete() {} };
+      require('../calls2')(app, { db: udb, auth: (q, s, n) => n(), logAction: () => {}, clean: (v, n) => String(v == null ? '' : v).slice(0, n || 10000) });
+      const now = new Date().toISOString();
+      udb.prepare("INSERT INTO ai_call_sessions(call_sid, caller, reason, started_at, status) VALUES('CAholdT','+15155550171','inbound',?,'active')").run(now);
+      udb.prepare("INSERT INTO ai_call_sessions(call_sid, caller, reason, started_at, status) VALUES('CAholdA','+15155550172','inbound',?,'active')").run(now);
+      udb.prepare("INSERT INTO ai_call_sessions(call_sid, caller, reason, started_at, status) VALUES('CAholdE','+15155550173','inbound',?,'active')").run(now);
+      udb.prepare("INSERT INTO call_handoffs(call_sid, status, reason, requested_at, updated_at) VALUES('CAholdT','waiting','Caller asked for a manager',?,?)").run(now, now);
+      udb.prepare("INSERT INTO call_handoffs(call_sid, status, reason, requested_at, updated_at) VALUES('CAholdA','accepted','Caller asked for a manager',?,?)").run(now, now);
+      udb.prepare("INSERT INTO call_handoffs(call_sid, status, reason, requested_at, updated_at) VALUES('CAholdE','waiting','Caller asked for a manager',?,?)").run(now, now);
+      const hit = async (route, p, query, params) => { let out = ''; const res = { statusCode: 200, headersSent: false, status(c) { this.statusCode = c; return this; }, type() { return this; }, send(x) { out = String(x); return this; }, on() {} }; await routes[route]({ originalUrl: p, path: p.split('?')[0], query, headers: { 'x-twilio-signature': require('crypto').createHmac('sha1', 'tw-unit-token').update('https://brightclean.net' + p + Object.keys(params).sort().map(k => k + params[k]).join('')).digest('base64') }, body: params }, res); return out; };
+      // Listen is refused for a caller who is on hold, the caller stays on hold, and no monitor row is made.
+      udb.prepare("INSERT INTO calls(provider_sid, direction, created_at, phone) VALUES('CAholdT','Inbound',?,'+15155550171'), ('CAholdA','Inbound',?,'+15155550172')").run(now, now);
+      const jres = () => ({ statusCode: 200, body: null, status(c) { this.statusCode = c; return this; }, json(x) { this.body = x; return this; } });
+      const owner = { email: 'owner@t.test' };
+      const lr = jres(); await routes['POST /api/admin/calls/live/:sid/listen']({ user: owner, params: { sid: 'CAholdT' }, body: {}, query: {} }, lr);
+      const holdKept = udb.prepare("SELECT status FROM call_handoffs WHERE call_sid='CAholdT'").get().status === 'waiting';
+      const noMonitor = !udb.prepare("SELECT 1 FROM call_monitor WHERE provider_sid='CAholdT'").get();
+      // A join in progress: the timeout waits a few seconds and checks again, instead of hanging the caller up.
+      udb.prepare("UPDATE call_handoffs SET status='accepting', updated_at=? WHERE call_sid='CAholdT'").run(new Date().toISOString());
+      const joining = await hit('POST /api/webhooks/twilio/handoff/timeout', '/api/webhooks/twilio/handoff/timeout?sid=CAholdT', { sid: 'CAholdT' }, { CallSid: 'CAholdT' });
+      const joinWaits = joining.includes('<Pause') && joining.includes('handoff/timeout') && !joining.includes('<Hangup');
+      const stillAccepting = udb.prepare("SELECT status FROM call_handoffs WHERE call_sid='CAholdT'").get().status === 'accepting';
+      // Whisper: refused while a person is live on the call; accepted again after the hand-back (monitor state 'ai').
+      udb.prepare("UPDATE ai_call_sessions SET transferred=1 WHERE call_sid='CAholdA'").run();
+      udb.prepare("INSERT INTO call_monitor(provider_sid, room, staff_call_sid, state, by_user, updated_at) VALUES('CAholdA','room-a','','live',?,?)").run('owner@t.test', now);
+      const wLive = jres(); await routes['POST /api/admin/calls/live/:sid/whisper']({ user: owner, params: { sid: 'CAholdA' }, body: { text: 'Ask about office size' }, query: {} }, wLive);
+      udb.prepare("UPDATE call_monitor SET state='ai' WHERE provider_sid='CAholdA'").run();
+      const wBack = jres(); await routes['POST /api/admin/calls/live/:sid/whisper']({ user: owner, params: { sid: 'CAholdA' }, body: { text: 'Ask about office size' }, query: {} }, wBack);
+      const noted = udb.prepare("SELECT COUNT(*) AS n FROM call_whispers WHERE call_sid='CAholdA'").get().n === 1;
+      const chk = { listenRefusedOnHold: lr.statusCode === 409 && /on hold/.test((lr.body || {}).error || ''), holdKept, noMonitor, joinWaits, stillAccepting, whisperRefusedWhileLive: wLive.statusCode === 409, whisperAcceptedAfterHandBack: wBack.statusCode === 200 && noted };
+      const failed = Object.entries(chk).filter(([, v]) => !v).map(([k]) => k);
+      assert(!failed.length, 'failed: ' + failed.join(', ') + ' | listen ' + lr.statusCode + ' ' + JSON.stringify(lr.body) + ' | join ' + joining.slice(0, 160) + ' | whisper live ' + wLive.statusCode + ' back ' + wBack.statusCode);
+    } finally {
+      udb.close();
+      for (const k of keys) { if (savedEnv[k] === undefined) delete process.env[k]; else process.env[k] = savedEnv[k]; }
+    }
+    return 'listen refused on hold; join waits; whisper refused while live and accepted after a hand-back';
+  });
   await check('Calls', 'Live call monitor: a listener whose browser phone went quiet is released for the next manager; a fresh listener still blocks', async () => {
     const keys = ['TWILIO_AUTH_TOKEN', 'TWILIO_ACCOUNT_SID', 'TWILIO_NUMBER', 'DISABLE_SCHEDULER', 'PUBLIC_BASE_URL', 'TWILIO_API_KEY', 'TWILIO_API_SECRET', 'ADMIN_EMAIL'];
     const savedEnv = Object.fromEntries(keys.map(k => [k, process.env[k]]));

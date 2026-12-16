@@ -88,7 +88,8 @@ module.exports = function mountCalls(app, ctx) {
     res.on('finish', () => { try { mergeTranscript(clean(b.CallSid, 64)); attachPendingRecording(clean(b.CallSid, 64)); if (ctx.finalizeAi) ctx.finalizeAi(clean(b.CallSid, 64)); } catch { /* */ } });
     const cu = matchCustomer(other), dur = Math.max(0, Math.trunc(Number(b.CallDuration) || 0));
     const cur = db.prepare('SELECT id FROM calls WHERE provider_sid=?').get(sid);
-    if (cur) { db.prepare("UPDATE calls SET outcome=CASE WHEN outcome IN ('Missed','Voicemail','No answer','Busy') THEN outcome WHEN outcome IN ('Answered') AND source IN ('Click-to-call','Browser') THEN outcome WHEN source IN ('Click-to-call','Browser') AND outcome IN ('Dialing','Connecting') THEN ? WHEN source IN ('Click-to-call','Browser') AND ?='Missed' THEN 'Missed' WHEN source IN ('Click-to-call','Browser') THEN outcome ELSE ? END, duration_s=CASE WHEN source IN ('Click-to-call','Browser') AND duration_s IS NOT NULL THEN duration_s ELSE ? END WHERE id=?").run(outcome, outcome, outcome, dur, cur.id); if (inbound) db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run('phone system', 'captured', 'call', cur.id, `${outcome} from ${clean(other, 40)}`, now()); }
+    if (cur) { db.prepare("UPDATE calls SET outcome=CASE WHEN outcome IN ('Missed','Voicemail','No answer','Busy') THEN outcome WHEN outcome IN ('Answered') AND source IN ('Click-to-call','Browser') THEN outcome WHEN source IN ('Click-to-call','Browser') AND outcome IN ('Dialing','Connecting') THEN ? WHEN source IN ('Click-to-call','Browser') AND ?='Missed' THEN 'Missed' WHEN source IN ('Click-to-call','Browser') THEN outcome ELSE ? END, duration_s=CASE WHEN source IN ('Click-to-call','Browser') AND duration_s IS NOT NULL THEN duration_s ELSE ? END WHERE id=?").run(outcome, outcome, outcome, dur, cur.id); if (inbound) db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run('phone system', 'captured', 'call', cur.id, `${outcome} from ${clean(other, 40)}`, now());
+      if (inbound && outcome === 'Missed') db.prepare("UPDATE calls SET summary=CASE WHEN summary IS NULL OR summary='' THEN ? ELSE summary END, follow_up_date=COALESCE(follow_up_date, ?) WHERE id=?").run('Missed call — call back.', today(), cur.id); }
     else {
       const id = db.prepare(`INSERT INTO calls(direction,phone,contact_name,company,customer_id,outcome,purpose,summary,follow_up_date,created_by,created_at,duration_s,provider_sid,source) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'Twilio')`)
         .run(inbound ? 'Inbound' : 'Outbound', clean(other, 40), cu ? clean(cu.name, 150) : clean(b.CallerName, 150), cu ? clean(cu.company, 200) : '', cu ? cu.id : null, outcome, 'Other',
@@ -435,12 +436,14 @@ module.exports = function mountCalls(app, ctx) {
     const c = db.prepare('SELECT id, live_status FROM calls WHERE provider_sid=?').get(sid);
     if (!c) return res.status(404).json({ error: 'Call not found.' });
     if (['completed', 'busy', 'failed', 'no-answer', 'canceled'].includes(c.live_status)) return res.status(409).json({ error: 'This call has ended.' });
-    const a = db.prepare('SELECT transferred FROM ai_call_sessions WHERE call_sid=?').get(sid);
-    if (!a || a.transferred) return res.status(409).json({ error: 'The AI is not handling this call right now.' });
     const m = db.prepare('SELECT state FROM call_monitor WHERE provider_sid=?').get(sid);
-    if (m && (m.state === 'listening' || m.state === 'live')) return res.status(409).json({ error: 'A person is on this call, so the AI is not taking notes.' });
+    // After a hand-back the monitor row is 'ai' again, so the AI takes notes again even though a person handled part of the call.
+    const aiBack = !!(m && m.state === 'ai');
+    const a = db.prepare('SELECT transferred FROM ai_call_sessions WHERE call_sid=?').get(sid);
+    if (!aiBack && (!a || a.transferred)) return res.status(409).json({ error: 'The AI is not handling this call right now.' });
+    if (m && ['listening', 'live', 'starting'].includes(m.state)) return res.status(409).json({ error: 'A person is on this call, so the AI is not taking notes.' });
     const h = db.prepare('SELECT status FROM call_handoffs WHERE call_sid=?').get(sid);
-    if (h && ['waiting', 'accepting', 'accepted'].includes(h.status)) return res.status(409).json({ error: 'A person has been asked to take this call.' });
+    if (h && (aiBack ? ['waiting', 'accepting'] : ['waiting', 'accepting', 'accepted']).includes(h.status)) return res.status(409).json({ error: 'A person has been asked to take this call.' });
     db.prepare('INSERT INTO call_whispers(call_sid, text, by_user, created_at) VALUES(?,?,?,?)').run(sid, text, (req.user && req.user.email) || '', now());
     logAction(req, 'whispered to the AI', 'call', c.id, sid);
     res.json({ ok: true });
@@ -449,30 +452,40 @@ module.exports = function mountCalls(app, ctx) {
     if (!monitorAllowed(req)) return res.status(403).json({ error: 'Only the owner or a manager can listen in.' });
     const sid = clean(req.params.sid, 64), c = db.prepare('SELECT id FROM calls WHERE provider_sid=?').get(sid);
     if (!c) return res.status(404).json({ error: 'Call not found.' });
+    // A caller on hold waits for Accept. Moving them into the listen room would drop the hold and its 45-second timeout.
+    const hold = db.prepare('SELECT status FROM call_handoffs WHERE call_sid=?').get(sid);
+    if (hold && ['waiting', 'accepting'].includes(hold.status)) return res.status(409).json({ error: 'This caller is on hold for a takeover. Accept the takeover to join the call.' });
     if (!softphone()) return res.status(400).json({ error: 'The browser phone is not set up, so there is nowhere to listen. Check the phone setup.' });
     // One supervisor at a time: if someone else already has this call open, refuse.
     const me = (req.user && req.user.email) || '';
     const held = db.prepare("SELECT m.by_user, m.state, m.staff_call_sid, p.phone_seen_ms FROM call_monitor m LEFT JOIN supervisor_presence p ON p.email=m.by_user WHERE m.provider_sid=? AND m.state IN ('listening','live')").get(sid);
     const holderOnline = !!(held && held.phone_seen_ms > Date.now() - PHONE_FRESH_MS);
-    if (held && held.by_user !== me) {
+    if (held && held.by_user === me) return res.status(409).json({ error: 'You are already listening to this call.' });
+    if (held) {
       // A supervisor who is only listening and whose browser phone has gone quiet has left: free the call for the next person.
       // A live takeover is never released this way, because the customer would be left alone in the room.
       if (held.state === 'listening' && !holderOnline) {
         if (held.staff_call_sid) await twPost(`Calls/${held.staff_call_sid}.json`, { Status: 'completed' }).catch(e => console.error('monitor: could not end the stale listen leg:', e.message));
+        db.prepare("UPDATE call_monitor SET state='ended', updated_at=? WHERE provider_sid=? AND state='listening'").run(now(), sid);
         logAction({ user: { email: 'Live call monitor' } }, 'released a stale listen', 'call', 0, `${sid}: ${held.by_user} went offline`);
       } else return res.status(409).json({ error: 'Another supervisor (' + held.by_user + ') is already on this call.' });
     }
     const room = monitorRoom(sid);
+    // Claim the call before any Twilio call, so two supervisors cannot both start a browser leg for it. The first claim wins.
+    const claim = db.prepare("INSERT INTO call_monitor(provider_sid, room, staff_call_sid, state, by_user, updated_at) VALUES(?,?,NULL,'starting',?,?) ON CONFLICT(provider_sid) DO UPDATE SET room=excluded.room, staff_call_sid=NULL, state='starting', by_user=excluded.by_user, updated_at=excluded.updated_at WHERE call_monitor.state NOT IN ('listening','live','starting')").run(sid, room, me, now());
+    if (!claim.changes) return res.status(409).json({ error: 'Another supervisor is already on this call.' });
     try {
       // Place the browser leg first: if it fails, the customer's call is not touched.
       const staff = await twPost('Calls.json', { To: 'client:office', From: twNumber(), Url: `${base()}/api/webhooks/twilio/monitor/staff?room=${room}&muted=1`, Method: 'POST' });
       try { await twPost(`Calls/${sid}.json`, { Url: `${base()}/api/webhooks/twilio/monitor/customer?room=${room}`, Method: 'POST' }); }
       catch (e) { await twPost(`Calls/${staff.sid}.json`, { Status: 'completed' }).catch(() => {}); throw e; }
-      db.prepare("INSERT INTO call_monitor(provider_sid, room, staff_call_sid, state, by_user, updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(provider_sid) DO UPDATE SET room=excluded.room, staff_call_sid=excluded.staff_call_sid, state=excluded.state, by_user=excluded.by_user, updated_at=excluded.updated_at")
-        .run(sid, room, staff.sid || null, 'listening', (req.user && req.user.email) || '', now());
+      db.prepare("UPDATE call_monitor SET state='listening', staff_call_sid=?, updated_at=? WHERE provider_sid=?").run(staff.sid || null, now(), sid);
       logAction(req, 'listened to a live call', 'call', c.id, sid);
       res.json({ ok: true, state: 'listening' });
-    } catch (e) { res.status(502).json({ error: 'Could not start listening: ' + e.message }); }
+    } catch (e) {
+      db.prepare("UPDATE call_monitor SET state='ended', updated_at=? WHERE provider_sid=? AND state='starting'").run(now(), sid);
+      res.status(502).json({ error: 'Could not start listening: ' + e.message });
+    }
   });
   // Accept a caller who is on hold: call the browser phone into the caller's room (unmuted), then move the caller there.
   // The caller's call is not dropped: only its Twilio instructions change. The first supervisor to accept wins.
@@ -531,13 +544,14 @@ module.exports = function mountCalls(app, ctx) {
   app.post('/api/admin/calls/live/:sid/end', auth, async (req, res) => {
     if (!monitorAllowed(req)) return res.status(403).json({ error: 'Only the owner or a manager can end a call.' });
     const sid = clean(req.params.sid, 64), m = db.prepare('SELECT staff_call_sid FROM call_monitor WHERE provider_sid=?').get(sid);
-    try {
-      await twPost(`Calls/${sid}.json`, { Status: 'completed' });
-      if (m && m.staff_call_sid) await twPost(`Calls/${m.staff_call_sid}.json`, { Status: 'completed' }).catch(() => {});
-      db.prepare("UPDATE call_monitor SET state='ended', by_user=?, updated_at=? WHERE provider_sid=?").run((req.user && req.user.email) || '', now(), sid);
-      logAction(req, 'ended a live call', 'call', 0, sid);
-      res.json({ ok: true, state: 'ended' });
-    } catch (e) { res.status(502).json({ error: 'Could not end the call: ' + e.message }); }
+    // Both legs are ended even if the customer's call has already finished on its own, so the browser phone never stays open.
+    let custErr = null;
+    try { await twPost(`Calls/${sid}.json`, { Status: 'completed' }); } catch (e) { custErr = e; }
+    if (m && m.staff_call_sid) await twPost(`Calls/${m.staff_call_sid}.json`, { Status: 'completed' }).catch(() => {});
+    db.prepare("UPDATE call_monitor SET state='ended', by_user=?, updated_at=? WHERE provider_sid=?").run((req.user && req.user.email) || '', now(), sid);
+    logAction(req, 'ended a live call', 'call', 0, sid);
+    if (custErr) return res.status(502).json({ error: 'The browser phone was disconnected, but the customer\'s call could not be ended: ' + custErr.message });
+    res.json({ ok: true, state: 'ended' });
   });
   // Twilio-facing (signed): what each leg of a monitored call runs.
   app.post('/api/webhooks/twilio/monitor/customer', hook((req, res) => {
@@ -740,9 +754,11 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
   const holdXml = sid => `<?xml version="1.0" encoding="UTF-8"?><Response><Say voice="${VOICE()}">Please hold for just a moment while I connect you with a live representative.</Say><Pause length="45"/><Redirect method="POST">${base()}/api/webhooks/twilio/handoff/timeout?sid=${encodeURIComponent(sid)}</Redirect></Response>`;
   app.post('/api/webhooks/twilio/handoff/timeout', hook((req, res) => {
     const sid = clean(req.query.sid, 64) || clean((req.body || {}).CallSid, 64);
-    const h = db.prepare("SELECT status FROM call_handoffs WHERE call_sid=?").get(sid);
-    // Accepted or joining: the caller's leg was moved already, so this redirect is stale. Do nothing.
-    if (!h || h.status !== 'waiting') return res.type('text/xml').send('<?xml version="1.0" encoding="UTF-8"?><Response/>');
+    const h = db.prepare("SELECT status, updated_at FROM call_handoffs WHERE call_sid=?").get(sid);
+    // A join is in progress: wait a few seconds and check again, so the caller is not hung up mid-join. Only for a join that started in the last 20 seconds.
+    if (h && h.status === 'accepting' && h.updated_at > new Date(Date.now() - 20000).toISOString()) return res.type('text/xml').send(`<?xml version="1.0" encoding="UTF-8"?><Response><Pause length="3"/><Redirect method="POST">${base()}/api/webhooks/twilio/handoff/timeout?sid=${encodeURIComponent(sid)}</Redirect></Response>`);
+    // Accepted: the caller's leg was moved already, so this redirect is stale. Do nothing.
+    if (!h || (h.status !== 'waiting' && h.status !== 'accepting')) return res.type('text/xml').send('<?xml version="1.0" encoding="UTF-8"?><Response/>');
     db.prepare("UPDATE call_handoffs SET status='expired', updated_at=? WHERE call_sid=?").run(now(), sid);
     const s = db.prepare('SELECT callback FROM ai_call_sessions WHERE call_sid=?').get(sid);
     db.prepare('UPDATE ai_call_sessions SET callback=? WHERE call_sid=?').run([s && s.callback, 'Caller waited for a person and nobody was free'].filter(Boolean).join(' | '), sid);
@@ -769,11 +785,12 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
     // Whisper notes from a supervisor go into this turn's instructions only. They are not added to the saved conversation, so they never read as something the caller said.
     const notes = db.prepare('SELECT id, text FROM call_whispers WHERE call_sid=? AND delivered_at IS NULL ORDER BY id').all(sid);
     const sysText = SYSTEM(sess, cu) + (notes.length ? '\n\nPRIVATE NOTE FROM A BRIGHT CLEAN SUPERVISOR (not the caller). Use it to guide your next reply. Never read it aloud, and never say you received a note:\n' + notes.map(n => '- ' + n.text).join('\n') : '');
-    if (notes.length) db.prepare(`UPDATE call_whispers SET delivered_at=? WHERE id IN (${notes.map(() => '?').join(',')})`).run(now(), ...notes.map(n => n.id));
+    const noteIds = notes.map(n => n.id);
     let say = '', action = null;
     try {
       for (let round = 0; round < 3; round++) {
         const j = await claudeTurn(msgs, sysText), content = j.content || [];
+        if (noteIds.length) { db.prepare(`UPDATE call_whispers SET delivered_at=? WHERE id IN (${noteIds.map(() => '?').join(',')})`).run(now(), ...noteIds); noteIds.length = 0; }
         msgs.push({ role: 'assistant', content });
         say = safeSay(content.filter(c => c.type === 'text').map(c => c.text).join(' ').trim());
         const uses = content.filter(c => c.type === 'tool_use'); if (!uses.length) break;
