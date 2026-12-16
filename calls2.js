@@ -367,6 +367,9 @@ module.exports = function mountCalls(app, ctx) {
     const sid = clean(req.params.sid, 64), c = db.prepare('SELECT id FROM calls WHERE provider_sid=?').get(sid);
     if (!c) return res.status(404).json({ error: 'Call not found.' });
     if (!softphone()) return res.status(400).json({ error: 'The browser phone is not set up, so there is nowhere to listen. Check the phone setup.' });
+    // One supervisor at a time: if someone else already has this call open, refuse.
+    const held = db.prepare("SELECT by_user FROM call_monitor WHERE provider_sid=? AND state IN ('listening','live')").get(sid);
+    if (held && held.by_user !== ((req.user && req.user.email) || '')) return res.status(409).json({ error: 'Another supervisor (' + held.by_user + ') is already on this call.' });
     const room = monitorRoom(sid);
     try {
       // Place the browser leg first: if it fails, the customer's call is not touched.
@@ -383,6 +386,7 @@ module.exports = function mountCalls(app, ctx) {
     if (!monitorAllowed(req)) return res.status(403).json({ error: 'Only the owner or a manager can take over a call.' });
     const sid = clean(req.params.sid, 64), m = db.prepare("SELECT * FROM call_monitor WHERE provider_sid=? AND state='listening'").get(sid);
     if (!m || !m.staff_call_sid) return res.status(409).json({ error: 'Listen first, then take over.' });
+    if (m.by_user !== ((req.user && req.user.email) || '')) return res.status(409).json({ error: 'Another supervisor (' + m.by_user + ') is on this call. Only they can take over.' });
     try {
       const conf = await twGet(`Conferences.json?FriendlyName=${encodeURIComponent(m.room)}&Status=in-progress`);
       const cf = (conf.conferences || [])[0];
