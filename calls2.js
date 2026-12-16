@@ -342,7 +342,8 @@ module.exports = function mountCalls(app, ctx) {
         if (j && j.status) { r.live_status = String(j.status).slice(0, 30); db.prepare('UPDATE calls SET live_status=? WHERE provider_sid=?').run(r.live_status, r.provider_sid); if (r.live_status === 'completed') endMonitorStaff(r.provider_sid); }
       } catch { /* keep what we have */ }
     }));
-    const modeOf = r => r.monitor_state === 'listening' ? 'Listening' : r.monitor_state === 'live' ? 'With you' : r.monitor_state === 'ai' ? 'Back with AI' : r.transferred ? 'With a person' : r.ai_status === 'fallback' ? 'AI could not answer' : r.reason ? 'AI talking' : 'Connecting';
+    // Until Twilio reports the call answered, the AI has not spoken yet: show it as ringing, not as talking.
+    const modeOf = r => r.monitor_state === 'listening' ? 'Listening' : r.monitor_state === 'live' ? 'With you' : r.monitor_state === 'ai' ? 'Back with AI' : ['queued', 'initiated', 'ringing'].includes(r.live_status) ? 'Ringing' : r.transferred ? 'With a person' : r.ai_status === 'fallback' ? 'AI could not answer' : r.reason ? 'AI talking' : 'Connecting';
     res.json({ calls: rows.map(r => ({ ...r, mode: modeOf(r) })) });
   });
   app.post('/api/admin/calls/live/:sid/listen', auth, async (req, res) => {
@@ -481,7 +482,7 @@ module.exports = function mountCalls(app, ctx) {
     const hello = `Thanks for calling Bright Cleaning Sev Inc. This is the virtual assistant for Bright Cleaning Sev Inc., and this call may be recorded and transcribed. ${cu ? 'It looks like you are calling from a number we have on file. ' : ''}How can I help you today?`;
     db.prepare('INSERT OR IGNORE INTO ai_call_sessions(call_sid, caller, customer_id, reason, started_at, greeting) VALUES(?,?,?,?,?,?)').run(sid, caller, cu ? cu.id : null, reason, now(), hello);
     // Record the whole AI conversation (the caller's audio), not just the speech-to-text transcript.
-    return `<?xml version="1.0" encoding="UTF-8"?><Response><Start><Recording recordingStatusCallback="${base()}/api/webhooks/twilio/recording"/></Start>${gather(hello)}<Redirect method="POST">${base()}/api/webhooks/twilio/ai-turn</Redirect></Response>`;
+    return `<?xml version="1.0" encoding="UTF-8"?><Response>${liveTranscribe()}<Start><Recording recordingStatusCallback="${base()}/api/webhooks/twilio/recording"/></Start>${gather(hello)}<Redirect method="POST">${base()}/api/webhooks/twilio/ai-turn</Redirect></Response>`;
   }
   // When nobody answers and the mode is "no_answer" (or after hours), the AI takes the call instead of voicemail.
   ctx.aiTakeover = (b) => aiReady() && (aiMode() === 'no_answer' || aiMode() === 'always' || (aiMode() === 'after_hours' && !isOpen())) ? aiStart(b, 'no one answered') : null;
@@ -795,7 +796,7 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
       ? 'Hello. This is an automated assistant calling for Bright Cleaning Sev Inc. This call may be recorded. I am calling about your subcontractor or bidder list for construction final cleaning and janitorial services. Is there someone available who handles that?'
       : 'Hello. This is an automated assistant calling for Bright Cleaning Sev Inc. This call may be recorded. I am calling to follow up on ' + (svc ? 'your request for ' + svc : 'the callback you requested') + '. Is now a good time to talk? You can ask for a person at any time.';
     db.prepare('INSERT OR IGNORE INTO ai_call_sessions(call_sid, caller, reason, lead_id, started_at, greeting) VALUES(?,?,?,?,?,?)').run(sid, e164(lead.phone) || clean(b.To, 40), vendor ? 'vendor outreach' : 'outbound callback', lead.id, now(), hello);
-    return `<?xml version="1.0" encoding="UTF-8"?><Response><Start><Recording recordingStatusCallback="${base()}/api/webhooks/twilio/recording"/></Start>${gather(hello)}<Redirect method="POST">${base()}/api/webhooks/twilio/ai-turn</Redirect></Response>`;
+    return `<?xml version="1.0" encoding="UTF-8"?><Response>${liveTranscribe()}<Start><Recording recordingStatusCallback="${base()}/api/webhooks/twilio/recording"/></Start>${gather(hello)}<Redirect method="POST">${base()}/api/webhooks/twilio/ai-turn</Redirect></Response>`;
   }
   // Answering machine (Twilio detects it before this runs): leave the message with our callback number and email, then hang up.
   // The AI never tries to talk to a machine, so the call is not left hanging.
