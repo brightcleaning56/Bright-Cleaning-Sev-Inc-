@@ -6097,6 +6097,50 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     }
     return 'online needs the available switch and a fresh phone heartbeat; staff are refused';
   });
+  await check('Calls', 'Takeover: a caller on hold is joined by the first supervisor who accepts (browser phone unmuted, caller moved to the room); a second accept is refused', async () => {
+    const keys = ['TWILIO_AUTH_TOKEN', 'TWILIO_ACCOUNT_SID', 'TWILIO_NUMBER', 'DISABLE_SCHEDULER', 'PUBLIC_BASE_URL', 'TWILIO_API_KEY', 'TWILIO_API_SECRET', 'ADMIN_EMAIL'];
+    const savedEnv = Object.fromEntries(keys.map(k => [k, process.env[k]]));
+    const udb = new Database(':memory:'), f0 = global.fetch, twCalls = [];
+    try {
+      Object.assign(process.env, { TWILIO_AUTH_TOKEN: 'tw-unit-token', TWILIO_ACCOUNT_SID: 'AC' + 'a'.repeat(32), TWILIO_NUMBER: '+15153033024', DISABLE_SCHEDULER: '1', PUBLIC_BASE_URL: 'https://brightclean.net', TWILIO_API_KEY: 'SK' + 'b'.repeat(32), TWILIO_API_SECRET: 'sec', ADMIN_EMAIL: 'owner@t.test' });
+      udb.exec(`CREATE TABLE leads(id INTEGER PRIMARY KEY AUTOINCREMENT, phone TEXT, stage TEXT, status TEXT, kind TEXT, callback_requested INTEGER NOT NULL DEFAULT 0, follow_up_date TEXT, last_callback_at TEXT, callback_calls INTEGER DEFAULT 0, created_at TEXT, updated_at TEXT);
+        CREATE TABLE customers(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, company TEXT, email TEXT, phone TEXT);
+        CREATE TABLE calls(id INTEGER PRIMARY KEY AUTOINCREMENT, provider_sid TEXT, transcript TEXT, direction TEXT, created_at TEXT, phone TEXT, contact_name TEXT, company TEXT, customer_id INTEGER, lead_id INTEGER, outcome TEXT, purpose TEXT, summary TEXT, follow_up_date TEXT, created_by TEXT, duration_s INTEGER, source TEXT, handling TEXT, live_status TEXT);
+        CREATE TABLE audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT, action TEXT, entity TEXT, entity_id INTEGER, details TEXT, created_at TEXT);
+        CREATE TABLE admin_users(id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT, role TEXT);`);
+      udb.prepare("INSERT INTO admin_users(email, role) VALUES('mgr@t.test','manager')").run();
+      udb.prepare("INSERT INTO calls(provider_sid, direction, phone, source, purpose, created_at, live_status) VALUES('CAhand1','Inbound','+15155550170','Twilio','Other',?,'in-progress')").run(new Date().toISOString());
+      const routes = {}, app = { locals: {}, use() {}, get: (p, ...f) => { routes['GET ' + p] = f[f.length - 1]; }, post: (p, ...f) => { routes['POST ' + p] = f[f.length - 1]; }, put() {}, patch() {}, delete(p, ...f) { routes['DELETE ' + p] = f[f.length - 1]; } };
+      require('../calls2')(app, { db: udb, auth: (q, s, n) => n(), logAction: () => {}, clean: (v, n) => String(v == null ? '' : v).slice(0, n || 10000) });
+      // The AI put the caller on hold: a waiting handoff row exists.
+      udb.prepare("INSERT INTO call_handoffs(call_sid, status, reason, requested_at, updated_at) VALUES('CAhand1','waiting','Caller asked for a manager',?,?)").run(new Date().toISOString(), new Date().toISOString());
+      global.fetch = async (url, opts) => {
+        const u = String(url), body = String((opts && opts.body) || '');
+        if (/\/Calls\.json$/.test(u)) { twCalls.push({ url: u, body }); return { ok: true, status: 201, json: async () => ({ sid: 'CAstaffH' }) }; }
+        if (/\/Calls\/[^/]+\.json$/.test(u)) { twCalls.push({ url: u, body }); return { ok: true, status: 200, json: async () => ({}) }; }
+        return f0(url, opts);
+      };
+      const call = async (key, email, sid) => { let st = 200, out = null; const res = { status(c) { st = c; return this; }, json(o) { out = o; return this; } }; await routes[key]({ user: { email }, params: { sid }, body: {} }, res); return { status: st, body: out }; };
+      const first = await call('POST /api/admin/calls/live/:sid/accept', 'mgr@t.test', 'CAhand1');
+      const second = await call('POST /api/admin/calls/live/:sid/accept', 'mgr@t.test', 'CAhand1');
+      const staffDial = twCalls.find(c => /\/Calls\.json$/.test(c.url) && /client%3Aoffice|client:office/.test(decodeURIComponent(c.body)) && /muted=0/.test(decodeURIComponent(c.body)));
+      const callerMoved = twCalls.find(c => /Calls\/CAhand1\.json$/.test(c.url) && /monitor\/customer/.test(decodeURIComponent(c.body)));
+      const handoff = udb.prepare("SELECT status, accepted_by FROM call_handoffs WHERE call_sid='CAhand1'").get();
+      const monitor = udb.prepare("SELECT state, by_user FROM call_monitor WHERE provider_sid='CAhand1'").get();
+      const chk = {
+        firstAcceptJoins: first.status === 200 && !!staffDial && !!callerMoved,
+        handoffAccepted: handoff && handoff.status === 'accepted' && handoff.accepted_by === 'mgr@t.test',
+        monitorLive: monitor && monitor.state === 'live' && monitor.by_user === 'mgr@t.test',
+        secondAcceptRefused: second.status === 409
+      };
+      const failed = Object.entries(chk).filter(([, v]) => !v).map(([k]) => k);
+      assert(!failed.length, 'failed: ' + failed.join(', ') + ' | first ' + JSON.stringify(first) + ' | second ' + JSON.stringify(second));
+    } finally {
+      global.fetch = f0; udb.close();
+      for (const k of keys) { if (savedEnv[k] === undefined) delete process.env[k]; else process.env[k] = savedEnv[k]; }
+    }
+    return 'first accept joins the caller; a second accept is refused';
+  });
   await check('Calls', 'Live call monitor: a listener whose browser phone went quiet is released for the next manager; a fresh listener still blocks', async () => {
     const keys = ['TWILIO_AUTH_TOKEN', 'TWILIO_ACCOUNT_SID', 'TWILIO_NUMBER', 'DISABLE_SCHEDULER', 'PUBLIC_BASE_URL', 'TWILIO_API_KEY', 'TWILIO_API_SECRET', 'ADMIN_EMAIL'];
     const savedEnv = Object.fromEntries(keys.map(k => [k, process.env[k]]));

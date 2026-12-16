@@ -303,6 +303,8 @@ module.exports = function mountCalls(app, ctx) {
   // ---- Live call monitor: see the calls the system is placing, listen in, take over, hand back to the AI, or end. ----
   // Owner and manager only. Listen moves the customer's call into a conference room and calls the browser phone into it, muted.
   // Take over unmutes the browser phone. Hand back sends the customer to the AI and hangs up the browser phone.
+  // A caller the AI has handed to a person: waiting (on hold) until a supervisor accepts, or expired (nobody free, callback booked).
+  db.exec(`CREATE TABLE IF NOT EXISTS call_handoffs(call_sid TEXT PRIMARY KEY, status TEXT NOT NULL, reason TEXT, requested_at TEXT, accepted_by TEXT, updated_at TEXT)`);
   db.exec(`CREATE TABLE IF NOT EXISTS call_monitor(provider_sid TEXT PRIMARY KEY, room TEXT NOT NULL, staff_call_sid TEXT, state TEXT NOT NULL, by_user TEXT, updated_at TEXT)`);
   try { if (!db.prepare('PRAGMA table_info(calls)').all().some(c => c.name === 'live_status')) db.exec('ALTER TABLE calls ADD COLUMN live_status TEXT'); } catch { /* */ }
   const monitorAllowed = req => ['owner', 'manager'].includes(roleOfEmail(req.user && req.user.email));
@@ -355,9 +357,9 @@ module.exports = function mountCalls(app, ctx) {
   app.get('/api/admin/calls/live', auth, async (req, res) => {
     if (!monitorAllowed(req)) return res.status(403).json({ error: 'Only the owner or a manager can see live calls.' });
     const rows = db.prepare(`SELECT c.id, c.provider_sid, c.phone, c.contact_name, c.company, c.source, c.purpose, c.live_status, c.created_at,
-        m.state AS monitor_state, s.transferred, s.status AS ai_status, s.reason
-      FROM calls c LEFT JOIN call_monitor m ON m.provider_sid = c.provider_sid LEFT JOIN ai_call_sessions s ON s.call_sid = c.provider_sid
-      WHERE c.provider_sid IS NOT NULL AND c.source IN ('Automatic callback','Vendor outreach','Click-to-call','Browser','Test call') AND c.created_at >= ?
+        m.state AS monitor_state, s.transferred, s.status AS ai_status, s.reason, h.status AS handoff_status
+      FROM calls c LEFT JOIN call_monitor m ON m.provider_sid = c.provider_sid LEFT JOIN ai_call_sessions s ON s.call_sid = c.provider_sid LEFT JOIN call_handoffs h ON h.call_sid = c.provider_sid
+      WHERE c.provider_sid IS NOT NULL AND (c.source IN ('Automatic callback','Vendor outreach','Click-to-call','Browser','Test call') OR (c.direction = 'Inbound' AND c.source = 'Twilio')) AND c.created_at >= ?
         AND (c.live_status IS NULL OR c.live_status IN ('queued','initiated','ringing','in-progress'))
       ORDER BY c.id DESC LIMIT 20`).all(new Date(Date.now() - 60 * 60 * 1000).toISOString());
     // Callbacks from Twilio can be missed, so the panel also asks Twilio directly for each open call's status.
@@ -369,7 +371,7 @@ module.exports = function mountCalls(app, ctx) {
       } catch { /* keep what we have */ }
     }));
     // Until Twilio reports the call answered, the AI has not spoken yet: show it as ringing, not as talking.
-    const modeOf = r => r.monitor_state === 'listening' ? 'Listening' : r.monitor_state === 'live' ? 'With you' : r.monitor_state === 'ai' ? 'Back with AI' : ['queued', 'initiated', 'ringing'].includes(r.live_status) ? 'Ringing' : r.transferred ? 'With a person' : r.ai_status === 'fallback' ? 'AI could not answer' : r.reason ? 'AI talking' : 'Connecting';
+    const modeOf = r => r.handoff_status === 'waiting' ? 'Takeover requested' : r.handoff_status === 'accepting' ? 'Joining' : r.monitor_state === 'listening' ? 'Listening' : r.monitor_state === 'live' ? 'With you' : r.monitor_state === 'ai' ? 'Back with AI' : ['queued', 'initiated', 'ringing'].includes(r.live_status) ? 'Ringing' : r.transferred ? 'With a person' : r.ai_status === 'fallback' ? 'AI could not answer' : r.reason ? 'AI talking' : 'Connecting';
     // What has been said so far: the AI conversation when the AI handled the call; otherwise the live transcript.
     const recentFor = sid => {
       let out = [];
@@ -416,6 +418,31 @@ module.exports = function mountCalls(app, ctx) {
       logAction(req, 'listened to a live call', 'call', c.id, sid);
       res.json({ ok: true, state: 'listening' });
     } catch (e) { res.status(502).json({ error: 'Could not start listening: ' + e.message }); }
+  });
+  // Accept a caller who is on hold: call the browser phone into the caller's room (unmuted), then move the caller there.
+  // The caller's call is not dropped: only its Twilio instructions change. The first supervisor to accept wins.
+  app.post('/api/admin/calls/live/:sid/accept', auth, async (req, res) => {
+    if (!monitorAllowed(req)) return res.status(403).json({ error: 'Only the owner or a manager can accept a takeover.' });
+    const sid = clean(req.params.sid, 64), me = (req.user && req.user.email) || '';
+    if (!softphone()) return res.status(400).json({ error: 'The browser phone is not set up, so there is nowhere to join the call. Check the phone setup.' });
+    const claim = db.prepare("UPDATE call_handoffs SET status='accepting', accepted_by=?, updated_at=? WHERE call_sid=? AND status='waiting'").run(me, now(), sid);
+    if (!claim.changes) return res.status(409).json({ error: 'This caller is no longer waiting: someone else took it, or the hold timed out.' });
+    const room = monitorRoom(sid);
+    try {
+      const staff = await twPost('Calls.json', { To: 'client:office', From: twNumber(), Url: `${base()}/api/webhooks/twilio/monitor/staff?room=${room}&muted=0`, Method: 'POST' });
+      try { await twPost(`Calls/${sid}.json`, { Url: `${base()}/api/webhooks/twilio/monitor/customer?room=${room}`, Method: 'POST' }); }
+      catch (e) { await twPost(`Calls/${staff.sid}.json`, { Status: 'completed' }).catch(() => {}); throw e; }
+      db.prepare("INSERT INTO call_monitor(provider_sid, room, staff_call_sid, state, by_user, updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(provider_sid) DO UPDATE SET room=excluded.room, staff_call_sid=excluded.staff_call_sid, state=excluded.state, by_user=excluded.by_user, updated_at=excluded.updated_at")
+        .run(sid, room, staff.sid || null, 'live', me, now());
+      db.prepare("UPDATE call_handoffs SET status='accepted', updated_at=? WHERE call_sid=?").run(now(), sid);
+      db.prepare('UPDATE ai_call_sessions SET transferred=1 WHERE call_sid=?').run(sid);
+      logAction(req, 'accepted a takeover', 'call', 0, sid);
+      res.json({ ok: true, state: 'live' });
+    } catch (e) {
+      // Could not join: the caller is still on hold, so it can be accepted again.
+      db.prepare("UPDATE call_handoffs SET status='waiting', accepted_by=NULL, updated_at=? WHERE call_sid=? AND status='accepting'").run(now(), sid);
+      res.status(502).json({ error: 'Could not join the call: ' + e.message });
+    }
   });
   app.post('/api/admin/calls/live/:sid/take-over', auth, async (req, res) => {
     if (!monitorAllowed(req)) return res.status(403).json({ error: 'Only the owner or a manager can take over a call.' });
@@ -644,6 +671,19 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
     return 'Unknown action.';
   }
   const sayHangup = t => `<?xml version="1.0" encoding="UTF-8"?><Response><Say voice="${VOICE()}">${esc(t)}</Say><Hangup/></Response>`;
+  // On hold while a supervisor is called. If nobody accepts within 45 seconds, the timeout books a callback.
+  const holdXml = sid => `<?xml version="1.0" encoding="UTF-8"?><Response><Say voice="${VOICE()}">Please hold for just a moment while I connect you with a live representative.</Say><Pause length="45"/><Redirect method="POST">${base()}/api/webhooks/twilio/handoff/timeout?sid=${encodeURIComponent(sid)}</Redirect></Response>`;
+  app.post('/api/webhooks/twilio/handoff/timeout', hook((req, res) => {
+    const sid = clean(req.query.sid, 64) || clean((req.body || {}).CallSid, 64);
+    const h = db.prepare("SELECT status FROM call_handoffs WHERE call_sid=?").get(sid);
+    // Accepted or joining: the caller's leg was moved already, so this redirect is stale. Do nothing.
+    if (!h || h.status !== 'waiting') return res.type('text/xml').send('<?xml version="1.0" encoding="UTF-8"?><Response/>');
+    db.prepare("UPDATE call_handoffs SET status='expired', updated_at=? WHERE call_sid=?").run(now(), sid);
+    const s = db.prepare('SELECT callback FROM ai_call_sessions WHERE call_sid=?').get(sid);
+    db.prepare('UPDATE ai_call_sessions SET callback=? WHERE call_sid=?').run([s && s.callback, 'Caller waited for a person and nobody was free'].filter(Boolean).join(' | '), sid);
+    logAction({ user: { email: 'AI receptionist' } }, 'handoff expired', 'call', 0, sid);
+    res.type('text/xml').send(sayHangup('Sorry, everyone is busy right now. Someone from Bright Clean will call you back. Thank you.'));
+  }));
   // Why the AI handed the call to a person: shown to whoever takes it, on the live panel.
   try { db.exec('ALTER TABLE ai_call_sessions ADD COLUMN handoff_reason TEXT'); } catch { /* already added */ }
   const transferXml = sess => { db.prepare("UPDATE ai_call_sessions SET transferred=1 WHERE call_sid=?").run(sess.call_sid); const nums = ringPhones().filter(p => p !== sess.caller).map(p => `<Number>${esc(p)}</Number>`).join(''); const cli = softphone() ? '<Client>office</Client>' : '';
@@ -671,7 +711,7 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
         const results = [];
         for (const u of uses) {
           if (u.name === 'transfer_to_human') {
-            if (supervisorOnline()) { action = 'transfer'; try { db.prepare('UPDATE ai_call_sessions SET handoff_reason=? WHERE call_sid=?').run(str(u.input && u.input.reason, 300) || 'Caller asked for a person', sid); } catch { /* the transfer still goes ahead */ } results.push({ type: 'tool_result', tool_use_id: u.id, content: 'Transferring now.' }); continue; }
+            if (supervisorOnline()) { action = 'hold'; try { db.prepare('UPDATE ai_call_sessions SET handoff_reason=? WHERE call_sid=?').run(str(u.input && u.input.reason, 300) || 'Caller asked for a person', sid); } catch { /* the transfer still goes ahead */ } results.push({ type: 'tool_result', tool_use_id: u.id, content: 'Transferring now.' }); continue; }
             // No supervisor is online: do not transfer. Book a callback and tell the caller.
             try { runTool(sess, 'request_callback', { reason: 'Caller asked for a person; no supervisor was online' }); } catch (e) { /* the callback is still noted below */ }
             results.push({ type: 'tool_result', tool_use_id: u.id, content: 'No person is available right now. A callback has been booked. Tell the caller a person will call them back, and ask for the best time to reach them.' });
@@ -693,6 +733,12 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
       return res.type('text/xml').send(sayHangup('Sorry, we could not complete this call right now. Someone from Bright Clean will call you back. Thank you.'));
     }
     db.prepare('UPDATE ai_call_sessions SET messages=?, turns=turns+1 WHERE call_sid=?').run(JSON.stringify(msgs).slice(0, 200000), sid);
+    if (action === 'hold') {
+      // Hold the caller on the same call and wait for a supervisor to accept. Nothing is dialled here.
+      const why = (db.prepare('SELECT handoff_reason FROM ai_call_sessions WHERE call_sid=?').get(sid) || {}).handoff_reason || 'Caller asked for a person';
+      db.prepare("INSERT INTO call_handoffs(call_sid, status, reason, requested_at, updated_at) VALUES(?,'waiting',?,?,?) ON CONFLICT(call_sid) DO UPDATE SET status='waiting', reason=excluded.reason, requested_at=excluded.requested_at, accepted_by=NULL, updated_at=excluded.updated_at").run(sid, why, now(), now());
+      return res.type('text/xml').send(holdXml(sid));
+    }
     if (action === 'transfer') return res.type('text/xml').send(transferXml(sess));
     if (action === 'end') return res.type('text/xml').send(sayHangup(say || 'Thank you for calling Bright Cleaning Sev Inc. Goodbye.'));
     res.type('text/xml').send(`<?xml version="1.0" encoding="UTF-8"?><Response>${gather(say || 'How else can I help?')}<Redirect method="POST">${base()}/api/webhooks/twilio/ai-turn</Redirect></Response>`);

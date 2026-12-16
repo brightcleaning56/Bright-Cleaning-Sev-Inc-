@@ -5312,10 +5312,11 @@
   }
   // Live calls the system is placing: see them, listen in, take over, hand back to the AI, or end. Owner and manager only.
   let callsPanelTimer = null, callsPanelBusy = false;
-  const LIVE_ACTIONS = { listen: 'Listen', 'take-over': 'Take over', 'hand-back': 'Hand back to AI', end: 'End call' };
+  const LIVE_ACTIONS = { listen: 'Listen', 'take-over': 'Take over', accept: 'Accept takeover', 'hand-back': 'Hand back to AI', end: 'End call' };
   function liveButtons(c) {
     const b = (act, label, cls) => `<button type="button" class="btn small${cls ? ' ' + cls : ''}" data-live="${act}" data-sid="${esc(c.provider_sid)}">${esc(label)}</button>`;
     const on = c.mode === 'Listening' || c.mode === 'With you';
+    if (c.mode === 'Takeover requested') return b('accept', 'Accept takeover & join call') + b('end', 'End call', 'ghost');
     return (c.mode === 'Listening' ? b('take-over', 'Take over') : '') + (on ? b('hand-back', 'Hand back to AI') : b('listen', 'Listen')) + b('end', 'End call', 'ghost');
   }
   async function refreshLiveCalls() {

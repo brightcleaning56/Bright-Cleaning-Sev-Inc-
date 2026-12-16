@@ -237,7 +237,7 @@ async function check(name, fn) { try { const ev = await fn(); results.push({ nam
       t1Gather: t1.includes('<Gather'), t1Name: /May I have your name/.test(t1), t3Bye: t3.includes('Goodbye') && t3.includes('<Hangup/>'),
       oneLead: leads.length === 1, leadName: leads[0] && leads[0].contact_name === 'Dana Ruiz', leadDue: leads[0] && leads[0].bid_due_date === '2026-12-10', leadKind: leads[0] && leads[0].kind === 'bid',
       callAI: c && c.handling === 'AI', callLead: c && leads[0] && c.lead_id === leads[0].id, callTr: c && /AI receptionist conversation/.test(c.transcript) && /Caller: Hi, I need a quote/.test(c.transcript), callFU: c && !!c.follow_up_date,
-      tx: tx.includes('connect you') && tx.includes('<Number>+15155550199</Number>') && tx.includes('ai=done'),
+      tx: tx.includes('live representative') && tx.includes('<Pause') && tx.includes('handoff/timeout') && !tx.includes('<Dial'),
       txNeedsSupervisorOnline: !txOff.includes('<Dial') && !txOff.includes('connect you'),
       c3: c3 && c3.handling === 'AI' && c3.customer_id === cu && !!c3.issue_id, iss: iss && iss.priority === 'High', fb: !fbOff.includes('<Dial') && /call you back/.test(fbOff) && fbOff.includes('<Hangup/>'), fbOnRings: fbOn.includes('<Dial') && fbOn.includes('+15155550199'),
       s1: /catch that/.test(s1), s2: /call you back/.test(s2) && s2.includes('<Hangup/>'), naFirst: !na.includes('ai-turn') && na.includes('<Number>'), naMissed: naMissed.includes('virtual assistant'), fromAi: !fromAi.includes('virtual assistant'),
