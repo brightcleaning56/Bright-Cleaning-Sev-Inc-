@@ -5313,25 +5313,53 @@
   // Live calls the system is placing: see them, listen in, take over, hand back to the AI, or end. Owner and manager only.
   let callsPanelTimer = null, callsPanelBusy = false;
   const LIVE_ACTIONS = { listen: 'Listen', 'take-over': 'Take over', accept: 'Accept takeover', 'hand-back': 'Hand back to AI', end: 'End call' };
-  function liveButtons(c) {
-    const b = (act, label, cls) => `<button type="button" class="btn small${cls ? ' ' + cls : ''}" data-live="${act}" data-sid="${esc(c.provider_sid)}">${esc(label)}</button>`;
-    const on = c.mode === 'Listening' || c.mode === 'With you';
-    if (c.mode === 'Takeover requested') return b('accept', 'Accept takeover & join call') + b('end', 'End call', 'ghost');
-    return (c.mode === 'Listening' ? b('take-over', 'Take over') : '') + (on ? b('hand-back', 'Hand back to AI') : b('listen', 'Listen')) + b('end', 'End call', 'ghost');
-  }
   async function refreshLiveCalls() {
     const host = document.getElementById('callsKpis'); if (!host) return;
     let el = document.getElementById('liveCalls');
-    if (!el) { el = document.createElement('div'); el.id = 'liveCalls'; el.className = 'card'; el.style.margin = '6px 0 10px'; el.hidden = true; host.parentNode.insertBefore(el, host); el.onclick = async e => { const btn = e.target.closest('[data-live]'); if (!btn) return; const act = btn.dataset.live; if (act === 'end' && !confirm('End this call for both the customer and your phone?')) return; btn.disabled = true; try { await api('/api/admin/calls/live/' + encodeURIComponent(btn.dataset.sid) + '/' + act, { method: 'POST', json: {} }); toast(LIVE_ACTIONS[act] + ': done'); } catch (err) { toast(err.message || 'Could not do that'); } refreshLiveCalls(); }; }
+    if (!el) { el = document.createElement('div'); el.id = 'liveCalls'; el.className = 'card'; el.style.margin = '6px 0 10px'; el.hidden = true; host.parentNode.insertBefore(el, host); el.onclick = async e => { const pick = e.target.closest('[data-pick]'); if (pick) { liveSelected = pick.dataset.pick; renderLive(); return; } const btn = e.target.closest('[data-live]'); if (!btn) return; const act = btn.dataset.live; if (act === 'end' && !confirm('End this call for both the customer and your phone?')) return; btn.disabled = true; try { await api('/api/admin/calls/live/' + encodeURIComponent(btn.dataset.sid) + '/' + act, { method: 'POST', json: {} }); toast(LIVE_ACTIONS[act] + ': done'); } catch (err) { toast(err.message || 'Could not do that'); } refreshLiveCalls(); }; }
     if (callsPanelBusy) return;
     callsPanelBusy = true;
     let list = [];
     try { list = (await api('/api/admin/calls/live')).calls || []; }
     catch { el.hidden = true; clearInterval(callsPanelTimer); callsPanelTimer = null; return; }
     finally { callsPanelBusy = false; }
-    el.hidden = !list.length;
-    if (!list.length) return;
-    el.innerHTML = `<h4 style="margin:0 0 6px">Live calls the system is placing</h4><table class="tbl"><thead><tr><th>Who</th><th>Number</th><th>Line</th><th>Mode</th><th></th></tr></thead><tbody>${list.map(c => `<tr><td>${esc(c.company || c.contact_name || 'Lead')}</td><td>${esc(c.phone || '')}</td><td>${esc(c.live_status || 'connecting')}</td><td><b>${esc(c.mode)}</b></td><td>${liveButtons(c)}</td></tr><tr><td colspan="5"><small style="white-space:pre-wrap">${c.handoff ? `<b>Handoff reason:</b> ${esc(c.handoff)}\n` : ''}${(c.recent || []).length ? c.recent.map(x => `<b>${esc(x.who)}:</b> ${esc(x.text)}`).join('\n') : '<i>Nothing said yet.</i>'}</small></td></tr>`).join('')}</tbody></table><small class="muted">Listen joins you to the call muted. Take over lets you speak to the customer. Hand back sends them to the AI.</small>`;
+    el.hidden = false;
+    liveCallRows = list;
+    renderLive();
+  }
+  // ---- Live monitoring screen (matches the approved layout; every number and label comes from the live data) ----
+  let liveCallRows = [], liveSelected = null;
+  const LIVE_AI_MODES = ['AI talking', 'Back with AI', 'AI could not answer'], LIVE_HUMAN_MODES = ['With you', 'With a person', 'Listening', 'Joining'];
+  const liveSource = c => c.source === 'Twilio' ? 'Inbound' : (c.source || '');
+  const liveClock = iso => { const t = new Date(iso).getTime(); if (!Number.isFinite(t)) return '--:--'; const s = Math.max(0, Math.round((Date.now() - t) / 1000)); return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); };
+  const liveName = c => c.company || c.contact_name || 'Unknown caller';
+  function liveButtons(c) {
+    const b = (act, label, cls) => `<button type="button" class="btn small${cls ? ' ' + cls : ''}" data-live="${act}" data-sid="${esc(c.provider_sid)}">${esc(label)}</button>`;
+    if (c.mode === 'Takeover requested') return b('accept', 'Accept Takeover & Join Call', 'lc-accept') + b('end', 'End call', 'ghost');
+    const listening = c.mode === 'Listening', onLine = listening || c.mode === 'With you';
+    return (onLine ? '' : b('listen', 'Listen')) + (listening ? b('take-over', 'Take Over', 'lc-takeover') : '') + (onLine ? b('hand-back', 'Hand back to AI') : '')
+      + '<button type="button" class="btn small ghost" disabled title="Whisper is not set up yet">Whisper</button>' + b('end', 'End call', 'ghost');
+  }
+  function renderLive() {
+    const el = document.getElementById('liveCalls'); if (!el) return;
+    if (!document.getElementById('lcStyle')) { const st = document.createElement('style'); st.id = 'lcStyle'; st.textContent = '.lc-head{display:flex;align-items:center;gap:12px;margin-bottom:10px}.lc-head h3{margin:0}.lc-live{color:#1e8e3e;font-weight:600;font-size:13px}.lc-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:12px}.lc-kpi{border:1px solid #e3e8ef;border-radius:10px;padding:10px 12px}.lc-kpi b{display:block;font-size:22px}.lc-kpi.alert{border-color:#f5b5b5;background:#fff4f4;color:#b42318}.lc-grid{display:grid;grid-template-columns:minmax(260px,1fr) minmax(300px,1.4fr) minmax(240px,1fr);gap:12px;align-items:start}@media(max-width:1100px){.lc-grid{grid-template-columns:1fr}}.lc-list,.lc-detail,.lc-side{border:1px solid #e3e8ef;border-radius:10px;padding:10px;min-height:120px}.lc-listhead{font-weight:600;margin-bottom:6px}.lc-row{display:grid;grid-template-columns:1.4fr 0.8fr 1fr 0.5fr;gap:6px;padding:8px;border-radius:8px;cursor:pointer;font-size:13px}.lc-row:hover{background:#f5f8fc}.lc-row.sel{background:#e8f0fe}.lc-row.alert{background:#fff4f4}.lc-src{font-size:11px;border:1px solid #cfd8e3;border-radius:999px;padding:1px 7px}.lc-dhead{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}.lc-timer{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums}.lc-banner{background:#fff4f4;border:1px solid #f5b5b5;color:#b42318;border-radius:8px;padding:8px 10px;margin:10px 0;font-size:13px}.lc-actions{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}.lc-accept{background:#1e8e3e!important;color:#fff!important;font-weight:600}.lc-takeover{background:#d92d20!important;color:#fff!important}.lc-tx{font-size:13px;max-height:240px;overflow:auto;white-space:pre-wrap}.lc-tx div{margin:4px 0}'; document.head.appendChild(st); }
+    const counts = { active: liveCallRows.length, ai: liveCallRows.filter(c => LIVE_AI_MODES.includes(c.mode)).length, human: liveCallRows.filter(c => LIVE_HUMAN_MODES.includes(c.mode)).length, takeover: liveCallRows.filter(c => c.handoff_status === 'waiting').length };
+    if (!liveCallRows.some(c => c.provider_sid === liveSelected)) liveSelected = ((liveCallRows.find(c => c.handoff_status === 'waiting')) || liveCallRows[0] || {}).provider_sid || null;
+    const sel = liveCallRows.find(c => c.provider_sid === liveSelected) || null;
+    const rows = liveCallRows.map(c => `<div class="lc-row${c.provider_sid === liveSelected ? ' sel' : ''}${c.handoff_status === 'waiting' ? ' alert' : ''}" data-pick="${esc(c.provider_sid)}" role="button" tabindex="0"><div><b>${esc(liveName(c))}</b><br><small class="muted">${esc(c.phone || '')}</small></div><div><span class="lc-src">${esc(liveSource(c))}</span></div><div>${esc(c.mode)}</div><div>${liveClock(c.created_at)}</div></div>`).join('');
+    const said = c => (c.recent || []).map(x => `<div><b>${esc(x.who)}:</b> ${esc(x.text)}</div>`).join('');
+    const detail = sel ? `<div class="lc-dhead"><div><b>${esc(liveName(sel))}</b> <span class="lc-src">${esc(liveSource(sel))}</span><div class="muted">${esc(sel.phone || '')}</div></div><div class="lc-timer">${liveClock(sel.created_at)}</div></div>
+      <div><small class="muted">${esc(sel.mode)} · ${esc(sel.live_status || 'connecting')}</small></div>
+      ${sel.handoff_status === 'waiting' ? `<div class="lc-banner"><b>AI has requested a human takeover.</b><div>Reason: ${esc(sel.handoff || 'Caller asked for a person')}</div></div>` : ''}
+      <div class="lc-actions">${liveButtons(sel)}</div>
+      <h4 style="margin:8px 0 4px">Live transcript</h4><div class="lc-tx">${(sel.recent || []).length ? said(sel) : '<i class="muted">Nothing said yet.</i>'}</div>` : '<p class="muted">Select a call to see it here.</p>';
+    const aiLines = sel ? (sel.recent || []).filter(x => x.who === 'AI').slice(-4).map(x => `<li>${esc(x.text)}</li>`).join('') : '';
+    const side = sel ? `<h4 style="margin:0 0 6px">AI-to-Human Handoff Context</h4><dl class="facts"><dt>Caller</dt><dd>${esc(liveName(sel))}</dd><dt>Phone</dt><dd>${esc(sel.phone || '—')}</dd><dt>Intent</dt><dd>${esc(sel.purpose && sel.purpose !== 'Other' ? sel.purpose : (sel.reason || '—'))}</dd>${sel.handoff ? `<dt>Why takeover was requested</dt><dd>${esc(sel.handoff)}</dd>` : ''}</dl>${aiLines ? `<h4 style="margin:8px 0 4px">What the AI said</h4><ul style="margin:0;padding-left:18px">${aiLines}</ul>` : ''}` : '<p class="muted">Handoff context appears when a call is selected.</p>';
+    el.innerHTML = `<div class="lc-head"><h3>AI Call Center — Live Monitoring</h3><span class="lc-live">● Live</span></div>
+      <div class="lc-kpis"><div class="lc-kpi"><small class="muted">Active calls</small><b>${counts.active}</b></div><div class="lc-kpi"><small class="muted">AI talking</small><b>${counts.ai}</b></div><div class="lc-kpi"><small class="muted">With a person</small><b>${counts.human}</b></div><div class="lc-kpi${counts.takeover ? ' alert' : ''}"><small>Takeover requested</small><b>${counts.takeover}</b></div></div>
+      <div class="lc-grid"><div class="lc-list"><div class="lc-listhead">Live calls (${counts.active})</div>${rows || '<p class="muted">No live calls right now. Calls the AI places or answers show here.</p>'}</div>
+      <div class="lc-detail">${detail}</div><div class="lc-side">${side}</div></div>
+      <small class="muted">Listen joins you to the call muted. Take Over works after you listen. Accept joins a caller who is on hold. Hand back sends the customer to the AI.</small>`;
   }
   const CC_QUEUES = ['Existing customer', 'New lead', 'Returning lead', 'Unknown caller', 'Missed / callbacks', 'Scheduled', 'Do not call', 'Completed'];
   const outcomeBadge = o => '<span class="badge ' + (o === 'Missed' ? 'red' : o === 'Voicemail' ? 'amber' : o === 'Answered' ? 'green' : '') + '">' + esc(o || '—') + '</span>';
