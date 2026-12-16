@@ -1,0 +1,60 @@
+// Reply drafts for the owner to approve. When a known customer or lead writes in, the AI writes a short reply and it waits here.
+// Nothing is sent until the owner clicks Send in the Email Center. Dismissed drafts are never sent.
+// Uses the same safety rules as customer-autoreply.js: no prices, no scheduling, no complaints or money questions.
+const { decide, PRICE_RE, SYSTEM } = require('./customer-autoreply');
+
+module.exports = function mountReplyDrafts(app, ctx) {
+  const { db, auth, logAction, getMailer } = ctx;
+  db.exec(`CREATE TABLE IF NOT EXISTS reply_drafts(id INTEGER PRIMARY KEY AUTOINCREMENT, graph_id TEXT UNIQUE, to_addr TEXT NOT NULL, to_name TEXT,
+    subject TEXT NOT NULL, body TEXT NOT NULL, customer_id INTEGER, lead_id INTEGER, status TEXT NOT NULL DEFAULT 'Waiting', reason TEXT,
+    created_at TEXT NOT NULL, decided_at TEXT, decided_by TEXT);
+    CREATE INDEX IF NOT EXISTS reply_drafts_status ON reply_drafts(status);`);
+
+  // Writes a draft for one new inbox message. Returns the draft id, or null with the reason it was not drafted.
+  async function draftFor({ graphId, aiCall, msg }) {
+    if (!msg.customer_id && !msg.lead_id) return { drafted: false, reason: 'not linked to a customer or lead' };
+    if (db.prepare('SELECT 1 FROM reply_drafts WHERE graph_id=?').get(graphId)) return { drafted: false, reason: 'already drafted' };
+    const skip = decide({ enabled: true, aiReady: typeof aiCall === 'function', customer: true, from: msg.from_addr, subject: msg.subject, preview: msg.preview, repliedRecently: false, sentToday: 0 });
+    if (skip) return { drafted: false, reason: skip };
+    const text = await aiCall([{ role: 'user', content: `Customer email.\nFrom: ${msg.from_name || 'customer'}\nSubject: ${msg.subject || ''}\nMessage:\n"""${String(msg.preview || '').slice(0, 1000)}"""\n\nWrite the reply.` }], SYSTEM, 300);
+    const body = String(text || '').trim();
+    if (body.length < 20 || PRICE_RE.test(body)) return { drafted: false, reason: 'draft was not safe to show' };
+    const subject = /^re:/i.test(msg.subject || '') ? msg.subject : 'Re: ' + (msg.subject || 'your message');
+    const r = db.prepare("INSERT INTO reply_drafts(graph_id,to_addr,to_name,subject,body,customer_id,lead_id,status,created_at) VALUES(?,?,?,?,?,?,?,'Waiting',?)")
+      .run(String(graphId).slice(0, 300), String(msg.from_addr || '').toLowerCase(), String(msg.from_name || '').slice(0, 150), subject.slice(0, 200), body, msg.customer_id || null, msg.lead_id || null, new Date().toISOString());
+    return { drafted: true, id: r.lastInsertRowid };
+  }
+
+  app.get('/api/admin/reply-drafts', auth, (req, res) => {
+    const rows = db.prepare("SELECT id, to_addr, to_name, subject, body, customer_id, lead_id, status, created_at FROM reply_drafts WHERE status='Waiting' ORDER BY id DESC LIMIT 50").all();
+    res.json({ drafts: rows });
+  });
+
+  app.post('/api/admin/reply-drafts/:id/send', auth, async (req, res) => {
+    const d = db.prepare("SELECT * FROM reply_drafts WHERE id=?").get(Number(req.params.id));
+    if (!d) return res.status(404).json({ error: 'Draft not found' });
+    if (d.status !== 'Waiting') return res.status(409).json({ error: 'This draft is ' + d.status.toLowerCase() + '.' });
+    // The owner may have edited the text on screen; that edited text is what goes out.
+    const body = String((req.body && req.body.body) || d.body).trim();
+    if (body.length < 20) return res.status(400).json({ error: 'The reply is too short to send.' });
+    if (PRICE_RE.test(body)) return res.status(400).json({ error: 'The reply mentions a price. Take it out before sending.' });
+    const mailer = getMailer && getMailer();
+    if (!mailer) return res.status(503).json({ error: 'Email is not set up, so nothing was sent.' });
+    const from = process.env.FROM_EMAIL || 'info@brightclean.net';
+    const r = await mailer.sendMail({ from, to: d.to_addr, subject: d.subject, text: body + '\n\nBright Cleaning Sev Inc.', automated: true });
+    if (r && r.suppressed) return res.status(409).json({ error: 'Not sent: ' + (r.reason || 'this address is blocked') });
+    const at = new Date().toISOString(), who = (req.user && req.user.email) || 'owner';
+    db.prepare("UPDATE reply_drafts SET status='Sent', body=?, decided_at=?, decided_by=? WHERE id=?").run(body, at, who, d.id);
+    try { logAction(req, 'sent approved reply', d.customer_id ? 'customer' : 'lead', d.customer_id || d.lead_id, d.subject.slice(0, 200)); } catch { /* log is best effort */ }
+    res.json({ ok: true });
+  });
+
+  app.post('/api/admin/reply-drafts/:id/dismiss', auth, (req, res) => {
+    const d = db.prepare("SELECT * FROM reply_drafts WHERE id=?").get(Number(req.params.id));
+    if (!d) return res.status(404).json({ error: 'Draft not found' });
+    db.prepare("UPDATE reply_drafts SET status='Dismissed', decided_at=?, decided_by=? WHERE id=?").run(new Date().toISOString(), (req.user && req.user.email) || 'owner', d.id);
+    res.json({ ok: true });
+  });
+
+  return { draftFor };
+};

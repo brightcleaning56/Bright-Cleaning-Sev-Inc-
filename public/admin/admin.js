@@ -6798,6 +6798,7 @@
     kpiTiles('#emailsKpis', [{ label: 'Inbox', sub: 'all mail', value: ecc['All'] || 0 }, { label: 'Needs reply', value: ecc['Needs reply'] || 0, alert: (ecc['Needs reply'] || 0) > 0 }, { label: 'Customer emails', value: ecc['Customer'] || 0 }, { label: 'Lead emails', value: ecc['Lead inquiries'] || 0 }, { label: 'Follow-ups', value: ecc['Scheduled'] || 0 }, { label: 'Sent (30 days)', value: r.summary.sent_30d }]);
     $('#emOutlook').innerHTML = '<p class="muted" style="font-size:12px;margin:0 0 4px">Outlook inbox</p><button type="button" class="btn small ghost" id="emOutlookBtn">' + (ms.connected ? 'Connected' : ms.configured ? 'Connect Outlook' : 'Set up Outlook') + '</button>' + (ms.last_error ? '<p class="err" style="display:block;font-size:12px">' + esc(ms.last_error) + '</p>' : '');
     $('#emOutlookBtn').onclick = () => openM365(ms);
+    loadReplyDrafts();
     $$('#emTabs [data-emtab]').forEach(b => b.onclick = () => { mailState.box = b.dataset.emtab; $$('#emTabs [data-emtab]').forEach(x => x.classList.toggle('on', x === b)); renderEmails(); });
     $('#emTplBtn').onclick = async () => { let t = []; try { t = (await api('/api/admin/conversations?box=All')).templates || []; } catch { t = []; } openDrawer({ title: 'Email templates', sub: 'Approved wording. Copy into a reply and edit before you send.', body: t.map(x => '<div class="card" style="margin:8px 0"><b>' + esc(x.name) + '</b><div class="pre" style="white-space:pre-wrap;margin-top:6px">' + esc(x.body) + '</div></div>').join('') || '<p class="muted">No templates yet.</p>', footer: '<button class="btn ghost" data-close>Close</button>' }); };
     $('#emSettings').onclick = () => { location.hash = '#settings'; };
@@ -6827,6 +6828,25 @@
       (list.length ? `<div class="tablewrap"><table class="t"><thead><tr><th>Address</th><th>Reason</th><th>Since</th><th>Source</th><th></th></tr></thead><tbody>${list.map(a => `<tr><td>${esc(a.address)}</td><td>${esc(a.label)}</td><td>${esc(fmtWhen(a.created_at))}</td><td>${esc(a.source || '')}</td><td><button class="btn small ghost" data-unblock="${esc(a.address)}">Remove</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">No addresses are blocked.</p>');
     $('#blockForm').onsubmit = async ev => { ev.preventDefault(); try { await api('/api/admin/email-suppression', { method: 'POST', json: { email: $('#blockEmail').value.trim(), reason: $('#blockReason').value, detail: 'Recorded by staff' } }); toast('Address blocked'); loadEmails(); } catch (e) { toast(e.message, true); } };
     $$('#blockedCard [data-unblock]').forEach(b => b.onclick = async () => { if (!confirm('Allow automated email to ' + b.dataset.unblock + ' again?')) return; try { await api('/api/admin/email-suppression/' + encodeURIComponent(b.dataset.unblock), { method: 'DELETE' }); toast('Block removed'); loadEmails(); } catch (e) { toast(e.message, true); } });
+  }
+  // Replies the AI drafted for customers and leads. Nothing is sent until the owner clicks Send here.
+  async function loadReplyDrafts() {
+    let box = document.getElementById('emDrafts');
+    if (!box) { box = document.createElement('div'); box.id = 'emDrafts'; $('#emOutlook').before(box); }
+    const j = await api('/api/admin/reply-drafts').catch(() => ({ drafts: [] }));
+    const list = j.drafts || [];
+    box.innerHTML = list.length ? `<p class="muted" style="font-size:12px;margin:0 0 4px">Replies waiting for your approval (${list.length})</p>` + list.map(d =>
+      `<div class="card" style="padding:8px;margin:0 0 8px" data-draft="${d.id}"><div style="font-size:12px"><b>${esc(d.to_addr)}</b> · ${esc(d.subject)}</div>` +
+      `<textarea rows="4" style="width:100%;font-size:12px;margin:4px 0" data-body="${d.id}">${esc(d.body)}</textarea>` +
+      `<div style="display:flex;gap:6px"><button type="button" class="btn small" data-send="${d.id}">Send</button><button type="button" class="btn small ghost" data-dismiss="${d.id}">Dismiss</button></div></div>`).join('') : '';
+    box.querySelectorAll('[data-send]').forEach(b => b.onclick = async () => {
+      if (!confirm('Send this reply to the customer now?')) return;
+      const text = box.querySelector('[data-body="' + b.dataset.send + '"]').value;
+      try { await api('/api/admin/reply-drafts/' + b.dataset.send + '/send', { method: 'POST', json: { body: text } }); toast('Reply sent'); loadReplyDrafts(); } catch (e) { toast(e.message, true); }
+    });
+    box.querySelectorAll('[data-dismiss]').forEach(b => b.onclick = async () => {
+      try { await api('/api/admin/reply-drafts/' + b.dataset.dismiss + '/dismiss', { method: 'POST', json: {} }); toast('Draft dismissed'); loadReplyDrafts(); } catch (e) { toast(e.message, true); }
+    });
   }
   function openM365(ms) {
     const steps = `<ol style="padding-left:18px;line-height:1.6"><li>Sign in to <b>portal.azure.com</b> with the Microsoft 365 admin account → <b>Microsoft Entra ID</b> → <b>App registrations</b> → <b>New registration</b>.</li>

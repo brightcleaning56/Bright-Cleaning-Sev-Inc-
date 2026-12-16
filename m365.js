@@ -45,6 +45,7 @@ module.exports = function mountM365(app, ctx) {
   }
   let syncing = false;
   let replyChain = Promise.resolve(); // automatic customer replies run one after another
+  let draftChain = Promise.resolve(); // reply drafts for the owner also run one at a time
   async function sync() {
     if (syncing || !configured() || !tok()) return { skipped: true }; syncing = true;
     try {
@@ -63,6 +64,9 @@ module.exports = function mountM365(app, ctx) {
         const fresh = Date.parse(m.receivedDateTime) > Date.now() - 2 * 864e5;
         if (r.changes && fresh && mm.customer_id && from.address) { const mailer = ctx.getMailer && ctx.getMailer(); const msg = { from_addr: from.address, from_name: from.name, subject: m.subject, preview: m.bodyPreview, customer_id: mm.customer_id };
           replyChain = replyChain.then(() => require('./customer-autoreply').handle({ db, mailer, aiCall: (...a) => app.locals.aiCall && app.locals.aiCall(...a), msg })).catch(e => console.error('customer auto-reply failed', e.message)); }
+        // Owner-approval drafts: a known customer or lead gets a drafted reply waiting in the Email Center. Nothing is sent from here.
+        if (r.changes && fresh && from.address && (mm.customer_id || mm.lead_id)) { const msg = { from_addr: from.address, from_name: from.name, subject: m.subject, preview: m.bodyPreview, customer_id: mm.customer_id, lead_id: mm.lead_id };
+          draftChain = draftChain.then(() => require('./reply-drafts').draftFor({ graphId: m.id, aiCall: (...a) => app.locals.aiCall && app.locals.aiCall(...a), msg })).catch(e => console.error('reply draft failed', e.message)); }
         // A new reply on the conversation needs attention now, even if the thread was closed or waiting.
         if (r.changes) { try { const leadCust = mm.lead_id ? (db.prepare('SELECT customer_id FROM leads WHERE id=?').get(mm.lead_id) || {}).customer_id : null;
           const key = mm.customer_id || leadCust ? 'cust:' + (mm.customer_id || leadCust) : mm.lead_id ? 'lead:' + mm.lead_id : ('mail:' + String(from.address || '').toLowerCase()); if (from.address) require('./work-engine').conversationNeedsAttention(db, key, 'Outlook inbox'); } catch (e) { console.error('work queue sync failed for email', e.message); } }

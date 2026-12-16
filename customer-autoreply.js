@@ -43,4 +43,4 @@ async function handle({ db, aiCall, mailer, msg, from = process.env.FROM_EMAIL |
   return { sent: true };
 }
 
-module.exports = { decide, handle, DAILY_CAP, PRICE_RE };
+module.exports = { decide, handle, DAILY_CAP, PRICE_RE, SYSTEM };
