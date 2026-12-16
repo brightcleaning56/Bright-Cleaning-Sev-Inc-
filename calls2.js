@@ -62,6 +62,8 @@ module.exports = function mountCalls(app, ctx) {
   // Phones to ring: admin setting overrides env. Lenient: pulls every valid US number out of the text ("+1 469-267-8472, 515.303.3024").
   const parsePhones = txt => { const out = []; for (const m of String(txt || '').match(/\+?1?[\s.\-()]*\d{3}[\s.\-()]*\d{3}[\s.\-]*\d{4}/g) || []) { const e = e164(m); if (e && !out.includes(e)) out.push(e); } return out.slice(0, 5); };
   const ringPhones = () => parsePhones(getS('twilio_ring_phones') || process.env.TWILIO_FORWARD_TO);
+  // Twilio wants each status event as its own parameter (a single space-separated value is rejected).
+  const withEvents = p => { for (const e of ['initiated', 'ringing', 'answered', 'completed']) p.append('StatusCallbackEvent', e); return p; };
   const e164 = p => { const d = String(p || '').replace(/\D/g, ''); return d.length === 10 ? '+1' + d : d.length === 11 && d[0] === '1' ? '+' + d : ''; };
   const hook = fn => (req, res) => {
     if (!token()) return res.status(503).type('text/plain').send('Phone capture is not set up (TWILIO_AUTH_TOKEN missing).');
@@ -217,7 +219,7 @@ module.exports = function mountCalls(app, ctx) {
     try {
       const api = (process.env.TWILIO_API_BASE || 'https://api.twilio.com').replace(/\/$/, '');
       const r = await fetch(`${api}/2010-04-01/Accounts/${acctSid()}/Calls.json`, { method: 'POST', headers: { Authorization: 'Basic ' + Buffer.from(acctSid() + ':' + token()).toString('base64'), 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({ To: agent, From: twNumber(), Url: `${base()}/api/webhooks/twilio/bridge?call=${id}`, StatusCallback: `${base()}/api/webhooks/twilio/status`, StatusCallbackEvent: 'initiated ringing answered completed', Timeout: '25' }) });
+        body: withEvents(new URLSearchParams({ To: agent, From: twNumber(), Url: `${base()}/api/webhooks/twilio/bridge?call=${id}`, StatusCallback: `${base()}/api/webhooks/twilio/status`, Timeout: '25' })) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || !j.sid) throw new Error(j.message || ('Twilio error ' + r.status));
       db.prepare('UPDATE calls SET provider_sid=? WHERE id=?').run(j.sid, id);
@@ -723,7 +725,7 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
       if (require('./work-engine').isDoNotCall(db, to)) continue; // asked us not to call: the automatic sweep skips them
       try {
         const r = await fetch(`${api}/2010-04-01/Accounts/${acctSid()}/Calls.json`, { method: 'POST', headers: { Authorization: 'Basic ' + Buffer.from(acctSid() + ':' + token()).toString('base64'), 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: new URLSearchParams({ To: to, From: twNumber(), Url: `${base()}/api/webhooks/twilio/outbound?lead=${l.id}`, StatusCallback: `${base()}/api/webhooks/twilio/status`, StatusCallbackEvent: 'initiated ringing answered completed', MachineDetection: 'DetectMessageEnd', Timeout: '25' }) });
+          body: withEvents(new URLSearchParams({ To: to, From: twNumber(), Url: `${base()}/api/webhooks/twilio/outbound?lead=${l.id}`, StatusCallback: `${base()}/api/webhooks/twilio/status`, MachineDetection: 'DetectMessageEnd', Timeout: '25' })) });
         if (!r.ok) { console.error('Automatic callback to lead', l.id, 'failed:', r.status, (await r.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 300)); continue; }
         const t = new Date().toISOString();
         // Record the call at dial time, so an AI conversation on it is saved to a call record and its callback request is not lost.
@@ -758,7 +760,7 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
       if (require('./work-engine').isDoNotCall(db, to)) continue;
       try {
         const r = await fetch(`${api}/2010-04-01/Accounts/${acctSid()}/Calls.json`, { method: 'POST', headers: { Authorization: 'Basic ' + Buffer.from(acctSid() + ':' + token()).toString('base64'), 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: new URLSearchParams({ To: to, From: twNumber(), Url: `${base()}/api/webhooks/twilio/outbound?lead=${l.id}`, StatusCallback: `${base()}/api/webhooks/twilio/status`, StatusCallbackEvent: 'initiated ringing answered completed', MachineDetection: 'DetectMessageEnd', Timeout: '25' }) });
+          body: withEvents(new URLSearchParams({ To: to, From: twNumber(), Url: `${base()}/api/webhooks/twilio/outbound?lead=${l.id}`, StatusCallback: `${base()}/api/webhooks/twilio/status`, MachineDetection: 'DetectMessageEnd', Timeout: '25' })) });
         if (!r.ok) { console.error('Vendor call to lead', l.id, 'failed:', r.status); continue; }
         const t = new Date().toISOString(), sid = clean((await r.json().catch(() => ({}))).sid, 64);
         if (sid) db.prepare("INSERT INTO calls(direction,phone,lead_id,outcome,purpose,summary,created_by,created_at,provider_sid,source) VALUES('Outbound',?,?,'Dialing','Other','Vendor and bid-list inquiry','automation',?,?,'Vendor outreach')").run(to, l.id, t, sid);
@@ -886,7 +888,7 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
     } catch (e) { return res.status(500).json({ error: 'Could not set up the test lead: ' + e.message }); }
     try {
       const r = await fetch(`${api}/2010-04-01/Accounts/${acctSid()}/Calls.json`, { method: 'POST', headers: { Authorization: 'Basic ' + Buffer.from(acctSid() + ':' + token()).toString('base64'), 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({ To: to, From: twNumber(), Url: `${base()}/api/webhooks/twilio/outbound?lead=${leadId}`, StatusCallback: `${base()}/api/webhooks/twilio/status`, StatusCallbackEvent: 'initiated ringing answered completed', Timeout: '25' }) });
+        body: withEvents(new URLSearchParams({ To: to, From: twNumber(), Url: `${base()}/api/webhooks/twilio/outbound?lead=${leadId}`, StatusCallback: `${base()}/api/webhooks/twilio/status`, Timeout: '25' })) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) return res.status(502).json({ error: 'The call could not be placed: ' + (j.message || r.status) });
       // Record the call so it shows on the live panel while it rings and talks.
