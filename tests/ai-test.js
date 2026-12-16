@@ -211,6 +211,15 @@ async function check(name, fn) { try { const ev = await fn(); results.push({ nam
     const sid4 = 'CAai4' + 'a'.repeat(27);
     await post('/api/webhooks/twilio/voice', { CallSid: sid4, From: '+15155550305', To: '+15153033024', Direction: 'inbound' });
     failNext = true; const fb = await post('/api/webhooks/twilio/ai-turn', { CallSid: sid4, From: '+15155550305', SpeechResult: 'Hello?' });
+    // outage with NO supervisor online: no ringing, a callback is booked and the caller is told so
+    const fbOff = fb;
+    // outage WITH a supervisor online: the phones still ring as the fallback
+    await api('POST', '/api/admin/supervisor/available', { available: true }, T);
+    await api('POST', '/api/admin/supervisor/presence', { phone: true }, T);
+    const sid6 = 'CAai6' + 'a'.repeat(27);
+    await post('/api/webhooks/twilio/voice', { CallSid: sid6, From: '+15155550307', To: '+15153033024', Direction: 'inbound' });
+    failNext = true; const fbOn = await post('/api/webhooks/twilio/ai-turn', { CallSid: sid6, From: '+15155550307', SpeechResult: 'Hello?' });
+    await api('POST', '/api/admin/supervisor/available', { available: false }, T);
     // silence twice
     const sid5 = 'CAai5' + 'a'.repeat(27);
     await post('/api/webhooks/twilio/voice', { CallSid: sid5, From: '+15155550306', To: '+15153033024', Direction: 'inbound' });
@@ -230,7 +239,7 @@ async function check(name, fn) { try { const ev = await fn(); results.push({ nam
       callAI: c && c.handling === 'AI', callLead: c && leads[0] && c.lead_id === leads[0].id, callTr: c && /AI receptionist conversation/.test(c.transcript) && /Caller: Hi, I need a quote/.test(c.transcript), callFU: c && !!c.follow_up_date,
       tx: tx.includes('connect you') && tx.includes('<Number>+15155550199</Number>') && tx.includes('ai=done'),
       txNeedsSupervisorOnline: !txOff.includes('<Dial') && !txOff.includes('connect you'),
-      c3: c3 && c3.handling === 'AI' && c3.customer_id === cu && !!c3.issue_id, iss: iss && iss.priority === 'High', fb: fb.includes('<Dial') && fb.includes('+15155550199'),
+      c3: c3 && c3.handling === 'AI' && c3.customer_id === cu && !!c3.issue_id, iss: iss && iss.priority === 'High', fb: !fbOff.includes('<Dial') && /call you back/.test(fbOff) && fbOff.includes('<Hangup/>'), fbOnRings: fbOn.includes('<Dial') && fbOn.includes('+15155550199'),
       s1: /catch that/.test(s1), s2: /call you back/.test(s2) && s2.includes('<Hangup/>'), naFirst: !na.includes('ai-turn') && na.includes('<Number>'), naMissed: naMissed.includes('virtual assistant'), fromAi: !fromAi.includes('virtual assistant'),
       bad: bad.status === 400, tools: rcpt.every(x => x.tools.join() === 'save_caller_details,log_complaint,request_callback,transfer_to_human,not_interested,end_call') };
     const failed = Object.entries(chk).filter(([, v]) => !v).map(([k]) => k);

@@ -394,8 +394,17 @@ module.exports = function mountCalls(app, ctx) {
     if (!c) return res.status(404).json({ error: 'Call not found.' });
     if (!softphone()) return res.status(400).json({ error: 'The browser phone is not set up, so there is nowhere to listen. Check the phone setup.' });
     // One supervisor at a time: if someone else already has this call open, refuse.
-    const held = db.prepare("SELECT by_user FROM call_monitor WHERE provider_sid=? AND state IN ('listening','live')").get(sid);
-    if (held && held.by_user !== ((req.user && req.user.email) || '')) return res.status(409).json({ error: 'Another supervisor (' + held.by_user + ') is already on this call.' });
+    const me = (req.user && req.user.email) || '';
+    const held = db.prepare("SELECT m.by_user, m.state, m.staff_call_sid, p.phone_seen_ms FROM call_monitor m LEFT JOIN supervisor_presence p ON p.email=m.by_user WHERE m.provider_sid=? AND m.state IN ('listening','live')").get(sid);
+    const holderOnline = !!(held && held.phone_seen_ms > Date.now() - PHONE_FRESH_MS);
+    if (held && held.by_user !== me) {
+      // A supervisor who is only listening and whose browser phone has gone quiet has left: free the call for the next person.
+      // A live takeover is never released this way, because the customer would be left alone in the room.
+      if (held.state === 'listening' && !holderOnline) {
+        if (held.staff_call_sid) await twPost(`Calls/${held.staff_call_sid}.json`, { Status: 'completed' }).catch(e => console.error('monitor: could not end the stale listen leg:', e.message));
+        logAction({ user: { email: 'Live call monitor' } }, 'released a stale listen', 'call', 0, `${sid}: ${held.by_user} went offline`);
+      } else return res.status(409).json({ error: 'Another supervisor (' + held.by_user + ') is already on this call.' });
+    }
     const room = monitorRoom(sid);
     try {
       // Place the browser leg first: if it fails, the customer's call is not touched.
@@ -676,7 +685,10 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
     } catch (e) {
       db.prepare("UPDATE ai_call_sessions SET messages=?, error=?, status='fallback' WHERE call_sid=?").run(JSON.stringify(msgs).slice(0, 200000), String(e.message).slice(0, 300), sid);
       logAction({ user: { email: 'AI receptionist' } }, 'AI receptionist fell back', 'call', 0, `${sid}: ${String(e.message).slice(0, 200)}`);
-      return res.type('text/xml').send(transferXml(sess));
+      // The AI broke: ring a person only if one is online; otherwise book a callback instead.
+      if (supervisorOnline()) return res.type('text/xml').send(transferXml(sess));
+      try { runTool(sess, 'request_callback', { reason: 'AI could not answer and no supervisor was online' }); } catch { /* the call is still logged */ }
+      return res.type('text/xml').send(sayHangup('Sorry, we could not complete this call right now. Someone from Bright Clean will call you back. Thank you.'));
     }
     db.prepare('UPDATE ai_call_sessions SET messages=?, turns=turns+1 WHERE call_sid=?').run(JSON.stringify(msgs).slice(0, 200000), sid);
     if (action === 'transfer') return res.type('text/xml').send(transferXml(sess));

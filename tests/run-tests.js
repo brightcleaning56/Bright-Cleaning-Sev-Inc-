@@ -6097,6 +6097,51 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     }
     return 'online needs the available switch and a fresh phone heartbeat; staff are refused';
   });
+  await check('Calls', 'Live call monitor: a listener whose browser phone went quiet is released for the next manager; a fresh listener still blocks', async () => {
+    const keys = ['TWILIO_AUTH_TOKEN', 'TWILIO_ACCOUNT_SID', 'TWILIO_NUMBER', 'DISABLE_SCHEDULER', 'PUBLIC_BASE_URL', 'TWILIO_API_KEY', 'TWILIO_API_SECRET', 'ADMIN_EMAIL'];
+    const savedEnv = Object.fromEntries(keys.map(k => [k, process.env[k]]));
+    const udb = new Database(':memory:'), f0 = global.fetch, twCalls = [];
+    try {
+      Object.assign(process.env, { TWILIO_AUTH_TOKEN: 'tw-unit-token', TWILIO_ACCOUNT_SID: 'AC' + 'a'.repeat(32), TWILIO_NUMBER: '+15153033024', DISABLE_SCHEDULER: '1', PUBLIC_BASE_URL: 'https://brightclean.net', TWILIO_API_KEY: 'SK' + 'b'.repeat(32), TWILIO_API_SECRET: 'sec', ADMIN_EMAIL: 'owner@t.test' });
+      udb.exec(`CREATE TABLE leads(id INTEGER PRIMARY KEY AUTOINCREMENT, phone TEXT, stage TEXT, status TEXT, kind TEXT, callback_requested INTEGER NOT NULL DEFAULT 0, follow_up_date TEXT, last_callback_at TEXT, callback_calls INTEGER DEFAULT 0, created_at TEXT, updated_at TEXT);
+        CREATE TABLE customers(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, company TEXT, email TEXT, phone TEXT);
+        CREATE TABLE calls(id INTEGER PRIMARY KEY AUTOINCREMENT, provider_sid TEXT, transcript TEXT, direction TEXT, created_at TEXT, phone TEXT, contact_name TEXT, company TEXT, customer_id INTEGER, lead_id INTEGER, outcome TEXT, purpose TEXT, summary TEXT, follow_up_date TEXT, created_by TEXT, duration_s INTEGER, source TEXT, handling TEXT, live_status TEXT);
+        CREATE TABLE audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT, action TEXT, entity TEXT, entity_id INTEGER, details TEXT, created_at TEXT);
+        CREATE TABLE admin_users(id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT, role TEXT);`);
+      udb.prepare("INSERT INTO admin_users(email, role) VALUES('mgr@t.test','manager')").run();
+      udb.prepare("INSERT INTO calls(provider_sid, direction, phone, source, purpose, created_at, live_status) VALUES('CAlock1','Outbound','+15155550161','Automatic callback','Other',?,'in-progress')").run(new Date().toISOString());
+      const routes = {}, app = { locals: {}, use() {}, get: (p, ...f) => { routes['GET ' + p] = f[f.length - 1]; }, post: (p, ...f) => { routes['POST ' + p] = f[f.length - 1]; }, put() {}, patch() {}, delete(p, ...f) { routes['DELETE ' + p] = f[f.length - 1]; } };
+      require('../calls2')(app, { db: udb, auth: (q, s, n) => n(), logAction: () => {}, clean: (v, n) => String(v == null ? '' : v).slice(0, n || 10000) });
+      udb.prepare("INSERT INTO call_monitor(provider_sid, room, staff_call_sid, state, by_user, updated_at) VALUES('CAlock1','bc-CAlock1','CAstaffOld','listening','owner@t.test',?)").run(new Date().toISOString());
+      udb.prepare("INSERT INTO supervisor_presence(email, available, phone_seen_ms) VALUES('owner@t.test',1,?)").run(Date.now() - 200000);
+      global.fetch = async (url, opts) => {
+        const u = String(url), body = String((opts && opts.body) || '');
+        if (/\/Calls\.json$/.test(u)) { twCalls.push({ url: u, body }); return { ok: true, status: 201, json: async () => ({ sid: 'CAstaffNew' }) }; }
+        if (/\/Calls\/[^/]+\.json$/.test(u)) { twCalls.push({ url: u, body }); return { ok: true, status: 200, json: async () => ({}) }; }
+        return f0(url, opts);
+      };
+      const call = async (key, email, sid) => { let st = 200, out = null; const res = { status(c) { st = c; return this; }, json(o) { out = o; return this; } }; await routes[key]({ user: { email }, params: { sid }, body: {} }, res); return { status: st, body: out }; };
+      // Owner's browser phone is quiet (stale), so the manager may take the listen over.
+      const takeover = await call('POST /api/admin/calls/live/:sid/listen', 'mgr@t.test', 'CAlock1');
+      const oldLegEnded = twCalls.some(c => /Calls\/CAstaffOld\.json$/.test(c.url) && /Status=completed/.test(c.body));
+      const holder = udb.prepare("SELECT by_user, state FROM call_monitor WHERE provider_sid='CAlock1'").get();
+      // Now the manager's phone is fresh: an owner trying to listen is refused.
+      udb.prepare("INSERT INTO supervisor_presence(email, available, phone_seen_ms) VALUES('owner@t.test',1,?) ON CONFLICT(email) DO UPDATE SET phone_seen_ms=excluded.phone_seen_ms").run(Date.now());
+      udb.prepare("INSERT INTO supervisor_presence(email, available, phone_seen_ms) VALUES('mgr@t.test',1,?) ON CONFLICT(email) DO UPDATE SET phone_seen_ms=excluded.phone_seen_ms").run(Date.now());
+      const blocked = await call('POST /api/admin/calls/live/:sid/listen', 'owner@t.test', 'CAlock1');
+      const chk = {
+        staleListenerReleased: takeover.status === 200 && oldLegEnded,
+        newHolderRecorded: holder && holder.by_user === 'mgr@t.test' && holder.state === 'listening',
+        freshHolderBlocks: blocked.status === 409
+      };
+      const failed = Object.entries(chk).filter(([, v]) => !v).map(([k]) => k);
+      assert(!failed.length, 'failed: ' + failed.join(', ') + ' | takeover ' + JSON.stringify(takeover) + ' | blocked ' + JSON.stringify(blocked));
+    } finally {
+      global.fetch = f0; udb.close();
+      for (const k of keys) { if (savedEnv[k] === undefined) delete process.env[k]; else process.env[k] = savedEnv[k]; }
+    }
+    return 'a stale listener is released; a fresh one blocks the next supervisor';
+  });
   await check('Calls', 'Live call monitor: listen puts the customer in a room and calls the browser phone in muted; take over unmutes; hand back returns the customer to the AI; owner or manager only', async () => {
     const keys = ['TWILIO_AUTH_TOKEN', 'TWILIO_ACCOUNT_SID', 'TWILIO_NUMBER', 'DISABLE_SCHEDULER', 'PUBLIC_BASE_URL', 'TWILIO_API_KEY', 'TWILIO_API_SECRET', 'ADMIN_EMAIL'];
     const savedEnv = Object.fromEntries(keys.map(k => [k, process.env[k]]));
