@@ -344,7 +344,23 @@ module.exports = function mountCalls(app, ctx) {
     }));
     // Until Twilio reports the call answered, the AI has not spoken yet: show it as ringing, not as talking.
     const modeOf = r => r.monitor_state === 'listening' ? 'Listening' : r.monitor_state === 'live' ? 'With you' : r.monitor_state === 'ai' ? 'Back with AI' : ['queued', 'initiated', 'ringing'].includes(r.live_status) ? 'Ringing' : r.transferred ? 'With a person' : r.ai_status === 'fallback' ? 'AI could not answer' : r.reason ? 'AI talking' : 'Connecting';
-    res.json({ calls: rows.map(r => ({ ...r, mode: modeOf(r) })) });
+    // What has been said so far: the AI conversation when the AI handled the call; otherwise the live transcript.
+    const recentFor = sid => {
+      let out = [];
+      try {
+        const a = db.prepare('SELECT messages FROM ai_call_sessions WHERE call_sid=?').get(sid);
+        const msgs = a ? JSON.parse(a.messages || '[]') : [];
+        out = msgs.map(m => {
+          const t = typeof m.content === 'string' ? m.content : (Array.isArray(m.content) ? m.content.filter(b => b && b.type === 'text').map(b => b.text).join(' ') : '');
+          return t && t.trim() ? { who: m.role === 'assistant' ? 'AI' : 'Caller', text: String(t).slice(0, 300) } : null;
+        }).filter(Boolean);
+      } catch { out = []; }
+      if (!out.length) {
+        try { out = db.prepare('SELECT track, text FROM call_transcript_parts WHERE call_sid=? ORDER BY seq DESC, id DESC LIMIT 10').all(sid).reverse().map(x => ({ who: 'Live', text: String(x.text || '').slice(0, 300) })); } catch { out = []; }
+      }
+      return out.slice(-8);
+    };
+    res.json({ calls: rows.map(r => ({ ...r, mode: modeOf(r), recent: recentFor(r.provider_sid) })) });
   });
   app.post('/api/admin/calls/live/:sid/listen', auth, async (req, res) => {
     if (!monitorAllowed(req)) return res.status(403).json({ error: 'Only the owner or a manager can listen in.' });
