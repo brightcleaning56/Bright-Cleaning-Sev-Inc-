@@ -5479,7 +5479,7 @@
           <div class="lc-audio"><div class="lc-ah"><span>${liveIco('headphones', 15)}&nbsp;Live Audio</span><span style="font-weight:400;color:#cbd5e1">${esc(audio.side)}</span></div><div style="margin-top:4px">${esc(audio.text)}</div></div>
           ${waiting ? `<div class="lc-reason"><b>AI has requested a human takeover.</b>Reason: ${esc(reason)}</div>` : ''}
           <div class="lc-ctrls">
-            <button type="button" class="lc-ctrl${listening ? ' on' : ''}" data-live="listen" data-sid="${esc(sel.provider_sid)}" ${listening || onLine ? 'disabled title="Already listening or on the call"' : ''}>${liveIco('headphones', 22)}<b>Listen</b><small>Monitor Only</small></button>
+            <button type="button" class="lc-ctrl${listening ? ' on' : ''}" data-live="listen" data-sid="${esc(sel.provider_sid)}" ${listening || onLine || waiting ? 'disabled title="' + (waiting ? 'This caller is on hold. Accept the takeover first.' : 'Already listening or on the call') + '"' : ''}>${liveIco('headphones', 22)}<b>Listen</b><small>Monitor Only</small></button>
             <button type="button" class="lc-ctrl${liveWhisperOpen && whisperOk ? ' on' : ''}" data-whisper-open ${whisperOk ? '' : 'disabled title="Available while the AI is talking"'}>${liveIco('chat', 22)}<b>Whisper</b><small>Coach AI Privately</small></button>
             <button type="button" class="lc-ctrl takeover" data-live="take-over" data-sid="${esc(sel.provider_sid)}" ${listening ? '' : 'disabled title="Listen first, then take over"'}>${liveIco('user', 22)}<b>Take Over</b><small>Transfer to Human</small></button>
           </div>
