@@ -329,7 +329,7 @@ module.exports = function mountCalls(app, ctx) {
     const rows = db.prepare(`SELECT c.id, c.provider_sid, c.phone, c.contact_name, c.company, c.source, c.purpose, c.live_status, c.created_at,
         m.state AS monitor_state, s.transferred, s.status AS ai_status, s.reason
       FROM calls c LEFT JOIN call_monitor m ON m.provider_sid = c.provider_sid LEFT JOIN ai_call_sessions s ON s.call_sid = c.provider_sid
-      WHERE c.provider_sid IS NOT NULL AND c.source IN ('Automatic callback','Vendor outreach') AND c.created_at >= ?
+      WHERE c.provider_sid IS NOT NULL AND c.source IN ('Automatic callback','Vendor outreach','Click-to-call','Browser') AND c.created_at >= ?
         AND (c.live_status IS NULL OR c.live_status IN ('queued','initiated','ringing','in-progress'))
       ORDER BY c.id DESC LIMIT 20`).all(new Date(Date.now() - 60 * 60 * 1000).toISOString());
     const modeOf = r => r.monitor_state === 'listening' ? 'Listening' : r.monitor_state === 'live' ? 'With you' : r.monitor_state === 'ai' ? 'Back with AI' : r.transferred ? 'With a person' : r.ai_status === 'fallback' ? 'AI could not answer' : r.reason ? 'AI talking' : 'Connecting';
