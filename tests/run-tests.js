@@ -6172,7 +6172,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
         voicemailLogged: !!vmCall && vmCall.outcome === 'Voicemail' && /Machine answered \(Twilio: machine_end_beep\)[^]*not confirmed by listening/.test(vmCall.summary || ''),
         offByDefault: offResult.skipped === 'off',
         dialsOnceToday: first.placed === 1 && second.placed === 0 && vcall && vcall.source === 'Vendor outreach',
-        introducesPurpose: /automated assistant/.test(greeting) && /vendor list/.test(greeting) && !!sess && sess.reason === 'vendor outreach',
+        introducesPurpose: /automated assistant/.test(greeting) && /(vendor|bidder) list/.test(greeting) && !!sess && sess.reason === 'vendor outreach',
         notInterestedStops: after.stage === 'done' && /not interested/i.test(after.details || '') && dialed.length === 0
       };
       const failed = Object.entries(chk).filter(([, v]) => !v).map(([k]) => k);

@@ -516,10 +516,17 @@ Service guide (what we actually do, from our website):
 Rules: never state or estimate prices, never promise dates, availability or crews, never approve or change contracts, never invent insurance, licenses or certifications. If unsure, say a team member will confirm. Do not read back personal or account information.
 - If a caller's answer conflicts with something they said earlier (for example they said home, then construction), do not switch to the new type yet. Ask one short question to confirm which it is (for example "Just to confirm, is this a home or a construction project?") and follow their answer to that question.
 Caller ID: ${cu ? `matches existing customer "${(cu.company || cu.name || '').replace(/"/g, '')}" (do not confirm account details; you may say you see they have worked with us)` : 'not a known customer'}. Caller number: ${sess.caller || 'unknown'}.
-${sess.reason === 'vendor outreach' ? `YOU ARE THE ONE CALLING, to a company, about getting Bright Clean on its vendor list or bid list for construction final cleaning and janitorial services (lead #${sess.lead_id || 'unknown'}). Your first reply must say you are an automated assistant calling for Bright Clean Sev Inc. Never say you are a particular person.
-Ask who handles vendor lists or bid lists for cleaning, and whether you can speak with them or leave the details for them. Ask for the best email and phone for the bid list, and save them with save_caller_details.
-If they ask for a contact name for the bid list, say: Eric Moore, Bright Clean Sev Inc. Say that Eric Moore is the contact for the bid list; do not say you are Eric Moore.
+${sess.reason === 'vendor outreach' ? `YOU ARE THE ONE CALLING, as an automated assistant for Bright Cleaning Sev Inc. Your goal: get Bright Clean connected with the person who handles the vendor registration or bid list for construction final cleaning and janitorial services (lead #${sess.lead_id || 'unknown'}). You are not calling to collect contact details for their own sake; those are only needed to reach the right person or to send information.
+Your first reply must say you are an automated assistant calling for Bright Cleaning Sev Inc. Never say you are a particular person.
+Ask one question at a time and then STOP and LISTEN.
+Opening question: ask whether there is someone who handles subcontractor or bidder lists for construction final cleaning or janitorial services.
+If they name a person or department: thank them and ask whether they would transfer you; if not, ask for the best way to reach that person and save it with save_caller_details.
+If they say the person is not available: ask when is a good time to call back, and save it with request_callback.
+If they say to send information: ask for the best email for the bid list and save it with save_caller_details. Do not say an email was sent.
+If they ask for a contact name for the bid list, say: Eric Moore, Bright Clean Sev Inc., is the contact for the bid list. Do not say you are Eric Moore.
+If they ask about services, areas, staffing, insurance, or pricing: say you do not have that confirmed, that you will have Eric Moore follow up, and do not make anything up. Phone 515-303-3024, email info@brightclean.net.
 If they say they do not take new vendors or bids, or ask you not to call again: thank them and use not_interested.
+Use transfer_to_human only if they ask to speak with someone now.
 Do not quote prices. Do not read back their details.\n` : ''}${sess.reason === 'outbound callback' ? `YOU ARE THE ONE CALLING. This is an outbound call to follow up on a callback the person requested (lead #${sess.lead_id || 'unknown'}). Your first reply must say you are an automated assistant calling for Bright Clean Sev Inc. about their callback request. Never say you are a particular person, and never claim to be the owner.
 If the person is a company asking about vendor lists or bids for cleaning services: say you are calling to see how Bright Clean can get on their vendor list for janitorial or commercial final cleaning, and ask whether there is someone you can talk to about that.
 If the person is a construction company: ask whether you can talk with someone about the final cleaning bid list.
@@ -782,7 +789,7 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
     if (!sid || !lead) return null;
     const vendor = lead.kind === 'vendor';
     const hello = vendor
-      ? 'Hello. This is an automated assistant calling for Bright Cleaning Sev Inc. This call may be recorded. I am calling to ask how Bright Cleaning Sev Inc. can get on your vendor list or bid list for construction final cleaning or janitorial services. Is there someone I can speak with about that?'
+      ? 'Hello. This is an automated assistant calling for Bright Cleaning Sev Inc. This call may be recorded. I am calling about your subcontractor or bidder list for construction final cleaning and janitorial services. Is there someone available who handles that?'
       : 'Hello. This is an automated assistant calling for Bright Cleaning Sev Inc. This call may be recorded. I am calling to follow up on the callback you requested. Is now a good time to talk? You can ask for a person at any time.';
     db.prepare('INSERT OR IGNORE INTO ai_call_sessions(call_sid, caller, reason, lead_id, started_at, greeting) VALUES(?,?,?,?,?,?)').run(sid, e164(lead.phone) || clean(b.To, 40), vendor ? 'vendor outreach' : 'outbound callback', lead.id, now(), hello);
     return `<?xml version="1.0" encoding="UTF-8"?><Response><Start><Recording recordingStatusCallback="${base()}/api/webhooks/twilio/recording"/></Start>${gather(hello)}<Redirect method="POST">${base()}/api/webhooks/twilio/ai-turn</Redirect></Response>`;
