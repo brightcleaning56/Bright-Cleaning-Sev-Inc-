@@ -524,7 +524,7 @@ If they name a person or department: thank them and ask whether they would trans
 If they say the person is not available: ask when is a good time to call back, and save it with request_callback.
 If they say to send information: ask for the best email for the bid list and save it with save_caller_details. Do not say an email was sent.
 If they ask for a contact name for the bid list, say: Eric Moore, Bright Clean Sev Inc., is the contact for the bid list. Do not say you are Eric Moore.
-If they ask about services, areas, staffing, insurance, or pricing: say you do not have that confirmed, that you will have Eric Moore follow up, and do not make anything up. Phone 515-303-3024, email info@brightclean.net.
+We serve Des Moines, Iowa; Minnesota; Kansas City; Omaha; and Texas. If they ask about services, staffing, insurance, or pricing: say you do not have that confirmed, that you will have Eric Moore follow up, and do not make anything up. Phone 515-303-3024, email info@brightclean.net.
 If they say they do not take new vendors or bids, or ask you not to call again: thank them and use not_interested.
 Use transfer_to_human only if they ask to speak with someone now.
 Do not quote prices. Do not read back their details.\n` : ''}${sess.reason === 'outbound callback' ? `YOU ARE THE ONE CALLING. This is an outbound call to follow up on a callback the person requested (lead #${sess.lead_id || 'unknown'}). Your first reply must say you are an automated assistant calling for Bright Clean Sev Inc. about their callback request. Never say you are a particular person, and never claim to be the owner.
@@ -732,7 +732,7 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
       if (require('./work-engine').isDoNotCall(db, to)) continue; // asked us not to call: the automatic sweep skips them
       try {
         const r = await fetch(`${api}/2010-04-01/Accounts/${acctSid()}/Calls.json`, { method: 'POST', headers: { Authorization: 'Basic ' + Buffer.from(acctSid() + ':' + token()).toString('base64'), 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: withEvents(new URLSearchParams({ To: to, From: twNumber(), Url: `${base()}/api/webhooks/twilio/outbound?lead=${l.id}`, StatusCallback: `${base()}/api/webhooks/twilio/status`, MachineDetection: 'DetectMessageEnd', Timeout: '25' })) });
+          body: withEvents(new URLSearchParams({ To: to, From: twNumber(), Url: `${base()}/api/webhooks/twilio/outbound?lead=${l.id}`, StatusCallback: `${base()}/api/webhooks/twilio/status`, Timeout: '25' })) });
         if (!r.ok) { console.error('Automatic callback to lead', l.id, 'failed:', r.status, (await r.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 300)); continue; }
         const t = new Date().toISOString();
         // Record the call at dial time, so an AI conversation on it is saved to a call record and its callback request is not lost.
@@ -767,7 +767,7 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
       if (require('./work-engine').isDoNotCall(db, to)) continue;
       try {
         const r = await fetch(`${api}/2010-04-01/Accounts/${acctSid()}/Calls.json`, { method: 'POST', headers: { Authorization: 'Basic ' + Buffer.from(acctSid() + ':' + token()).toString('base64'), 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: withEvents(new URLSearchParams({ To: to, From: twNumber(), Url: `${base()}/api/webhooks/twilio/outbound?lead=${l.id}`, StatusCallback: `${base()}/api/webhooks/twilio/status`, MachineDetection: 'DetectMessageEnd', Timeout: '25' })) });
+          body: withEvents(new URLSearchParams({ To: to, From: twNumber(), Url: `${base()}/api/webhooks/twilio/outbound?lead=${l.id}`, StatusCallback: `${base()}/api/webhooks/twilio/status`, Timeout: '25' })) });
         if (!r.ok) { console.error('Vendor call to lead', l.id, 'failed:', r.status); continue; }
         const t = new Date().toISOString(), sid = clean((await r.json().catch(() => ({}))).sid, 64);
         if (sid) db.prepare("INSERT INTO calls(direction,phone,lead_id,outcome,purpose,summary,created_by,created_at,provider_sid,source) VALUES('Outbound',?,?,'Dialing','Other','Vendor and bid-list inquiry','automation',?,?,'Vendor outreach')").run(to, l.id, t, sid);
