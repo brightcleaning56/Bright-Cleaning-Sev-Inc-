@@ -25,6 +25,32 @@ module.exports = function mountReplyDrafts(app, ctx) {
     return { drafted: true, id: r.lastInsertRowid };
   }
 
+  // Lead follow-up: an introduction email with no reply after 5 days gets ONE follow-up draft, for the owner to approve.
+  // Leads that replied, were won, lost or archived, or already have a follow-up draft are skipped.
+  const FOLLOW_DAYS = 5;
+  function scanLeadFollowups(now = Date.now()) {
+    const cutoff = new Date(now - FOLLOW_DAYS * 864e5).toISOString();
+    const sends = db.prepare("SELECT a.entity_id AS lead_id, MAX(a.created_at) AS sent_at FROM audit_log a WHERE a.action='sent introduction email' AND a.entity='lead' AND a.created_at<=? GROUP BY a.entity_id").all(cutoff);
+    let added = 0;
+    for (const s of sends) {
+      const l = db.prepare('SELECT id, email, contact_name, company, status FROM leads WHERE id=?').get(s.lead_id);
+      if (!l || !l.email || ['Won', 'Lost', 'Archived'].includes(l.status)) continue;
+      const replied = db.prepare('SELECT 1 FROM inbox_messages WHERE lower(from_addr)=lower(?) AND received_at>=?').get(l.email, s.sent_at);
+      if (replied) continue;
+      const gid = 'lead-followup:' + l.id + ':' + s.sent_at;
+      if (db.prepare('SELECT 1 FROM reply_drafts WHERE graph_id=?').get(gid)) continue;
+      const first = String(l.contact_name || '').trim().split(/\s+/)[0] || 'there';
+      const when = new Date(s.sent_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/Chicago' });
+      const body = `Hi ${first},\n\nI wanted to check whether you saw my note from ${when}${l.company ? ' about cleaning for ' + l.company : ''}. If the timing is not right, just let me know. We are glad to help whenever you are ready.`;
+      db.prepare("INSERT INTO reply_drafts(graph_id,to_addr,to_name,subject,body,customer_id,lead_id,status,reason,created_at) VALUES(?,?,?,?,?,NULL,?,'Waiting','lead follow-up',?)")
+        .run(gid, String(l.email).toLowerCase(), String(l.contact_name || '').slice(0, 150), 'Following up' + (l.company ? ' – ' + l.company : ''), body, l.id, new Date(now).toISOString());
+      added++;
+    }
+    return added;
+  }
+  const scanTimer = setInterval(() => { try { scanLeadFollowups(); } catch (e) { console.error('lead follow-up scan failed', e.message); } }, 6 * 3600e3);
+  scanTimer.unref && scanTimer.unref();
+
   app.get('/api/admin/reply-drafts', auth, (req, res) => {
     const rows = db.prepare("SELECT id, to_addr, to_name, subject, body, customer_id, lead_id, status, created_at FROM reply_drafts WHERE status='Waiting' ORDER BY id DESC LIMIT 50").all();
     res.json({ drafts: rows });
@@ -56,5 +82,5 @@ module.exports = function mountReplyDrafts(app, ctx) {
     res.json({ ok: true });
   });
 
-  return { draftFor };
+  return { draftFor, scanLeadFollowups };
 };
