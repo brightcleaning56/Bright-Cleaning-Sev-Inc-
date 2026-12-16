@@ -306,6 +306,32 @@ module.exports = function mountCalls(app, ctx) {
   db.exec(`CREATE TABLE IF NOT EXISTS call_monitor(provider_sid TEXT PRIMARY KEY, room TEXT NOT NULL, staff_call_sid TEXT, state TEXT NOT NULL, by_user TEXT, updated_at TEXT)`);
   try { if (!db.prepare('PRAGMA table_info(calls)').all().some(c => c.name === 'live_status')) db.exec('ALTER TABLE calls ADD COLUMN live_status TEXT'); } catch { /* */ }
   const monitorAllowed = req => ['owner', 'manager'].includes(roleOfEmail(req.user && req.user.email));
+  // A supervisor is "online" for AI handoffs only when BOTH hold: they switched "available" on, and their browser phone
+  // sent a heartbeat in the last 90 seconds. Without a supervisor online, the AI books a callback instead of transferring.
+  db.exec(`CREATE TABLE IF NOT EXISTS supervisor_presence(email TEXT PRIMARY KEY, available INTEGER NOT NULL DEFAULT 0, phone_seen_ms INTEGER NOT NULL DEFAULT 0)`);
+  const PHONE_FRESH_MS = 90000;
+  const supervisorOnline = () => db.prepare('SELECT email FROM supervisor_presence WHERE available=1 AND phone_seen_ms>?').all(Date.now() - PHONE_FRESH_MS).some(r => ['owner', 'manager'].includes(roleOfEmail(r.email)));
+  const presenceOf = email => {
+    const r = db.prepare('SELECT available, phone_seen_ms FROM supervisor_presence WHERE email=?').get(email) || { available: 0, phone_seen_ms: 0 };
+    return { available: !!r.available, phone: r.phone_seen_ms > Date.now() - PHONE_FRESH_MS, online: supervisorOnline() };
+  };
+  app.get('/api/admin/supervisor/status', auth, (req, res) => {
+    if (!monitorAllowed(req)) return res.status(403).json({ error: 'Only the owner or a manager has a supervisor status.' });
+    res.json(presenceOf(req.user.email));
+  });
+  app.post('/api/admin/supervisor/presence', auth, (req, res) => {
+    if (!monitorAllowed(req)) return res.status(403).json({ error: 'Only the owner or a manager can register as a supervisor.' });
+    const email = req.user.email, on = !!(req.body && req.body.phone);
+    db.prepare('INSERT INTO supervisor_presence(email, phone_seen_ms) VALUES(?,?) ON CONFLICT(email) DO UPDATE SET phone_seen_ms=excluded.phone_seen_ms').run(email, on ? Date.now() : 0);
+    res.json(presenceOf(email));
+  });
+  app.post('/api/admin/supervisor/available', auth, (req, res) => {
+    if (!monitorAllowed(req)) return res.status(403).json({ error: 'Only the owner or a manager can switch availability.' });
+    const email = req.user.email, on = req.body && req.body.available ? 1 : 0;
+    db.prepare('INSERT INTO supervisor_presence(email, available) VALUES(?,?) ON CONFLICT(email) DO UPDATE SET available=excluded.available').run(email, on);
+    logAction(req, on ? 'marked available for AI handoffs' : 'marked not available for AI handoffs', 'user', 0, '');
+    res.json(presenceOf(email));
+  });
   const twBase = () => (process.env.TWILIO_API_BASE || 'https://api.twilio.com').replace(/\/$/, '');
   const twAuth = () => 'Basic ' + Buffer.from(acctSid() + ':' + token()).toString('base64');
   async function twPost(path, params) {
@@ -633,7 +659,13 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
         const uses = content.filter(c => c.type === 'tool_use'); if (!uses.length) break;
         const results = [];
         for (const u of uses) {
-          if (u.name === 'transfer_to_human') { action = 'transfer'; results.push({ type: 'tool_result', tool_use_id: u.id, content: 'Transferring now.' }); continue; }
+          if (u.name === 'transfer_to_human') {
+            if (supervisorOnline()) { action = 'transfer'; results.push({ type: 'tool_result', tool_use_id: u.id, content: 'Transferring now.' }); continue; }
+            // No supervisor is online: do not transfer. Book a callback and tell the caller.
+            try { runTool(sess, 'request_callback', { reason: 'Caller asked for a person; no supervisor was online' }); } catch (e) { /* the callback is still noted below */ }
+            results.push({ type: 'tool_result', tool_use_id: u.id, content: 'No person is available right now. A callback has been booked. Tell the caller a person will call them back, and ask for the best time to reach them.' });
+            continue;
+          }
           if (u.name === 'end_call') { action = 'end'; results.push({ type: 'tool_result', tool_use_id: u.id, content: 'Ending call.' }); continue; }
           let out; try { out = runTool(sess, u.name, u.input); } catch (e) { out = 'Could not save: ' + e.message; }
           results.push({ type: 'tool_result', tool_use_id: u.id, content: out });

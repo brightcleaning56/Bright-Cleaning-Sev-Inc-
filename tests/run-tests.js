@@ -3209,7 +3209,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     const steps = [], ok = (n, pass, ev) => { steps.push({ step: n, result: pass ? 'PASS' : 'FAIL', evidence: String(ev).slice(0, 240) }); return pass; };
     try {
     const co = 'Workflow A Builders', em = 'pm@workflowa.test';
-    const mk = () => { const fd = new FormData(); Object.entries({ contact_name: 'Wanda Flow', company: co, email: em, phone: '515-555-0610', project_name: 'WFA Clinic', project_type: 'Medical office', address: '600 Flow Ave, Ankeny, IA', square_footage: '12,000', bid_due_date: '2026-12-15', details: 'Final clean + windows', consent: 'on' }).forEach(([k, v]) => fd.append(k, v)); fd.append('service', 'Post-construction final cleaning'); return fd; };
+    const mk = () => { const fd = new FormData(); Object.entries({ contact_name: 'Wanda Flow', company: co, email: em, phone: '515-555-0610', project_name: 'WFA Clinic', project_type: 'Medical office', address: '600 Flow Ave, Ankeny, IA', square_footage: '12,000', bid_due_date: new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10), details: 'Final clean + windows', consent: 'on' }).forEach(([k, v]) => fd.append(k, v)); fd.append('service', 'Post-construction final cleaning'); return fd; };
     // 1-2 website intake creates lead; duplicate handled
     const r1 = await fetch(B + '/api/bids', { method: 'POST', body: mk() }); const j1 = await r1.json();
     ok('1 Website bid request creates a lead', r1.status === 201 && j1.id, JSON.stringify(j1));
@@ -6056,6 +6056,47 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     return 'AI on and ready: the answer opens an AI conversation for the lead; AI off or no key: the press-1 notice as before';
   });
 
+  await check('Calls', 'Supervisor is online for AI handoffs only with the available switch on AND a fresh browser-phone heartbeat; staff cannot register', async () => {
+    const keys = ['TWILIO_AUTH_TOKEN', 'DISABLE_SCHEDULER', 'PUBLIC_BASE_URL', 'ADMIN_EMAIL'];
+    const savedEnv = Object.fromEntries(keys.map(k => [k, process.env[k]]));
+    const udb = new Database(':memory:');
+    try {
+      Object.assign(process.env, { TWILIO_AUTH_TOKEN: 'tw-unit-token', DISABLE_SCHEDULER: '1', PUBLIC_BASE_URL: 'https://brightclean.net', ADMIN_EMAIL: 'owner@t.test' });
+      udb.exec(`CREATE TABLE leads(id INTEGER PRIMARY KEY AUTOINCREMENT, phone TEXT, stage TEXT, status TEXT, kind TEXT, callback_requested INTEGER NOT NULL DEFAULT 0, follow_up_date TEXT, last_callback_at TEXT, callback_calls INTEGER DEFAULT 0, created_at TEXT, updated_at TEXT);
+        CREATE TABLE customers(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, company TEXT, email TEXT, phone TEXT);
+        CREATE TABLE calls(id INTEGER PRIMARY KEY AUTOINCREMENT, provider_sid TEXT, transcript TEXT, direction TEXT, created_at TEXT, phone TEXT, contact_name TEXT, company TEXT, customer_id INTEGER, lead_id INTEGER, outcome TEXT, purpose TEXT, summary TEXT, follow_up_date TEXT, created_by TEXT, duration_s INTEGER, source TEXT, handling TEXT, live_status TEXT);
+        CREATE TABLE audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT, action TEXT, entity TEXT, entity_id INTEGER, details TEXT, created_at TEXT);
+        CREATE TABLE admin_users(id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT, role TEXT);`);
+      udb.prepare("INSERT INTO admin_users(email, role) VALUES('staff@t.test','staff')").run();
+      const routes = {}, app = { locals: {}, use() {}, get: (p, ...f) => { routes['GET ' + p] = f[f.length - 1]; }, post: (p, ...f) => { routes['POST ' + p] = f[f.length - 1]; }, put() {}, patch() {}, delete() {} };
+      require('../calls2')(app, { db: udb, auth: (q, s, n) => n(), logAction: () => {}, clean: (v, n) => String(v == null ? '' : v).slice(0, n || 10000) });
+      const call = async (key, email, body) => { let st = 200, out = null; const res = { status(c) { st = c; return this; }, json(o) { out = o; return this; } }; await routes[key]({ user: { email }, body: body || {} }, res); return { status: st, body: out }; };
+      const staffPresence = await call('POST /api/admin/supervisor/presence', 'staff@t.test', { phone: true });
+      const phoneOnly = await call('POST /api/admin/supervisor/presence', 'owner@t.test', { phone: true });
+      const availOn = await call('POST /api/admin/supervisor/available', 'owner@t.test', { available: true });
+      const both = await call('GET /api/admin/supervisor/status', 'owner@t.test');
+      const phoneOff = await call('POST /api/admin/supervisor/presence', 'owner@t.test', { phone: false });
+      const offAfterPhoneOff = await call('GET /api/admin/supervisor/status', 'owner@t.test');
+      await call('POST /api/admin/supervisor/presence', 'owner@t.test', { phone: true });
+      udb.prepare("UPDATE supervisor_presence SET phone_seen_ms=? WHERE email='owner@t.test'").run(Date.now() - 200000);
+      const stale = await call('GET /api/admin/supervisor/status', 'owner@t.test');
+      const staffStatus = await call('GET /api/admin/supervisor/status', 'staff@t.test');
+      const chk = {
+        staffCannotRegister: staffPresence.status === 403,
+        phoneAloneNotOnline: phoneOnly.status === 200 && phoneOnly.body.phone === true && phoneOnly.body.online === false,
+        availableAndPhoneOnline: availOn.status === 200 && both.body.online === true,
+        phoneOffNotOnline: phoneOff.body.phone === false && offAfterPhoneOff.body.online === false,
+        staleHeartbeatNotOnline: stale.body.online === false,
+        staffCannotReadStatus: staffStatus.status === 403
+      };
+      const failed = Object.entries(chk).filter(([, v]) => !v).map(([k]) => k);
+      assert(!failed.length, 'failed: ' + failed.join(', ') + ' | ' + JSON.stringify({ both: both.body, stale: stale.body }));
+    } finally {
+      udb.close();
+      for (const k of keys) { if (savedEnv[k] === undefined) delete process.env[k]; else process.env[k] = savedEnv[k]; }
+    }
+    return 'online needs the available switch and a fresh phone heartbeat; staff are refused';
+  });
   await check('Calls', 'Live call monitor: listen puts the customer in a room and calls the browser phone in muted; take over unmutes; hand back returns the customer to the AI; owner or manager only', async () => {
     const keys = ['TWILIO_AUTH_TOKEN', 'TWILIO_ACCOUNT_SID', 'TWILIO_NUMBER', 'DISABLE_SCHEDULER', 'PUBLIC_BASE_URL', 'TWILIO_API_KEY', 'TWILIO_API_SECRET', 'ADMIN_EMAIL'];
     const savedEnv = Object.fromEntries(keys.map(k => [k, process.env[k]]));

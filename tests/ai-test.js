@@ -189,10 +189,17 @@ async function check(name, fn) { try { const ev = await fn(); results.push({ nam
     await post('/api/webhooks/twilio/status', { CallSid: sid, CallStatus: 'completed', Direction: 'inbound', From: from, To: '+15153033024', CallDuration: '96' }); await sleep(300);
     const calls = (await api('GET', '/api/admin/calls', null, T)).data.calls, c = calls.find(x => x.provider_sid === sid);
     const leads = (await api('GET', '/api/admin/leads', null, T)).data.leads.filter(l => /Ridge Builders/.test(l.company || '') && /AI receptionist/.test(l.details || ''));
-    // transfer
+    // transfer: only when a supervisor is online (available switch on AND browser phone heartbeat)
+    await api('POST', '/api/admin/supervisor/available', { available: true }, T);
+    await api('POST', '/api/admin/supervisor/presence', { phone: true }, T);
     const sid2 = 'CAai2' + 'a'.repeat(27);
     await post('/api/webhooks/twilio/voice', { CallSid: sid2, From: '+15155550303', To: '+15153033024', Direction: 'inbound' });
     const tx = await post('/api/webhooks/twilio/ai-turn', { CallSid: sid2, From: '+15155550303', SpeechResult: 'Can I talk to a person please' });
+    // no supervisor online: the AI must NOT transfer
+    await api('POST', '/api/admin/supervisor/available', { available: false }, T);
+    const sidOff = 'CAaiOff' + 'a'.repeat(25);
+    await post('/api/webhooks/twilio/voice', { CallSid: sidOff, From: '+15155550306', To: '+15153033024', Direction: 'inbound' });
+    const txOff = await post('/api/webhooks/twilio/ai-turn', { CallSid: sidOff, From: '+15155550306', SpeechResult: 'Can I talk to a person please' });
     // complaint from an existing customer
     const cu = (await api('POST', '/api/admin/customers', { company: 'Lobby Co', name: 'Lou', phone: '515-555-0304', email: 'lou@lobby.test' }, T)).data.id;
     const sid3 = 'CAai3' + 'a'.repeat(27);
@@ -222,6 +229,7 @@ async function check(name, fn) { try { const ev = await fn(); results.push({ nam
       oneLead: leads.length === 1, leadName: leads[0] && leads[0].contact_name === 'Dana Ruiz', leadDue: leads[0] && leads[0].bid_due_date === '2026-12-10', leadKind: leads[0] && leads[0].kind === 'bid',
       callAI: c && c.handling === 'AI', callLead: c && leads[0] && c.lead_id === leads[0].id, callTr: c && /AI receptionist conversation/.test(c.transcript) && /Caller: Hi, I need a quote/.test(c.transcript), callFU: c && !!c.follow_up_date,
       tx: tx.includes('connect you') && tx.includes('<Number>+15155550199</Number>') && tx.includes('ai=done'),
+      txNeedsSupervisorOnline: !txOff.includes('<Dial') && !txOff.includes('connect you'),
       c3: c3 && c3.handling === 'AI' && c3.customer_id === cu && !!c3.issue_id, iss: iss && iss.priority === 'High', fb: fb.includes('<Dial') && fb.includes('+15155550199'),
       s1: /catch that/.test(s1), s2: /call you back/.test(s2) && s2.includes('<Hangup/>'), naFirst: !na.includes('ai-turn') && na.includes('<Number>'), naMissed: naMissed.includes('virtual assistant'), fromAi: !fromAi.includes('virtual assistant'),
       bad: bad.status === 400, tools: rcpt.every(x => x.tools.join() === 'save_caller_details,log_complaint,request_callback,transfer_to_human,not_interested,end_call') };

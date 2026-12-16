@@ -95,7 +95,13 @@
         call.on('cancel', () => showPanel(''));
       });
       device.on('error', e => console.warn('phone:', e && e.message));
+      // Presence: tell the server this browser phone is registered, so the AI can hand calls to a supervisor.
+      // Heartbeat every 30s; the server treats the phone as off after 90s without one.
+      const beat = on => api('/api/admin/supervisor/presence', { method: 'POST', json: { phone: on } }).catch(() => { /* staff get 403: fine */ });
+      device.on('unregistered', () => beat(false));
+      setInterval(() => { if (device && device.isRegistered && device.isRegistered()) beat(true); }, 30000);
       await device.register();
+      beat(true);
       const chip = document.createElement('div'); chip.id = 'phoneChip'; chip.title = 'Browser phone is on: calls to ' + fmtNum(phoneCfg.number) + ' ring here too';
       // On a phone-width screen the chip shrinks to an icon so it does not cover form fields; it stays draggable.
       const narrow = innerWidth < 600;
@@ -4895,6 +4901,18 @@
       hb.innerHTML = `<form id="cbForm" style="display:flex;gap:8px;align-items:end;flex-wrap:wrap"><div class="f" style="flex:1;min-width:220px"><label for="cbOwner">Callbacks and voicemails are assigned to</label><input id="cbOwner" type="email" value="${esc(r.callback_owner || '')}" placeholder="name@brightclean.net"></div><button class="btn ghost">Save</button><span class="msg" id="cbMsg" role="status"></span></form>
         <div style="margin-top:12px"><button class="btn" type="button" id="phHealth">Run health check</button> <small class="muted">Tests Twilio, the number's routing, a real AI request, ring phones and fallback.</small><div id="phHealthOut" style="margin-top:8px"></div></div>`;
       card.appendChild(hb);
+      // Supervisor availability: the AI hands a call to a person only when this is on AND this browser phone is connected.
+      const av = document.createElement('div'); av.style.marginTop = '14px'; av.id = 'supAvail';
+      av.innerHTML = '<p class="muted">Loading supervisor status…</p>';
+      card.appendChild(av);
+      const drawAvail = s => {
+        av.innerHTML = `<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="supAvailBox" ${s.available ? 'checked' : ''}> <b>I am available to take calls the AI hands off</b></label>
+          <p class="muted" style="margin:6px 0 0">${s.available && s.phone ? '<span class="badge green">Online</span> The AI can transfer callers to you.' : s.available ? '<span class="badge amber">Waiting</span> Turn on the browser phone on this computer to take transfers.' : '<span class="badge amber">Not available</span> The AI books a callback instead of transferring.'}</p>`;
+        document.getElementById('supAvailBox').onchange = async e => {
+          try { drawAvail(await api('/api/admin/supervisor/available', { method: 'POST', json: { available: e.target.checked } })); } catch (err) { toast(err.message, 'err'); }
+        };
+      };
+      api('/api/admin/supervisor/status').then(drawAvail).catch(() => { av.hidden = true; });
       $('#cbForm').onsubmit = async ev => { ev.preventDefault(); try { await api('/api/admin/phone/callback-owner', { method: 'PUT', json: { email: $('#cbOwner').value } }); $('#cbMsg').textContent = 'Saved.'; } catch (e) { $('#cbMsg').textContent = e.message; } };
       $('#phHealth').onclick = async ev => { const b = ev.target; b.disabled = true; b.textContent = 'Checking…';
         try { const h = await api('/api/admin/phone/health'); const ic = { pass: '✅', warn: '⚠️', fail: '❌' };
