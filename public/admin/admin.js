@@ -5896,7 +5896,7 @@
                 <tr><td>Recorded costs</td><td class="num">${money(f.costs)}</td><td class="num">${f.invoiced > 0 ? Math.round(f.costs / f.invoiced * 1000) / 10 + '%' : '—'}</td></tr>
                 <tr><td><b>Gross profit</b></td><td class="num"><b>${money(f.gross_profit)}</b></td><td class="num"><b>${pct(f.margin)}</b></td></tr>
               </tbody></table>
-              <p class="muted">Net profit is not calculated here: operating expenses are not recorded in this system yet.</p></div>
+              <p class="muted">Net profit = gross profit less operating expenses (recorded bills and unassigned payroll). Costs that were never entered in this system are not included, so net profit can be overstated.</p></div>
             <div class="card"><h2 style="font-size:16px">Cost breakdown</h2>${costRows.length ? costRows.map(([k, v]) => `<div style="margin:8px 0"><div style="display:flex;justify-content:space-between;gap:12px"><span>${esc(k)}</span><span>${money(v)}</span></div><div style="background:#eef2f6;border-radius:4px;height:8px;margin-top:4px"><div style="background:#1f6fd1;height:8px;border-radius:4px;width:${Math.round(v / maxCost * 100)}%"></div></div></div>`).join('') : '<p class="muted">No costs recorded in this period. Record costs on projects, or approve crew time.</p>'}</div>
           </div>
           <div class="two">
