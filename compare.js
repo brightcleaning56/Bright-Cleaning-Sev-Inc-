@@ -15,7 +15,13 @@ function existingFigures(db, from, to) {
   const costs = hasTable(db, 'project_costs') ? db.prepare('SELECT COALESCE(SUM(amount),0) v FROM project_costs WHERE cost_date BETWEEN ? AND ?').get(from, to).v : 0;
   const unposted = (hasTable(db, 'time_entries') && hasTable(db, 'employees')) ? db.prepare(`SELECT COALESCE(SUM(t.minutes/60.0*COALESCE(t.labor_rate, e.hourly_rate)),0) v FROM time_entries t JOIN employees e ON e.id=t.employee_id
     WHERE t.approved_by IS NOT NULL AND t.cost_id IS NULL AND t.clock_in >= ? AND t.clock_in < ?`).get(from, to + 'T99').v : 0;
-  return { invoiced, collected: r2(collected), costs: r2(Number(costs) + Number(unposted)) };
+  // Labor burden posted to the ledger for the same costs (the Reports job-cost figure includes it, so this side must too).
+  let burden = 0;
+  if (hasTable(db, 'project_costs') && hasTable(db, 'ledger_entries')) {
+    const refs = db.prepare('SELECT id FROM project_costs WHERE cost_date BETWEEN ? AND ?').all(from, to).map(r => 'burden:project-cost:' + r.id);
+    burden = Object.values(require('./job-cost').burdenNetByRef(db, refs)).reduce((s, v) => s + v, 0);
+  }
+  return { invoiced, collected: r2(collected), costs: r2(Number(costs) + Number(unposted) + burden) };
 }
 
 function ledgerFigures(db, from, to) {
