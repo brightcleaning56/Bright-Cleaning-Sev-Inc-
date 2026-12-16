@@ -7,6 +7,7 @@
   const $$ = (s, root = document) => [...root.querySelectorAll(s)];
   const TOKEN_KEY = 'bc_admin_token';
   let token = null;
+  let phoneStarted = false;
   // The session is an HttpOnly cookie that the server sets; this page never holds the token. Remove any token an older version stored.
   try { localStorage.removeItem(TOKEN_KEY); } catch { /* private browsing */ }
   // Asks the server whether this browser is signed in (the cookie cannot be read by the page).
@@ -103,7 +104,9 @@
     setInterval(() => { api('/api/admin/supervisor/status').then(s => { cur = s; paint(s); }).catch(() => {}); }, 30000);
   }
   async function initPhone() {
-    try { phoneCfg = await api('/api/admin/phone/settings'); } catch { return; }
+    if (phoneStarted) return; // started once per page: the session check and the timer may both call this
+    phoneStarted = true;
+    try { phoneCfg = await api('/api/admin/phone/settings'); } catch { phoneStarted = false; return; }
     initAvailChip(); // shown even without the browser phone, so it can be switched on and off in one click
     if (!phoneCfg.softphone) return;
     if (device) return; // already registered in this page: do not create a second device
@@ -7974,5 +7977,5 @@
   const enhanceAll = root => (root || document).querySelectorAll('table.t').forEach(enhanceTable);
   new MutationObserver(muts => { const seen = new Set(); for (const m of muts) { const host = m.target && m.target.closest ? m.target.closest('table.t') : null; if (host) seen.add(host); for (const n of m.addedNodes) if (n.nodeType === 1) { if (n.matches && n.matches('table.t')) seen.add(n); else if (n.querySelectorAll) n.querySelectorAll('table.t').forEach(t => seen.add(t)); } } seen.forEach(t => { if (!t.dataset.enh) enhanceTable(t); }); }).observe(document.body, { childList: true, subtree: true });
   enhanceAll();
-  probeSession().then(ok => { if (ok) { loadPrefs().then(() => { const cc = prefs.command_center || {}, cf = prefs.calls_filters || {}; if (cc.days && $('#ccDays') && [...$('#ccDays').options].some(o => o.value === String(cc.days))) $('#ccDays').value = String(cc.days); if ($('#callFollow')) $('#callFollow').checked = !!cf.follow; if ($('#callVm')) $('#callVm').checked = !!cf.vm; }).finally(() => { start(); setTimeout(connectLive, 800); }); } else signOut(); });
+  probeSession().then(ok => { if (ok) { initPhone(); loadPrefs().then(() => { const cc = prefs.command_center || {}, cf = prefs.calls_filters || {}; if (cc.days && $('#ccDays') && [...$('#ccDays').options].some(o => o.value === String(cc.days))) $('#ccDays').value = String(cc.days); if ($('#callFollow')) $('#callFollow').checked = !!cf.follow; if ($('#callVm')) $('#callVm').checked = !!cf.vm; }).finally(() => { start(); setTimeout(connectLive, 800); }); } else signOut(); });
 })();
