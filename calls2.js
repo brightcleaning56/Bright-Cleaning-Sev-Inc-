@@ -386,7 +386,7 @@ module.exports = function mountCalls(app, ctx) {
       }
       return out.slice(-8);
     };
-    res.json({ calls: rows.map(r => ({ ...r, mode: modeOf(r), recent: recentFor(r.provider_sid) })) });
+    res.json({ calls: rows.map(r => ({ ...r, mode: modeOf(r), recent: recentFor(r.provider_sid), handoff: (db.prepare('SELECT handoff_reason FROM ai_call_sessions WHERE call_sid=?').get(r.provider_sid) || {}).handoff_reason || null })) });
   });
   app.post('/api/admin/calls/live/:sid/listen', auth, async (req, res) => {
     if (!monitorAllowed(req)) return res.status(403).json({ error: 'Only the owner or a manager can listen in.' });
@@ -644,6 +644,8 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
     return 'Unknown action.';
   }
   const sayHangup = t => `<?xml version="1.0" encoding="UTF-8"?><Response><Say voice="${VOICE()}">${esc(t)}</Say><Hangup/></Response>`;
+  // Why the AI handed the call to a person: shown to whoever takes it, on the live panel.
+  try { db.exec('ALTER TABLE ai_call_sessions ADD COLUMN handoff_reason TEXT'); } catch { /* already added */ }
   const transferXml = sess => { db.prepare("UPDATE ai_call_sessions SET transferred=1 WHERE call_sid=?").run(sess.call_sid); const nums = ringPhones().filter(p => p !== sess.caller).map(p => `<Number>${esc(p)}</Number>`).join(''); const cli = softphone() ? '<Client>office</Client>' : '';
     return `<?xml version="1.0" encoding="UTF-8"?><Response><Say voice="${VOICE()}">One moment while I connect you.</Say>${cli || nums ? `<Dial timeout="20" record="record-from-answer" recordingStatusCallback="${base()}/api/webhooks/twilio/recording" action="${base()}/api/webhooks/twilio/dial-result?ai=done&amp;try=1">${cli}${nums}</Dial>` : `<Say voice="${VOICE()}">No one is available right now. Please leave a message after the tone.</Say><Record maxLength="180" playBeep="true" transcribe="true" transcribeCallback="${base()}/api/webhooks/twilio/transcription" recordingStatusCallback="${base()}/api/webhooks/twilio/recording"/>`}</Response>`; };
   app.post('/api/webhooks/twilio/ai-turn', hook(async (req, res) => {
@@ -669,7 +671,7 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
         const results = [];
         for (const u of uses) {
           if (u.name === 'transfer_to_human') {
-            if (supervisorOnline()) { action = 'transfer'; results.push({ type: 'tool_result', tool_use_id: u.id, content: 'Transferring now.' }); continue; }
+            if (supervisorOnline()) { action = 'transfer'; try { db.prepare('UPDATE ai_call_sessions SET handoff_reason=? WHERE call_sid=?').run(str(u.input && u.input.reason, 300) || 'Caller asked for a person', sid); } catch { /* the transfer still goes ahead */ } results.push({ type: 'tool_result', tool_use_id: u.id, content: 'Transferring now.' }); continue; }
             // No supervisor is online: do not transfer. Book a callback and tell the caller.
             try { runTool(sess, 'request_callback', { reason: 'Caller asked for a person; no supervisor was online' }); } catch (e) { /* the callback is still noted below */ }
             results.push({ type: 'tool_result', tool_use_id: u.id, content: 'No person is available right now. A callback has been booked. Tell the caller a person will call them back, and ask for the best time to reach them.' });

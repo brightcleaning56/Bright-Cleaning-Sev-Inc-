@@ -101,7 +101,7 @@
     };
     document.body.appendChild(chip);
     // Keep the colour honest: the browser phone may connect or drop after the page loads.
-    setInterval(() => { api('/api/admin/supervisor/status').then(s => { cur = s; paint(s); }).catch(() => {}); }, 30000);
+    setInterval(() => { api('/api/admin/supervisor/status').then(s => { cur = s; paint(s); }).catch(() => {}); }, 10000);
   }
   async function initPhone() {
     if (phoneStarted) return; // started once per page: the session check and the timer may both call this
@@ -5330,7 +5330,7 @@
     finally { callsPanelBusy = false; }
     el.hidden = !list.length;
     if (!list.length) return;
-    el.innerHTML = `<h4 style="margin:0 0 6px">Live calls the system is placing</h4><table class="tbl"><thead><tr><th>Who</th><th>Number</th><th>Line</th><th>Mode</th><th></th></tr></thead><tbody>${list.map(c => `<tr><td>${esc(c.company || c.contact_name || 'Lead')}</td><td>${esc(c.phone || '')}</td><td>${esc(c.live_status || 'connecting')}</td><td><b>${esc(c.mode)}</b></td><td>${liveButtons(c)}</td></tr><tr><td colspan="5"><small style="white-space:pre-wrap">${(c.recent || []).length ? c.recent.map(x => `<b>${esc(x.who)}:</b> ${esc(x.text)}`).join('\n') : '<i>Nothing said yet.</i>'}</small></td></tr>`).join('')}</tbody></table><small class="muted">Listen joins you to the call muted. Take over lets you speak to the customer. Hand back sends them to the AI.</small>`;
+    el.innerHTML = `<h4 style="margin:0 0 6px">Live calls the system is placing</h4><table class="tbl"><thead><tr><th>Who</th><th>Number</th><th>Line</th><th>Mode</th><th></th></tr></thead><tbody>${list.map(c => `<tr><td>${esc(c.company || c.contact_name || 'Lead')}</td><td>${esc(c.phone || '')}</td><td>${esc(c.live_status || 'connecting')}</td><td><b>${esc(c.mode)}</b></td><td>${liveButtons(c)}</td></tr><tr><td colspan="5"><small style="white-space:pre-wrap">${c.handoff ? `<b>Handoff reason:</b> ${esc(c.handoff)}\n` : ''}${(c.recent || []).length ? c.recent.map(x => `<b>${esc(x.who)}:</b> ${esc(x.text)}`).join('\n') : '<i>Nothing said yet.</i>'}</small></td></tr>`).join('')}</tbody></table><small class="muted">Listen joins you to the call muted. Take over lets you speak to the customer. Hand back sends them to the AI.</small>`;
   }
   const CC_QUEUES = ['Existing customer', 'New lead', 'Returning lead', 'Unknown caller', 'Missed / callbacks', 'Scheduled', 'Do not call', 'Completed'];
   const outcomeBadge = o => '<span class="badge ' + (o === 'Missed' ? 'red' : o === 'Voicemail' ? 'amber' : o === 'Answered' ? 'green' : '') + '">' + esc(o || '—') + '</span>';
