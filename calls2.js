@@ -65,9 +65,9 @@ module.exports = function mountCalls(app, ctx) {
   const e164 = p => { const d = String(p || '').replace(/\D/g, ''); return d.length === 10 ? '+1' + d : d.length === 11 && d[0] === '1' ? '+' + d : ''; };
   const hook = fn => (req, res) => {
     if (!token()) return res.status(503).type('text/plain').send('Phone capture is not set up (TWILIO_AUTH_TOKEN missing).');
-    if (!valid(req)) return res.status(403).type('text/plain').send('Invalid signature.');
+    if (!valid(req)) { console.error('twilio webhook rejected: bad signature', req.path, String((req.body || {}).CallSid || '')); return res.status(403).type('text/plain').send('Invalid signature.'); }
     { const b = req.body || {}; try { if (/^AC[0-9a-f]{32}$/.test(String(b.AccountSid || '')) && !getS('twilio_account_sid')) setS('twilio_account_sid', b.AccountSid); if (String(b.Direction || '') === 'inbound' && e164(b.To) && !getS('twilio_number')) setS('twilio_number', e164(b.To)); } catch { /* */ } }
-    const fail = e => { console.error('twilio webhook:', e && e.message); if (res.headersSent) return; if (/ai-turn/.test(req.path)) return res.type('text/xml').send('<?xml version="1.0" encoding="UTF-8"?><Response><Say>Sorry, one moment.</Say><Redirect method="POST">' + base() + '/api/webhooks/twilio/dial-result?ai=done</Redirect></Response>'); res.status(500).type('text/plain').send('error'); };
+    const fail = e => { console.error('twilio webhook:', req.path, e && e.message); if (res.headersSent) return; if (/outbound$/.test(req.path)) return res.type('text/xml').send('<?xml version="1.0" encoding="UTF-8"?><Response><Say voice="Polly.Joanna">Hello. This is Bright Cleaning Sev Inc. Sorry, we could not complete this call. Please call us back at 515-303-3024. Thank you. Goodbye.</Say></Response>'); if (/ai-turn/.test(req.path)) return res.type('text/xml').send('<?xml version="1.0" encoding="UTF-8"?><Response><Say>Sorry, one moment.</Say><Redirect method="POST">' + base() + '/api/webhooks/twilio/dial-result?ai=done</Redirect></Response>'); res.status(500).type('text/plain').send('error'); };
     try { Promise.resolve(fn(req, res)).catch(fail); } catch (e) { fail(e); }
   };
   // Call status callback: completed / no-answer / busy / failed / canceled.
