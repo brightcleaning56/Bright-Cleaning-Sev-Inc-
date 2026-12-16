@@ -23,7 +23,8 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
   const me = req => String((req.user && req.user.email) || '');
   const isEmail = s => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(s || ''));
   const estOf = id => db.prepare('SELECT * FROM estimates WHERE id=?').get(Number(id));
-  const DECIDED = ['Approved', 'Declined', 'Withdrawn', 'Expired'];
+  // Superseded: a newer version of the proposal replaced this one, so its follow-ups must not go out (they repeated the same email to the customer).
+  const DECIDED = ['Approved', 'Declined', 'Withdrawn', 'Expired', 'Superseded'];
   const proposalUrl = e => `https://brightclean.net/proposal/${e.public_token}`;
 
   function phoneOf(e) {
