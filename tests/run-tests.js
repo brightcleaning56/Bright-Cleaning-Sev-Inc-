@@ -6141,6 +6141,50 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     }
     return 'first accept joins the caller; a second accept is refused';
   });
+  await check('Calls', 'Takeover hold: nobody free after 45s books a callback and hangs up; an accepted caller is not hung up; a call that ends on hold closes its request', async () => {
+    const keys = ['TWILIO_AUTH_TOKEN', 'DISABLE_SCHEDULER', 'PUBLIC_BASE_URL', 'ADMIN_EMAIL'];
+    const savedEnv = Object.fromEntries(keys.map(k => [k, process.env[k]]));
+    const udb = new Database(':memory:');
+    try {
+      Object.assign(process.env, { TWILIO_AUTH_TOKEN: 'tw-unit-token', DISABLE_SCHEDULER: '1', PUBLIC_BASE_URL: 'https://brightclean.net', ADMIN_EMAIL: 'owner@t.test' });
+      udb.exec(`CREATE TABLE leads(id INTEGER PRIMARY KEY AUTOINCREMENT, phone TEXT, stage TEXT, status TEXT, kind TEXT, callback_requested INTEGER NOT NULL DEFAULT 0, follow_up_date TEXT, last_callback_at TEXT, callback_calls INTEGER DEFAULT 0, created_at TEXT, updated_at TEXT);
+        CREATE TABLE customers(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, company TEXT, email TEXT, phone TEXT);
+        CREATE TABLE calls(id INTEGER PRIMARY KEY AUTOINCREMENT, provider_sid TEXT, transcript TEXT, direction TEXT, created_at TEXT, phone TEXT, contact_name TEXT, company TEXT, customer_id INTEGER, lead_id INTEGER, outcome TEXT, purpose TEXT, summary TEXT, follow_up_date TEXT, created_by TEXT, duration_s INTEGER, source TEXT, handling TEXT, live_status TEXT);
+        CREATE TABLE audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT, action TEXT, entity TEXT, entity_id INTEGER, details TEXT, created_at TEXT);
+        CREATE TABLE admin_users(id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT, role TEXT);`);
+      const routes = {}, app = { locals: {}, use() {}, get: (p, ...f) => { routes['GET ' + p] = f[f.length - 1]; }, post: (p, ...f) => { routes['POST ' + p] = f[f.length - 1]; }, put() {}, patch() {}, delete() {} };
+      require('../calls2')(app, { db: udb, auth: (q, s, n) => n(), logAction: () => {}, clean: (v, n) => String(v == null ? '' : v).slice(0, n || 10000) });
+      const now = new Date().toISOString();
+      udb.prepare("INSERT INTO ai_call_sessions(call_sid, caller, reason, started_at, status) VALUES('CAholdT','+15155550171','inbound',?,'active')").run(now);
+      udb.prepare("INSERT INTO ai_call_sessions(call_sid, caller, reason, started_at, status) VALUES('CAholdA','+15155550172','inbound',?,'active')").run(now);
+      udb.prepare("INSERT INTO ai_call_sessions(call_sid, caller, reason, started_at, status) VALUES('CAholdE','+15155550173','inbound',?,'active')").run(now);
+      udb.prepare("INSERT INTO call_handoffs(call_sid, status, reason, requested_at, updated_at) VALUES('CAholdT','waiting','Caller asked for a manager',?,?)").run(now, now);
+      udb.prepare("INSERT INTO call_handoffs(call_sid, status, reason, requested_at, updated_at) VALUES('CAholdA','accepted','Caller asked for a manager',?,?)").run(now, now);
+      udb.prepare("INSERT INTO call_handoffs(call_sid, status, reason, requested_at, updated_at) VALUES('CAholdE','waiting','Caller asked for a manager',?,?)").run(now, now);
+      const hit = async (route, p, query, params) => { let out = ''; const res = { statusCode: 200, headersSent: false, status(c) { this.statusCode = c; return this; }, type() { return this; }, send(x) { out = String(x); return this; }, on() {} }; await routes[route]({ originalUrl: p, path: p.split('?')[0], query, headers: { 'x-twilio-signature': require('crypto').createHmac('sha1', 'tw-unit-token').update('https://brightclean.net' + p + Object.keys(params).sort().map(k => k + params[k]).join('')).digest('base64') }, body: params }, res); return out; };
+      // 1) Nobody accepted in 45s: the caller is told and a callback is booked.
+      const timedOut = await hit('POST /api/webhooks/twilio/handoff/timeout', '/api/webhooks/twilio/handoff/timeout?sid=CAholdT', { sid: 'CAholdT' }, { CallSid: 'CAholdT' });
+      const tStatus = udb.prepare("SELECT status FROM call_handoffs WHERE call_sid='CAholdT'").get().status;
+      const tCb = udb.prepare("SELECT callback FROM ai_call_sessions WHERE call_sid='CAholdT'").get().callback || '';
+      // 2) The caller was accepted before the timeout fired: the stale redirect does nothing.
+      const acceptedLate = await hit('POST /api/webhooks/twilio/handoff/timeout', '/api/webhooks/twilio/handoff/timeout?sid=CAholdA', { sid: 'CAholdA' }, { CallSid: 'CAholdA' });
+      const aStatus = udb.prepare("SELECT status FROM call_handoffs WHERE call_sid='CAholdA'").get().status;
+      // 3) The caller hangs up while still on hold: the request closes.
+      await hit('POST /api/webhooks/twilio/status', '/api/webhooks/twilio/status', {}, { CallSid: 'CAholdE', CallStatus: 'completed', Direction: 'inbound', From: '+15155550173', To: '+15153033024', CallDuration: '30' });
+      const eStatus = udb.prepare("SELECT status FROM call_handoffs WHERE call_sid='CAholdE'").get().status;
+      const chk = {
+        timeoutHangsUpWithCallback: /call you back/.test(timedOut) && timedOut.includes('<Hangup/>') && tStatus === 'expired' && /nobody was free/.test(tCb),
+        acceptedNotHungUp: !acceptedLate.includes('<Hangup/>') && acceptedLate.includes('<Response/>') && aStatus === 'accepted',
+        hangupOnHoldCloses: eStatus === 'ended'
+      };
+      const failed = Object.entries(chk).filter(([, v]) => !v).map(([k]) => k);
+      assert(!failed.length, 'failed: ' + failed.join(', ') + ' | timedOut ' + timedOut.slice(0, 200) + ' | tStatus ' + tStatus + ' | eStatus ' + eStatus);
+    } finally {
+      udb.close();
+      for (const k of keys) { if (savedEnv[k] === undefined) delete process.env[k]; else process.env[k] = savedEnv[k]; }
+    }
+    return 'timeout books a callback and hangs up; an accepted caller is left alone; a hang-up on hold closes the request';
+  });
   await check('Calls', 'Live call monitor: a listener whose browser phone went quiet is released for the next manager; a fresh listener still blocks', async () => {
     const keys = ['TWILIO_AUTH_TOKEN', 'TWILIO_ACCOUNT_SID', 'TWILIO_NUMBER', 'DISABLE_SCHEDULER', 'PUBLIC_BASE_URL', 'TWILIO_API_KEY', 'TWILIO_API_SECRET', 'ADMIN_EMAIL'];
     const savedEnv = Object.fromEntries(keys.map(k => [k, process.env[k]]));
