@@ -22,7 +22,7 @@ function ledgerFigures(db, from, to) {
   const sumWhere = (sql, args) => Number(db.prepare(sql).get(...args).v) || 0;
   const revenue = sumWhere(`SELECT COALESCE(SUM(l.credit_cents - l.debit_cents),0) v FROM ledger_lines l JOIN ledger_entries e ON e.id=l.entry_id WHERE l.account_code='4000' AND e.entry_date BETWEEN ? AND ?`, [from, to]) / 100;
   const discounts = sumWhere(`SELECT COALESCE(SUM(l.debit_cents - l.credit_cents),0) v FROM ledger_lines l JOIN ledger_entries e ON e.id=l.entry_id WHERE l.account_code='4900' AND e.entry_date BETWEEN ? AND ?`, [from, to]) / 100;
-  const cashIn = sumWhere(`SELECT COALESCE(SUM(l.debit_cents - l.credit_cents),0) v FROM ledger_lines l JOIN ledger_entries e ON e.id=l.entry_id WHERE l.account_code='1000' AND e.source='payment' AND e.entry_date BETWEEN ? AND ?`, [from, to]) / 100;
+  const cashIn = sumWhere(`SELECT COALESCE(SUM(l.debit_cents - l.credit_cents),0) v FROM ledger_lines l JOIN ledger_entries e ON e.id=l.entry_id WHERE l.account_code='1000' AND (e.source='payment' OR (e.source='reversal' AND e.reverses_id IN (SELECT id FROM ledger_entries WHERE source='payment'))) AND e.entry_date BETWEEN ? AND ?`, [from, to]) / 100;
   const costs = sumWhere(`SELECT COALESCE(SUM(l.debit_cents - l.credit_cents),0) v FROM ledger_lines l JOIN ledger_entries e ON e.id=l.entry_id WHERE l.account_code LIKE '5%' AND e.entry_date BETWEEN ? AND ?`, [from, to]) / 100;
   const bills = sumWhere(`SELECT COALESCE(SUM(l.debit_cents - l.credit_cents),0) v FROM ledger_lines l JOIN ledger_entries e ON e.id=l.entry_id WHERE l.account_code IN ('6000','6100') AND e.entry_date BETWEEN ? AND ?`, [from, to]) / 100;
   return { invoiced: r2(revenue), discounts: r2(discounts), collected: r2(cashIn), costs: r2(costs), operating: r2(bills) };

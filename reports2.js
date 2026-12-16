@@ -37,7 +37,8 @@ module.exports = function mountReports2(app, ctx) {
       const v = r2(Number(a.v) / 100); if (v) byCat[a.name] = v;
     }
     return { invoiced: r2(-net("l.account_code='4000'") - net("l.account_code='4900'")), discounts: r2(net("l.account_code='4900'")),
-      collected: r2(net("l.account_code='1000' AND e.source IN ('payment','refund')")), costs: r2(net("l.account_code LIKE '5%'")), operating: r2(net("l.account_code LIKE '6%'")), byCat };
+      // A reversed payment or refund cancels out: its reversal entry counts too (otherwise a reversed $60 still shows as collected).
+      collected: r2(net("l.account_code='1000' AND (e.source IN ('payment','refund') OR (e.source='reversal' AND e.reverses_id IN (SELECT id FROM ledger_entries WHERE source IN ('payment','refund'))))")), costs: r2(net("l.account_code LIKE '5%'")), operating: r2(net("l.account_code LIKE '6%'")), byCat };
   }
   function finance({ from, to, project_id }) {
     // Invoices count in the month they were issued (or sent), not the month they were created.
