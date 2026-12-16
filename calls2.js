@@ -88,7 +88,7 @@ module.exports = function mountCalls(app, ctx) {
     res.on('finish', () => { try { mergeTranscript(clean(b.CallSid, 64)); attachPendingRecording(clean(b.CallSid, 64)); if (ctx.finalizeAi) ctx.finalizeAi(clean(b.CallSid, 64)); } catch { /* */ } });
     const cu = matchCustomer(other), dur = Math.max(0, Math.trunc(Number(b.CallDuration) || 0));
     const cur = db.prepare('SELECT id FROM calls WHERE provider_sid=?').get(sid);
-    if (cur) db.prepare("UPDATE calls SET outcome=CASE WHEN outcome IN ('Missed','Voicemail','No answer','Busy') THEN outcome WHEN outcome IN ('Answered') AND source IN ('Click-to-call','Browser') THEN outcome WHEN source IN ('Click-to-call','Browser') AND outcome IN ('Dialing','Connecting') THEN ? WHEN source IN ('Click-to-call','Browser') AND ?='Missed' THEN 'Missed' WHEN source IN ('Click-to-call','Browser') THEN outcome ELSE ? END, duration_s=CASE WHEN source IN ('Click-to-call','Browser') AND duration_s IS NOT NULL THEN duration_s ELSE ? END WHERE id=?").run(outcome, outcome, outcome, dur, cur.id);
+    if (cur) { db.prepare("UPDATE calls SET outcome=CASE WHEN outcome IN ('Missed','Voicemail','No answer','Busy') THEN outcome WHEN outcome IN ('Answered') AND source IN ('Click-to-call','Browser') THEN outcome WHEN source IN ('Click-to-call','Browser') AND outcome IN ('Dialing','Connecting') THEN ? WHEN source IN ('Click-to-call','Browser') AND ?='Missed' THEN 'Missed' WHEN source IN ('Click-to-call','Browser') THEN outcome ELSE ? END, duration_s=CASE WHEN source IN ('Click-to-call','Browser') AND duration_s IS NOT NULL THEN duration_s ELSE ? END WHERE id=?").run(outcome, outcome, outcome, dur, cur.id); if (inbound) db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run('phone system', 'captured', 'call', cur.id, `${outcome} from ${clean(other, 40)}`, now()); }
     else {
       const id = db.prepare(`INSERT INTO calls(direction,phone,contact_name,company,customer_id,outcome,purpose,summary,follow_up_date,created_by,created_at,duration_s,provider_sid,source) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'Twilio')`)
         .run(inbound ? 'Inbound' : 'Outbound', clean(other, 40), cu ? clean(cu.name, 150) : clean(b.CallerName, 150), cu ? clean(cu.company, 200) : '', cu ? cu.id : null, outcome, 'Other',
@@ -138,6 +138,7 @@ module.exports = function mountCalls(app, ctx) {
   }
   app.post('/api/webhooks/twilio/voice', hook((req, res) => {
     const caller = e164((req.body || {}).From);
+    startLiveCall(req.body || {}, 'ringing', null);
     if (aiAnswersNow()) return res.type('text/xml').send(aiStart(req.body || {}, 'answered by AI'));
     const cli = softphone() ? '<Client>office</Client>' : '';
     const num = ringPhones().filter(p => p !== caller).map(p => `<Number>${esc(p)}</Number>`).join('');
@@ -311,6 +312,8 @@ module.exports = function mountCalls(app, ctx) {
   // A caller the AI has handed to a person: waiting (on hold) until a supervisor accepts, or expired (nobody free, callback booked).
   db.exec(`CREATE TABLE IF NOT EXISTS call_handoffs(call_sid TEXT PRIMARY KEY, status TEXT NOT NULL, reason TEXT, requested_at TEXT, accepted_by TEXT, updated_at TEXT)`);
   db.exec(`CREATE TABLE IF NOT EXISTS call_monitor(provider_sid TEXT PRIMARY KEY, room TEXT NOT NULL, staff_call_sid TEXT, state TEXT NOT NULL, by_user TEXT, updated_at TEXT)`);
+  // Whisper: private notes from a supervisor for the AI. Read on the AI's next turn, never spoken to the caller.
+  db.exec(`CREATE TABLE IF NOT EXISTS call_whispers(id INTEGER PRIMARY KEY AUTOINCREMENT, call_sid TEXT NOT NULL, text TEXT NOT NULL, by_user TEXT, created_at TEXT NOT NULL, delivered_at TEXT)`);
   try { if (!db.prepare('PRAGMA table_info(calls)').all().some(c => c.name === 'live_status')) db.exec('ALTER TABLE calls ADD COLUMN live_status TEXT'); } catch { /* */ }
   const monitorAllowed = req => ['owner', 'manager'].includes(roleOfEmail(req.user && req.user.email));
   // A supervisor is "online" for AI handoffs only when BOTH hold: they switched "available" on, and their browser phone
@@ -423,6 +426,24 @@ module.exports = function mountCalls(app, ctx) {
     const sid = clean(req.params.sid, 64);
     const events = db.prepare("SELECT actor, action, created_at FROM audit_log WHERE entity = 'call' AND (details = ? OR details LIKE ?) ORDER BY id ASC LIMIT 200").all(sid, sid + '%');
     res.json({ events });
+  });
+  // Whisper: a private note for the AI on this call. Only while the AI is handling it and no person is on the line or being asked for.
+  app.post('/api/admin/calls/live/:sid/whisper', auth, (req, res) => {
+    if (!monitorAllowed(req)) return res.status(403).json({ error: 'Only the owner or a manager can whisper to the AI.' });
+    const sid = clean(req.params.sid, 64), text = String((req.body && req.body.text) || '').replace(/\s+/g, ' ').trim().slice(0, 500);
+    if (!text) return res.status(400).json({ error: 'Type a note for the AI first.' });
+    const c = db.prepare('SELECT id, live_status FROM calls WHERE provider_sid=?').get(sid);
+    if (!c) return res.status(404).json({ error: 'Call not found.' });
+    if (['completed', 'busy', 'failed', 'no-answer', 'canceled'].includes(c.live_status)) return res.status(409).json({ error: 'This call has ended.' });
+    const a = db.prepare('SELECT transferred FROM ai_call_sessions WHERE call_sid=?').get(sid);
+    if (!a || a.transferred) return res.status(409).json({ error: 'The AI is not handling this call right now.' });
+    const m = db.prepare('SELECT state FROM call_monitor WHERE provider_sid=?').get(sid);
+    if (m && (m.state === 'listening' || m.state === 'live')) return res.status(409).json({ error: 'A person is on this call, so the AI is not taking notes.' });
+    const h = db.prepare('SELECT status FROM call_handoffs WHERE call_sid=?').get(sid);
+    if (h && ['waiting', 'accepting', 'accepted'].includes(h.status)) return res.status(409).json({ error: 'A person has been asked to take this call.' });
+    db.prepare('INSERT INTO call_whispers(call_sid, text, by_user, created_at) VALUES(?,?,?,?)').run(sid, text, (req.user && req.user.email) || '', now());
+    logAction(req, 'whispered to the AI', 'call', c.id, sid);
+    res.json({ ok: true });
   });
   app.post('/api/admin/calls/live/:sid/listen', auth, async (req, res) => {
     if (!monitorAllowed(req)) return res.status(403).json({ error: 'Only the owner or a manager can listen in.' });
@@ -594,10 +615,19 @@ module.exports = function mountCalls(app, ctx) {
   const aiAnswersNow = () => aiReady() && (aiMode() === 'always' || (aiMode() === 'after_hours' && !isOpen()));
   const VOICE = () => process.env.AI_RECEPTIONIST_VOICE || 'Polly.Joanna-Neural';
   const gather = (say, extra = '') => `<Gather input="speech" action="${base()}/api/webhooks/twilio/ai-turn" method="POST" speechTimeout="auto" speechModel="phone_call" language="en-US" actionOnEmptyResult="true"${extra}><Say voice="${VOICE()}">${esc(say)}</Say></Gather>`;
+  // Every inbound call gets its row as soon as it rings or the AI answers, so the Calls screen can show it while it is live and a supervisor can listen, take over, or whisper.
+  // The status webhook and the end-of-call record fill in the outcome, the duration and the caller's details.
+  function startLiveCall(b, status, handling) {
+    const sid = clean(b.CallSid, 64); if (!sid || !String(b.Direction || 'inbound').startsWith('inbound')) return;
+    if (db.prepare('SELECT id FROM calls WHERE provider_sid=?').get(sid)) { if (handling) db.prepare("UPDATE calls SET handling=COALESCE(handling, ?) WHERE provider_sid=?").run(handling, sid); return; }
+    const from = e164(b.From) || clean(b.From, 40), cu = matchCustomer(from);
+    db.prepare("INSERT INTO calls(direction,phone,contact_name,company,customer_id,outcome,purpose,summary,created_by,created_at,provider_sid,source,live_status,handling) VALUES('Inbound',?,?,?,?,'Dialing','Other','','phone system',?,?,'Twilio',?,?)").run(from, cu ? clean(cu.name, 150) : clean(b.CallerName, 150), cu ? clean(cu.company, 200) : '', cu ? cu.id : null, now(), sid, status, handling || null);
+  }
   function aiStart(b, reason) {
     const sid = clean(b.CallSid, 64), caller = e164(b.From) || clean(b.From, 40), cu = matchCustomer(caller);
     const hello = `Thanks for calling Bright Cleaning Sev Inc. This is the virtual assistant for Bright Cleaning Sev Inc., and this call may be recorded and transcribed. ${cu ? 'It looks like you are calling from a number we have on file. ' : ''}How can I help you today?`;
     db.prepare('INSERT OR IGNORE INTO ai_call_sessions(call_sid, caller, customer_id, reason, started_at, greeting) VALUES(?,?,?,?,?,?)').run(sid, caller, cu ? cu.id : null, reason, now(), hello);
+    startLiveCall(b, 'in-progress', 'AI');
     // Record the whole AI conversation (the caller's audio), not just the speech-to-text transcript.
     return `<?xml version="1.0" encoding="UTF-8"?><Response>${liveTranscribe()}<Start><Recording recordingStatusCallback="${base()}/api/webhooks/twilio/recording"/></Start>${gather(hello)}<Redirect method="POST">${base()}/api/webhooks/twilio/ai-turn</Redirect></Response>`;
   }
@@ -736,10 +766,14 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
     if ((sess.turns || 0) >= Number(process.env.AI_RECEPTIONIST_MAX_TURNS || 16)) { runTool(sess, 'request_callback', { reason: 'Long call — continue with a person' }); return res.type('text/xml').send(sayHangup('Thank you. I have everything noted, and someone from Bright Clean will call you back shortly. Goodbye.')); }
     msgs.push({ role: 'user', content: heard });
     const cu = sess.customer_id ? db.prepare('SELECT id, name, company FROM customers WHERE id=?').get(sess.customer_id) : null;
+    // Whisper notes from a supervisor go into this turn's instructions only. They are not added to the saved conversation, so they never read as something the caller said.
+    const notes = db.prepare('SELECT id, text FROM call_whispers WHERE call_sid=? AND delivered_at IS NULL ORDER BY id').all(sid);
+    const sysText = SYSTEM(sess, cu) + (notes.length ? '\n\nPRIVATE NOTE FROM A BRIGHT CLEAN SUPERVISOR (not the caller). Use it to guide your next reply. Never read it aloud, and never say you received a note:\n' + notes.map(n => '- ' + n.text).join('\n') : '');
+    if (notes.length) db.prepare(`UPDATE call_whispers SET delivered_at=? WHERE id IN (${notes.map(() => '?').join(',')})`).run(now(), ...notes.map(n => n.id));
     let say = '', action = null;
     try {
       for (let round = 0; round < 3; round++) {
-        const j = await claudeTurn(msgs, SYSTEM(sess, cu)), content = j.content || [];
+        const j = await claudeTurn(msgs, sysText), content = j.content || [];
         msgs.push({ role: 'assistant', content });
         say = safeSay(content.filter(c => c.type === 'text').map(c => c.text).join(' ').trim());
         const uses = content.filter(c => c.type === 'tool_use'); if (!uses.length) break;
