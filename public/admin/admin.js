@@ -5316,79 +5316,193 @@
   async function refreshLiveCalls() {
     const host = document.getElementById('callsKpis'); if (!host) return;
     let el = document.getElementById('liveCalls');
-    if (!el) { el = document.createElement('div'); el.id = 'liveCalls'; el.className = 'card'; el.style.margin = '6px 0 10px'; el.hidden = true; host.parentNode.insertBefore(el, host); el.onclick = async e => { const pick = e.target.closest('[data-pick]'); if (pick) { liveSelected = pick.dataset.pick; renderLive(); return; } const tab = e.target.closest('[data-ltab]'); if (tab) { liveTab = tab.dataset.ltab; renderLive(); return; } const btn = e.target.closest('[data-live]'); if (!btn) return; const act = btn.dataset.live; if (act === 'end' && !confirm('End this call for both the customer and your phone?')) return; btn.disabled = true; try { await api('/api/admin/calls/live/' + encodeURIComponent(btn.dataset.sid) + '/' + act, { method: 'POST', json: {} }); toast(LIVE_ACTIONS[act] + ': done'); } catch (err) { toast(err.message || 'Could not do that'); } refreshLiveCalls(); }; }
+    if (!el) { el = document.createElement('div'); el.id = 'liveCalls'; el.className = 'card'; el.style.margin = '6px 0 10px'; el.hidden = true; host.parentNode.insertBefore(el, host); el.onclick = async e => { const pick = e.target.closest('[data-pick]'); if (pick) { liveSelected = pick.dataset.pick; renderLive(); return; } const tab = e.target.closest('[data-ltab]'); if (tab) { liveTab = tab.dataset.ltab; renderLive(); return; } const f = e.target.closest('[data-lfilter]'); if (f) { liveFilter = f.dataset.lfilter; renderLive(); return; } if (e.target.closest('[data-lsearch]')) { liveSearchOpen = !liveSearchOpen; if (!liveSearchOpen) liveSearch = ''; renderLive(); return; } const btn = e.target.closest('[data-live]'); if (!btn) return; const act = btn.dataset.live; if (act === 'end' && !confirm('End this call for both the customer and your phone?')) return; btn.disabled = true; try { await api('/api/admin/calls/live/' + encodeURIComponent(btn.dataset.sid) + '/' + act, { method: 'POST', json: {} }); toast(LIVE_ACTIONS[act] + ': done'); } catch (err) { toast(err.message || 'Could not do that'); } refreshLiveCalls(); }; }
     if (callsPanelBusy) return;
     callsPanelBusy = true;
     let list = [];
-    try { list = (await api('/api/admin/calls/live')).calls || []; }
+    try { const j = await api('/api/admin/calls/live'); list = j.calls || []; liveStats = j.stats || {}; }
     catch { el.hidden = true; clearInterval(callsPanelTimer); callsPanelTimer = null; return; }
     finally { callsPanelBusy = false; }
     el.hidden = false;
     liveCallRows = list;
     renderLive();
   }
-  // ---- Live monitoring screen (matches the approved layout; every number and label comes from live data) ----
-  let liveCallRows = [], liveSelected = null, liveTab = 'tx', liveAudit = { sid: null, at: 0, events: [] };
+  // ---- Live monitoring screen: laid out to match the approved markup. Every value comes from the live data; nothing is invented. ----
+  let liveCallRows = [], liveStats = {}, liveSelected = null, liveTab = 'tx', liveFilter = 'all', liveSearch = '', liveSearchOpen = false, liveAudit = { sid: null, at: 0, events: null };
   const LIVE_AI_MODES = ['AI talking', 'Back with AI', 'AI could not answer'], LIVE_HUMAN_MODES = ['With you', 'With a person', 'Listening', 'Joining'];
-  const liveSource = c => { if (c.source === 'Twilio') return 'Inbound'; if (c.source === 'Automatic callback') return 'Outbound (Callback)'; if (c.source === 'Vendor outreach') return 'Outbound (Prospect)'; if (c.source === 'Click-to-call' || c.source === 'Browser') return 'Outbound (Direct)'; if (c.source === 'Test call') return 'Test call'; return c.source || ''; };
+  const LIVE_CSS = '.lc-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.lc-head h3{margin:0;font-size:20px}.lc-live{background:#e7f6ec;color:#067647;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:600}.lc-sub{color:#667085;font-size:13px;margin:2px 0 12px}' +
+    '.lc-kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;margin-bottom:12px}@media(max-width:1200px){.lc-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}}' +
+    '.lc-kpi{border:1px solid #e3e8ef;border-radius:12px;padding:10px 12px;display:flex;gap:10px;align-items:center;background:#fff;min-width:0}.lc-kpi .lc-ico{width:34px;height:34px;border-radius:8px;display:flex;align-items:center;justify-content:center;background:#eef2f7;color:#344054;flex:none}.lc-kpi b{display:block;font-size:22px;line-height:1.15}.lc-kpi small{color:#667085;display:block}.lc-kpi .lc-note{font-size:11px;color:#98a2b3}' +
+    '.lc-kpi.green{background:#ecfdf3;border-color:#abefc6}.lc-kpi.green .lc-ico{background:#d1fadf;color:#067647}.lc-kpi.red{background:#fff4f4;border-color:#fecdca}.lc-kpi.red b,.lc-kpi.red small{color:#b42318}.lc-kpi.red .lc-ico{background:#fee4e2;color:#b42318}' +
+    '.lc-grid{display:grid;grid-template-columns:minmax(300px,1fr) minmax(340px,1.4fr) minmax(280px,1fr);gap:12px;align-items:start}@media(max-width:1100px){.lc-grid{grid-template-columns:1fr}}' +
+    '.lc-panel{border:1px solid #e3e8ef;border-radius:12px;padding:12px;background:#fff;min-width:0}.lc-listhead{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}.lc-listhead b{font-size:16px;margin-right:auto}' +
+    '.lc-pills{display:flex;gap:4px;flex-wrap:wrap}.lc-pills button,.lc-ibtn{border:1px solid #d0d5dd;background:#fff;border-radius:8px;padding:4px 10px;font-size:12px;cursor:pointer;color:#344054}.lc-pills button.on{background:#1d4ed8;border-color:#1d4ed8;color:#fff}.lc-ibtn{padding:5px 7px;line-height:0}' +
+    '.lc-search{width:100%;box-sizing:border-box;margin-bottom:8px;padding:7px 9px;border:1px solid #d0d5dd;border-radius:8px}' +
+    '.lc-colhead,.lc-row{display:grid;grid-template-columns:1.25fr .95fr 1.2fr .75fr;gap:6px;align-items:center;font-size:13px}.lc-colhead{color:#667085;font-size:12px;padding:6px 8px;background:#f8fafc;border-radius:6px}' +
+    '.lc-row{padding:9px 8px;border:1px solid transparent;border-radius:10px;cursor:pointer;margin-top:4px}.lc-row:hover{background:#f5f8fc}.lc-row.sel{background:#eef4ff;border-color:#b2ccff}.lc-row.alert{background:#fff4f4;border-color:#fecdca}.lc-row.alert.sel{background:#fde8e6;border-color:#f04438}.lc-row>div{min-width:0}' +
+    '.lc-chip{display:inline-block;font-size:11px;border-radius:6px;padding:2px 7px;white-space:nowrap;border:1px solid transparent}.lc-chip.in{background:#eef4ff;color:#1d4ed8;border-color:#c7d7fe}.lc-chip.out{background:#f4ebff;color:#6941c6;border-color:#d6bbfb}.lc-chip.test{background:#f2f4f7;color:#344054;border-color:#d0d5dd}' +
+    '.lc-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:middle}.lc-sub2{color:#667085;font-size:12px;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.lc-empty{color:#667085;font-size:13px;padding:14px 8px}' +
+    '.lc-dark{background:#0f172a;color:#e5e7eb;border-radius:12px;padding:12px 14px}.lc-dhead{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}.lc-badge{background:#d92d20;color:#fff;border-radius:6px;padding:2px 8px;font-size:11px;font-weight:700;letter-spacing:.04em}.lc-name{color:#fff;font-size:16px}.lc-timer{font-size:28px;font-weight:700;font-variant-numeric:tabular-nums;color:#fff}' +
+    '.lc-audio{background:#0f172a;border:1px solid #1e293b;color:#cbd5e1;border-radius:12px;padding:10px 14px;margin-top:10px;font-size:13px}.lc-audio .lc-ah{display:flex;justify-content:space-between;align-items:center;color:#fff;font-weight:600}' +
+    '.lc-ctrls{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0 8px}.lc-ctrl{border:1px solid #d0d5dd;background:#fff;border-radius:12px;padding:14px 8px;text-align:center;cursor:pointer;color:#1d2433;font:inherit}.lc-ctrl b{display:block;font-size:15px}.lc-ctrl small{color:#667085}.lc-ctrl:disabled{opacity:.55;cursor:not-allowed}' +
+    '.lc-ctrl.on{border-color:#abefc6;background:#ecfdf3}.lc-ctrl.takeover{background:#d92d20;border-color:#d92d20;color:#fff}.lc-ctrl.takeover small{color:#ffe4e2}.lc-acts{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}' +
+    '.lc-reason{background:#fff4f4;border:1px solid #fecdca;color:#b42318;border-radius:10px;padding:10px 12px;margin:8px 0;font-size:13px}.lc-reason b{display:block}' +
+    '.lc-tabs{display:flex;gap:2px;border-bottom:1px solid #e3e8ef;margin:12px 0 8px;flex-wrap:wrap}.lc-tabs button{border:0;background:none;padding:8px 12px;font-size:13px;color:#667085;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px}.lc-tabs button.on{color:#1d4ed8;border-bottom-color:#1d4ed8;font-weight:600}' +
+    '.lc-tx{max-height:300px;overflow:auto;font-size:13px}.lc-line{display:grid;grid-template-columns:auto auto 1fr;gap:8px;align-items:start;padding:7px 0;border-bottom:1px solid #f2f4f7}.lc-tag{border-radius:6px;padding:2px 8px;font-size:12px;font-weight:600;white-space:nowrap}.lc-tag.ai{background:#e7f6ec;color:#067647}.lc-tag.cust{background:#eef4ff;color:#1d4ed8}.lc-tag.bc{background:#f2f4f7;color:#344054}.lc-tag.sys{background:#fff;color:#b42318;border:1px solid #fecdca}.lc-time{color:#667085;font-size:12px;white-space:nowrap;padding-top:2px}' +
+    '.lc-accept{background:#1e8e3e;color:#fff;border:0;border-radius:10px;padding:12px;font-weight:600;cursor:pointer;width:100%;margin-top:12px;display:flex;justify-content:center;gap:8px;align-items:center;font:inherit}.lc-accept:disabled{background:#98a2b3;cursor:not-allowed}' +
+    '.lc-fact{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-bottom:1px solid #f2f4f7}.lc-fact small{display:block;color:#667085}.lc-fact .lc-ico{color:#344054;margin-top:2px}.lc-sec{font-weight:600;margin:12px 0 4px;display:flex;gap:6px;align-items:center}' +
+    '.lc-checks{list-style:none;margin:0;padding:0;font-size:13px}.lc-checks li{margin:4px 0}.lc-checks li::before{content:"\\2713  ";color:#1e8e3e;font-weight:700}.lc-bul{margin:0;padding-left:18px;font-size:13px}.lc-bul li{margin:3px 0}.lc-foot{color:#667085;font-size:12px;margin-top:10px}';
+  const LIVE_ICON = {
+    phone: 'M22 16.9v3a2 2 0 0 1-2.2 2A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z',
+    bot: 'M12 8V4H8M5 8h14v11H5zM9 13h.01M15 13h.01',
+    user: 'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
+    alert: 'M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01',
+    check: 'M22 11.1V12a10 10 0 1 1-5.9-9.1M22 4L12 14l-3-3',
+    bars: 'M18 20V10M12 20V4M6 20v-6',
+    headphones: 'M3 18v-6a9 9 0 0 1 18 0v6M21 19a2 2 0 0 1-2 2h-1v-7h3zM3 19a2 2 0 0 0 2 2h1v-7H3z',
+    chat: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z',
+    clip: 'M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2M9 2h6v4H9z',
+    search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.3-4.3',
+    chevron: 'M9 18l6-6-6-6',
+    pin: 'M21 10c0 7-9 13-9 13S3 17 3 10a9 9 0 0 1 18 0z M12 10a3 3 0 1 0 0-6 3 3 0 0 0 0 6z'
+  };
+  const liveIco = (n, size = 16) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none"><path d="${LIVE_ICON[n]}"/></svg>`;
+  const liveIsWaiting = c => c.handoff_status === 'waiting' || c.mode === 'Takeover requested';
+  const liveIsAi = c => !liveIsWaiting(c) && LIVE_AI_MODES.includes(c.mode);
+  const liveIsHuman = c => !liveIsWaiting(c) && (LIVE_HUMAN_MODES.includes(c.mode) || c.handoff_status === 'accepting' || c.handoff_status === 'accepted');
+  const liveSourceLabel = c => ({ 'Twilio': 'Inbound (Phone)', 'Automatic callback': 'Outbound (Callback)', 'Vendor outreach': 'Outbound (Prospect)', 'Click-to-call': 'Outbound (Direct)', 'Browser': 'Outbound (Direct)', 'Test call': 'Test call' })[c.source] || c.source || 'Unknown';
+  const liveChip = c => { const cls = c.source === 'Test call' ? 'test' : c.direction === 'Inbound' ? 'in' : 'out'; return `<span class="lc-chip ${cls}">${esc(liveSourceLabel(c))}</span>`; };
   const liveStatus = c => {
-    const m = c.mode;
-    if (c.handoff_status === 'waiting' || m === 'Takeover requested') return ['Takeover Requested', '#d92d20'];
-    if (m === 'AI talking' || m === 'Back with AI') return ['AI Speaking', '#1e8e3e'];
-    if (m === 'AI could not answer') return ['AI could not answer', '#d92d20'];
-    if (m === 'Listening') return ['Staff listening', '#b06d00'];
-    if (m === 'With you' || m === 'With a person') return ['Human connected', '#1d4ed8'];
-    if (m === 'Joining') return ['Joining…', '#b06d00'];
-    if (m === 'Ringing') return ['Ringing…', '#6b7280'];
-    return [m || 'Connecting…', '#6b7280'];
+    if (liveIsWaiting(c)) return ['Takeover Requested', '#d92d20'];
+    switch (c.mode) {
+      case 'AI talking': return ['AI Speaking', '#1e8e3e'];
+      case 'Back with AI': return ['AI Handling', '#1e8e3e'];
+      case 'AI could not answer': return ['AI could not answer', '#d92d20'];
+      case 'Listening': return ['Staff Listening', '#b06d00'];
+      case 'With you': case 'With a person': return ['Human Connected', '#1d4ed8'];
+      case 'Joining': return ['Joining…', '#b06d00'];
+      case 'Ringing': return ['Ringing…', '#667085'];
+      default: return [c.mode || 'Connecting…', '#667085'];
+    }
   };
   const liveClock = iso => { const t = new Date(iso).getTime(); if (!Number.isFinite(t)) return '--:--'; const s = Math.max(0, Math.round((Date.now() - t) / 1000)); return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); };
+  const liveTime = iso => { const d = new Date(iso); return Number.isFinite(d.getTime()) ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }) : ''; };
   const liveName = c => c.company || c.contact_name || 'Unknown caller';
-  const liveDot = col => `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${col};margin-right:5px"></span>`;
-  function liveButtons(c) {
-    const b = (act, label, cls) => `<button type="button" class="btn small${cls ? ' ' + cls : ''}" data-live="${act}" data-sid="${esc(c.provider_sid)}">${esc(label)}</button>`;
-    // Waiting callers are accepted from the handoff column; the action row only ends the call.
-    if (c.handoff_status === 'waiting' || c.mode === 'Takeover requested') return b('end', 'End call', 'ghost');
-    // Listen, Take Over, and Whisper are in the control cards above; this row holds the rest.
-    const onLine = c.mode === 'Listening' || c.mode === 'With you';
-    return (onLine ? b('hand-back', 'Hand back to AI') : '') + b('end', 'End call', 'ghost');
-  }
-  async function liveAuditFor(sid) {
-    if (liveAudit.sid === sid && Date.now() - liveAudit.at < 10000) return liveAudit.events;
-    try { const j = await api('/api/admin/audit-log'); const ev = (j.events || []).filter(e => String(e.details || '').indexOf(sid) !== -1); liveAudit = { sid, at: Date.now(), events: ev.slice(0, 20) }; }
-    catch { liveAudit = { sid, at: Date.now(), events: [] }; }
+  const liveIntent = c => (c.purpose && c.purpose !== 'Other' ? c.purpose : ((c.collected || {}).intent || '—'));
+  const liveLabel = k => { const t = String(k).replace(/_/g, ' '); return t.charAt(0).toUpperCase() + t.slice(1); };
+  const liveActivity = c => { if (liveIsWaiting(c)) return c.handoff || 'Caller asked for a person'; const r = (c.recent || []).slice(-1)[0]; return r ? String(r.text).slice(0, 70) : ''; };
+  const liveAudioText = c => {
+    if (liveIsWaiting(c)) return { side: 'Caller on hold', text: 'The AI is holding the caller. Accept the takeover to join the call.' };
+    switch (c.mode) {
+      case 'Listening': return { side: 'Listening only', text: 'You can hear the caller. The caller cannot hear you.' };
+      case 'With you': case 'With a person': return { side: 'Both sides', text: 'You are on the call with the caller.' };
+      case 'Joining': return { side: 'Joining', text: 'Connecting you to the caller.' };
+      case 'Ringing': return { side: 'Ringing', text: 'Audio starts when the call connects.' };
+      default: return { side: 'AI handling', text: 'The AI is on the call. Listen to hear it, or take over.' };
+    }
+  };
+  async function liveLogFor(sid) {
+    if (liveAudit.sid === sid && Date.now() - liveAudit.at < 8000) return liveAudit.events;
+    try { const j = await api('/api/admin/calls/live/' + encodeURIComponent(sid) + '/log'); liveAudit = { sid, at: Date.now(), events: j.events || [] }; }
+    catch { liveAudit = { sid, at: Date.now(), events: null }; }
     return liveAudit.events;
   }
   function renderLive() {
     const el = document.getElementById('liveCalls'); if (!el) return;
-    if (!document.getElementById('lcStyle')) { const st = document.createElement('style'); st.id = 'lcStyle'; st.textContent = '.lc-head{display:flex;align-items:center;gap:12px;margin-bottom:10px}.lc-head h3{margin:0}.lc-live{background:#1e8e3e;color:#fff;font-weight:600;font-size:12px;border-radius:999px;padding:2px 10px}.lc-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:12px}.lc-kpi{border:1px solid #e3e8ef;border-radius:10px;padding:10px 12px}.lc-kpi b{display:block;font-size:22px}.lc-kpi.alert{border-color:#f5b5b5;background:#fff4f4;color:#b42318}.lc-grid{display:grid;grid-template-columns:minmax(260px,1fr) minmax(320px,1.5fr) minmax(250px,1fr);gap:12px;align-items:start}@media(max-width:1100px){.lc-grid{grid-template-columns:1fr}}.lc-list,.lc-detail,.lc-side{border:1px solid #e3e8ef;border-radius:10px;padding:10px;min-height:120px}.lc-listhead{font-weight:600;margin-bottom:6px}.lc-row{display:grid;grid-template-columns:1.4fr 1fr 1fr 0.6fr;gap:6px;padding:8px;border-radius:8px;cursor:pointer;font-size:13px}.lc-row:hover{background:#f5f8fc}.lc-row.sel{background:#e8f0fe}.lc-row.alert{background:#fff4f4}.lc-src{font-size:11px;border:1px solid #cfd8e3;border-radius:999px;padding:1px 7px;white-space:nowrap}.lc-dhead{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}.lc-timer{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums}.lc-banner{background:#fff4f4;border:1px solid #f5b5b5;color:#b42318;border-radius:8px;padding:8px 10px;margin:10px 0;font-size:13px}.lc-ctrls{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0}.lc-ctrls .btn{padding:12px 6px;white-space:normal;line-height:1.3}.lc-ctrls .btn{background:#fff;color:#1d2433;border:1px solid #cfd8e3;text-align:center}.lc-ctrls .btn:disabled{opacity:.5;cursor:not-allowed}.lc-ctrls .btn.lc-takeover{background:#d92d20;color:#fff;border-color:#d92d20}.lc-accept{background:#1e8e3e!important;color:#fff!important;font-weight:600}.lc-takeover{background:#d92d20!important;color:#fff!important}.lc-tabs{display:flex;gap:4px;flex-wrap:wrap;margin:10px 0 6px}.lc-tabs button{border:1px solid #cfd8e3;background:#fff;border-radius:999px;padding:3px 10px;font-size:12px;cursor:pointer}.lc-tabs button.on{background:#1d4ed8;color:#fff;border-color:#1d4ed8}.lc-tx{font-size:13px;max-height:260px;overflow:auto;white-space:pre-wrap}.lc-tx div{margin:4px 0}.lc-check li{list-style:none;margin:4px 0}.lc-check li::before{content:"✓ ";color:#1e8e3e;font-weight:700}'; document.head.appendChild(st); }
-    const counts = { active: liveCallRows.length, ai: liveCallRows.filter(c => LIVE_AI_MODES.includes(c.mode)).length, human: liveCallRows.filter(c => LIVE_HUMAN_MODES.includes(c.mode)).length, takeover: liveCallRows.filter(c => c.handoff_status === 'waiting').length };
-    if (!liveCallRows.some(c => c.provider_sid === liveSelected)) liveSelected = ((liveCallRows.find(c => c.handoff_status === 'waiting')) || liveCallRows[0] || {}).provider_sid || null;
-    const sel = liveCallRows.find(c => c.provider_sid === liveSelected) || null;
-    const rows = liveCallRows.map(c => { const [lbl, col] = liveStatus(c); return `<div class="lc-row${c.provider_sid === liveSelected ? ' sel' : ''}${c.handoff_status === 'waiting' ? ' alert' : ''}" data-pick="${esc(c.provider_sid)}" role="button" tabindex="0"><div><b>${esc(liveName(c))}</b><br><small class="muted">${esc(c.phone || '')}</small></div><div><span class="lc-src">${esc(liveSource(c))}</span></div><div>${liveDot(col)}${esc(lbl)}</div><div>${liveClock(c.created_at)}</div></div>`; }).join('');
-    const said = c => (c.recent || []).map(x => `<div><b>${esc(x.who)}:</b> ${esc(x.text)}</div>`).join('');
-    const tabs = [['tx', 'Live Transcript'], ['ctx', 'Call Context'], ['sum', 'AI Handoff Summary'], ['log', 'Activity Log']];
-    const tabBar = `<div class="lc-tabs">${tabs.map(([k, t]) => `<button type="button" data-ltab="${k}" class="${liveTab === k ? 'on' : ''}">${esc(t)}</button>`).join('')}</div>`;
-    let tabBody = '';
+    // The screen refreshes every few seconds; keep the search box's focus and caret through each refresh.
+    const hadFocus = document.activeElement && document.activeElement.id === 'lcSearch';
+    const caret = hadFocus ? document.activeElement.selectionStart : 0;
+    if (!document.getElementById('lcStyle')) { const st = document.createElement('style'); st.id = 'lcStyle'; st.textContent = LIVE_CSS; document.head.appendChild(st); }
+    const all = liveCallRows, st = liveStats || {};
+    const waitingAll = all.filter(liveIsWaiting);
+    if (!all.some(c => c.provider_sid === liveSelected)) liveSelected = ((waitingAll[0] || all[0]) || {}).provider_sid || null;
+    const sel = all.find(c => c.provider_sid === liveSelected) || null;
+    const q = liveSearch.trim().toLowerCase();
+    const shown = all.filter(c => {
+      if (liveFilter === 'ai' && !liveIsAi(c)) return false;
+      if (liveFilter === 'human' && !liveIsHuman(c)) return false;
+      if (liveFilter === 'esc' && !liveIsWaiting(c)) return false;
+      return !q || [c.company, c.contact_name, c.phone].some(v => String(v || '').toLowerCase().includes(q));
+    }).sort((a, b) => (liveIsWaiting(b) - liveIsWaiting(a)));
+    const rate = st.ai_finished_today ? Math.round(100 * st.ai_resolved_today / st.ai_finished_today) + '%' : '—';
+    const rateNote = st.ai_finished_today ? `${st.ai_resolved_today} of ${st.ai_finished_today} finished AI calls today` : 'No finished AI calls today';
+    const tile = (cls, icon, label, value, note) => `<div class="lc-kpi ${cls || ''}"><span class="lc-ico">${liveIco(icon, 18)}</span><div><small>${esc(label)}</small><b>${esc(String(value))}</b>${note ? `<span class="lc-note">${esc(note)}</span>` : ''}</div></div>`;
+    const kpis = `<div class="lc-kpis">${tile('green', 'phone', 'Active Calls', all.length)}${tile('', 'bot', 'AI-Handled', all.filter(liveIsAi).length)}${tile('', 'user', 'Human-Handled', all.filter(liveIsHuman).length)}${tile(waitingAll.length ? 'red' : '', 'alert', 'Takeover Requested', waitingAll.length)}${tile('', 'check', 'Completed (Today)', st.completed_today || 0)}${tile('', 'bars', 'AI Resolution Rate', rate, rateNote)}</div>`;
+    const pills = [['all', 'All'], ['ai', 'AI'], ['human', 'Human'], ['esc', 'Escalations']].map(([k, t]) => `<button type="button" data-lfilter="${k}" class="${liveFilter === k ? 'on' : ''}">${t}</button>`).join('');
+    const rows = shown.map(c => {
+      const [lbl, col] = liveStatus(c);
+      return `<div class="lc-row${c.provider_sid === liveSelected ? ' sel' : ''}${liveIsWaiting(c) ? ' alert' : ''}" data-pick="${esc(c.provider_sid)}" role="button" tabindex="0">
+        <div><b>${esc(liveName(c))}</b><div class="lc-sub2">${esc(c.phone || '')}</div></div>
+        <div>${liveChip(c)}</div>
+        <div><div style="color:${col};font-weight:600"><span class="lc-dot" style="background:${col}"></span>${esc(lbl)}</div><div class="lc-sub2">${esc(liveActivity(c))}</div></div>
+        <div style="display:flex;justify-content:space-between;align-items:center">${liveClock(c.created_at)}${liveIco('chevron', 14)}</div></div>`;
+    }).join('');
+    const list = `<div class="lc-panel"><div class="lc-listhead"><b>Live Calls (${all.length})</b><span class="lc-pills">${pills}</span><button type="button" class="lc-ibtn" data-lsearch aria-label="Search calls">${liveIco('search', 15)}</button></div>
+      ${liveSearchOpen ? `<input id="lcSearch" class="lc-search" value="${esc(liveSearch)}" placeholder="Search by name, company or number">` : ''}
+      <div class="lc-colhead"><span>Caller / Number</span><span>Source</span><span>Status / AI Activity</span><span>Duration</span></div>
+      ${rows || `<div class="lc-empty">${all.length ? 'No calls match this filter.' : 'No live calls right now. Calls the AI places or answers show here.'}</div>`}</div>`;
+    let detail = '<div class="lc-panel"><p class="lc-empty" style="margin:0">Select a call to see it here.</p></div>', side = '<div class="lc-panel"><p class="lc-empty" style="margin:0">Handoff context appears when a call is selected.</p></div>';
     if (sel) {
-      if (liveTab === 'tx') tabBody = `<div class="lc-tx">${(sel.recent || []).length ? said(sel) : '<i class="muted">Nothing said yet.</i>'}</div>`;
-      else if (liveTab === 'ctx') tabBody = `<dl class="facts"><dt>Caller</dt><dd>${esc(liveName(sel))}</dd><dt>Number</dt><dd>${esc(sel.phone || '—')}</dd><dt>Source</dt><dd>${esc(liveSource(sel))}</dd><dt>Intent</dt><dd>${esc(sel.purpose && sel.purpose !== 'Other' ? sel.purpose : (sel.reason || '—'))}</dd><dt>Line status</dt><dd>${esc(sel.live_status || 'connecting')}</dd></dl>`;
-      else if (liveTab === 'sum') { const ai = (sel.recent || []).filter(x => x.who === 'AI').slice(-6); tabBody = (sel.handoff ? `<p><b>Why takeover was requested:</b> ${esc(sel.handoff)}</p>` : '') + (ai.length ? `<ul class="lc-check" style="padding:0;margin:0">${ai.map(x => `<li>${esc(x.text)}</li>`).join('')}</ul>` : '<i class="muted">No AI summary yet.</i>'); }
-      else tabBody = '<div id="lcLog"><i class="muted">Loading…</i></div>';
+      const [sl, scol] = liveStatus(sel), waiting = liveIsWaiting(sel), listening = sel.mode === 'Listening', onLine = listening || sel.mode === 'With you' || sel.mode === 'With a person';
+      const recent = sel.recent || [], ai = recent.filter(x => x.who === 'AI'), coll = sel.collected || {}, collKeys = Object.keys(coll);
+      const audio = liveAudioText(sel);
+      const reason = sel.handoff || 'Caller asked for a person';
+      const tabs = [['tx', 'Live Transcript'], ['ctx', 'Call Context'], ['sum', 'AI Handoff Summary'], ['log', 'Activity Log']].map(([k, t]) => `<button type="button" data-ltab="${k}" class="${liveTab === k ? 'on' : ''}">${t}</button>`).join('');
+      let body = '';
+      if (liveTab === 'tx') {
+        const lines = recent.map(x => `<div class="lc-line"><span class="lc-tag ${x.who === 'AI' ? 'ai' : x.who === 'Customer' ? 'cust' : 'bc'}">${esc(x.who)}</span><span class="lc-time">${x.at ? esc(liveTime(x.at)) : ''}</span><span>${esc(x.text)}</span></div>`).join('');
+        const sys = waiting ? `<div class="lc-line"><span class="lc-tag sys">AI (System)</span><span class="lc-time"></span><span>[Takeover requested: ${esc(reason)}]</span></div>` : '';
+        body = `<div class="lc-tx">${lines || sys ? lines + sys : '<i class="lc-empty">Nothing said yet.</i>'}</div>`;
+      } else if (liveTab === 'ctx') {
+        body = `<div class="lc-fact"><div style="flex:1"><small>Caller</small>${esc(liveName(sel))}</div></div>
+          <div class="lc-fact"><div style="flex:1"><small>Number</small>${esc(sel.phone || '—')}</div></div>
+          <div class="lc-fact"><div style="flex:1"><small>Source</small>${esc(liveSourceLabel(sel))}</div></div>
+          <div class="lc-fact"><div style="flex:1"><small>Intent</small>${esc(liveIntent(sel))}</div></div>
+          <div class="lc-fact"><div style="flex:1"><small>Line status</small>${esc(sel.live_status || 'connecting')}</div></div>
+          <div class="lc-fact"><div style="flex:1"><small>Call started</small>${esc(liveTime(sel.created_at))}</div></div>
+          ${waiting && sel.handoff_at ? `<div class="lc-fact"><div style="flex:1"><small>Takeover requested at</small>${esc(liveTime(sel.handoff_at))}</div></div>` : ''}`;
+      } else if (liveTab === 'sum') {
+        body = `${waiting ? `<div class="lc-reason"><b>Why takeover was requested</b>${esc(reason)}</div>` : ''}
+          <div class="lc-sec">AI discussion so far</div>${ai.length ? `<ul class="lc-checks">${ai.slice(-6).map(x => `<li>${esc(x.text)}</li>`).join('')}</ul>` : '<i class="lc-empty">No AI discussion yet.</i>'}
+          <div class="lc-sec">Information collected</div>${collKeys.length ? `<ul class="lc-bul">${collKeys.map(k => `<li>${esc(liveLabel(k))}: ${esc(coll[k])}</li>`).join('')}</ul>` : '<i class="lc-empty">Nothing saved from the caller yet.</i>'}`;
+      } else {
+        body = `<div id="lcLog"><i class="lc-empty">Loading…</i></div>`;
+      }
+      detail = `<div class="lc-panel" style="padding:0;border:0;background:none">
+          <div class="lc-dark"><div class="lc-dhead"><div><span class="lc-badge">LIVE CALL</span>
+              <div style="margin-top:6px"><span class="lc-name"><b>${esc(liveName(sel))}</b></span> ${liveChip(sel)}</div>
+              <div style="margin-top:4px;color:#cbd5e1">${liveIco('phone', 13)} ${esc(sel.phone || '')}</div></div>
+            <div style="text-align:right"><div class="lc-timer">${liveClock(sel.created_at)}</div><div style="color:${scol};font-weight:600"><span class="lc-dot" style="background:${scol}"></span>${esc(sl)}</div></div></div></div>
+          <div class="lc-audio"><div class="lc-ah"><span>${liveIco('headphones', 15)}&nbsp;Live Audio</span><span style="font-weight:400;color:#cbd5e1">${esc(audio.side)}</span></div><div style="margin-top:4px">${esc(audio.text)}</div></div>
+          ${waiting ? `<div class="lc-reason"><b>AI has requested a human takeover.</b>Reason: ${esc(reason)}</div>` : ''}
+          <div class="lc-ctrls">
+            <button type="button" class="lc-ctrl${listening ? ' on' : ''}" data-live="listen" data-sid="${esc(sel.provider_sid)}" ${listening || onLine ? 'disabled title="Already listening or on the call"' : ''}>${liveIco('headphones', 22)}<b>Listen</b><small>Monitor Only</small></button>
+            <button type="button" class="lc-ctrl" disabled title="Whisper is not set up yet">${liveIco('chat', 22)}<b>Whisper</b><small>Coach AI Privately</small></button>
+            <button type="button" class="lc-ctrl takeover" data-live="take-over" data-sid="${esc(sel.provider_sid)}" ${listening ? '' : 'disabled title="Listen first, then take over"'}>${liveIco('user', 22)}<b>Take Over</b><small>Transfer to Human</small></button>
+          </div>
+          <div class="lc-acts">${onLine ? `<button type="button" class="btn small" data-live="hand-back" data-sid="${esc(sel.provider_sid)}">Hand back to AI</button>` : ''}<button type="button" class="btn small ghost" data-live="end" data-sid="${esc(sel.provider_sid)}">End call</button></div>
+          <div class="lc-tabs">${tabs}</div>${body}</div>`;
+      side = `<h4 style="margin:0 0 4px">AI-to-Human Handoff Context</h4>
+          <div class="lc-fact">${liveIco('user', 18)}<div><small>Caller</small>${esc(liveName(sel))}</div></div>
+          <div class="lc-fact">${liveIco('phone', 18)}<div><small>Phone</small>${esc(sel.phone || '—')}</div></div>
+          <div class="lc-fact">${liveIco('chat', 18)}<div><small>Intent</small>${esc(liveIntent(sel))}</div></div>
+          <div class="lc-sec">${liveIco('bot', 16)} AI Discussion (So Far)</div>${ai.length ? `<ul class="lc-checks">${ai.slice(-4).map(x => `<li>${esc(x.text)}</li>`).join('')}</ul>` : '<i class="lc-empty">Nothing said yet.</i>'}
+          <div class="lc-sec">${liveIco('clip', 16)} Information Collected</div>${collKeys.length ? `<ul class="lc-bul">${collKeys.map(k => `<li>${esc(liveLabel(k))}: ${esc(coll[k])}</li>`).join('')}</ul>` : '<i class="lc-empty">Nothing saved from the caller yet.</i>'}
+          ${waiting ? `<div class="lc-reason" style="margin-top:12px"><b>${liveIco('alert', 14)} Why Takeover Was Requested</b>${esc(reason)}</div>` : ''}
+          <button type="button" class="lc-accept" data-live="accept" data-sid="${esc(sel.provider_sid)}" ${waiting ? '' : 'disabled title="Only when the AI has asked for a person"'}>${liveIco('phone', 16)} Accept Takeover &amp; Join Call</button>`;
+      side = `<div class="lc-panel">${side}</div>`;
     }
-    const ctrlCard = (act, title, sub, cls, disabled) => `<button type="button" class="btn ${cls || ''}" data-live="${act}" data-sid="${esc(sel ? sel.provider_sid : '')}" ${disabled ? 'disabled title="Not set up yet"' : ''} style="display:block"><b>${esc(title)}</b><br><small>${esc(sub)}</small></button>`;
-    const detail = sel ? `<div class="lc-dhead"><div><span style="background:#d92d20;color:#fff;border-radius:4px;padding:1px 8px;font-size:12px;font-weight:600">LIVE CALL</span><div style="margin-top:6px"><b>${esc(liveName(sel))}</b> <span class="lc-src">${esc(liveSource(sel))}</span></div><div class="muted">${esc(sel.phone || '')}</div></div><div style="text-align:right"><div class="lc-timer">${liveClock(sel.created_at)}</div><small>${liveDot(liveStatus(sel)[1])}${esc(liveStatus(sel)[0])}</small></div></div>
-      ${sel.handoff_status === 'waiting' ? `<div class="lc-banner"><b>AI has requested a human takeover.</b><div>Reason: ${esc(sel.handoff || 'Caller asked for a person')}</div></div>` : ''}
-      <div class="lc-ctrls">${ctrlCard('listen', 'Listen', 'Monitor only', '', sel.mode === 'Listening' || sel.mode === 'With you' || sel.handoff_status === 'waiting')}${ctrlCard('whisper', 'Whisper', 'Coach AI privately', '', true)}${sel.mode === 'Listening' ? ctrlCard('take-over', 'Take Over', 'Transfer to human', 'lc-takeover', false) : ctrlCard('take-over', 'Take Over', 'Listen first', '', true)}</div>
-      <div class="lc-actions" style="margin:6px 0">${liveButtons(sel)}</div>
-      ${tabBar}${tabBody}` : '<p class="muted">Select a call to see it here.</p>';
-    const side = sel ? `<h4 style="margin:0 0 6px">AI-to-Human Handoff Context</h4><dl class="facts"><dt>Caller</dt><dd>${esc(liveName(sel))}</dd><dt>Phone</dt><dd>${esc(sel.phone || '—')}</dd><dt>Intent</dt><dd>${esc(sel.purpose && sel.purpose !== 'Other' ? sel.purpose : (sel.reason || '—'))}</dd>${sel.handoff ? `<dt>Why takeover was requested</dt><dd>${esc(sel.handoff)}</dd>` : ''}</dl>${(sel.recent || []).some(x => x.who === 'AI') ? `<h4 style="margin:8px 0 4px">What the AI said</h4><ul class="lc-check" style="padding:0;margin:0">${(sel.recent || []).filter(x => x.who === 'AI').slice(-4).map(x => `<li>${esc(x.text)}</li>`).join('')}</ul>` : ''}${sel.handoff_status === 'waiting' ? `<button type="button" class="btn lc-accept" data-live="accept" data-sid="${esc(sel.provider_sid)}" style="width:100%;margin-top:12px">Accept Takeover & Join Call</button>` : ''}` : '<p class="muted">Handoff context appears when a call is selected.</p>';
-    el.innerHTML = `<div class="lc-head"><h3>AI Call Center — Live Monitoring</h3><span class="lc-live">● Live</span><small class="muted">Monitor AI conversations, assist in real time, or take over when needed.</small></div>
-      <div class="lc-kpis"><div class="lc-kpi"><small class="muted">Active Calls</small><b>${counts.active}</b></div><div class="lc-kpi"><small class="muted">AI-Handled</small><b>${counts.ai}</b></div><div class="lc-kpi"><small class="muted">Human-Handled</small><b>${counts.human}</b></div><div class="lc-kpi${counts.takeover ? ' alert' : ''}"><small>Takeover Requested</small><b>${counts.takeover}</b></div></div>
-      <div class="lc-grid"><div class="lc-list"><div class="lc-listhead">Live Calls (${counts.active})</div>${rows || '<p class="muted">No live calls right now. Calls the AI places or answers show here.</p>'}</div>
-      <div class="lc-detail">${detail}</div><div class="lc-side">${side}</div></div>
-      <small class="muted">Listen joins you to the call muted. Take Over works after you listen. Accept joins a caller who is on hold. Hand back sends the customer to the AI.</small>`;
-    if (sel && liveTab === 'log') liveAuditFor(sel.provider_sid).then(ev => { const box = document.getElementById('lcLog'); if (box && liveSelected === sel.provider_sid) box.innerHTML = ev.length ? ev.map(e => `<div><b>${esc(String(e.created_at || '').slice(11, 19))}</b> ${esc(e.actor || '')}: ${esc(e.action || '')}</div>`).join('') : '<i class="muted">No actions logged for this call yet.</i>'; });
+    el.innerHTML = `<div class="lc-head"><h3>AI Call Center — Live Monitoring</h3><span class="lc-live">● Live</span></div>
+      <div class="lc-sub">Monitor AI conversations, assist in real time, or take over when needed.</div>
+      ${kpis}
+      <div class="lc-grid">${list}<div>${detail}</div>${side}</div>
+      <div class="lc-foot">Listen joins you to the call muted. Take Over works after you listen. Accept joins a caller the AI is holding. Hand back sends the caller to the AI.</div>`;
+    const s = document.getElementById('lcSearch');
+    if (s) { s.oninput = () => { liveSearch = s.value; renderLive(); }; if (hadFocus) { s.focus(); s.setSelectionRange(caret, caret); } }
+    if (sel && liveTab === 'log') liveLogFor(sel.provider_sid).then(ev => {
+      const box = document.getElementById('lcLog'); if (!box || liveSelected !== sel.provider_sid) return;
+      box.innerHTML = ev === null ? '<i class="lc-empty">Could not load the activity log.</i>' : ev.length ? ev.map(e => `<div class="lc-line"><span class="lc-time">${esc(liveTime(e.created_at))}</span><span class="lc-tag bc">${esc(e.actor || '')}</span><span>${esc(e.action || '')}</span></div>`).join('') : '<i class="lc-empty">No actions recorded for this call yet.</i>';
+    });
   }
   const CC_QUEUES = ['Existing customer', 'New lead', 'Returning lead', 'Unknown caller', 'Missed / callbacks', 'Scheduled', 'Do not call', 'Completed'];
   const outcomeBadge = o => '<span class="badge ' + (o === 'Missed' ? 'red' : o === 'Voicemail' ? 'amber' : o === 'Answered' ? 'green' : '') + '">' + esc(o || '—') + '</span>';

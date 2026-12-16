@@ -361,8 +361,8 @@ module.exports = function mountCalls(app, ctx) {
   }
   app.get('/api/admin/calls/live', auth, async (req, res) => {
     if (!monitorAllowed(req)) return res.status(403).json({ error: 'Only the owner or a manager can see live calls.' });
-    const rows = db.prepare(`SELECT c.id, c.provider_sid, c.phone, c.contact_name, c.company, c.source, c.purpose, c.live_status, c.created_at,
-        m.state AS monitor_state, s.transferred, s.status AS ai_status, s.reason, h.status AS handoff_status
+    const rows = db.prepare(`SELECT c.id, c.direction, c.provider_sid, c.phone, c.contact_name, c.company, c.source, c.purpose, c.live_status, c.created_at,
+        m.state AS monitor_state, s.transferred, s.status AS ai_status, s.reason, h.status AS handoff_status, h.requested_at AS handoff_at
       FROM calls c LEFT JOIN call_monitor m ON m.provider_sid = c.provider_sid LEFT JOIN ai_call_sessions s ON s.call_sid = c.provider_sid LEFT JOIN call_handoffs h ON h.call_sid = c.provider_sid
       WHERE c.provider_sid IS NOT NULL AND (c.source IN ('Automatic callback','Vendor outreach','Click-to-call','Browser','Test call') OR (c.direction = 'Inbound' AND c.source = 'Twilio')) AND c.created_at >= ?
         AND (c.live_status IS NULL OR c.live_status IN ('queued','initiated','ringing','in-progress'))
@@ -378,22 +378,51 @@ module.exports = function mountCalls(app, ctx) {
     // Until Twilio reports the call answered, the AI has not spoken yet: show it as ringing, not as talking.
     const modeOf = r => r.handoff_status === 'waiting' ? 'Takeover requested' : r.handoff_status === 'accepting' ? 'Joining' : r.monitor_state === 'listening' ? 'Listening' : r.monitor_state === 'live' ? 'With you' : r.monitor_state === 'ai' ? 'Back with AI' : ['queued', 'initiated', 'ringing'].includes(r.live_status) ? 'Ringing' : r.transferred ? 'With a person' : r.ai_status === 'fallback' ? 'AI could not answer' : r.reason ? 'AI talking' : 'Connecting';
     // What has been said so far: the AI conversation when the AI handled the call; otherwise the live transcript.
-    const recentFor = sid => {
+    const recentFor = (sid, dir) => {
       let out = [];
       try {
         const a = db.prepare('SELECT messages FROM ai_call_sessions WHERE call_sid=?').get(sid);
         const msgs = a ? JSON.parse(a.messages || '[]') : [];
         out = msgs.map(m => {
           const t = typeof m.content === 'string' ? m.content : (Array.isArray(m.content) ? m.content.filter(b => b && b.type === 'text').map(b => b.text).join(' ') : '');
-          return t && t.trim() ? { who: m.role === 'assistant' ? 'AI' : 'Caller', text: String(t).slice(0, 300) } : null;
+          return t && t.trim() ? { who: m.role === 'assistant' ? 'AI' : 'Customer', text: String(t).slice(0, 300), at: null } : null;
         }).filter(Boolean);
       } catch { out = []; }
       if (!out.length) {
-        try { out = db.prepare('SELECT track, text FROM call_transcript_parts WHERE call_sid=? ORDER BY seq DESC, id DESC LIMIT 10').all(sid).reverse().map(x => ({ who: 'Live', text: String(x.text || '').slice(0, 300) })); } catch { out = []; }
+        // Speaker by side, the same way the transcript is saved: the inbound track is the customer when the call is inbound.
+        try { out = db.prepare('SELECT track, text, at FROM call_transcript_parts WHERE call_sid=? ORDER BY seq DESC, id DESC LIMIT 10').all(sid).reverse().map(x => ({ who: (x.track === 'inbound_track') === (dir === 'Inbound') ? 'Customer' : 'Bright Clean', text: String(x.text || '').slice(0, 300), at: x.at || null })); } catch { out = []; }
       }
       return out.slice(-8);
     };
-    res.json({ calls: rows.map(r => ({ ...r, mode: modeOf(r), recent: recentFor(r.provider_sid), handoff: (db.prepare('SELECT handoff_reason FROM ai_call_sessions WHERE call_sid=?').get(r.provider_sid) || {}).handoff_reason || null })) });
+    // Details the AI has saved from the caller so far (its save_caller_details tool calls), for "Information Collected".
+    const collectedFor = sid => {
+      const out = {};
+      try {
+        const a = db.prepare('SELECT messages FROM ai_call_sessions WHERE call_sid=?').get(sid);
+        for (const m of (a ? JSON.parse(a.messages || '[]') : [])) {
+          if (!Array.isArray(m.content)) continue;
+          for (const b of m.content) if (b && b.type === 'tool_use' && b.name === 'save_caller_details' && b.input) for (const [k, v] of Object.entries(b.input)) if (v !== undefined && v !== null && String(v).trim() !== '') out[k] = String(v).slice(0, 200);
+        }
+      } catch { /* nothing saved */ }
+      return out;
+    };
+    // Today's totals from the call records (server's local day). AI Resolution Rate = finished AI-handled calls today that did not need a person or a callback, out of all finished AI-handled calls today.
+    const dayStart = new Date(); dayStart.setHours(0, 0, 0, 0);
+    const stats = { completed_today: 0, ai_finished_today: 0, ai_resolved_today: 0 };
+    try {
+      stats.completed_today = db.prepare("SELECT COUNT(*) AS n FROM calls WHERE created_at >= ? AND live_status = 'completed'").get(dayStart.toISOString()).n;
+      const aiDone = db.prepare("SELECT s.transferred, s.callback FROM calls c LEFT JOIN ai_call_sessions s ON s.call_sid = c.provider_sid WHERE c.created_at >= ? AND c.handling = 'AI' AND c.live_status = 'completed'").all(dayStart.toISOString());
+      stats.ai_finished_today = aiDone.length;
+      stats.ai_resolved_today = aiDone.filter(x => !x.transferred && !x.callback).length;
+    } catch { /* totals stay at zero */ }
+    res.json({ stats, calls: rows.map(r => ({ ...r, mode: modeOf(r), recent: recentFor(r.provider_sid, r.direction), collected: collectedFor(r.provider_sid), handoff: (db.prepare('SELECT handoff_reason FROM ai_call_sessions WHERE call_sid=?').get(r.provider_sid) || {}).handoff_reason || null })) });
+  });
+  // Activity Log for one live call: every supervisor action recorded against it (listen, take over, accept, hand back, end, stale release).
+  app.get('/api/admin/calls/live/:sid/log', auth, (req, res) => {
+    if (!monitorAllowed(req)) return res.status(403).json({ error: 'Only the owner or a manager can see live calls.' });
+    const sid = clean(req.params.sid, 64);
+    const events = db.prepare("SELECT actor, action, created_at FROM audit_log WHERE entity = 'call' AND (details = ? OR details LIKE ?) ORDER BY id ASC LIMIT 200").all(sid, sid + '%');
+    res.json({ events });
   });
   app.post('/api/admin/calls/live/:sid/listen', auth, async (req, res) => {
     if (!monitorAllowed(req)) return res.status(403).json({ error: 'Only the owner or a manager can listen in.' });
