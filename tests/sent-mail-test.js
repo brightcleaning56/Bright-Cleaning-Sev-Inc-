@@ -40,4 +40,15 @@ let o2; r2['/api/admin/sent-mail/summary']({}, { json: o => { o2 = o; } });
 assert.strictEqual(o2.median_days_between_messages, null);
 assert.strictEqual(o2.messages_sent, 0);
 
-console.log('sent-mail: 2 passed, 0 failed');
+// Style examples: only real follow-up or reply texts, newest first, none when the history is empty.
+const { styleExamples } = require('../reply-drafts');
+assert.strictEqual(styleExamples(db2), '', 'no examples when nothing was sent');
+const long = 'Hi there, I wanted to follow up on the proposal we sent over. '.repeat(3);
+db2.exec(`CREATE TABLE IF NOT EXISTS sent_messages(id INTEGER PRIMARY KEY AUTOINCREMENT, graph_id TEXT UNIQUE NOT NULL, to_addr TEXT, to_name TEXT, subject TEXT, preview TEXT, sent_at TEXT, conversation_id TEXT, lead_id INTEGER, customer_id INTEGER, created_at TEXT NOT NULL)`);
+db2.prepare('INSERT INTO sent_messages(graph_id,to_addr,subject,preview,sent_at,created_at) VALUES(?,?,?,?,?,?)').run('s1', 'c@z.com', 'Following up on proposal', long, day(3), day(3));
+db2.prepare('INSERT INTO sent_messages(graph_id,to_addr,subject,preview,sent_at,created_at) VALUES(?,?,?,?,?,?)').run('s2', 'c@z.com', 'Hi', 'short', day(4), day(4));
+const ex = styleExamples(db2);
+assert.ok(ex.startsWith('How the owner writes'), 'examples block present');
+assert.ok(ex.includes('Example 1:') && !ex.includes('Example 2:'), 'short texts are not used');
+
+console.log('sent-mail: 3 passed, 0 failed');

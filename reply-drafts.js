@@ -3,6 +3,17 @@
 // Uses the same safety rules as customer-autoreply.js: no prices, no scheduling, no complaints or money questions.
 const { decide, PRICE_RE, SYSTEM } = require('./customer-autoreply');
 
+// Short examples of how the owner writes follow-ups and replies, taken from sent mail (preview text only).
+// Used for tone and wording only: the model is told not to copy names, dates, prices or facts from them.
+function styleExamples(db) {
+  try {
+    const rows = db.prepare("SELECT preview FROM sent_messages WHERE (subject LIKE 'Re:%' OR subject LIKE 'Following%' OR subject LIKE '%Follow%') AND length(preview) >= 120 ORDER BY sent_at DESC LIMIT 6").all();
+    if (!rows.length) return '';
+    return 'How the owner writes to customers (match this tone and length; copy no names, dates, prices or facts from these):\n' +
+      rows.map((r, i) => `Example ${i + 1}: """${String(r.preview).replace(/\s+/g, ' ').slice(0, 300)}"""`).join('\n');
+  } catch { return ''; }
+}
+
 module.exports = function mountReplyDrafts(app, ctx) {
   const { db, auth, logAction, getMailer } = ctx;
   db.exec(`CREATE TABLE IF NOT EXISTS reply_drafts(id INTEGER PRIMARY KEY AUTOINCREMENT, graph_id TEXT UNIQUE, to_addr TEXT NOT NULL, to_name TEXT,
@@ -16,7 +27,9 @@ module.exports = function mountReplyDrafts(app, ctx) {
     if (db.prepare('SELECT 1 FROM reply_drafts WHERE graph_id=?').get(graphId)) return { drafted: false, reason: 'already drafted' };
     const skip = decide({ enabled: true, aiReady: typeof aiCall === 'function', customer: true, from: msg.from_addr, subject: msg.subject, preview: msg.preview, repliedRecently: false, sentToday: 0 });
     if (skip) return { drafted: false, reason: skip };
-    const text = await aiCall([{ role: 'user', content: `Customer email.\nFrom: ${msg.from_name || 'customer'}\nSubject: ${msg.subject || ''}\nMessage:\n"""${String(msg.preview || '').slice(0, 1000)}"""\n\nWrite the reply.` }], SYSTEM, 300);
+    const style = styleExamples(db);
+    const sys = style ? `${SYSTEM}\n\n${style}` : SYSTEM;
+    const text = await aiCall([{ role: 'user', content: `Customer email.\nFrom: ${msg.from_name || 'customer'}\nSubject: ${msg.subject || ''}\nMessage:\n"""${String(msg.preview || '').slice(0, 1000)}"""\n\nWrite the reply.` }], sys, 300);
     const body = String(text || '').trim();
     if (body.length < 20 || PRICE_RE.test(body)) return { drafted: false, reason: 'draft was not safe to show' };
     const subject = /^re:/i.test(msg.subject || '') ? msg.subject : 'Re: ' + (msg.subject || 'your message');
@@ -82,5 +95,7 @@ module.exports = function mountReplyDrafts(app, ctx) {
     res.json({ ok: true });
   });
 
-  return { draftFor, scanLeadFollowups };
+  return { draftFor, scanLeadFollowups, styleExamples: () => styleExamples(db) };
 };
+
+module.exports.styleExamples = styleExamples;
