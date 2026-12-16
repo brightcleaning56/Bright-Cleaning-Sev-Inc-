@@ -217,7 +217,7 @@ module.exports = function mountCalls(app, ctx) {
     try {
       const api = (process.env.TWILIO_API_BASE || 'https://api.twilio.com').replace(/\/$/, '');
       const r = await fetch(`${api}/2010-04-01/Accounts/${acctSid()}/Calls.json`, { method: 'POST', headers: { Authorization: 'Basic ' + Buffer.from(acctSid() + ':' + token()).toString('base64'), 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({ To: agent, From: twNumber(), Url: `${base()}/api/webhooks/twilio/bridge?call=${id}`, StatusCallback: `${base()}/api/webhooks/twilio/status`, Timeout: '25' }) });
+        body: new URLSearchParams({ To: agent, From: twNumber(), Url: `${base()}/api/webhooks/twilio/bridge?call=${id}`, StatusCallback: `${base()}/api/webhooks/twilio/status`, StatusCallbackEvent: 'initiated ringing answered completed', Timeout: '25' }) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || !j.sid) throw new Error(j.message || ('Twilio error ' + r.status));
       db.prepare('UPDATE calls SET provider_sid=? WHERE id=?').run(j.sid, id);
@@ -329,7 +329,7 @@ module.exports = function mountCalls(app, ctx) {
     const rows = db.prepare(`SELECT c.id, c.provider_sid, c.phone, c.contact_name, c.company, c.source, c.purpose, c.live_status, c.created_at,
         m.state AS monitor_state, s.transferred, s.status AS ai_status, s.reason
       FROM calls c LEFT JOIN call_monitor m ON m.provider_sid = c.provider_sid LEFT JOIN ai_call_sessions s ON s.call_sid = c.provider_sid
-      WHERE c.provider_sid IS NOT NULL AND c.source IN ('Automatic callback','Vendor outreach','Click-to-call','Browser') AND c.created_at >= ?
+      WHERE c.provider_sid IS NOT NULL AND c.source IN ('Automatic callback','Vendor outreach','Click-to-call','Browser','Test call') AND c.created_at >= ?
         AND (c.live_status IS NULL OR c.live_status IN ('queued','initiated','ringing','in-progress'))
       ORDER BY c.id DESC LIMIT 20`).all(new Date(Date.now() - 60 * 60 * 1000).toISOString());
     const modeOf = r => r.monitor_state === 'listening' ? 'Listening' : r.monitor_state === 'live' ? 'With you' : r.monitor_state === 'ai' ? 'Back with AI' : r.transferred ? 'With a person' : r.ai_status === 'fallback' ? 'AI could not answer' : r.reason ? 'AI talking' : 'Connecting';
@@ -715,7 +715,7 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
       if (require('./work-engine').isDoNotCall(db, to)) continue; // asked us not to call: the automatic sweep skips them
       try {
         const r = await fetch(`${api}/2010-04-01/Accounts/${acctSid()}/Calls.json`, { method: 'POST', headers: { Authorization: 'Basic ' + Buffer.from(acctSid() + ':' + token()).toString('base64'), 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: new URLSearchParams({ To: to, From: twNumber(), Url: `${base()}/api/webhooks/twilio/outbound?lead=${l.id}`, StatusCallback: `${base()}/api/webhooks/twilio/status`, MachineDetection: 'DetectMessageEnd', Timeout: '25' }) });
+          body: new URLSearchParams({ To: to, From: twNumber(), Url: `${base()}/api/webhooks/twilio/outbound?lead=${l.id}`, StatusCallback: `${base()}/api/webhooks/twilio/status`, StatusCallbackEvent: 'initiated ringing answered completed', MachineDetection: 'DetectMessageEnd', Timeout: '25' }) });
         if (!r.ok) { console.error('Automatic callback to lead', l.id, 'failed:', r.status, (await r.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 300)); continue; }
         const t = new Date().toISOString();
         // Record the call at dial time, so an AI conversation on it is saved to a call record and its callback request is not lost.
@@ -750,7 +750,7 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
       if (require('./work-engine').isDoNotCall(db, to)) continue;
       try {
         const r = await fetch(`${api}/2010-04-01/Accounts/${acctSid()}/Calls.json`, { method: 'POST', headers: { Authorization: 'Basic ' + Buffer.from(acctSid() + ':' + token()).toString('base64'), 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: new URLSearchParams({ To: to, From: twNumber(), Url: `${base()}/api/webhooks/twilio/outbound?lead=${l.id}`, StatusCallback: `${base()}/api/webhooks/twilio/status`, MachineDetection: 'DetectMessageEnd', Timeout: '25' }) });
+          body: new URLSearchParams({ To: to, From: twNumber(), Url: `${base()}/api/webhooks/twilio/outbound?lead=${l.id}`, StatusCallback: `${base()}/api/webhooks/twilio/status`, StatusCallbackEvent: 'initiated ringing answered completed', MachineDetection: 'DetectMessageEnd', Timeout: '25' }) });
         if (!r.ok) { console.error('Vendor call to lead', l.id, 'failed:', r.status); continue; }
         const t = new Date().toISOString(), sid = clean((await r.json().catch(() => ({}))).sid, 64);
         if (sid) db.prepare("INSERT INTO calls(direction,phone,lead_id,outcome,purpose,summary,created_by,created_at,provider_sid,source) VALUES('Outbound',?,?,'Dialing','Other','Vendor and bid-list inquiry','automation',?,?,'Vendor outreach')").run(to, l.id, t, sid);
@@ -871,9 +871,12 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
     const api = (process.env.TWILIO_API_BASE || 'https://api.twilio.com').replace(/\/$/, '');
     try {
       const r = await fetch(`${api}/2010-04-01/Accounts/${acctSid()}/Calls.json`, { method: 'POST', headers: { Authorization: 'Basic ' + Buffer.from(acctSid() + ':' + token()).toString('base64'), 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({ To: to, From: twNumber(), Url: `${base()}/api/webhooks/twilio/outbound?test=1`, StatusCallback: `${base()}/api/webhooks/twilio/status`, Timeout: '25' }) });
+        body: new URLSearchParams({ To: to, From: twNumber(), Url: `${base()}/api/webhooks/twilio/outbound?test=1`, StatusCallback: `${base()}/api/webhooks/twilio/status`, StatusCallbackEvent: 'initiated ringing answered completed', Timeout: '25' }) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) return res.status(502).json({ error: 'The call could not be placed: ' + (j.message || r.status) });
+      // Record the call so it shows on the live panel while it rings and talks.
+      if (j.sid) db.prepare(`INSERT INTO calls(direction,phone,contact_name,company,customer_id,outcome,purpose,summary,created_by,created_at,duration_s,provider_sid,source) VALUES('Outbound',?,?,?,NULL,'Dialing','Other',?,?,?,NULL,?,'Test call')`)
+        .run(to, 'Owner test call', '', 'One-time test call placed by the owner.', (req.user && req.user.email) || '', now(), j.sid);
       logAction(req, 'placed test call', 'phone', 0, to);
       res.json({ ok: true, sid: j.sid || null, to });
     } catch (e) { res.status(502).json({ error: 'The call could not be placed: ' + e.message }); }
