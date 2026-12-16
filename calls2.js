@@ -321,6 +321,8 @@ module.exports = function mountCalls(app, ctx) {
   // sent a heartbeat in the last 90 seconds. Without a supervisor online, the AI books a callback instead of transferring.
   db.exec(`CREATE TABLE IF NOT EXISTS supervisor_presence(email TEXT PRIMARY KEY, available INTEGER NOT NULL DEFAULT 0, phone_seen_ms INTEGER NOT NULL DEFAULT 0)`);
   const PHONE_FRESH_MS = 90000;
+  // A listen or takeover rings the supervisor's browser phone: refuse when that phone is not connected, instead of ringing nobody.
+  const phoneConnected = email => { const r = db.prepare('SELECT phone_seen_ms FROM supervisor_presence WHERE email=?').get(email); return !!(r && r.phone_seen_ms > Date.now() - PHONE_FRESH_MS); };
   const supervisorOnline = () => db.prepare('SELECT email FROM supervisor_presence WHERE available=1 AND phone_seen_ms>?').all(Date.now() - PHONE_FRESH_MS).some(r => ['owner', 'manager'].includes(roleOfEmail(r.email)));
   const presenceOf = email => {
     const r = db.prepare('SELECT available, phone_seen_ms FROM supervisor_presence WHERE email=?').get(email) || { available: 0, phone_seen_ms: 0 };
@@ -455,6 +457,7 @@ module.exports = function mountCalls(app, ctx) {
     // A caller on hold waits for Accept. Moving them into the listen room would drop the hold and its 45-second timeout.
     const hold = db.prepare('SELECT status FROM call_handoffs WHERE call_sid=?').get(sid);
     if (hold && ['waiting', 'accepting'].includes(hold.status)) return res.status(409).json({ error: 'This caller is on hold for a takeover. Accept the takeover to join the call.' });
+    if (!phoneConnected((req.user && req.user.email) || '')) return res.status(409).json({ error: 'The browser phone is not connected, so the call would have nowhere to ring. Keep the Calls page open in the foreground, wait until the phone shows on, then try again.' });
     if (!softphone()) return res.status(400).json({ error: 'The browser phone is not set up, so there is nowhere to listen. Check the phone setup.' });
     // One supervisor at a time: if someone else already has this call open, refuse.
     const me = (req.user && req.user.email) || '';
@@ -493,6 +496,7 @@ module.exports = function mountCalls(app, ctx) {
   app.post('/api/admin/calls/live/:sid/accept', auth, async (req, res) => {
     if (!monitorAllowed(req)) return res.status(403).json({ error: 'Only the owner or a manager can accept a takeover.' });
     const sid = clean(req.params.sid, 64), me = (req.user && req.user.email) || '';
+    if (!phoneConnected(me)) return res.status(409).json({ error: 'The browser phone is not connected, so the call would have nowhere to ring. Keep the Calls page open in the foreground, wait until the phone shows on, then try again.' });
     if (!softphone()) return res.status(400).json({ error: 'The browser phone is not set up, so there is nowhere to join the call. Check the phone setup.' });
     // A claim left in 'accepting' for over a minute (for example after a crash) can be taken again.
     const claim = db.prepare("UPDATE call_handoffs SET status='accepting', accepted_by=?, updated_at=? WHERE call_sid=? AND (status='waiting' OR (status='accepting' AND updated_at < ?))").run(me, now(), sid, new Date(Date.now() - 60000).toISOString());

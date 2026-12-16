@@ -6257,6 +6257,13 @@ await check('Proposals', 'Customer view carries every line item (description, qu
       const okOwner = JSON.stringify(ownerLegs.sids) === JSON.stringify(['CAlegStaffA']);
       const okMgr = JSON.stringify(mgrLegs.sids) === JSON.stringify(['CAlegStaffC']);
       const okOther = Array.isArray(other.sids) && other.sids.length === 0;
+      // Listen is refused while the browser phone is not connected: nothing is rung and no monitor row is made.
+      udb.prepare("INSERT INTO calls(provider_sid, direction, created_at, phone) VALUES('CAphoneOff','Inbound',?,'+15155550199')").run(now);
+      const pOut = { statusCode: 200, body: null, status(c) { this.statusCode = c; return this; }, json(x) { this.body = x; return this; } };
+      await routes['POST /api/admin/calls/live/:sid/listen']({ user: { email: 'owner@t.test' }, params: { sid: 'CAphoneOff' }, body: {}, query: {} }, pOut);
+      const noRow = !udb.prepare("SELECT 1 FROM call_monitor WHERE provider_sid='CAphoneOff'").get();
+      const phoneGate = pOut.statusCode === 409 && /browser phone is not connected/.test((pOut.body || {}).error || '') && noRow;
+      assert(phoneGate, 'phone gate: ' + pOut.statusCode + ' ' + JSON.stringify(pOut.body));
       assert(okOwner && okMgr && okOther, 'owner ' + JSON.stringify(ownerLegs) + ' manager ' + JSON.stringify(mgrLegs) + ' other ' + JSON.stringify(other));
     } finally {
       udb.close();
