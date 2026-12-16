@@ -160,9 +160,9 @@ function mount(app, ctx) {
     try { res.json({ ok: true, ...runSync(db, req.user && req.user.email) }); }
     catch (e) { res.status(500).json({ error: 'The ledger sync failed: ' + e.message }); }
   });
-  // Automatic posting (decision: the ledger posts on its own). Every 15 minutes by default; LEDGER_AUTO_SYNC_MS=0 turns it off.
+  // Automatic posting (decision: the ledger posts on its own). Every minute by default (owner request, Dec 2026); LEDGER_AUTO_SYNC_MS=0 turns it off.
   const every = Number(process.env.LEDGER_AUTO_SYNC_MS);
-  const interval = every === 0 ? 0 : (every > 0 ? every : 15 * 60 * 1000);
+  const interval = every === 0 ? 0 : (every > 0 ? every : 60 * 1000);
   let busy = false;
   if (interval) {
     const tick = () => { if (busy) return; busy = true; try { runSync(db, 'automatic'); } catch (e) { console.error('automatic ledger sync failed:', e.message); } finally { busy = false; } };

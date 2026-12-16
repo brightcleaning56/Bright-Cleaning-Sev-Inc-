@@ -41,7 +41,7 @@ Status key: BUILT = in code and tested. BUILT-OFF = in code, off until the owner
 
 | # | Gap | Status | What exists now / what is left |
 | --- | --- | --- | --- |
-| G1 | Ledger posting | BUILT | Posts automatically every 15 minutes (`LEDGER_AUTO_SYNC_MS` to change, 0 to stop). Owner and manager can also run it now. Payments with no issued invoice are held with a reason, not posted. |
+| G1 | Ledger posting | BUILT | Posts automatically every minute (`LEDGER_AUTO_SYNC_MS` to change, 0 to stop). Owner and manager can also run it now. Payments with no issued invoice are held with a reason, not posted. |
 | G2 | Payroll payments | BUILT (interim) + ACCESS | Owner records net pay and payroll taxes by hand. ADP link waits for the ADP details (company code, file-number format, RUN or Workforce Now). Kept out for now, by the owner's choice. |
 | G3 | Refunds, credit notes | BUILT | Refund cannot exceed payments; credit note cannot exceed what is owed; both in the tie-out. |
 | G4 | AR and AP aging | BUILT | Receivables by days past due; payables by bill age, by vendor. |
