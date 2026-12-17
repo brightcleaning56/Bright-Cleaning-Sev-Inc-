@@ -1,7 +1,17 @@
 # Owner action list
 
 Items that need the owner before the system can move forward. Everything else is built and tested locally and listed in git history.
-Last updated: 2026-12-10.
+Last updated: 2026-12-17.
+
+## AI, email and calls, 2026-12-17 (owner decisions and steps)
+
+- **Automatic callbacks: lower the daily limit to 3.** Set it in the admin's Automatic callbacks card and save. The system cannot change this value itself. Vendor outreach has its own limit and is off.
+- **Caller ID "Scam Likely".** Register the company name as the caller name (CNAM) for the company number in the Twilio Console, check the number's spam status, and keep the limit low until it clears. The code sends no name, so the console is the only fix.
+- **Global email pause: built, off.** Turn on only if outgoing email must stop for everyone. Set `CONTACT_EMAIL_PAUSE` to `1` in Render. Check that Render applies the change on save, and that held mail is dropped, not queued.
+- **Email wording for real estate and property management.** The system recognises both types, but still uses the existing wording. Approve the wording before any email goes to them.
+- **Company web research.** On for new business leads only (not people, not leads older than 7 days, once per company). Set `AI_COMPANY_RESEARCH=off` to stop it. Each search costs extra; check the cost on the Anthropic bill.
+- **Test lead deletions (479, 480, 481).** Still waiting for your explicit yes.
+- **Real call tests** (audio, Take Over, Listen, hand-back). Not run. Each test call needs your yes.
 
 ## Access and retention decisions, 2026-12-10 (live, owner to confirm)
 

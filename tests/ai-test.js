@@ -515,6 +515,16 @@ async function check(name, fn) { try { const ev = await fn(); results.push({ nam
     assert(harborSearches() === 1, 'a new business is searched once, got ' + harborSearches());
     await triage(bizIds['ann@harbor.ai.test']);
     assert(harborSearches() === 1, 'a repeat triage does not search the company again, got ' + harborSearches());
+    // A stored result older than 90 days is searched again (the lead is still new, so the lookup is allowed).
+    const Db2 = require('better-sqlite3');
+    const udb2 = new Db2(path.join(work, 'data', 'brightclean.db'));
+    const harborId = bizIds['ann@harbor.ai.test'];
+    const stored = JSON.parse(udb2.prepare('SELECT ai FROM leads WHERE id=?').get(harborId).ai);
+    stored.company_profile.at = new Date(Date.now() - 100 * 864e5).toISOString();
+    udb2.prepare('UPDATE leads SET ai=? WHERE id=?').run(JSON.stringify(stored), harborId);
+    udb2.close();
+    await triage(harborId);
+    assert(harborSearches() === 2, 'after 90 days the company is searched again, got ' + harborSearches());
     return 'earlier email in the prompt; stop request held with no reply written; person not searched; business searched once';
   });
   child.kill(); fake.close();
