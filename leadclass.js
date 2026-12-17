@@ -141,6 +141,8 @@ function introIsSafe(draft) {
 // setting "auto_intro_email" (Settings > Automation). Limits: only leads from the last 14 days, at most 10 sends per run.
 const INTRO_WINDOW_DAYS = 14, INTRO_MAX_PER_RUN = 10;
 // A lead that has had an introduction is never introduced again (checked in the audit log too, so it holds even if mail logging is off).
+const INTRO_MAX_FAILS = 3;
+const introFailures = (db, id) => (db.prepare("SELECT COUNT(*) n FROM audit_log WHERE entity='lead' AND entity_id=? AND action='introduction email failed'").get(id) || { n: 0 }).n;
 const introAlready = (db, id) => !!db.prepare("SELECT 1 FROM audit_log WHERE entity='lead' AND entity_id=? AND action='sent introduction email'").get(id);
 // Which leads may get an automatic introduction. Only leads that came to us directly, and never private individuals
 // named from fire or public-record reports, or contacts pulled from public listings.
@@ -161,6 +163,8 @@ async function sendIntro(db, mailer, l, afterSend) {
   if (!c.complete || c.recipient_type !== 'person') return { sent: false, reason: 'contact incomplete' };
   if (!autoIntroAllowed(l)) return { sent: false, reason: 'not an eligible source' };
   if (db.prepare("SELECT COUNT(*) n FROM email_log WHERE lower(to_addr)=lower(?) AND status='sent'").get(l.email).n > 0 || introAlready(db, l.id)) return { sent: false, reason: 'already contacted' };
+  // After three failed attempts the introduction stops for this lead; a person takes it from there.
+  if (introFailures(db, l.id) >= INTRO_MAX_FAILS) return { sent: false, reason: 'stopped after ' + INTRO_MAX_FAILS + ' failed attempts' };
   // A reply, an open or decided proposal, or a customer record means a person is already handling it: no automatic intro.
   const holdIntro = require('./deal-state').automaticHold(db, l.id); if (holdIntro) return { sent: false, reason: holdIntro };
   // The first email answers what THIS lead wrote: the AI's reading of their message (ai.js triage). No template is used
@@ -179,7 +183,10 @@ async function sendIntro(db, mailer, l, afterSend) {
     db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run('automation', 'sent introduction email', 'lead', l.id, draft.subject, new Date().toISOString());
     if (afterSend) afterSend(l, draft.subject); else require('./leadlog').advanceOnOutreach(db, l.id);
     return { sent: true, subject: draft.subject };
-  } catch (e) { return { sent: false, reason: e.message }; }
+  } catch (e) {
+    try { db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run('automation', 'introduction email failed', 'lead', l.id, String(e.message || '').slice(0, 300), new Date().toISOString()); } catch { /* logging is best effort */ }
+    return { sent: false, reason: e.message };
+  }
 }
 function startIntroSweep(db, getMailer, isOn, afterSend) {
   let busy = false;

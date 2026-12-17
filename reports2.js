@@ -227,9 +227,12 @@ module.exports = function mountReports2(app, ctx) {
     if (!sent.length) throw new Error('The report email could not be sent: ' + failed.join('; '));
     return { sent, failed };
   }
+  // Periods are business-calendar dates (Central time), worked in UTC on the date alone so no server clock shifts them.
   const periodFor = (freq, d = new Date()) => {
-    if (freq === 'Weekly') { const e = new Date(d); e.setDate(e.getDate() - 1); const s = new Date(e); s.setDate(s.getDate() - 6); return { from: s.toISOString().slice(0, 10), to: e.toISOString().slice(0, 10) }; }
-    const s = new Date(d.getFullYear(), d.getMonth() - 1, 1), e = new Date(d.getFullYear(), d.getMonth(), 0); return { from: s.toISOString().slice(0, 10), to: e.toISOString().slice(0, 10) };
+    const [y, m, dd] = require('./bizdate').today(d).split('-').map(Number);
+    const iso = t => new Date(t).toISOString().slice(0, 10);
+    if (freq === 'Weekly') { const e = Date.UTC(y, m - 1, dd - 1), s = Date.UTC(y, m - 1, dd - 7); return { from: iso(s), to: iso(e) }; }
+    return { from: iso(Date.UTC(y, m - 2, 1)), to: iso(Date.UTC(y, m - 1, 0)) };
   };
   app.get('/api/admin/reports/schedules', auth, (req, res) => res.json({ schedules: db.prepare('SELECT * FROM report_schedules ORDER BY id').all(), email_ready: !!(getMailer && getMailer()) }));
   app.post('/api/admin/reports/schedules', auth, (req, res) => {

@@ -61,6 +61,8 @@ module.exports = function mountReplyDrafts(app, ctx) {
     }
     return added;
   }
+  // A draft left Sending by a restart goes back to Waiting: it needs a person to send it again, so nothing is sent twice.
+  try { db.prepare("UPDATE reply_drafts SET status='Waiting' WHERE status='Sending'").run(); } catch { /* table may not exist yet */ }
   const scanTimer = setInterval(() => { try { scanLeadFollowups(); } catch (e) { console.error('lead follow-up scan failed', e.message); } }, 6 * 3600e3);
   scanTimer.unref && scanTimer.unref();
   // Also run once ten minutes after start, so a restart does not wait six hours before the owner sees the drafts.

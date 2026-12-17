@@ -139,6 +139,8 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
     next();
   });
 
+  // A row left Sending by a restart was never confirmed sent. Mark it Failed (not retried automatically); a person decides whether to send it again.
+  try { db.prepare("UPDATE proposal_followups SET status='Failed', result=? WHERE status='Sending'").run('Interrupted by a restart. Check the mail log before sending again.'); } catch { /* table may not exist yet */ }
   async function sendFollowup(f, by) {
     const now = new Date().toISOString();
     const done = (status, result) => db.prepare('UPDATE proposal_followups SET status=?, sent_at=?, result=? WHERE id=?').run(status, status === 'Sent' ? now : null, String(result || '').slice(0, 400), f.id);

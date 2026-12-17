@@ -4,6 +4,7 @@ const { COMPANY_NAME } = require('./company');
 // Inbound/missed calls are logged automatically (matched to a customer by phone); recordings and transcripts
 // are attached when Twilio sends them, and missed calls get a follow-up for today.
 const crypto = require('crypto');
+const bizdate = require('./bizdate');
 module.exports = function mountCalls(app, ctx) {
   const { db, auth, logAction, clean } = ctx;
   const cols = db.prepare('PRAGMA table_info(calls)').all().map(c => c.name);
@@ -418,7 +419,7 @@ module.exports = function mountCalls(app, ctx) {
       return out;
     };
     // Today's totals from the call records (server's local day). AI Resolution Rate = finished AI-handled calls today that did not need a person or a callback, out of all finished AI-handled calls today.
-    const dayStart = new Date(); dayStart.setHours(0, 0, 0, 0);
+    const dayStart = new Date(bizdate.startUTC(bizdate.today()));
     const stats = { completed_today: 0, ai_finished_today: 0, ai_resolved_today: 0 };
     try {
       stats.completed_today = db.prepare("SELECT COUNT(*) AS n FROM calls WHERE created_at >= ? AND live_status = 'completed'").get(dayStart.toISOString()).n;
@@ -940,7 +941,7 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
   const OB_MAX_ATTEMPTS = Math.max(1, Number(process.env.OUTBOUND_CALLBACK_MAX_ATTEMPTS) || 3);
   const obGet = () => { try { return { ...obDefaults, ...(JSON.parse(getS(OB_KEY) || '{}')) }; } catch { return { ...obDefaults }; } };
   const localHour = () => { try { return Number(new Intl.DateTimeFormat('en-US', { hour: 'numeric', hour12: false, timeZone: process.env.BUSINESS_TZ || 'America/Chicago' }).format(new Date())) % 24; } catch { return new Date().getHours(); } };
-  const startOfToday = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.toISOString(); };
+  const startOfToday = () => bizdate.startUTC(bizdate.today());
   const obSentToday = () => (db.prepare("SELECT COUNT(*) n FROM audit_log WHERE action='outbound callback placed' AND created_at>=?").get(startOfToday()) || {}).n || 0;
 
   // Places one call per eligible lead, up to the daily limit. Returns what happened, so it can be tested and shown to the owner.

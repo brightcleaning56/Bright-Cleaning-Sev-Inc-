@@ -4671,6 +4671,7 @@
         toast(`Invoice ${r.resend ? 're-sent' : 'sent'} to ${r.to}`); closeDrawer(); loadRegister('invoices'); } catch (e) { toast(e.message, true); } };
   }
 
+  let paySending = false;
   async function recordPayment(id) {
     let inv = state.invoices.find(i => i.id === id);
     if (!inv) { state.invoices = (await api('/api/admin/invoices')).invoices || []; inv = state.invoices.find(i => i.id === id); }
@@ -4689,7 +4690,10 @@
       submit: x => {
         const amount = Number(String(x.amount || '').replace(/[$,\s]/g, ''));
         if (!(amount > 0)) throw new Error('Enter an amount greater than zero.');
-        return api(`/api/admin/invoices/${id}/payment`, { method: 'POST', json: { amount, received_on: x.received_on || undefined, note: x.note || undefined } });
+        // One request at a time: a second click while this one is in flight does nothing.
+        if (paySending) return Promise.resolve({ status: 'Sending' });
+        paySending = true;
+        return api(`/api/admin/invoices/${id}/payment`, { method: 'POST', json: { amount, received_on: x.received_on || undefined, note: x.note || undefined } }).finally(() => { paySending = false; });
       },
       after: r => { toast(`Payment recorded. Invoice is now ${r.status}.`); state.invoices = []; load(state.view); if (state.view === 'customers') loadCustomerPage(); }
     });

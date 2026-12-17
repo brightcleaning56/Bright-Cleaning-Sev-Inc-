@@ -218,6 +218,9 @@ module.exports = function mountAdminExt(app, ctx) {
     // A payment dated in a closed period cannot reach the ledger, so refuse it here rather than leave the invoice paid and the books short.
     let closedThrough = null; try { const c = db.prepare('SELECT MAX(closed_through) m FROM ledger_periods').get(); closedThrough = c && c.m; } catch { closedThrough = null; }
     if (closedThrough && day <= closedThrough) return res.status(409).json({ error: `The books are closed through ${closedThrough}. Record this payment on a date after that.` });
+    // The same amount on the same invoice within a minute is a double click or a retry: refuse it rather than record it twice.
+    const recent = db.prepare('SELECT id FROM payments WHERE invoice_id=? AND amount=? AND created_at > ? LIMIT 1').get(inv.id, amt, new Date(Date.now() - 60e3).toISOString());
+    if (recent) return res.status(409).json({ error: 'The same payment was just recorded on this invoice. If it is a second payment, wait a minute and try again.' });
     const nowIso = new Date().toISOString();
     // The balance update and the payment record are written together, so a crash cannot leave one without the other.
     db.transaction(() => {
