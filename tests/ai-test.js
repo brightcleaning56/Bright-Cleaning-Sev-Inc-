@@ -68,7 +68,11 @@ async function check(name, fn) { try { const ev = await fn(); results.push({ nam
     const fd = new FormData(); Object.entries({ contact_name: 'Dana Ruiz', company: 'Ridge Builders', email: 'dana@ridge.test', phone: '515-555-0100', address: '1 Main, Ankeny IA', consent: 'yes', service_key: 'construction_final', gc_company: 'Ridge Builders', building_type: 'Office', square_footage: '80000', phases: 'Final clean', windows: 'Interior only', plans: 'Will send them later' }).forEach(([k, v]) => fd.append(k, v));
     const q = await (await fetch(B + '/api/quotes', { method: 'POST', body: fd })).json(); leadId = q.id;
     let ai = null; for (let i = 0; i < 30 && !ai; i++) { await sleep(300); const l = (await api('GET', '/api/admin/leads/' + leadId, null, T)).data.lead; ai = l.ai ? JSON.parse(l.ai) : null; }
-    const req = seen.find(s => !JSON.stringify(s.body).includes('"type":"document"'));
+    const req = seen.find(s => /Where this lead came from/.test(JSON.stringify(s.body)));
+    // Company research: a web search for the company name only, never the contact's email, phone or address.
+    const research = seen.find(s => s.body && Array.isArray(s.body.tools) && s.body.tools.some(t => t.type === 'web_search_20260318'));
+    assert(research && /Ridge Builders/.test(JSON.stringify(research.body)), 'company research searches the company name');
+    assert(research && !/dana@ridge\.test|515-555-0100|1 Main, Ankeny/.test(JSON.stringify(research.body)), 'company research must not send contact details or address');
     assert(st.enabled && st.model === 'test-model' && ai && ai.category === 'construction' && ai.missing.length === 2 && req.key === 'test-ai-key' && req.ver === '2023-06-01' && req.body.model === 'test-model' && /Never state a price/.test(req.body.system), JSON.stringify({ st, ai }));
     return `lead #${leadId} analyzed automatically: "${ai.summary}" · ${ai.priority} · missing ${ai.missing.join(', ')}; request used key, API version and model; system prompt forbids prices`;
   });
