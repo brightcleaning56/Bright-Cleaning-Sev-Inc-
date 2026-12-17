@@ -149,7 +149,9 @@ module.exports = function mountM365(app, ctx) {
     }
     const sorted = [...gaps].sort((a, b) => a - b), median = sorted.length ? sorted[Math.floor(sorted.length / 2)] : null;
     res.json({ messages_sent: rows.length, people_written_to: byTo.size, people_written_to_more_than_once: followedUp, people_who_replied: replied, median_days_between_messages: median, gap_days: gaps, examples,
-      last_sent_sync: getS('m365_sent_since') });
+      last_sent_sync: getS('m365_sent_since'),
+      // Replies are only looked for in inbox mail copied so far; this is the oldest inbox message the count can see.
+      replies_counted_from_inbox_since: (db.prepare('SELECT MIN(received_at) m FROM inbox_messages').get() || {}).m || null });
   });
   app.get('/api/admin/inbox', auth, (req, res) => {
     const w = [], a = []; for (const k of ['lead_id', 'customer_id']) if (req.query[k]) { w.push(`${k}=?`); a.push(Number(req.query[k])); }

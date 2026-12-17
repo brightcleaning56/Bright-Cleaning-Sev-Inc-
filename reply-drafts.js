@@ -63,6 +63,9 @@ module.exports = function mountReplyDrafts(app, ctx) {
   }
   const scanTimer = setInterval(() => { try { scanLeadFollowups(); } catch (e) { console.error('lead follow-up scan failed', e.message); } }, 6 * 3600e3);
   scanTimer.unref && scanTimer.unref();
+  // Also run once ten minutes after start, so a restart does not wait six hours before the owner sees the drafts.
+  const firstScan = setTimeout(() => { try { scanLeadFollowups(); } catch (e) { console.error('lead follow-up scan failed', e.message); } }, 10 * 60e3);
+  firstScan.unref && firstScan.unref();
 
   app.get('/api/admin/reply-drafts', auth, (req, res) => {
     const rows = db.prepare("SELECT id, to_addr, to_name, subject, body, customer_id, lead_id, status, created_at FROM reply_drafts WHERE status='Waiting' ORDER BY id DESC LIMIT 50").all();
