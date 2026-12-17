@@ -18,6 +18,7 @@
 
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   // A link taken from data is used only if it is a web address; anything else (javascript:, data:) becomes a harmless "#".
+  const safeSrc = u => (/^\s*(javascript|vbscript|data):/i.test(String(u || '')) ? '#' : String(u || ''));
   const webHref = u => (/^https?:\/\//i.test(String(u || '')) ? String(u) : '#');
   // CSV cell text: quotes doubled; a leading = + - @ or tab/CR is prefixed so Excel does not run it as a formula.
   const csvText = v => { const t = String(v ?? ''); return (/^[=+\-@\t\r]/.test(t) ? "'" + t : t).replace(/"/g, '""'); };
@@ -2043,7 +2044,7 @@
     } else if (t === 'contacts') {
       B.innerHTML = `<div class="card"><h2>Contacts</h2><form class="inl" id="ctForm"><div><label>Name *</label><input name="name" required></div><div><label>Title</label><input name="title"></div><div><label>Email</label><input name="email" type="email"></div><div><label>Phone</label><input name="phone"></div><div><label class="chk"><input type="checkbox" name="is_primary"> Primary contact</label></div><div><label class="chk"><input type="checkbox" name="can_sign"> Can sign contracts</label></div><div class="wide"><button class="btn">Save contact</button></div></form>
         ${rowsOr(d.contacts.map(k => `<tr><td><b>${esc(k.name)}</b>${k.is_primary ? ' <span class="badge green">Primary</span>' : ''}${k.can_sign ? ' <span class="badge blue">Signer</span>' : ''}<small>${esc(k.title || '')}</small></td><td>${esc(k.email || '—')}</td><td>${esc(k.phone || '—')}</td><td><button class="btn small ghost" data-ctedit="${k.id}">Edit</button> ${k.is_primary ? '' : `<button class="btn small ghost" data-prim="${k.id}">Make primary</button> <button class="btn small danger" data-rmct="${k.id}">Remove</button>`}</td></tr>`), ['Name', 'Email', 'Phone', ''], 'No contacts yet.')}</div>`;
-      $('#ctForm').onsubmit = async e => { e.preventDefault(); if (e.target.dataset.busy) return; e.target.dataset.busy = '1'; setTimeout(() => { delete e.target.dataset.busy; }, 1500); try { const b = formObj(e.target); b.is_primary = e.target.elements.is_primary.checked; b.can_sign = e.target.elements.can_sign.checked; await api(`/api/admin/customers/${c.id}/contacts`, { method: 'POST', json: b }); toast('Contact saved'); loadCustomerPage(); } catch (err) { toast(err.message, true); } };
+      $('#ctForm').onsubmit = async e => { e.preventDefault(); if (e.target.dataset.busy) return; e.target.dataset.busy = '1'; try { const b = formObj(e.target); b.is_primary = e.target.elements.is_primary.checked; b.can_sign = e.target.elements.can_sign.checked; await api(`/api/admin/customers/${c.id}/contacts`, { method: 'POST', json: b }); toast('Contact saved'); loadCustomerPage(); } catch (err) { toast(err.message, true); } finally { delete e.target.dataset.busy; } };
       $$('[data-ctedit]').forEach(b => b.onclick = () => {
         const k = d.contacts.find(x => String(x.id) === b.dataset.ctedit);
         if (!k) return;
@@ -2105,7 +2106,7 @@
     } else if (t === 'notes') {
       B.innerHTML = `<div class="card"><h2>Internal notes</h2><p class="muted">Visible to your team only. Notes never appear in customer emails or proposals.</p><form class="inl" id="ntForm"><div><label>Category</label><select name="category">${o.note_categories.map(x => `<option>${x}</option>`).join('')}</select></div><div><label class="chk"><input type="checkbox" name="pinned"> Pin to top</label></div><div></div><div class="wide"><label>Note *</label><textarea name="body" rows="3" required></textarea></div><div class="wide"><button class="btn">Save note</button></div></form>
         ${d.notes.length ? '<ul class="tl">' + d.notes.map(n => `<li>${n.pinned ? '<span class="badge amber">Pinned</span> ' : ''}<span class="ty">${esc(n.category)}</span> <small class="muted">${esc(n.author || 'unknown')} · ${esc(fmtWhen(n.created_at))}${n.updated_at !== n.created_at ? ' · edited' : ''}</small><br>${esc(n.body)} <button class="linklike" data-pin="${n.id}" data-v="${n.pinned ? 0 : 1}">${n.pinned ? 'Unpin' : 'Pin'}</button></li>`).join('') + '</ul>' : '<p class="empty">No notes yet.</p>'}</div>`;
-      $('#ntForm').onsubmit = async e => { e.preventDefault(); if (e.target.dataset.busy) return; e.target.dataset.busy = '1'; setTimeout(() => { delete e.target.dataset.busy; }, 1500); try { await api(`/api/admin/customers/${c.id}/notes`, { method: 'POST', json: { ...formObj(e.target), pinned: e.target.elements.pinned.checked } }); toast('Note saved'); loadCustomerPage(); } catch (err) { toast(err.message, true); } };
+      $('#ntForm').onsubmit = async e => { e.preventDefault(); if (e.target.dataset.busy) return; e.target.dataset.busy = '1'; try { await api(`/api/admin/customers/${c.id}/notes`, { method: 'POST', json: { ...formObj(e.target), pinned: e.target.elements.pinned.checked } }); toast('Note saved'); loadCustomerPage(); } catch (err) { toast(err.message, true); } finally { delete e.target.dataset.busy; } };
       $$('[data-pin]').forEach(b => b.onclick = async () => { try { await api(`/api/admin/customers/${c.id}/notes/${b.dataset.pin}`, { method: 'PATCH', json: { pinned: b.dataset.v === '1' } }); loadCustomerPage(); } catch (err) { toast(err.message, true); } });
     } else if (t === 'calls') {
       B.innerHTML = `<div class="card"><h2>Calls</h2><button class="btn" id="cpLog">Log call</button>${rowsOr(d.calls.map(x => `<tr><td>${esc(fmtWhen(x.created_at))}<small>${esc(x.direction)}</small></td><td>${esc(x.contact_name || x.phone || '—')}</td><td>${badge(x.purpose)}</td><td>${esc(x.outcome)}</td><td>${esc(x.summary || '')}</td></tr>`), ['When', 'Caller', 'Purpose', 'Outcome', 'Summary'], 'No calls recorded for this customer.')}</div>`;
@@ -3056,9 +3057,9 @@
       <div class="tablewrap"><table class="t"><thead><tr><th>Date</th><th>Account</th><th>Description</th><th class="num">Amount</th><th>Category / status</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="6" class="muted">Nothing in this group.</td></tr>'}</tbody></table></div>
       <p class="muted">Money in is positive, money out is negative. Approving posts to the ledger; each approval, link, ignore and undo is recorded in the audit log.</p>`;
     host.querySelectorAll('[data-bank-state]').forEach(b => b.onclick = () => { bankState = b.dataset.bankState; renderBankStaging(host, kpiHost); });
-    const run = (fn, msg) => async () => { try { const r = await fn(); toast(msg(r)); } catch (err) { toast(err.message, true); } renderBankStaging(host, kpiHost); };
-    host.querySelectorAll('[data-bank-approve]').forEach(b => b.onclick = run(() => api(`/api/admin/bank/staging/${b.dataset.bankApprove}/approve`, { method: 'POST', json: { account: host.querySelector(`[data-bank-cat="${b.dataset.bankApprove}"]`).value } }), r => 'Posted to the ledger as entry #' + r.posted));
-    host.querySelectorAll('[data-bank-link]').forEach(b => b.onclick = run(() => api(`/api/admin/bank/staging/${b.dataset.bankLink}/approve`, { method: 'POST', json: { entry_id: Number(b.dataset.entry) } }), r => 'Linked to ledger entry #' + r.linked));
+    const run = (fn, msg, q) => async () => { if (q && !confirm(q)) return; try { const r = await fn(); toast(msg(r)); } catch (err) { toast(err.message, true); } renderBankStaging(host, kpiHost); };
+    host.querySelectorAll('[data-bank-approve]').forEach(b => b.onclick = run(() => api(`/api/admin/bank/staging/${b.dataset.bankApprove}/approve`, { method: 'POST', json: { account: host.querySelector(`[data-bank-cat="${b.dataset.bankApprove}"]`).value } }), r => 'Posted to the ledger as entry #' + r.posted, 'Post this transaction to the ledger?'));
+    host.querySelectorAll('[data-bank-link]').forEach(b => b.onclick = run(() => api(`/api/admin/bank/staging/${b.dataset.bankLink}/approve`, { method: 'POST', json: { entry_id: Number(b.dataset.entry) } }), r => 'Linked to ledger entry #' + r.linked, 'Link this transaction to that ledger entry?'));
     host.querySelectorAll('[data-bank-split]').forEach(b => b.onclick = async () => {
       const txt = await askText('Split this transaction. Enter account:amount pairs that add up exactly, for example 5100:50, 5400:30');
       if (!txt) return;
@@ -4656,6 +4657,7 @@
         const amount = Number(String(x.amount || '').replace(/[$,\s]/g, ''));
         if (!(amount > 0)) throw new Error('Enter an amount greater than zero.');
         if (!String(x.note || '').trim()) throw new Error('Say why the money is being refunded.');
+        if (!confirm('Record a refund of $' + amount.toFixed(2) + ' on ' + rec.invoice_number + '? The refund is recorded on the books.')) throw new Error('Refund cancelled.');
         return api('/api/admin/invoices/' + id + '/refund', { method: 'POST', json: { amount, note: x.note } });
       },
       after: () => { toast('Refund recorded'); state.invoices = []; load(state.view); if (state.view === 'customers') loadCustomerPage(); }
@@ -4673,7 +4675,8 @@
     let inv = state.invoices.find(i => i.id === id);
     if (!inv) { state.invoices = (await api('/api/admin/invoices')).invoices || []; inv = state.invoices.find(i => i.id === id); }
     if (!inv) return toast('Invoice not found.', true);
-    const bal = Math.max(0, Math.round((Number(inv.amount) - Number(inv.paid_amount || 0)) * 100) / 100);
+    // The balance includes sales tax and credit notes: use the server's figure when it is there.
+    const bal = inv.balance != null ? Math.max(0, Math.round(Number(inv.balance) * 100) / 100) : Math.max(0, Math.round((Number(inv.amount) - Number(inv.paid_amount || 0)) * 100) / 100);
     openForm({
       title: 'Record payment',
       sub: `${inv.invoice_number} · balance due ${money(bal)}`,
@@ -5959,7 +5962,7 @@
     const fmtMins = m => { m = Math.max(0, Math.round(m || 0)); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; };
     const money = s => '$' + Number(s || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const timeLine = (timeInfo && timeInfo.on_site_minutes !== undefined ? `<p class="muted" style="margin:4px 0">Time on site: <b>${fmtMins(timeInfo.on_site_minutes)}</b>${timeInfo.on_break_now ? ' · <b>on a break now</b>' : ''}${timeInfo.break_minutes ? ' · breaks ' + fmtMins(timeInfo.break_minutes) : ''}</p>` : '')
-      + (arrivalInfo ? `<p class="muted" style="margin:4px 0">Arrival location: <a href="${esc(arrivalInfo.map)}" target="_blank" rel="noopener">${Number(arrivalInfo.lat).toFixed(5)}, ${Number(arrivalInfo.lng).toFixed(5)}</a>${arrivalInfo.accuracy ? ' (within ' + Math.round(arrivalInfo.accuracy) + ' m)' : ''}. Recorded from the phone at check-in; not checked against the address.</p>` : '')
+      + (arrivalInfo ? `<p class="muted" style="margin:4px 0">Arrival location: <a href="${esc(safeSrc(arrivalInfo.map))}" target="_blank" rel="noopener">${Number(arrivalInfo.lat).toFixed(5)}, ${Number(arrivalInfo.lng).toFixed(5)}</a>${arrivalInfo.accuracy ? ' (within ' + Math.round(arrivalInfo.accuracy) + ' m)' : ''}. Recorded from the phone at check-in; not checked against the address.</p>` : '')
       + (moneyInfo ? `<p class="muted" style="margin:4px 0">Labor on this job: <b>${moneyInfo.hours} h</b> · <b>${money(moneyInfo.labor_cost)}</b> (from payroll hourly rates, before burden)${moneyInfo.has_project ? `<br>Project invoiced so far: <b>${money(moneyInfo.project_invoiced)}</b> (all jobs on this project)` : ''}`
         + (moneyInfo.pending_hours ? `<br>Not yet approved: <b>${moneyInfo.pending_hours} h</b> (about ${money(moneyInfo.pending_labor_cost)}), not in the figures above` : '')
         + `<br>Approved units on this job: <b>${moneyInfo.units_done}</b> worth <b>${money(moneyInfo.unit_value)}</b>${moneyInfo.units_unpriced ? ` · ${moneyInfo.units_unpriced} with no price yet` : ''}`
@@ -6821,7 +6824,8 @@
       $$('#inboxCard [data-ilead]').forEach(a => a.onclick = ev => { ev.preventDefault(); go('leads'); setTimeout(() => openLead(Number(a.dataset.ilead)), 350); });
       $$('#inboxCard [data-icust]').forEach(a => a.onclick = ev => { ev.preventDefault(); go('customers'); setTimeout(() => openCustomerPage(Number(a.dataset.icust)), 350); });
     } else if (ib) ib.remove();
-    mailState.center = await api('/api/admin/email-center').catch(() => null);
+    mailState.center = await api('/api/admin/email-center').catch(() => ({ failed: true, counts: {}, mailboxes: [], messages: [] }));
+    if (mailState.center.failed) toast('Could not load email. Refresh the page to try again.', true);
     renderEmails();
     renderBlocked();
   }
@@ -6842,9 +6846,9 @@
   async function loadReplyDrafts() {
     let box = document.getElementById('emDrafts');
     if (!box) { box = document.createElement('div'); box.id = 'emDrafts'; $('#emOutlook').before(box); }
-    const j = await api('/api/admin/reply-drafts').catch(() => ({ drafts: [] }));
+    const j = await api('/api/admin/reply-drafts').catch(() => ({ drafts: null }));
     const list = j.drafts || [];
-    box.innerHTML = list.length ? `<p class="muted" style="font-size:12px;margin:0 0 4px">Replies waiting for your approval (${list.length})</p>` + list.map(d =>
+    box.innerHTML = j.drafts == null ? '<p class="err" style="font-size:12px">Could not load the reply drafts. Refresh the page to try again.</p>' : list.length ? `<p class="muted" style="font-size:12px;margin:0 0 4px">Replies waiting for your approval (${list.length})</p>` + list.map(d =>
       `<div class="card" style="padding:8px;margin:0 0 8px" data-draft="${d.id}"><div style="font-size:12px"><b>${esc(d.to_addr)}</b> · ${esc(d.subject)}</div>` +
       `<textarea rows="4" style="width:100%;font-size:12px;margin:4px 0" data-body="${d.id}">${esc(d.body)}</textarea>` +
       `<div style="display:flex;gap:6px"><button type="button" class="btn small" data-send="${d.id}">Send</button><button type="button" class="btn small ghost" data-dismiss="${d.id}">Dismiss</button></div></div>`).join('') : '';
@@ -6919,7 +6923,7 @@
     if ($('#dfSend')) $('#dfSend').onclick = async () => {
       const f = fields(); if (!f.to || !f.body.trim()) return toast('Add the address and the message first.', true);
       if (!confirm('Send this email to ' + f.to + ' now?')) return;
-      try { await api('/api/admin/customers/' + customerId + '/email', { method: 'POST', json: { to: f.to, subject: f.subject, body: f.body } }); await api('/api/admin/email-center/drafts/' + m.draft_id, { method: 'DELETE' }); toast('Sent'); mailState.selKey = null; mailState.center = await api('/api/admin/email-center').catch(() => null); renderEmails(); }
+      try { await api('/api/admin/customers/' + customerId + '/email', { method: 'POST', json: { to: f.to, subject: f.subject, body: f.body } }); await api('/api/admin/email-center/drafts/' + m.draft_id, { method: 'DELETE' }).catch(() => toast('Sent, but the draft could not be removed. Discard it so it is not sent again.', true)); toast('Sent'); mailState.selKey = null; mailState.center = await api('/api/admin/email-center').catch(() => null); renderEmails(); }
       catch (err) { toast(err.message, true); }
     };
     $('#dfDiscard').onclick = async () => { if (!confirm('Discard this draft? It cannot be recovered.')) return; try { await api('/api/admin/email-center/drafts/' + m.draft_id, { method: 'DELETE' }); toast('Draft discarded'); mailState.selKey = null; mailState.center = await api('/api/admin/email-center').catch(() => null); renderEmails(); } catch (err) { toast(err.message, true); } };
@@ -7912,8 +7916,8 @@
   const webState = { items: [] };
   const WEB_ACCEPT = '.jpg,.jpeg,.png,.webp,.mp4,.mov,.webm,.m4v';
   const webMedia = i => i.kind === 'video'
-    ? `<video src="${esc(i.url)}" muted preload="metadata" style="width:110px;height:70px;object-fit:cover;border-radius:8px;background:#10263e"></video>`
-    : `<img src="${esc(i.url)}" alt="" loading="lazy" style="width:110px;height:70px;object-fit:cover;border-radius:8px">`;
+    ? `<video src="${esc(safeSrc(i.url))}" muted preload="metadata" style="width:110px;height:70px;object-fit:cover;border-radius:8px;background:#10263e"></video>`
+    : `<img src="${esc(safeSrc(i.url))}" alt="" loading="lazy" style="width:110px;height:70px;object-fit:cover;border-radius:8px">`;
   // Sends a form as multipart (a file is optional on edits). Empty values are left out.
   async function webSend(method, url, body) {
     const fd = new FormData();

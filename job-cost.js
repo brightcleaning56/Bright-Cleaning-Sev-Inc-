@@ -104,17 +104,19 @@ function jobCostReport(db, projectId) {
   // Projected: the estimate the project came from.
   let budgetCost = null, budgetPrice = null, budgetHours = null, budgetNote = null;
   if (p.estimate_id && hasTable(db, 'estimates')) {
-    const e = db.prepare('SELECT proposal_total, total_cost, labor_hours FROM estimates WHERE id=?').get(p.estimate_id);
-    if (e) { budgetCost = r2(e.total_cost); budgetPrice = r2(e.proposal_total); budgetHours = Number(e.labor_hours) || 0; }
+    const e = db.prepare(`SELECT proposal_total, ${hasCol(db, 'estimates', 'tax_pct') ? 'tax_pct' : '0 AS tax_pct'}, total_cost, labor_hours FROM estimates WHERE id=?`).get(p.estimate_id);
+    // Revenue is compared before sales tax: the proposal total includes tax, so the price here is the total before tax.
+    if (e) { budgetCost = r2(e.total_cost); budgetPrice = r2(Number(e.proposal_total || 0) / (1 + (Number(e.tax_pct) || 0) / 100)); budgetHours = Number(e.labor_hours) || 0; }
   } else budgetNote = 'No estimate is linked to this project, so there is no projected cost.';
 
   // Overhead allocated to the job at the estimate's overhead rate (audit G7). Shown beside the cost, not posted.
-  let overheadPct = 0;
+  // No estimate or no overhead rate means no overhead figure: shown as null (a dash), never as a made-up zero.
+  let overheadPct = null;
   if (p.estimate_id && hasTable(db, 'estimates') && hasCol(db, 'estimates', 'overhead_pct')) {
     const e = db.prepare('SELECT overhead_pct FROM estimates WHERE id=?').get(p.estimate_id);
-    overheadPct = e ? Number(e.overhead_pct) || 0 : 0;
+    overheadPct = e && e.overhead_pct != null ? Number(e.overhead_pct) : null;
   }
-  const allocatedOverhead = r2(actualCost * overheadPct / 100);
+  const allocatedOverhead = overheadPct == null ? null : r2(actualCost * overheadPct / 100);
   // Burden rate (zero until the owner sets it), and what the project has invoiced and collected (issued invoices only, not drafts or voids).
   let burdenRate = 0;
   try { const r = db.prepare("SELECT value FROM settings WHERE key='ledger_burden_pct'").get(); burdenRate = Number(r && r.value) || 0; } catch { /* no settings yet */ }
@@ -125,7 +127,11 @@ function jobCostReport(db, projectId) {
       FROM invoices WHERE project_id=? AND status NOT IN ('Draft','Void')`).get(p.id);
     invoicedTotal = r2(t.inv); salesTaxTotal = r2(t.tax); collectedTotal = r2(t.paid);
   }
+  // Contract value includes sales tax; the profit is worked on the price before tax.
+  const taxPctForPrice = p.estimate_id && hasTable(db, 'estimates') && hasCol(db, 'estimates', 'tax_pct') ? (Number((db.prepare('SELECT tax_pct FROM estimates WHERE id=?').get(p.estimate_id) || {}).tax_pct) || 0) : 0;
   const price = contractValue != null ? contractValue : budgetPrice;
+  // Profit and margin are worked on the price before sales tax (the revenue side is before tax too).
+  const pricePre = contractValue != null ? r2(contractValue / (1 + taxPctForPrice / 100)) : budgetPrice;
   const priceSource = contractValue != null ? 'contract' : (budgetPrice != null ? 'estimate (no contract linked)' : null);
   return {
     project_id: p.id, project: p.name, customer: p.customer_name, company: p.company,
@@ -134,9 +140,9 @@ function jobCostReport(db, projectId) {
     // Contract-basis figures: the full contract value less actual cost. This is NOT earned profit (no revenue-recognition policy is approved yet),
     // so it is named for what it is. Earned revenue is not calculated here.
     actual: { contract_basis_value: price, contract_basis_source: priceSource, cost: actualCost,
-      contract_basis_profit: price != null ? r2(price - actualCost) : null,
-      contract_basis_margin_pct: price > 0 ? r2((price - actualCost) / price * 100) : null,
-      overhead_rate_pct: overheadPct, allocated_overhead: allocatedOverhead, contract_basis_profit_after_overhead: price != null ? r2(price - actualCost - allocatedOverhead) : null,
+      contract_basis_profit: pricePre != null ? r2(pricePre - actualCost) : null,
+      contract_basis_margin_pct: pricePre > 0 ? r2((pricePre - actualCost) / pricePre * 100) : null,
+      overhead_rate_pct: overheadPct, allocated_overhead: allocatedOverhead, contract_basis_profit_after_overhead: pricePre != null && allocatedOverhead != null ? r2(pricePre - actualCost - allocatedOverhead) : null,
       earned_revenue: null, earned_revenue_note: 'Not calculated: the revenue-recognition policy (percent complete or milestone) is not approved yet.',
       invoiced: invoicedTotal, sales_tax_invoiced: salesTaxTotal, invoiced_note: 'Revenue: invoice amounts without sales tax. Sales tax is owed to the state, not earned.', collected: collectedTotal,
       pending: { ...pendingFor(db, p.id), note: 'Waiting for approval. Not in the cost above until approved.' },

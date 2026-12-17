@@ -29,9 +29,14 @@ function due(db, today) {
 async function runOnce({ db, mailer, today, from = process.env.FROM_EMAIL || 'info@brightclean.net' }) {
   const on = (db.prepare("SELECT value FROM ai_settings WHERE key='auto_appointment_confirm'").get() || {}).value === '1';
   if (!on || !mailer) return 0;
+  // Confirmations go out in business hours only; the sweep runs again later and picks up what is still due.
+  if (!require('./automation-guard').inBusinessHours(new Date()) && process.env.AUTO_EMAIL_ANYTIME !== '1') return 0;
   let n = 0;
   for (const v of due(db, today)) {
-    const r = await mailer.sendMail({ from, to: v.email, subject: `Your Bright Clean visit on ${fmtDate(v.date)}`, text: body(v), automated: true });
+    // One failed send must not stop the rest of the sweep; this visit is tried again on the next run.
+    let r;
+    try { r = await mailer.sendMail({ from, to: v.email, subject: `Your Bright Clean visit on ${fmtDate(v.date)}`, text: body(v), automated: true }); }
+    catch (e) { console.error('appointment confirmation failed for visit', v.id, e.message); continue; }
     if (r && r.suppressed) continue;
     db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run('automation', 'sent appointment confirmation', 'visit', v.id, v.title, new Date().toISOString());
     n++;

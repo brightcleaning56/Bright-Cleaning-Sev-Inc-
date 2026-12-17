@@ -26,6 +26,8 @@ function decide(s) {
 
 // msg: { from_addr, from_name, subject, preview, customer_id }. aiCall and mailer are passed in so this can be tested.
 async function handle({ db, aiCall, mailer, msg, from = process.env.FROM_EMAIL || 'info@brightclean.net' }) {
+  // Automatic replies wait for business hours (Mon-Fri 8am-6pm Central). The draft for the owner is still made.
+  if (!require('./automation-guard').inBusinessHours(new Date()) && process.env.AUTO_EMAIL_ANYTIME !== '1') return;
   const enabled = (db.prepare("SELECT value FROM ai_settings WHERE key='auto_customer_reply'").get() || {}).value === '1';
   const since = new Date(Date.now() - 864e5).toISOString();
   const repliedRecently = !!db.prepare("SELECT 1 FROM audit_log WHERE action='sent automatic customer reply' AND entity_id=? AND created_at>=?").get(msg.customer_id, since);

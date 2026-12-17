@@ -5,6 +5,8 @@ const results = []; const assert = (c, m) => { if (!c) throw new Error(m); };
 async function check(name, fn) { try { const ev = await fn(); results.push({ name, status: 'PASS' }); console.log('PASS  ' + name + (ev ? ' — ' + ev : '')); } catch (e) { results.push({ name, status: 'FAIL' }); console.log('FAIL  ' + name + ' -> ' + e.message); } }
 
 const TODAY = '2026-12-08';
+// The sweep sends in business hours only; the rules are tested here at any hour.
+process.env.AUTO_EMAIL_ANYTIME = '1';
 function setup(switchOn) {
   const db = new Database(':memory:');
   db.exec(`CREATE TABLE ai_settings(key TEXT PRIMARY KEY, value TEXT);

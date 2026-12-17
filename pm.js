@@ -340,8 +340,13 @@ module.exports = function mountPM(app, ctx) {
     if (!['owner', 'manager'].includes(roleOf(req))) return res.status(403).json({ error: 'Only an owner or manager can remove a recorded cost.' });
     const p = get(req.params.id); if (!p) return res.status(404).json({ error: 'Project not found.' });
     const old = costRow(p, req.params.costId); if (!old) return res.status(404).json({ error: 'Cost not found on this project.' });
+    // A cost from a bill is removed through the bill. A cost already on the ledger is removed with its entry reversed in the same step,
+    // so the books and the project always agree.
+    if (old.source_bill_id) return res.status(409).json({ error: 'This cost came from a bill. Remove it through the bill instead.' });
+    const onLedger = db.prepare("SELECT id FROM ledger_entries WHERE source_ref=? AND reverses_id IS NULL AND id NOT IN (SELECT reverses_id FROM ledger_entries WHERE reverses_id IS NOT NULL)").get('project-cost:' + old.id);
     const reason = clean((req.body && req.body.reason) || req.query.reason || '', 300).trim(); if (reason.length < 3) return res.status(400).json({ error: 'Say why the cost is being removed.' });
     db.transaction(() => {
+      if (onLedger) require('./ledger').reverseEntry(db, onLedger.id, { reason: 'Cost removed: ' + reason, by: who(req) });
       db.prepare('DELETE FROM project_costs WHERE id=?').run(old.id);
       db.prepare('INSERT INTO project_cost_log(cost_id,project_id,action,before_json,after_json,reason,by,at) VALUES(?,?,?,?,?,?,?,?)').run(old.id, p.id, 'removed', JSON.stringify(old), null, reason, who(req), now());
     })();
@@ -426,8 +431,8 @@ module.exports = function mountPM(app, ctx) {
     if (p.billing_invoice_id && db.prepare("SELECT 1 FROM invoices WHERE id=? AND status<>'Void'").get(p.billing_invoice_id)) return { existed: true, id: p.billing_invoice_id };
     const k = contractOf(p);
     // Everything billed against this contract across all its projects (drafts included), so two projects cannot each bill the full value.
-    // The contract value is the services price, so sales tax is not counted against it.
-    const billed = k ? db.prepare("SELECT COALESCE(SUM(i.amount),0) v FROM invoices i JOIN projects pj ON pj.id=i.project_id WHERE pj.contract_id=? AND i.status<>'Void'").get(k.id).v : db.prepare("SELECT COALESCE(SUM(amount),0) v FROM invoices WHERE project_id=? AND status<>'Void'").get(p.id).v;
+    // The contract value includes sales tax, so a invoice counts as its amount plus its tax.
+    const billed = k ? db.prepare("SELECT COALESCE(SUM(i.amount + COALESCE(i.tax_amount,0)),0) v FROM invoices i JOIN projects pj ON pj.id=i.project_id WHERE pj.contract_id=? AND i.status<>'Void'").get(k.id).v : db.prepare("SELECT COALESCE(SUM(amount),0) v FROM invoices WHERE project_id=? AND status<>'Void'").get(p.id).v;
     const due = Math.round(((k ? Number(k.value) : 0) - billed) * 100) / 100;
     if (!(due > 0)) return { none: true, reason: k ? 'The contract value is already fully invoiced.' : 'There is no contract value to bill. Create the invoice manually.' };
     const y = new Date().getFullYear(), mx = db.prepare('SELECT invoice_number FROM invoices WHERE invoice_number LIKE ?').all(`BC-${y}-%`).reduce((m, r) => Math.max(m, Number(String(r.invoice_number).split('-')[2]) || 0), 0);
@@ -437,13 +442,12 @@ module.exports = function mountPM(app, ctx) {
     let services = proposalLinesFor(est);
     if (!services.length && est && Number(est.proposal_total) > 0) services = [{ service: String(est.project_name || String(est.scope || '').split('\n')[0] || 'Cleaning services').slice(0, 200), amount: Math.round(Number(est.proposal_total) / (1 + (Number(est.tax_pct) || 0) / 100) * 100) / 100 }];
     // The lines must add up to what is billed. Any difference (earlier billing, tax or rounding in the proposal) is shown as its own line, never hidden.
-    // Sales tax comes off the contract balance (the proposal total includes tax). The invoice amount is before tax; amount + tax = what is owed.
+    // The invoice amount is before tax; the tax is added on its own line, so the customer sees subtotal, tax and total.
     const linesSum = Math.round(services.reduce((t, s) => t + (Number(s.amount) || 0), 0) * 100) / 100;
     const taxRate = est && Number(est.tax_pct) > 0 ? Number(est.tax_pct) : 0;
-    let taxAmt = Math.round(linesSum * taxRate) / 100;
-    let amt = Math.round((due - taxAmt) * 100) / 100;
-    // When the proposal's tax is more than the balance left to bill, split the balance itself into amount and tax (the adjustment line reconciles the lines).
-    if (amt < 0) { amt = Math.round((due / (1 + taxRate / 100)) * 100) / 100; taxAmt = Math.round((due - amt) * 100) / 100; }
+    // The balance due includes sales tax: split it into the invoice amount and the tax on it, so the two add up to what is owed.
+    let amt = Math.round((due / (1 + taxRate / 100)) * 100) / 100;
+    let taxAmt = Math.round((due - amt) * 100) / 100;
     const gap = Math.round((amt - linesSum) * 100) / 100;
     if (services.length && Math.abs(gap) >= 0.01) services.push({ service: 'Contract adjustment (proposal lines differ from the contract balance)', amount: gap });
     const created = now();
@@ -574,8 +578,8 @@ module.exports = function mountPM(app, ctx) {
     const ledgerTax = require('./invoice-ledger'); ledgerTax.ensureTaxColumn(db);
     const milestoneTax = Math.round(amount * ledgerTax.taxRatePct(db)) / 100;
     // The milestone may not bill more than the contract still has left (across all its projects, drafts included).
-    // Contract value is before sales tax, so the cap counts invoice amounts only (the same rule as the contract's billed figure and invoice checks).
-    if (k) { const billedSoFar = db.prepare("SELECT COALESCE(SUM(i.amount),0) v FROM invoices i JOIN projects pj ON pj.id=i.project_id WHERE pj.contract_id=? AND i.status<>'Void'").get(k.id).v; const left = Math.round((Number(k.value || 0) - billedSoFar) * 100) / 100; if (amount > left + 0.005) return res.status(409).json({ error: `This milestone is $${amount.toFixed(2)}, but the contract has only $${Math.max(0, left).toFixed(2)} left to bill (sales tax is not counted against the contract). Bill an approved change order first.` }); }
+    // Contract value includes sales tax, so the cap counts each milestone with its tax (the same rule as the contract's billed figure and invoice checks).
+    if (k) { const billedSoFar = db.prepare("SELECT COALESCE(SUM(i.amount + COALESCE(i.tax_amount,0)),0) v FROM invoices i JOIN projects pj ON pj.id=i.project_id WHERE pj.contract_id=? AND i.status<>'Void'").get(k.id).v; const left = Math.round((Number(k.value || 0) - billedSoFar) * 100) / 100; if (amount + milestoneTax > left + 0.005) return res.status(409).json({ error: `This milestone is $${amount.toFixed(2)}, but the contract has only $${Math.max(0, left).toFixed(2)} left to bill (the contract value includes sales tax). Bill an approved change order first.` }); }
     const y = new Date().getFullYear(), mx = db.prepare('SELECT invoice_number FROM invoices WHERE invoice_number LIKE ?').all(`BC-${y}-%`).reduce((acc, r) => Math.max(acc, Number(String(r.invoice_number).split('-')[2]) || 0), 0);
     const cust = p.customer_id ? db.prepare('SELECT * FROM customers WHERE id=?').get(p.customer_id) : null;
     const invId = db.prepare("INSERT INTO invoices(invoice_number,project_id,customer_name,company,email,amount,paid_amount,due_date,status,created_at,terms) VALUES(?,?,?,?,?,?,0,?,'Draft',?,?)")

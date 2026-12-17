@@ -57,7 +57,7 @@ function analyze(text, mapping) {
   const cg = col(mapping.gross), cn = col(mapping.net), cw = mapping.withholding ? col(mapping.withholding) : -1;
   const ce = mapping.employee ? col(mapping.employee) : 0;
   const errors = [];
-  let gross = 0, net = 0, withholding = 0, rows = 0;
+  let gross = 0, net = 0, withholding = 0, rows = 0; const rowKeys = [];
   table.slice(1).forEach((r, idx) => {
     const line = idx + 2;
     const first = String(r[ce] || '');
@@ -68,10 +68,10 @@ function analyze(text, mapping) {
     if (g === null || n === null) { errors.push(`Row ${line}: gross and net pay are both needed.`); return; }
     const wh = w === null ? 0 : w;
     if (Math.abs(g - n - wh) >= 0.005) { errors.push(`Row ${line}: gross ${g.toFixed(2)} is not net ${n.toFixed(2)} plus withholding ${wh.toFixed(2)}.`); return; }
-    gross = r2(gross + g); net = r2(net + n); withholding = r2(withholding + wh); rows++;
+    gross = r2(gross + g); net = r2(net + n); withholding = r2(withholding + wh); rows++; rowKeys.push([g, n, wh].map(v => v.toFixed(2)).join("|"));
   });
   if (!rows && !errors.length) errors.push('No employee rows with amounts were found.');
-  return { rows, gross, net, withholding, errors, balanced: Math.abs(gross - net - withholding) < 0.005, sha: crypto.createHash('sha256').update(String(text)).digest('hex') };
+  return { rows, gross, net, withholding, errors, balanced: Math.abs(gross - net - withholding) < 0.005, rowsKey: crypto.createHash('sha256').update(rowKeys.join("\n")).digest('hex') };
 }
 
 function saveMapping(db, provider, mapping) {
@@ -91,7 +91,8 @@ function commit(db, { text, mapping, provider, date, memo, by }) {
   if (!String(provider || '').trim()) throw new Error('Name the payroll provider (for example ADP, Gusto, Paychex).');
   const a = analyze(text, mapping);
   if (a.errors.length) throw new Error('Fix the file before posting: ' + a.errors.slice(0, 5).join(' '));
-  const ref = 'payroll-register:' + a.sha.slice(0, 32);
+  // Same amounts, same pay date and same provider = the same pay run. Re-saving the file (new line endings, extra blank rows) does not change the key.
+  const ref = 'payroll-register:' + crypto.createHash('sha256').update(a.rowsKey + '|' + date + '|' + provider.trim().toLowerCase()).digest('hex').slice(0, 32);
   const prior = db.prepare("SELECT id FROM ledger_entries WHERE source_ref=? AND reverses_id IS NULL").get(ref);
   if (prior) throw new Error(`This pay register was already imported (entry ${prior.id}). Reverse that entry first if it needs to be posted again.`);
   return db.transaction(() => {

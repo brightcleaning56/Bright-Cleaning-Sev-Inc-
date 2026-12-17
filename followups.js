@@ -104,6 +104,8 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
     const dest = normPhone(to);
     if (!dest) throw new Error('No valid phone number on file for this customer.');
     if (smsOptedOut(dest)) throw new Error('This number replied STOP and is opted out of texts.');
+    // A text the carrier did not deliver means the number is not reachable this way. Do not keep texting it.
+    if (db.prepare("SELECT id FROM sms_messages WHERE to_number=? AND status IN ('undelivered','failed') AND created_at >= ? LIMIT 1").get(dest, new Date(Date.now() - 30 * 864e5).toISOString())) throw new Error('A recent text to this number was not delivered. Check the number before texting it again.');
     const r = await fetch(`${c.base}/2010-04-01/Accounts/${encodeURIComponent(c.sid)}/Messages.json`, {
       method: 'POST',
       headers: { Authorization: 'Basic ' + Buffer.from(c.sid + ':' + c.token).toString('base64'), 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -143,6 +145,14 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
     const e = estOf(f.estimate_id);
     if (!e) return done('Failed', 'Proposal not found');
     if (DECIDED.includes(e.status)) return done('Cancelled', 'Proposal was ' + e.status.toLowerCase() + ' before this follow-up was due');
+    // Automatic follow-ups stop when the lead is closed, or when the customer has written back since the proposal went out (a person answers those).
+    if (by === 'system') {
+      let lead = null, wrote = null;
+      try { lead = e.lead_id ? db.prepare('SELECT status FROM leads WHERE id=?').get(e.lead_id) : null; } catch { lead = null; }
+      try { wrote = e.email ? db.prepare('SELECT 1 FROM inbox_messages WHERE lower(from_addr)=lower(?) AND received_at > ? LIMIT 1').get(e.email, e.sent_at || '') : null; } catch { wrote = null; }
+      if (lead && ['Won', 'Lost', 'Archived'].includes(lead.status)) return done('Cancelled', 'The lead is ' + lead.status.toLowerCase() + '. No automatic follow-up.');
+      if (wrote) return done('Cancelled', 'The customer wrote back after the proposal was sent. A person follows up.');
+    }
     // A text the system would send on its own needs the owner's switch on. Staff pressing Send is a person's decision.
     if (f.channel === 'sms' && f.auto === 1 && by === 'system' && !smsAutoOn()) return done('Cancelled', 'Automatic texts are off (owner setting sms_auto_followups)');
     // An automatic text needs proof the customer opted in to texts. Without it, the text is not sent.
@@ -162,6 +172,8 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
         await getMailer().sendMail({ from: process.env.FROM_EMAIL || process.env.SMTP_USER, to: e.email, subject: 'Following up: ' + (e.project_name || 'your Bright Cleaning Sev Inc. proposal'), text: f.message + '\n\nReview the proposal: ' + proposalUrl(e) + '\n\nClient portal (sign in, request services or manage your account): ' + require('./portal-link').portalUrl() + '\n', automated: true });
         if (autoEmail) require('./automation-guard').record(db, e.email, 'proposal_followup', e.id);
       } else {
+        // Automatic texts wait for business hours; the row stays Scheduled for the next run.
+        if (by === 'system' && !require('./automation-guard').inBusinessHours(new Date())) { db.prepare("UPDATE proposal_followups SET status='Scheduled' WHERE id=?").run(f.id); return; }
         await sendSms(phoneOf(e), f.message.slice(0, 480) + ' ' + proposalUrl(e));
       }
       done('Sent', by === 'system' ? 'Sent automatically' : 'Sent by ' + by);

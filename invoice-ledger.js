@@ -179,6 +179,8 @@ function mount(app, ctx) {
     const kind = body.billing_kind === undefined ? (inv.billing_kind || 'arrears') : String(body.billing_kind);
     if (!['arrears', 'advance'].includes(kind)) return res.status(400).json({ error: 'Billing must be arrears (work done) or advance (paid ahead).' });
     if (postedEntry(db, 'invoice', 'invoice:' + inv.id)) return res.status(409).json({ error: 'This invoice is already on the ledger. Void it and issue a corrected invoice to change its tax or billing.' });
+    // Once the invoice has been sent, the customer has been billed this tax: changing it would leave the sent invoice and the books apart.
+    if (inv.sent_at || ['Sent', 'Partially Paid', 'Paid', 'Void'].includes(inv.status)) return res.status(409).json({ error: 'This invoice was already sent. Void it and issue a corrected invoice to change its tax.' });
     db.prepare('UPDATE invoices SET tax_amount=?, billing_kind=?, tax_exempt_reason=? WHERE id=?').run(Math.round(tax * 100) / 100, kind, exemptReason || null, inv.id);
     require('./audit').record(db, { actor: req.user && req.user.email, action: 'set sales tax', entity: 'invoice', entityId: inv.id, detail: 'sales tax ' + (Math.round(tax * 100) / 100).toFixed(2) + ' (was ' + Number(inv.tax_amount || 0).toFixed(2) + ')' });
     res.json({ ok: true, tax_amount: Math.round(tax * 100) / 100 });

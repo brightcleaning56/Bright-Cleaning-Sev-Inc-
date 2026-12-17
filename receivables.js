@@ -73,6 +73,9 @@ function recordCredit(db, { invoiceId, amount, date, reason, by }) {
   if (!isDate(date)) throw new Error('A credit note needs a real date (YYYY-MM-DD).');
   if (!String(reason || '').trim()) throw new Error('Give the reason for the credit note.');
   const b = invoiceBalance(db, invoiceId);
+  // A credit note reduces what the customer owes, so it needs an invoice that was actually sent (not a draft, not voided).
+  const inv = db.prepare('SELECT status FROM invoices WHERE id=?').get(b.invoice_id);
+  if (!inv || ['Draft', 'Void'].includes(inv.status)) throw new Error('A credit note can only be recorded on a sent invoice. Void or edit a draft instead.');
   if (amt > b.owed + 0.005) throw new Error(`The credit (${amt.toFixed(2)}) is more than the customer still owes on this invoice (${b.owed.toFixed(2)}).`);
   const at = new Date().toISOString();
   return db.transaction(() => {

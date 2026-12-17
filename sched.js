@@ -497,7 +497,9 @@ module.exports = function mountSched(app, ctx) {
   app.get('/api/crew/:token', crewGet);
   app.get('/api/crew/me', crewGet);
   // ---- Crew sign-in: phone or email plus a PIN, so crew can see their jobs at any time, not only through the link ----
-  const crewSecret = () => (process.env.JWT_SECRET || 'bright-clean-dev') + ':crew';
+  const DEV_CREW_SECRET = crypto.randomBytes(32).toString('hex');
+  // No fixed fallback: without JWT_SECRET each start gets a random secret (crew sign-ins reset on restart, nobody can forge one).
+  const crewSecret = () => (process.env.JWT_SECRET || DEV_CREW_SECRET) + ':crew';
   const crewCookie = req => { const m = /(?:^|;\s*)bc_crew=([^;]*)/.exec(String(req.headers.cookie || '')); if (!m) return ''; try { return decodeURIComponent(m[1]); } catch { return ''; } };
   const crewBearer = req => {
     const h = String(req.headers.authorization || '').replace(/^Bearer /, '') || crewCookie(req);

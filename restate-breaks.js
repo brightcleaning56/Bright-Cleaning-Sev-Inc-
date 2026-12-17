@@ -63,6 +63,7 @@ function restate(db, { dryRun = true, by = 'owner', today = bizdate.today() } = 
           lines: [{ account: '2300', debit: amount }, { account: credit, credit: amount }]
         });
       }
+      if (amount > 0) require('./expenses').burdenAdjust(db, { account: p.cost_id || p.project_id ? accountFor('Labor').code : '6100', delta: -amount, date: today, ref: 'burden-adj:break:' + p.id, memo: 'Labor burden on break restatement, time ' + p.id, by, originalRef: p.cost_id ? 'burden:project-cost:' + p.cost_id : 'burden:time:' + p.id });
       db.prepare('UPDATE time_entries SET minutes=?, break_minutes=?, labor_cost=?, overtime_minutes=? WHERE id=?').run(p.new_minutes, p.break_minutes, p.new_cost, p.overtime_minutes, p.id);
       if (p.cost_id) db.prepare('UPDATE project_costs SET amount=? WHERE id=?').run(p.new_cost, p.cost_id);
       posted.push(p.id);

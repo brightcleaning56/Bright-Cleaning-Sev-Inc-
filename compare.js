@@ -8,10 +8,12 @@ const isDate = s => /^\d{4}-\d{2}-\d{2}$/.test(String(s || '')) && new Date(s + 
 const hasTable = (db, t) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(t);
 
 function existingFigures(db, from, to) {
-  const inv = hasTable(db, 'invoices') ? db.prepare(`SELECT amount, paid_amount, COALESCE(issue_date, substr(created_at,1,10)) AS day FROM invoices WHERE status NOT IN ('Draft','Void')`).all()
+  // Cash collected is compared with the tax-inclusive amount: the customer pays tax too, and the ledger books that cash.
+  const hasTax = hasTable(db, 'invoices') && db.prepare('PRAGMA table_info(invoices)').all().some(c => c.name === 'tax_amount');
+  const inv = hasTable(db, 'invoices') ? db.prepare(`SELECT amount, paid_amount, ${hasTax ? 'COALESCE(tax_amount,0)' : '0'} AS tax, COALESCE(issue_date, substr(created_at,1,10)) AS day FROM invoices WHERE status NOT IN ('Draft','Void')`).all()
     .filter(i => i.day >= from && i.day <= to) : [];
   const invoiced = r2(inv.reduce((s, i) => s + (Number(i.amount) || 0), 0));
-  const collected = r2(inv.reduce((s, i) => s + Math.min(Number(i.paid_amount) || 0, Number(i.amount) || 0), 0));
+  const collected = r2(inv.reduce((s, i) => s + Math.min(Number(i.paid_amount) || 0, (Number(i.amount) || 0) + (Number(i.tax) || 0)), 0));
   const costs = hasTable(db, 'project_costs') ? db.prepare('SELECT COALESCE(SUM(amount),0) v FROM project_costs WHERE cost_date BETWEEN ? AND ?').get(from, to).v : 0;
   const unposted = (hasTable(db, 'time_entries') && hasTable(db, 'employees')) ? db.prepare(`SELECT COALESCE(SUM(t.minutes/60.0*COALESCE(t.labor_rate, e.hourly_rate)),0) v FROM time_entries t JOIN employees e ON e.id=t.employee_id
     WHERE t.approved_by IS NOT NULL AND t.cost_id IS NULL AND t.clock_in >= ? AND t.clock_in < ?`).get(from, to + 'T99').v : 0;
@@ -29,7 +31,7 @@ function ledgerFigures(db, from, to) {
   const sumWhere = (sql, args) => Number(db.prepare(sql).get(...args).v) || 0;
   const revenue = sumWhere(`SELECT COALESCE(SUM(l.credit_cents - l.debit_cents),0) v FROM ledger_lines l JOIN ledger_entries e ON e.id=l.entry_id WHERE l.account_code='4000' AND e.entry_date BETWEEN ? AND ?`, [from, to]) / 100;
   const discounts = sumWhere(`SELECT COALESCE(SUM(l.debit_cents - l.credit_cents),0) v FROM ledger_lines l JOIN ledger_entries e ON e.id=l.entry_id WHERE l.account_code='4900' AND e.entry_date BETWEEN ? AND ?`, [from, to]) / 100;
-  const cashIn = sumWhere(`SELECT COALESCE(SUM(l.debit_cents - l.credit_cents),0) v FROM ledger_lines l JOIN ledger_entries e ON e.id=l.entry_id WHERE l.account_code='1000' AND (e.source='payment' OR (e.source='reversal' AND e.reverses_id IN (SELECT id FROM ledger_entries WHERE source='payment'))) AND e.entry_date BETWEEN ? AND ?`, [from, to]) / 100;
+  const cashIn = sumWhere(`SELECT COALESCE(SUM(l.debit_cents - l.credit_cents),0) v FROM ledger_lines l JOIN ledger_entries e ON e.id=l.entry_id WHERE l.account_code='1000' AND (e.source IN ('payment','refund') OR (e.source='reversal' AND e.reverses_id IN (SELECT id FROM ledger_entries WHERE source='payment'))) AND e.entry_date BETWEEN ? AND ?`, [from, to]) / 100;
   const costs = sumWhere(`SELECT COALESCE(SUM(l.debit_cents - l.credit_cents),0) v FROM ledger_lines l JOIN ledger_entries e ON e.id=l.entry_id WHERE l.account_code LIKE '5%' AND e.entry_date BETWEEN ? AND ?`, [from, to]) / 100;
   const bills = sumWhere(`SELECT COALESCE(SUM(l.debit_cents - l.credit_cents),0) v FROM ledger_lines l JOIN ledger_entries e ON e.id=l.entry_id WHERE l.account_code IN ('6000','6100') AND e.entry_date BETWEEN ? AND ?`, [from, to]) / 100;
   return { invoiced: r2(revenue), discounts: r2(discounts), collected: r2(cashIn), costs: r2(costs), operating: r2(bills) };

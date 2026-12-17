@@ -963,7 +963,7 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
       try {
         const r = await fetch(`${api}/2010-04-01/Accounts/${acctSid()}/Calls.json`, { method: 'POST', headers: { Authorization: 'Basic ' + Buffer.from(acctSid() + ':' + token()).toString('base64'), 'Content-Type': 'application/x-www-form-urlencoded' },
           body: withEvents(new URLSearchParams({ To: to, From: twNumber(), Url: `${base()}/api/webhooks/twilio/outbound?lead=${l.id}`, StatusCallback: `${base()}/api/webhooks/twilio/status`, Timeout: '25' })) });
-        if (!r.ok) { console.error('Automatic callback to lead', l.id, 'failed:', r.status, (await r.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 300)); continue; }
+        if (!r.ok) { console.error('Automatic callback to lead', l.id, 'failed:', r.status, (await r.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 300)); db.prepare('UPDATE leads SET last_callback_at=?, callback_calls=COALESCE(callback_calls,0)+1 WHERE id=?').run(new Date().toISOString(), l.id); continue; } // a failed attempt still counts, so one bad number cannot hold the queue
         const t = new Date().toISOString();
         // Record the call at dial time, so an AI conversation on it is saved to a call record and its callback request is not lost.
         const sid = clean((await r.json().catch(() => ({}))).sid, 64);
@@ -972,7 +972,7 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
         db.prepare("INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES('automation','outbound callback placed','lead',?,?,?)").run(l.id, to, t);
         placed.push(l.id);
         if (app.locals.touchLead) app.locals.touchLead(l.id, null, 'Follow up after a callback', 'automation', { defaultIfMissing: true });
-      } catch (e) { console.error('outbound callback failed:', e.message); }
+      } catch (e) { console.error('outbound callback failed:', e.message); try { db.prepare('UPDATE leads SET last_callback_at=?, callback_calls=COALESCE(callback_calls,0)+1 WHERE id=?').run(new Date().toISOString(), l.id); } catch { /* keep going */ } }
     }
     return { placed: placed.length };
   }

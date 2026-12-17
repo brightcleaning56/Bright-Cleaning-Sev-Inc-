@@ -31,7 +31,11 @@ const setTax = (id, tax) => {
   mountRoutes['POST /api/admin/invoices/:id/tax']({ params: { id: String(id) }, body: { tax_amount: tax } }, res);
   return out;
 };
-assert.strictEqual(setTax(1, 4000).code, 200, 'tax can be set before posting');
+// Sales tax is set on a draft. Once an invoice is sent, the billed tax cannot change (the customer was billed that figure).
+db.prepare("UPDATE invoices SET status='Draft' WHERE id=1").run();
+assert.strictEqual(setTax(1, 4000).code, 200, 'tax can be set on a draft');
+db.prepare("UPDATE invoices SET status='Sent' WHERE id=1").run();
+assert.strictEqual(setTax(1, 9000).code, 409, 'tax cannot change once the invoice is sent');
 IL.syncAll(db);
 let tb = L.trialBalance(db);
 const bal = c => tb.accounts.find(a => a.code === c).balance;
@@ -74,6 +78,7 @@ let sug; { const res = { json(b) { sug = b; return this; }, status() { return th
 assert.strictEqual(sug.rate_pct, 6, 'Iowa state rate 6%');
 assert.strictEqual(sug.suggested, 60, '6% of the 1,000 invoice');
 console.log('ok - Iowa 6% state rate is suggested on the invoice amount');
+db.prepare("UPDATE invoices SET status='Draft' WHERE id=2").run(); // an exemption is set while the invoice is still a draft
 const exempt = (() => { let out; const res = { status(c) { this.code = c; return this; }, json(b) { out = { code: this.code || 200, body: b }; return this; } }; mountRoutes['POST /api/admin/invoices/:id/tax']({ params: { id: '2' }, body: { tax_amount: 60, tax_exempt_reason: 'New construction cleaning (exempt)' } }, res); return out; })();
 assert.strictEqual(exempt.code, 200);
 assert.strictEqual(db.prepare('SELECT tax_amount, tax_exempt_reason FROM invoices WHERE id=2').get().tax_amount, 0, 'an exemption sets the tax to zero');

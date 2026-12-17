@@ -89,7 +89,8 @@ module.exports = function mountReports2(app, ctx) {
   function labor({ from, to }) {
     if (!has('time_entries')) return { from, to, employees: [], projects: [], totals: { hours: 0, cost: 0, pending_hours: 0, overtime_hours: 0 } };
     const rows = db.prepare(`SELECT t.*, e.name, COALESCE(t.labor_rate, e.hourly_rate) AS hourly_rate, e.max_week_hours, p.name project_name FROM time_entries t JOIN employees e ON e.id=t.employee_id LEFT JOIN projects p ON p.id=t.project_id WHERE t.clock_out IS NOT NULL AND t.clock_in >= ? AND t.clock_in < ?`).all(...require('./bizdate').window(from, to));
-    const wk = d => { const x = new Date(d.slice(0, 10) + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() - ((x.getUTCDay() + 6) % 7)); return x.toISOString().slice(0, 10); };
+    // The week is the business week (Central), so a Sunday evening shift is filed under the week it was worked in.
+    const wk = d => { const x = new Date(require('./bizdate').today(new Date(d)) + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() - ((x.getUTCDay() + 6) % 7)); return x.toISOString().slice(0, 10); };
     const emp = {}, proj = {}, weeks = {};
     // Cost counts approved time only, priced the same way the ledger prices it (stored cost, with the overtime premium).
     // Pending time is shown as hours so it can be seen, but it is not in any cost.

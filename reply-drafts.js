@@ -83,8 +83,12 @@ module.exports = function mountReplyDrafts(app, ctx) {
     const mailer = getMailer && getMailer();
     if (!mailer) return res.status(503).json({ error: 'Email is not set up, so nothing was sent.' });
     const from = process.env.FROM_EMAIL || 'info@brightclean.net';
-    const r = await mailer.sendMail({ from, to: d.to_addr, subject: d.subject, text: body + '\n\nBright Cleaning Sev Inc.', automated: true });
-    if (r && r.suppressed) return res.status(409).json({ error: 'Not sent: ' + (r.reason || 'this address is blocked') });
+    // Claim the draft before sending, so a double click cannot send it twice. A failed send puts it back to Waiting.
+    if (!db.prepare("UPDATE reply_drafts SET status='Sending' WHERE id=? AND status='Waiting'").run(d.id).changes) return res.status(409).json({ error: 'This draft is already being sent.' });
+    let r;
+    try { r = await mailer.sendMail({ from, to: d.to_addr, subject: d.subject, text: body + '\n\nBright Cleaning Sev Inc.', automated: true }); }
+    catch (e) { db.prepare("UPDATE reply_drafts SET status='Waiting' WHERE id=?").run(d.id); return res.status(502).json({ error: 'Not sent: ' + e.message }); }
+    if (r && r.suppressed) { db.prepare("UPDATE reply_drafts SET status='Waiting' WHERE id=?").run(d.id); return res.status(409).json({ error: 'Not sent: ' + (r.reason || 'this address is blocked') }); }
     const at = new Date().toISOString(), who = (req.user && req.user.email) || 'owner';
     db.prepare("UPDATE reply_drafts SET status='Sent', body=?, decided_at=?, decided_by=? WHERE id=?").run(body, at, who, d.id);
     try { logAction(req, 'sent approved reply', d.customer_id ? 'customer' : 'lead', d.customer_id || d.lead_id, d.subject.slice(0, 200)); } catch { /* log is best effort */ }

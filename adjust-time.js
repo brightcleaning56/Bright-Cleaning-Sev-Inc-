@@ -60,6 +60,8 @@ function correctApproved(db, { id, clock_in, clock_out, reason, by = 'owner', to
         source: 'time-correction', sourceRef: `time-correct:${t.id}:${Date.now()}`, by, lines
       });
     }
+    // Burden follows the labor it is charged on, so a correction moves it by the same share.
+    if (delta !== 0) require('./expenses').burdenAdjust(db, { account: labor, delta, date: today, ref: `burden-adj:time:${t.id}:${Date.now()}`, memo: `Labor burden on corrected time ${t.id}`, by, originalRef: t.cost_id ? 'burden:project-cost:' + t.cost_id : 'burden:time:' + t.id });
     db.prepare('UPDATE time_entries SET clock_in=?, clock_out=?, minutes=?, labor_cost=?, overtime_minutes=?, time_flag=? WHERE id=?')
       .run(sIso, eIso, newMinutes, newCost, c.overtime_minutes, `corrected after approval: ${String(reason).slice(0, 200)}`, t.id);
     if (t.cost_id) db.prepare('UPDATE project_costs SET amount=? WHERE id=?').run(newCost, t.cost_id);

@@ -29,6 +29,8 @@ const SUPERVISOR_DENY = [
 ];
 // Sales: sales work (leads, estimates, proposals, contracts, calls, email). Refused: money, finance, settings and people admin.
 const SALES_DENY = [
+  // The company profile (name, phone, email, hours) appears on customer emails: owner and manager only.
+  [/^(PUT|PATCH|POST|DELETE)$/, /^\/api\/admin\/business-profile(\/|$)/],
   // The pricebook: sales cannot change prices or items (proposals are priced from it).
   [/^(POST|PATCH|DELETE)$/, /^\/api\/admin\/scopes(\/|$)/],
   /^\/api\/admin\/(invoices|next-invoice-number|financial-summary|reports|audit-log|backups|users|system-health|automation|ai-receptionist|approval-rules|dashboard)(\/|$)/,

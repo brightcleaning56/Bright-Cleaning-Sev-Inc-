@@ -24,9 +24,9 @@ module.exports = function mountInvoices(app, ctx) {
   function contractCheck(inv) {
     const k = contractFor(inv); if (!k || !(k.value > 0)) return { contract: k, ok: true };
     // Only invoices that have gone out (or been paid) count against the contract. Drafts do not block each other; each send is checked against what is already sent.
-    // The contract value is the services price: sales tax is not counted against it, on this invoice or the others.
-    const billed = db.prepare("SELECT COALESCE(SUM(i.amount),0) v FROM invoices i JOIN projects p ON p.id=i.project_id WHERE p.contract_id=? AND i.status NOT IN ('Void','Draft') AND i.id<>?").get(k.id, inv.id).v;
-    const total = Math.round((billed + Number(inv.amount || 0)) * 100) / 100;
+    // The contract value includes sales tax: each invoice counts as its amount plus its tax, on this invoice and the others.
+    const billed = db.prepare("SELECT COALESCE(SUM(i.amount + COALESCE(i.tax_amount,0)),0) v FROM invoices i JOIN projects p ON p.id=i.project_id WHERE p.contract_id=? AND i.status NOT IN ('Void','Draft') AND i.id<>?").get(k.id, inv.id).v;
+    const total = Math.round((billed + Number(inv.amount || 0) + Number(inv.tax_amount || 0)) * 100) / 100;
     return { contract: k, billed_other: billed, total, ok: total <= k.value + 0.005 };
   }
   // Services billed: one row per service line; falls back to the description for older invoices.
@@ -46,7 +46,7 @@ module.exports = function mountInvoices(app, ctx) {
     d.heading('Amount', 11);
     const taxRows = tax > 0 ? [['Sales tax', money(tax)]] : [];
     const creditRows = fig.credited > 0 ? [['Credit notes', '-' + money(fig.credited)]] : [];
-    d.table([{ label: 'Service', w: 70 }, { label: 'Amount', w: 30, align: 'right' }], [...parseLines(inv).map(l => [String(l.service || 'Cleaning services') + (l.detail ? ` (${l.detail})` : ''), money(l.amount)]), ...taxRows, ...creditRows, ['Payments received', '-' + money(paid)]]);
+    d.table([{ label: 'Service', w: 70 }, { label: 'Amount', w: 30, align: 'right' }], [...parseLines(inv).map(l => [String(l.service || 'Cleaning services') + (l.detail ? ` (${l.detail})` : ''), money(l.amount)]), ...taxRows, ...creditRows, ['Payments received', '-' + money(paid)], ...(fig.refunded > 0 ? [['Refunds paid back', money(fig.refunded)]] : [])]);
     d.gap(4); d.text('Balance due', { size: 13, bold: true }); d.text(money(bal), { size: 13, bold: true, align: 'right' }); d.y -= 22;
     d.heading('Payment', 11); d.para(inv.terms || 'Payment is due by the due date shown. Please reference the invoice number with your payment. Questions: office +1 (515) 303-3024.');
     d.footer(`Bright Cleaning Sev Inc. - Invoice ${inv.invoice_number}`);

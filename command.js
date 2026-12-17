@@ -161,13 +161,15 @@ module.exports = function mountCommand(app, ctx) {
     const months = Math.min(12, Math.max(3, Number(req.query.months) || 6));
     const now = new Date(), out = [];
     for (let i = months - 1; i >= 0; i--) {
-      const start = new Date(now.getFullYear(), now.getMonth() - i, 1), end = new Date(now.getFullYear(), now.getMonth() - i + 1, 1);
-      const a = iso(start), b = iso(end);
+      // Months are business months (Central), so a payment at 7 pm on the last day lands in that month, not the next.
+      const bz = require('./bizdate'), [by, bm] = bz.today(now).split('-').map(Number);
+      const start = new Date(Date.UTC(by, bm - 1 - i, 1)), end = new Date(Date.UTC(by, bm - i, 1));
+      const a = bz.startUTC(start.toISOString().slice(0, 10)), b = bz.startUTC(end.toISOString().slice(0, 10));
       const revenue = one(`SELECT COALESCE(SUM(amount),0) v FROM payments WHERE invoice_id IN (SELECT id FROM invoices WHERE status<>'Void') AND received_at>=? AND received_at<?`, a, b).v;
       const estimates = one(`SELECT COALESCE(SUM(proposal_total),0) v FROM estimates WHERE sent_at>=? AND sent_at<?`, a, b).v;
       const sent = one(`SELECT COUNT(*) n FROM estimates WHERE sent_at>=? AND sent_at<?`, a, b).n;
       const won = one(`SELECT COUNT(*) n FROM estimates WHERE sent_at>=? AND sent_at<? AND status='Approved'`, a, b).n;
-      out.push({ label: start.toLocaleString('en-US', { month: 'short' }), revenue, estimates, win_rate: sent ? Math.round(won / sent * 100) : null });
+      out.push({ label: start.toLocaleString('en-US', { month: 'short', timeZone: 'UTC' }), revenue, estimates, win_rate: sent ? Math.round(won / sent * 100) : null });
     }
     res.json({ months: out });
   });

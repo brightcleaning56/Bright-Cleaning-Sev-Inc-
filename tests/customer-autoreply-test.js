@@ -1,5 +1,7 @@
 /* Customer auto-reply: the gate, what is never answered automatically, and the send path. Uses fake AI and mailer. */
 const Database = require('better-sqlite3');
+// The rules below are tested at any hour; the business-hours gate is checked by automation-guard tests.
+process.env.AUTO_EMAIL_ANYTIME = '1';
 const { handle, decide, DAILY_CAP, PRICE_RE } = require('../customer-autoreply');
 const results = []; const assert = (c, m) => { if (!c) throw new Error(m); };
 async function check(name, fn) { try { const ev = await fn(); results.push({ name, status: 'PASS' }); console.log('PASS  ' + name + (ev ? ' — ' + ev : '')); } catch (e) { results.push({ name, status: 'FAIL' }); console.log('FAIL  ' + name + ' -> ' + e.message); } }

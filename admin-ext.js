@@ -215,6 +215,9 @@ module.exports = function mountAdminExt(app, ctx) {
     // Without a date, the payment is dated on the business day, not the UTC day: a payment taken in the evening must not land on tomorrow's report.
     const bizToday = require('./bizdate').today();
     const day = /^\d{4}-\d{2}-\d{2}$/.test(String(req.body.received_on || '')) && req.body.received_on <= bizToday ? req.body.received_on : bizToday;
+    // A payment dated in a closed period cannot reach the ledger, so refuse it here rather than leave the invoice paid and the books short.
+    let closedThrough = null; try { const c = db.prepare('SELECT MAX(closed_through) m FROM ledger_periods').get(); closedThrough = c && c.m; } catch { closedThrough = null; }
+    if (closedThrough && day <= closedThrough) return res.status(409).json({ error: `The books are closed through ${closedThrough}. Record this payment on a date after that.` });
     const nowIso = new Date().toISOString();
     // The balance update and the payment record are written together, so a crash cannot leave one without the other.
     db.transaction(() => {
@@ -407,8 +410,8 @@ module.exports = function mountAdminExt(app, ctx) {
     if (!isDay(from) || !isDay(to)) return res.status(400).json({ error: 'Enter a from and to date, like 2026-11-01.' });
     const bz = require('./bizdate');
     const [ws, we] = bz.window(from, to);
-    const rows = db.prepare(`SELECT t.employee_id, t.clock_in, t.minutes, t.approved_at, e.name, e.hourly_rate, e.payroll_id FROM time_entries t JOIN employees e ON e.id=t.employee_id WHERE t.clock_out IS NOT NULL AND t.clock_in >= ? AND t.clock_in < ?`).all(ws, we);
-    const shifts = rows.map(r => ({ employee_id: r.employee_id, name: r.name, payroll_id: r.payroll_id, rate: r.hourly_rate, day: bz.today(new Date(r.clock_in)), minutes: r.minutes, approved: !!r.approved_at }));
+    const rows = db.prepare(`SELECT t.employee_id, t.clock_in, t.minutes, t.approved_at, t.labor_rate, e.name, e.hourly_rate, e.payroll_id FROM time_entries t JOIN employees e ON e.id=t.employee_id WHERE t.clock_out IS NOT NULL AND t.clock_in >= ? AND t.clock_in < ?`).all(ws, we);
+    const shifts = rows.map(r => ({ employee_id: r.employee_id, name: r.name, payroll_id: r.payroll_id, rate: r.labor_rate != null ? r.labor_rate : r.hourly_rate, day: bz.today(new Date(r.clock_in)), minutes: r.minutes, approved: !!r.approved_at }));
     // Same overtime threshold as the ledger and the labor report (Accounting settings), not a fixed 40.
     const totals = require('./payrollsummary').totals(shifts, require('./labor').thresholdHours(db));
     sendCsv(res, `payroll-totals-${from}-to-${to}.csv`, ['Company Code', 'File #', 'Employee', 'Regular Hours', 'Overtime Hours', 'Hourly Rate', 'Gross Pay (before taxes)', 'Unapproved Shifts (not paid)', 'Check'],

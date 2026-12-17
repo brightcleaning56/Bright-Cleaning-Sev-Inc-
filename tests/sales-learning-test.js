@@ -64,7 +64,7 @@ const src = fs.readFileSync(path.join(ROOT, 'sales-learning.js'), 'utf8');
 assert.ok(!/\b(INSERT|UPDATE|DELETE|REPLACE|ALTER|DROP)\b/.test(src), 'no SQL writes');
 assert.ok(!/sendMail|mailer|sendSms|twilio|dial|anthropic/i.test(src), 'no sending and no AI calls');
 const server = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
-assert.ok(server.includes("(pricing\\/review|sales\\/learning)"), 'role rule covers the route');
+assert.ok(server.includes("(pricing\\/review|sales\\/learning|sales\\/learning-report)"), 'role rule covers the route');
 console.log('PASS  read-only, no sending, no AI calls, owner and manager only');
 
 console.log('\nall sales learning checks passed (sample size ' + MIN_SAMPLE + ')');
