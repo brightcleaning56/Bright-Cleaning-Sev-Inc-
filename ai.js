@@ -127,6 +127,7 @@ ${facts.join('\n')}
 
 Return ONLY JSON with keys:
 "summary" (2 sentences), "category" (one of construction, multifamily, janitorial, windows, power_washing, parking, unit_turnover, other),
+"industry" (one of post_construction, multifamily, property_management, real_estate, single_family, residential, construction, commercial, unknown). Work it out from the lead details, the earlier notes, emails and calls above, not only the form. real_estate = a real estate agent, brokerage, investor or home seller/buyer business. property_management = a company that manages buildings or units for owners. construction = a general contractor, builder or developer. Say unknown when it is not clear; do not guess.
 "priority" (High/Normal/Low with bid deadlines or large projects High), "missing" (array of short items still needed before pricing, e.g. drawings, square footage, site visit),
 "next_step" (one sentence for the Bright Clean team), "reply_subject", "reply_body" (a short, friendly email from Bright Cleaning Sev Inc. that follows the lead source above, asks only for the missing items, and promises follow-up. No prices. Use the earlier contact above: do not repeat what we already said or asked, and answer any question they have not had answered yet.)` }], COMPANY, 1500);
     // The model occasionally returns prose instead of JSON; one retry resolves almost all of these.
@@ -135,7 +136,7 @@ Return ONLY JSON with keys:
       if (!/not in the expected format/.test(e.message)) throw e;
       ai = parseJSON(await ask());
     }
-    const out = { summary: clean(ai.summary, 600), category: clean(ai.category, 40), priority: clean(ai.priority, 10), missing: (Array.isArray(ai.missing) ? ai.missing : []).slice(0, 10).map(x => clean(x, 160)),
+    const out = { summary: clean(ai.summary, 600), category: clean(ai.category, 40), industry: clean(ai.industry, 40), priority: clean(ai.priority, 10), missing: (Array.isArray(ai.missing) ? ai.missing : []).slice(0, 10).map(x => clean(x, 160)),
       next_step: clean(ai.next_step, 300), reply_subject: clean(ai.reply_subject, 160), reply_body: clean(ai.reply_body, 4000), model: model(), at: now() };
     db.prepare('UPDATE leads SET ai=? WHERE id=?').run(JSON.stringify(out), id);
     logRun('ai_lead_triage', id, 'ok', out.summary);

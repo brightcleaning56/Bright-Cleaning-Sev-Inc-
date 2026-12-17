@@ -6,9 +6,9 @@ const { COMPANY_NAME } = require('./company');
 
 const JOB_INBOX = /^(careers?|jobs?|job-?apply|hr|human-?resources|hiring|recruit\w*|employment|apply|applications?)$/i;
 const ROLE_INBOX = /^(info|hello|contact|admin|office|billing|accounts?|accounting|sales|support|webmaster|no-?reply|donotreply|marketing|estimating|bids?|bidding|general|mail|team|service|services|reception|inquiries|inquiry)$/i;
-const SEGMENTS = ['post_construction', 'multifamily', 'single_family', 'residential', 'construction', 'commercial', 'unknown'];
+const SEGMENTS = ['post_construction', 'multifamily', 'property_management', 'real_estate', 'single_family', 'residential', 'construction', 'commercial', 'unknown'];
 const SEGMENT_LABEL = {
-  post_construction: 'Post-construction cleaning', multifamily: 'Multifamily', single_family: 'Single-family',
+  post_construction: 'Post-construction cleaning', multifamily: 'Multifamily', property_management: 'Property management', real_estate: 'Real estate (agent, brokerage, investor)', single_family: 'Single-family',
   residential: 'Residential', construction: 'Construction (new build, general contractor)', commercial: 'Commercial', unknown: 'Not clear yet'
 };
 const INTENT_LABEL = { bidder_list: 'Asks to be added to a bidder / vendor list', bid_request: 'Asks for a bid, quote or walkthrough', inquiry: 'General inquiry or introduction', job_application: 'Job application (not a sales lead)' };
@@ -16,7 +16,10 @@ const COMPANY = { name: 'Bright Cleaning Sev Inc.', phone: '+1 (515) 303-3024', 
 
 const SEGMENT_RULES = [
   ['post_construction', /post[\s-]?construction|construction clean|final clean|rough[\s-]?in clean|rough clean|punch[\s-]?list|touch[\s-]?up clean|make[\s-]?ready|turnover clean|builder clean/i],
-  ['multifamily', /multi[\s-]?family|apartment|property manag|unit turn|\bunits?\b|condo|senior living|affordable housing|\bhoa\b/i],
+  // Property management and real estate come before multifamily and commercial, so "office" or "units" in a realtor's or manager's text does not decide it.
+  ['property_management', /property manag|property mgmt|management company|leasing office|manages? (the |their |our )?(buildings?|properties|units)/i],
+  ['real_estate', /real estate|realtor|realty|brokerage|\bbroker\b|listing agent|home inspect|mortgage|home seller|home buyer|investor/i],
+  ['multifamily', /multi[\s-]?family|apartment|unit turn|\bunits?\b|condo|senior living|affordable housing|\bhoa\b/i],
   ['single_family', /single[\s-]?family|\bhouse\b|homeowner|home owner|townhome|single[\s-]?home/i],
   ['residential', /residential|\bhome clean|house clean|maid/i],
   ['construction', /general contractor|\bGC\b|construction|builder|contractor|subcontract|developer|development/i],
@@ -31,7 +34,19 @@ function text(l) {
   return [l.company, l.project_name, l.project_type, l.service, l.details, l.intake, l.contact_name].filter(Boolean).join(' \n ');
 }
 
+// The AI triage reads the lead's form, notes, emails and call summaries and records an industry. When it has one, that wins.
+// Otherwise the words in the lead's own fields decide, as before.
+function aiIndustry(l) {
+  try {
+    const a = JSON.parse(l.ai || 'null');
+    if (a && !a.error && SEGMENTS.includes(a.industry) && a.industry !== 'unknown') return a.industry;
+  } catch { /* no usable AI reading */ }
+  return null;
+}
+
 function segmentOf(l) {
+  const fromAi = aiIndustry(l);
+  if (fromAi) return fromAi;
   const t = text(l);
   for (const [seg, re] of SEGMENT_RULES) if (re.test(t)) return seg;
   return 'unknown';
@@ -100,7 +115,7 @@ function draftFor(l, seg, intent, stage = 'intro') {
       body: `${hi}\n\n${intro} We do post-construction cleaning for general contractors and developers. ${HOW_WE_WORK} ${PRICING_LINE}\n\nDo you have projects that need rough, final, touch-up or make-ready cleaning? Please send the project name, address, phases needed and the target dates, and we will schedule a walkthrough and send a proposal. We can also send our insurance and licensing on request.${sign}`
     };
   }
-  const area = { multifamily: 'apartment and multifamily properties, including common areas and unit turnovers', single_family: 'single-family homes, including move-in, move-out and recurring cleaning', residential: 'residential cleaning', construction: 'construction cleanup', commercial: 'commercial cleaning' }[seg] || 'single-family homes, multifamily properties and commercial buildings';
+  const area = { multifamily: 'apartment and multifamily properties, including common areas and unit turnovers', property_management: 'apartment and multifamily properties, including common areas and unit turnovers', real_estate: 'single-family homes, including move-in, move-out and recurring cleaning',single_family: 'single-family homes, including move-in, move-out and recurring cleaning', residential: 'residential cleaning', construction: 'construction cleanup', commercial: 'commercial cleaning' }[seg] || 'single-family homes, multifamily properties and commercial buildings';
   const ask = intent === 'bid_request'
     ? 'Thanks for the request. To put together a price we need: the project name and address, the scope (for example the number of units or square footage), the cleaning frequency or phases, and the bid due date. We can also set up a walkthrough.'
     : 'We would like to learn about your project and what you need cleaned. Would a short call or a walkthrough work for you?';

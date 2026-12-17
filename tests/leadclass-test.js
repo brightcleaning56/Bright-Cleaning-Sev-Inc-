@@ -33,6 +33,24 @@ check('Segment: each type is recognised', () => {
   return `${cases.length} segment cases`;
 });
 
+check('Segment: property managers and real estate are told apart from multifamily and commercial', () => {
+  assert(C.segmentOf({ details: 'We are a property management company managing 300 units' }) === 'property_management', 'property manager: ' + C.segmentOf({ details: 'We are a property management company managing 300 units' }));
+  assert(C.segmentOf({ details: 'Realtor needs move-out cleans on our listed homes' }) === 'real_estate', 'realtor');
+  assert(C.segmentOf({ company: 'Iowa Realty Group', details: 'Office, 2 floors' }) === 'real_estate', 'real estate office is not commercial');
+  return 'property management and real estate recognised before multifamily and commercial';
+});
+
+check('Segment: the AI industry from the notes, emails and calls wins over the form words', () => {
+  const withAi = (industry) => ({ details: 'Office cleaning weekly', ai: JSON.stringify({ summary: 's', industry }) });
+  assert(C.segmentOf(withAi('real_estate')) === 'real_estate', 'AI real estate wins');
+  assert(C.segmentOf(withAi('property_management')) === 'property_management', 'AI property management wins');
+  assert(C.segmentOf(withAi('unknown')) === 'commercial', 'AI unknown falls back to the form words');
+  assert(C.segmentOf({ details: 'Office cleaning weekly', ai: JSON.stringify({ error: 'held', industry: 'real_estate' }) }) === 'commercial', 'a held reading is not trusted');
+  assert(C.segmentOf({ details: 'Office cleaning weekly', ai: JSON.stringify({ industry: 'made_up' }) }) === 'commercial', 'an unknown industry name is ignored');
+  assert(C.segmentOf({ details: 'Office cleaning weekly', ai: 'not json' }) === 'commercial', 'bad JSON is ignored');
+  return 'AI industry used only when it is a real, non-held value';
+});
+
 check('Intent: a bidder-list request is told apart from a bid request and a general inquiry', () => {
   assert(C.intentOf({ details: 'Please add us to your bidder list for post-construction cleaning' }) === 'bidder_list', 'bidder list');
   assert(C.intentOf({ details: 'Vendor registration form for subcontractors?' }) === 'bidder_list', 'vendor registration');
