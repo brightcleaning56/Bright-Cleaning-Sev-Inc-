@@ -18,7 +18,7 @@ ins.run('a1', 'a@x.com', 'A', 'Proposal', 'Hi A', day(0), day(0));
 ins.run('a2', 'a@x.com', 'A', 'Following up', 'Checking in', day(5), day(5));
 // Customer B: one email, replied on day 2.
 ins.run('b1', 'b@y.com', 'B', 'Quote', 'Hi B', day(0), day(0));
-db.prepare('INSERT INTO inbox_messages(graph_id,from_addr,subject,preview,received_at,created_at) VALUES(?,?,?,?,?,?)').run('ib1', 'b@y.com', 'Re: Quote', 'Yes', day(2), day(2));
+db.prepare('INSERT INTO mail_index(graph_id,from_addr,received_at) VALUES(?,?,?)').run('ib1', 'b@y.com', day(2));
 
 const before = db.prepare('SELECT COUNT(*) n FROM sent_messages').get().n;
 const out = call();

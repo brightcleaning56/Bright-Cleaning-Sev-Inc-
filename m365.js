@@ -10,7 +10,9 @@ module.exports = function mountM365(app, ctx) {
     CREATE INDEX IF NOT EXISTS inbox_from ON inbox_messages(from_addr); CREATE INDEX IF NOT EXISTS inbox_recv ON inbox_messages(received_at);
     CREATE TABLE IF NOT EXISTS sent_messages(id INTEGER PRIMARY KEY AUTOINCREMENT, graph_id TEXT UNIQUE NOT NULL, to_addr TEXT, to_name TEXT, subject TEXT, preview TEXT,
       sent_at TEXT, conversation_id TEXT, lead_id INTEGER, customer_id INTEGER, created_at TEXT NOT NULL);
-    CREATE INDEX IF NOT EXISTS sent_to ON sent_messages(to_addr); CREATE INDEX IF NOT EXISTS sent_at ON sent_messages(sent_at);`);
+    CREATE INDEX IF NOT EXISTS sent_to ON sent_messages(to_addr); CREATE INDEX IF NOT EXISTS sent_at ON sent_messages(sent_at);
+    CREATE TABLE IF NOT EXISTS mail_index(graph_id TEXT PRIMARY KEY, from_addr TEXT, received_at TEXT);
+    CREATE INDEX IF NOT EXISTS mail_index_from ON mail_index(from_addr);`);
   const cfg = () => ({ id: process.env.MS365_CLIENT_ID || '', secret: process.env.MS365_CLIENT_SECRET || '', tenant: process.env.MS365_TENANT_ID || 'organizations',
     login: (process.env.MS365_LOGIN_BASE || 'https://login.microsoftonline.com').replace(/\/$/, ''), graph: (process.env.MS365_GRAPH_BASE || 'https://graph.microsoft.com').replace(/\/$/, '') });
   const configured = () => !!(cfg().id && cfg().secret);
@@ -64,6 +66,23 @@ module.exports = function mountM365(app, ctx) {
     }
     setS('m365_sent_since', last);
   }
+  // Who wrote in, and when, over the last 180 days. Read-only and only recorded: unlike the inbox copy it triggers no replies, drafts, audit entries or work items.
+  // Used only to count replies in the follow-up summary. Up to 30 pages a run; each run continues where the last one stopped.
+  async function syncIndex() {
+    const since = getS('m365_index_since') || new Date(Date.now() - 180 * 864e5).toISOString();
+    let path = `/v1.0/me/mailFolders/inbox/messages?$top=100&$orderby=receivedDateTime asc&$select=id,from,receivedDateTime&$filter=receivedDateTime ge ${since}`;
+    let last = since, pages = 0;
+    while (path && pages < 30) {
+      const j = await graph(path); pages++;
+      for (const m of j.value || []) {
+        const addr = String(((m.from && m.from.emailAddress) || {}).address || '').toLowerCase().slice(0, 254);
+        db.prepare('INSERT OR IGNORE INTO mail_index(graph_id,from_addr,received_at) VALUES(?,?,?)').run(String(m.id).slice(0, 300), addr, m.receivedDateTime);
+        if (m.receivedDateTime > last) last = m.receivedDateTime;
+      }
+      path = j['@odata.nextLink'] ? j['@odata.nextLink'].replace(cfg().graph, '') : null;
+    }
+    setS('m365_index_since', last);
+  }
   let syncing = false;
   let replyChain = Promise.resolve(); // automatic customer replies run one after another
   let draftChain = Promise.resolve(); // reply drafts for the owner also run one at a time
@@ -95,6 +114,7 @@ module.exports = function mountM365(app, ctx) {
       }
       setS('m365_last_received', last); setS('m365_last_sync', now()); setS('m365_last_error', '');
       try { await syncSent(); } catch (e) { console.error('sent mail sync failed', e.message); }
+      try { await syncIndex(); } catch (e) { console.error('mail index sync failed', e.message); }
       return { added };
     } catch (e) { setS('m365_last_error', String(e.message).slice(0, 300)); if (ctx.monitoring && ctx.monitoring.recordError) ctx.monitoring.recordError('m365', { message: e.message }); return { error: e.message }; }
     finally { syncing = false; }
@@ -137,7 +157,7 @@ module.exports = function mountM365(app, ctx) {
     const rows = db.prepare('SELECT to_addr, subject, preview, sent_at FROM sent_messages ORDER BY sent_at ASC').all();
     const byTo = new Map();
     for (const r of rows) { if (!byTo.has(r.to_addr)) byTo.set(r.to_addr, []); byTo.get(r.to_addr).push(r); }
-    const replyStmt = db.prepare('SELECT received_at FROM inbox_messages WHERE lower(from_addr)=? ORDER BY received_at ASC');
+    const replyStmt = db.prepare('SELECT received_at FROM mail_index WHERE from_addr=? ORDER BY received_at ASC');
     let followedUp = 0, replied = 0; const gaps = [], examples = [];
     for (const [addr, list] of byTo) {
       const first = list[0].sent_at;
@@ -150,8 +170,8 @@ module.exports = function mountM365(app, ctx) {
     const sorted = [...gaps].sort((a, b) => a - b), median = sorted.length ? sorted[Math.floor(sorted.length / 2)] : null;
     res.json({ messages_sent: rows.length, people_written_to: byTo.size, people_written_to_more_than_once: followedUp, people_who_replied: replied, median_days_between_messages: median, gap_days: gaps, examples,
       last_sent_sync: getS('m365_sent_since'),
-      // Replies are only looked for in inbox mail copied so far; this is the oldest inbox message the count can see.
-      replies_counted_from_inbox_since: (db.prepare('SELECT MIN(received_at) m FROM inbox_messages').get() || {}).m || null });
+      // Replies are counted from the sender index, which covers mail back to this date (it fills in a few pages per sync run).
+      replies_counted_from: (db.prepare('SELECT MIN(received_at) m FROM mail_index').get() || {}).m || null });
   });
   app.get('/api/admin/inbox', auth, (req, res) => {
     const w = [], a = []; for (const k of ['lead_id', 'customer_id']) if (req.query[k]) { w.push(`${k}=?`); a.push(Number(req.query[k])); }
