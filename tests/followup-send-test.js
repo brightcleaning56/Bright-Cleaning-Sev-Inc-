@@ -79,5 +79,17 @@ const one = id => db.prepare('SELECT * FROM leads WHERE id=?').get(id);
   assert.strictEqual(sent.length, afterFirst, 'a second run the same day sends nothing more');
   console.log('PASS  the daily cap holds across runs');
 
+  // 8. They wrote to us after our last email: a person answers; nothing is sent. An older reply does not hold it.
+  db.exec('CREATE TABLE IF NOT EXISTS inbox_messages(id INTEGER PRIMARY KEY, from_addr TEXT, subject TEXT, preview TEXT, received_at TEXT, created_at TEXT)');
+  addLead(8); sentEmail('pat8@jonesco.com', daysAgo(5));
+  db.prepare("INSERT INTO inbox_messages(from_addr,subject,preview,received_at,created_at) VALUES('pat8@jonesco.com','Re: intro','Yes, call me Thursday.',?,?)").run(daysAgo(1), daysAgo(1));
+  const before8 = sent.length, r8 = await lc.sendFollowUp(db, mailer, one(8), touch);
+  assert.strictEqual(r8.sent, false, 'held after they wrote'); assert.match(r8.reason, /wrote to us after/);
+  assert.strictEqual(sent.length, before8, 'nothing sent');
+  addLead(9); sentEmail('pat9@jonesco.com', daysAgo(5));
+  db.prepare("INSERT INTO inbox_messages(from_addr,subject,preview,received_at,created_at) VALUES('pat9@jonesco.com','Re: intro','Thanks, not right now.',?,?)").run(daysAgo(9), daysAgo(9));
+  assert.strictEqual((await lc.sendFollowUp(db, mailer, one(9), touch)).sent, true, 'an older reply does not hold the follow-up');
+  console.log('PASS  a lead who wrote after our last email is left for a person; an older reply does not hold it');
+
   console.log('\nall follow-up checks passed');
 })().catch(e => { console.error('FAIL', e.message); process.exit(1); });

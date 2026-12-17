@@ -103,10 +103,20 @@ Never invent prices, rates, availability, insurance, licenses, certifications or
     const l = db.prepare('SELECT * FROM leads WHERE id=?').get(id);
     if (!l) throw new Error('Lead not found.');
     const src = leadSource(l);
+    // Read first: the notes, earlier calls and earlier emails for this lead. A stop request, or a record that cannot be read,
+    // means no reply is written at all, so nothing can be sent from this reading. A person reviews the lead instead.
+    const ctx = require('./contact-context').readContext(db, { email: l.email, phone: l.phone, leadId: l.id });
+    if (!ctx.ok || ctx.stop) {
+      const held = { summary: 'Held before any reply was written: ' + (ctx.reason || ctx.stop), category: '', priority: '', missing: [], next_step: 'A person reviews this lead before anyone contacts them.', reply_subject: '', reply_body: '', error: 'held', model: model(), at: now() };
+      db.prepare('UPDATE leads SET ai=? WHERE id=?').run(JSON.stringify(held), id);
+      logRun('ai_lead_triage', id, 'held', held.summary);
+      return held;
+    }
     const facts = ['kind', 'contact_name', 'company', 'email', 'phone', 'project_name', 'project_type', 'service', 'address', 'square_footage', 'bid_due_date', 'start_date', 'frequency', 'status', 'notes', 'details']
       .filter(k => l[k]).map(k => `${k}: ${String(l[k]).slice(0, 3000)}`);
     let files = []; try { files = (JSON.parse(l.files || '[]') || []).map(f => f.name).filter(Boolean); } catch { files = []; }
     if (files.length) facts.push(`files attached: ${files.slice(0, 10).join(', ')}`);
+    if (ctx.briefing) facts.push('Read first, earlier contact with this person:\n' + ctx.briefing);
     const ask = () => call([{ role: 'user', content: `Where this lead came from: ${src.label}.
 What that means for the reply: ${src.how}
 
@@ -116,7 +126,7 @@ ${facts.join('\n')}
 Return ONLY JSON with keys:
 "summary" (2 sentences), "category" (one of construction, multifamily, janitorial, windows, power_washing, parking, unit_turnover, other),
 "priority" (High/Normal/Low with bid deadlines or large projects High), "missing" (array of short items still needed before pricing, e.g. drawings, square footage, site visit),
-"next_step" (one sentence for the Bright Clean team), "reply_subject", "reply_body" (a short, friendly email from Bright Cleaning Sev Inc. that follows the lead source above, asks only for the missing items, and promises follow-up. No prices.)` }], COMPANY, 1500);
+"next_step" (one sentence for the Bright Clean team), "reply_subject", "reply_body" (a short, friendly email from Bright Cleaning Sev Inc. that follows the lead source above, asks only for the missing items, and promises follow-up. No prices. Use the earlier contact above: do not repeat what we already said or asked, and answer any question they have not had answered yet.)` }], COMPANY, 1500);
     // The model occasionally returns prose instead of JSON; one retry resolves almost all of these.
     let ai;
     try { ai = parseJSON(await ask()); } catch (e) {

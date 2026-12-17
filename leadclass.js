@@ -232,6 +232,9 @@ async function sendFollowUp(db, mailer, l, touch) {
   if (!autoIntroAllowed(l)) return { sent: false, reason: 'not an eligible source' };
   const sentCount = db.prepare("SELECT COUNT(*) n FROM email_log WHERE lower(to_addr)=lower(?) AND status='sent'").get(l.email).n;
   if (sentCount === 0) return { sent: false, reason: 'no earlier email to follow up on' };
+  // Read first: the notes and earlier emails. A stop request or an unreadable record holds it; so does a message from them since our last email.
+  const cx = require('./contact-context').readContext(db, { email: l.email, leadId: l.id });
+  if (!cx.ok || cx.stop) return { sent: false, reason: 'held: ' + (cx.reason || cx.stop) };
   // Where the deal stands before anything is written: a reply, an open proposal, or a decision holds the email for a person.
   const ds = require('./deal-state').dealState(db, l.id);
   if (ds && ds.holds.length) return { sent: false, reason: ds.holds[0].reason };
@@ -239,6 +242,8 @@ async function sendFollowUp(db, mailer, l, touch) {
   if (followUps >= FOLLOWUP_MAX_PER_LEAD) return { sent: false, reason: 'third follow-up reached; a person follows up' };
   const last = db.prepare("SELECT MAX(created_at) t FROM email_log WHERE lower(to_addr)=lower(?) AND status='sent'").get(l.email).t;
   if (last && Date.now() - new Date(last).getTime() < FOLLOWUP_MIN_GAP_HOURS * 36e5) return { sent: false, reason: 'emailed too recently' };
+  const wroteSince = cx.thread.find(t => t.dir === 'from them' && last && new Date(t.at).getTime() >= new Date(last).getTime());
+  if (wroteSince) return { sent: false, reason: 'they wrote to us after our last email; a person replies' };
   const draft = followUpDraft(l);
   if (!introIsSafe(draft)) return { sent: false, reason: 'price guard' };
   const guard = require('./automation-guard').check(db, { address: l.email });

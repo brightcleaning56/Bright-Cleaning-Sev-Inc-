@@ -53,6 +53,9 @@ module.exports = function mountReplyDrafts(app, ctx) {
       if (!l || !l.email || ['Won', 'Lost', 'Archived'].includes(l.status)) continue;
       const replied = db.prepare('SELECT 1 FROM inbox_messages WHERE lower(from_addr)=lower(?) AND received_at>=?').get(l.email, s.sent_at);
       if (replied) continue;
+      // Read first: the notes and earlier emails. A stop request, or a record that cannot be read, means no draft is written.
+      const cx = require('./contact-context').readContext(db, { email: l.email, leadId: l.id });
+      if (!cx.ok || cx.stop) continue;
       const gid = 'lead-followup:' + l.id + ':' + s.sent_at;
       if (db.prepare('SELECT 1 FROM reply_drafts WHERE graph_id=?').get(gid)) continue;
       const first = String(l.contact_name || '').trim().split(/\s+/)[0] || 'there';

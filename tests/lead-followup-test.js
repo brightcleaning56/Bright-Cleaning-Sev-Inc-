@@ -8,7 +8,7 @@ function setup() {
   const db = new Database(':memory:');
   db.exec(`CREATE TABLE audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT, action TEXT, entity TEXT, entity_id INTEGER, details TEXT, created_at TEXT);
     CREATE TABLE leads(id INTEGER PRIMARY KEY, contact_name TEXT, company TEXT, email TEXT, status TEXT);
-    CREATE TABLE inbox_messages(id INTEGER PRIMARY KEY AUTOINCREMENT, graph_id TEXT, from_addr TEXT, received_at TEXT);`);
+    CREATE TABLE inbox_messages(id INTEGER PRIMARY KEY AUTOINCREMENT, graph_id TEXT, from_addr TEXT, subject TEXT, preview TEXT, received_at TEXT);`);
   const mod = mountReplyDrafts({ get() {}, post() {} }, { db, auth: (q, s, n) => n(), logAction() {}, getMailer: () => null });
   return { db, mod };
 }

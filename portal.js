@@ -261,7 +261,7 @@ module.exports = function mountPortal(app, ctx) {
     if (m) {
       const from = process.env.FROM_EMAIL || process.env.SMTP_USER || 'info@brightclean.net';
       try { await m.sendMail({ from, to: process.env.NOTIFY_EMAIL || 'info@brightclean.net', subject: 'Client portal message: ' + subject, text: 'From: ' + sess.email + '\n\n' + body + '\n\nReply to this email to answer the customer.', replyTo: sess.email }); } catch (e) { console.error('portal message notice not sent', e.message); }
-      try { await m.sendMail({ from, to: sess.email, subject: 'We received your message', text: 'Thank you. We received your message and will reply soon.\n\nBright Cleaning Sev Inc. · +1 (515) 303-3024' }); } catch (e) { console.error('portal message ack not sent', e.message); }
+      try { await m.sendMail({ from, to: sess.email, subject: 'We received your message', automated: true, text: 'Thank you. We received your message and will reply soon.\n\nBright Cleaning Sev Inc. · +1 (515) 303-3024' }); } catch (e) { console.error('portal message ack not sent', e.message); }
     }
     res.status(201).json({ ok: true, id, message: 'Thank you. Your message was sent to the Bright Cleaning Sev Inc. team.' });
   });
@@ -463,7 +463,7 @@ module.exports = function mountPortal(app, ctx) {
     if (m) {
       const from = process.env.FROM_EMAIL || process.env.SMTP_USER || 'info@brightclean.net';
       try { await m.sendMail({ from, to: process.env.NOTIFY_EMAIL || 'info@brightclean.net', subject: 'New service request from the client portal', text: 'From: ' + sess.email + '\nService: ' + service + '\nAddress: ' + address + '\n\n' + details }); } catch (e) { console.error('portal request notice not sent', e.message); }
-      try { await m.sendMail({ from, to: sess.email, subject: 'We received your Bright Cleaning Sev Inc. request', text: 'Thank you for reaching out to Bright Cleaning Sev Inc. We received your request for ' + service + '. Our team will review the details and follow up with you.\n\nYou can also call +1 (515) 303-3024.\n\nBright Cleaning Sev Inc.' }); } catch (e) { console.error('portal request ack not sent', e.message); }
+      try { await m.sendMail({ from, to: sess.email, subject: 'We received your Bright Cleaning Sev Inc. request', automated: true, text: 'Thank you for reaching out to Bright Cleaning Sev Inc. We received your request for ' + service + '. Our team will review the details and follow up with you.\n\nYou can also call +1 (515) 303-3024.\n\nBright Cleaning Sev Inc.' }); } catch (e) { console.error('portal request ack not sent', e.message); }
     }
     res.status(201).json({ ok: true, id, message: 'Thank you. We received your request and will follow up with you soon.' });
   });

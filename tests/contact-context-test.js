@@ -107,6 +107,21 @@ check('the guarded mailer holds automated mail to a stop request, and passes the
   assert.strictEqual(log, 1, 'the hold is logged once');
 });
 
+// 10. Customer notes are read through the lead's customer link, or a customer with the same email; a stop note on the customer holds the call.
+check('customer notes are read through the lead link or the email, and a stop note holds', () => {
+  const db = schema();
+  db.exec('CREATE TABLE customers(id INTEGER PRIMARY KEY, name TEXT, email TEXT); ALTER TABLE leads ADD COLUMN customer_id INTEGER;');
+  db.prepare("INSERT INTO customers(id,name,email) VALUES (5,'Ridge','office@ridge.test')").run();
+  db.prepare("INSERT INTO customer_notes(customer_id,category,body,created_at) VALUES (5,'General','Gate code is 4471, keys at the front desk','2026-12-01')").run();
+  db.prepare("INSERT INTO leads(id,contact_name,phone,email,customer_id,created_at) VALUES (3,'Ann','+15155550333','ann@ridge.test',5,'2026-12-01')").run();
+  const byLead = ctx.readContext(db, { leadId: 3 });
+  assert.ok(byLead.notes.some(n => /Gate code/.test(n.text)), 'note found through the lead link');
+  const byEmail = ctx.readContext(db, { email: 'office@ridge.test' });
+  assert.ok(byEmail.notes.some(n => /Gate code/.test(n.text)), 'note found through the customer email');
+  db.prepare("INSERT INTO customer_notes(customer_id,category,body,created_at) VALUES (5,'General','Do not call the office after 4pm','2026-12-02')").run();
+  assert.strictEqual(ctx.checkBeforeContact(db, { email: 'office@ridge.test' }).ok, false, 'a stop note on the customer holds');
+});
+
 Promise.all(pending).then(() => {
   let failed = 0;
   for (const [status, name] of results) { if (status === 'FAIL') failed++; console.log(`${status} ${name}`); }

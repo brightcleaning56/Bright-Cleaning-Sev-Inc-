@@ -472,6 +472,28 @@ async function check(name, fn) { try { const ev = await fn(); results.push({ nam
     assert(unknown.status === 404, 'unknown call: ' + unknown.status);
     return 'delivered on the next turn only; blank and unknown refused';
   });
+  await check('Triage reads earlier contact first: earlier email reaches the AI; a stop request writes no reply at all', async () => {
+    const Database = require('better-sqlite3');
+    const udb = new Database(path.join(work, 'data', 'brightclean.db'));
+    const ts = new Date().toISOString();
+    const ins = udb.prepare('INSERT INTO inbox_messages(graph_id,from_addr,from_name,subject,preview,received_at,created_at) VALUES(?,?,?,?,?,?,?)');
+    ins.run('ctx-earlier-1', 'pat.build@ai.test', 'Pat Builder', 'Parking garage question', 'Our parking garage needs the level-3 sweep before Friday.', ts, ts);
+    const stopLead = await api('POST', '/api/admin/leads', { contact_name: 'Stop Lead', company: 'Stop Co', email: 'stop.lead@ai.test', phone: '515-555-0177', details: 'Office clean' }, T);
+    assert(stopLead.status === 201 || stopLead.status === 200, 'stop lead ' + stopLead.status);
+    ins.run('ctx-stop-1', 'stop.lead@ai.test', 'Stop Lead', 'Re: quote', 'Please do not email me again, unsubscribe me.', ts, ts);
+    const ids = Object.fromEntries((await api('GET', '/api/admin/leads', null, T)).data.leads.map(l => [l.email, l.id]));
+    const before = seen.length;
+    const triage = async id => { const r = await api('POST', `/api/admin/ai/leads/${id}/triage`, null, T); assert(r.status === 200, 'triage ' + r.status); };
+    await triage(ids['pat.build@ai.test']); await triage(ids['stop.lead@ai.test']);
+    const sinceCalls = seen.slice(before).map(x => JSON.stringify(x.body || ''));
+    const patPrompt = sinceCalls.find(s => s.includes('pat.build@ai.test'));
+    assert(patPrompt && patPrompt.includes('Parking garage') && patPrompt.includes('EARLIER EMAILS'), 'earlier email did not reach the triage prompt');
+    assert(!sinceCalls.some(s => s.includes('stop.lead@ai.test')), 'the AI was called for a lead who asked us to stop');
+    const stopAi = JSON.parse(udb.prepare('SELECT ai FROM leads WHERE id=?').get(ids['stop.lead@ai.test']).ai || '{}');
+    assert(stopAi.error === 'held' && stopAi.reply_body === '' && stopAi.reply_subject === '', 'held reading must carry no reply: ' + JSON.stringify(stopAi));
+    udb.close();
+    return 'earlier email in the prompt; stop request held with no reply written';
+  });
   child.kill(); fake.close();
   fs.writeFileSync(path.join(__dirname, 'ai-results.json'), JSON.stringify({ run_at: new Date().toISOString(), results }, null, 2));
   console.log(`${results.filter(r => r.status === 'PASS').length}/${results.length} passed`); process.exit(results.every(r => r.status === 'PASS') ? 0 : 1);

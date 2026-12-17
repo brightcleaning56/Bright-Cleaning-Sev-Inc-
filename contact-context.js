@@ -15,17 +15,13 @@ function hasTable(db, name) {
 // Reads everything known about one person. Returns { ok: true, ... } or { ok: false, reason } when a read failed.
 function readContext(db, { email = '', phone = '', customerId = null, leadId = null } = {}) {
   let addr = String(email || '').trim().toLowerCase();
+  let cid = customerId || null;
   const dn = digitsOf(phone);
   const out = { ok: true, notes: [], thread: [], calls: [], stop: null, briefing: '' };
   const step = (what, fn) => {
     try { return fn(); } catch (e) { throw Object.assign(new Error(`could not read ${what}: ${e.message}`), { contextRead: true }); }
   };
   try {
-    // Notes on the customer, and on the lead (lead details, follow-up note, and the lead's record).
-    if (customerId && hasTable(db, 'customer_notes')) {
-      step('customer notes', () => db.prepare('SELECT body, created_at FROM customer_notes WHERE customer_id=? ORDER BY id DESC LIMIT 30').all(customerId))
-        .forEach(n => out.notes.push({ source: 'customer note', at: n.created_at, text: String(n.body || '') }));
-    }
     let lead = null;
     if (hasTable(db, 'leads')) {
       if (leadId) lead = step('lead', () => db.prepare('SELECT * FROM leads WHERE id=?').get(leadId));
@@ -34,9 +30,16 @@ function readContext(db, { email = '', phone = '', customerId = null, leadId = n
     }
     if (lead) {
       if (!addr && lead.email) addr = String(lead.email).trim().toLowerCase();
+      if (!cid && lead.customer_id) cid = lead.customer_id;
       if (lead.follow_up_note) out.notes.push({ source: 'lead follow-up note', at: lead.updated_at || lead.created_at, text: String(lead.follow_up_note) });
       if (lead.details) out.notes.push({ source: 'lead details', at: lead.created_at, text: String(lead.details).slice(0, 1500) });
       if (lead.status && /lost|archiv|do not/i.test(lead.status)) out.notes.push({ source: 'lead status', at: lead.updated_at || lead.created_at, text: 'Lead status: ' + lead.status });
+    }
+    // Notes on the customer: the linked customer, or a customer with this email.
+    if (!cid && addr && hasTable(db, 'customers')) { const c = step('customer', () => db.prepare('SELECT id FROM customers WHERE lower(email)=? ORDER BY id LIMIT 1').get(addr)); if (c) cid = c.id; }
+    if (cid && hasTable(db, 'customer_notes')) {
+      step('customer notes', () => db.prepare('SELECT body, created_at FROM customer_notes WHERE customer_id=? ORDER BY id DESC LIMIT 30').all(cid))
+        .forEach(n => out.notes.push({ source: 'customer note', at: n.created_at, text: String(n.body || '') }));
     }
     // Earlier emails, both directions, newest first.
     if (addr) {
