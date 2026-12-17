@@ -491,6 +491,12 @@ async function check(name, fn) { try { const ev = await fn(); results.push({ nam
     assert(!sinceCalls.some(s => s.includes('stop.lead@ai.test')), 'the AI was called for a lead who asked us to stop');
     const stopAi = JSON.parse(udb.prepare('SELECT ai FROM leads WHERE id=?').get(ids['stop.lead@ai.test']).ai || '{}');
     assert(stopAi.error === 'held' && stopAi.reply_body === '' && stopAi.reply_subject === '', 'held reading must carry no reply: ' + JSON.stringify(stopAi));
+    // A hold keeps the summary staff already had, so it is not erased; the old draft reply is not kept.
+    udb.prepare('UPDATE leads SET ai=? WHERE id=?').run(JSON.stringify({ summary: 'Office clean, two floors', category: 'Office', priority: 'Normal', next_step: 'Quote', reply_body: 'old draft', at: ts }), ids['stop.lead@ai.test']);
+    await triage(ids['stop.lead@ai.test']);
+    const kept = JSON.parse(udb.prepare('SELECT ai FROM leads WHERE id=?').get(ids['stop.lead@ai.test']).ai || '{}');
+    assert(kept.error === 'held' && kept.earlier_summary && kept.earlier_summary.summary === 'Office clean, two floors', 'a hold must keep the earlier summary: ' + JSON.stringify(kept));
+    assert(!JSON.stringify(kept).includes('old draft'), 'the earlier draft reply must not be kept');
     udb.close();
     return 'earlier email in the prompt; stop request held with no reply written';
   });

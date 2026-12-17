@@ -107,7 +107,9 @@ Never invent prices, rates, availability, insurance, licenses, certifications or
     // means no reply is written at all, so nothing can be sent from this reading. A person reviews the lead instead.
     const ctx = require('./contact-context').readContext(db, { email: l.email, phone: l.phone, leadId: l.id });
     if (!ctx.ok || ctx.stop) {
-      const held = { summary: 'Held before any reply was written: ' + (ctx.reason || ctx.stop), category: '', priority: '', missing: [], next_step: 'A person reviews this lead before anyone contacts them.', reply_subject: '', reply_body: '', error: 'held', model: model(), at: now() };
+      // Keep the earlier summary so the hold does not erase what staff already read. Its draft reply is not kept, so nothing can go out from it.
+      let earlier = null; try { const p = JSON.parse(l.ai || 'null'); if (p && p.summary && !p.error) earlier = { summary: p.summary, category: p.category || '', priority: p.priority || '', next_step: p.next_step || '', at: p.at || null }; } catch { earlier = null; }
+      const held = { summary: 'Held before any reply was written: ' + (ctx.reason || ctx.stop), category: '', priority: '', missing: [], next_step: 'A person reviews this lead before anyone contacts them.', reply_subject: '', reply_body: '', error: 'held', model: model(), at: now(), earlier_summary: earlier };
       db.prepare('UPDATE leads SET ai=? WHERE id=?').run(JSON.stringify(held), id);
       logRun('ai_lead_triage', id, 'held', held.summary);
       return held;
