@@ -640,6 +640,15 @@ module.exports = function mountCalls(app, ctx) {
     summary TEXT, started_at TEXT, ended_at TEXT, finalized INTEGER DEFAULT 0)`);
   try { if (!db.prepare('PRAGMA table_info(calls)').all().some(c => c.name === 'handling')) db.exec('ALTER TABLE calls ADD COLUMN handling TEXT'); } catch { /* */ }
   try { if (!db.prepare('PRAGMA table_info(ai_call_sessions)').all().some(c => c.name === 'greeting')) db.exec('ALTER TABLE ai_call_sessions ADD COLUMN greeting TEXT'); } catch { /* */ }
+  // One-time, safe to run on every start: automatic calls that were already placed before the queue fix stop counting as staff work.
+  // Kept: a callback the AI asked for (a callback task, or a callback on the AI session). Cleared: the system's own follow-up dates,
+  // and the callback request on leads that were already reached by an automatic call.
+  try {
+    const cleared = db.prepare("UPDATE leads SET callback_requested=0 WHERE callback_requested=1 AND id IN (SELECT lead_id FROM calls WHERE source='Automatic callback' AND outcome='Answered' AND lead_id IS NOT NULL)").run().changes;
+    const dates = db.prepare(`UPDATE calls SET follow_up_date=NULL WHERE source IN ('Automatic callback','Vendor outreach') AND follow_up_done=0 AND follow_up_date IS NOT NULL AND callback_issue_id IS NULL
+      AND NOT EXISTS (SELECT 1 FROM ai_call_sessions s WHERE s.call_sid=calls.provider_sid AND COALESCE(s.callback,'')<>'')`).run().changes;
+    if (cleared || dates) console.log('Automatic call follow-ups cleared:', JSON.stringify({ leads_cleared: cleared, follow_ups_cleared: dates }));
+  } catch (e) { console.error('automatic call cleanup failed:', e.message); }
   const aiKey = () => process.env.ANTHROPIC_API_KEY || '';
   const aiMode = () => { const m = getS('ai_receptionist_mode') || process.env.AI_RECEPTIONIST || 'off'; return ['off', 'no_answer', 'after_hours', 'always'].includes(m) ? m : 'off'; };
   const aiHours = () => { try { return JSON.parse(getS('ai_receptionist_hours') || '') } catch { return { days: [1, 2, 3, 4, 5], open: '08:00', close: '17:00' }; } };
