@@ -34,7 +34,10 @@ async function handle({ db, aiCall, mailer, msg, from = process.env.FROM_EMAIL |
   const sentToday = db.prepare("SELECT COUNT(*) n FROM audit_log WHERE action='sent automatic customer reply' AND created_at>=?").get(since).n;
   const reason = decide({ enabled, aiReady: typeof aiCall === 'function' && !!mailer, customer: !!msg.customer_id, from: msg.from_addr, subject: msg.subject, preview: msg.preview, repliedRecently, sentToday });
   if (reason) return { sent: false, reason };
-  const text = await aiCall([{ role: 'user', content: `Customer email.\nFrom: ${msg.from_name || 'customer'}\nSubject: ${msg.subject || ''}\nMessage:\n"""${String(msg.preview || '').slice(0, 1000)}"""\n\nWrite the reply.` }], SYSTEM, 300);
+  // Read the notes and earlier emails first. An unreadable record, or a request to stop, holds the reply.
+  const ctx = require('./contact-context').readContext(db, { email: msg.from_addr, customerId: msg.customer_id });
+  if (!ctx.ok || ctx.stop) return { sent: false, reason: 'held: ' + (ctx.reason || ctx.stop) };
+  const text = await aiCall([{ role: 'user', content: `Customer email.\nFrom: ${msg.from_name || 'customer'}\nSubject: ${msg.subject || ''}\nMessage:\n"""${String(msg.preview || '').slice(0, 1000)}"""\n\n${ctx.briefing}\n\nWrite the reply.` }], SYSTEM, 300);
   const body = String(text || '').trim();
   if (body.length < 20 || PRICE_RE.test(body)) return { sent: false, reason: 'draft was not safe to send' };
   const subject = /^re:/i.test(msg.subject || '') ? msg.subject : 'Re: ' + (msg.subject || 'your message');

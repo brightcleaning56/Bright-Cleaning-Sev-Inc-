@@ -5991,7 +5991,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
       Object.assign(process.env, { TWILIO_AUTH_TOKEN: 'tw-unit-token', TWILIO_ACCOUNT_SID: 'AC' + 'a'.repeat(32), TWILIO_NUMBER: '+15153033024', DISABLE_SCHEDULER: '1', PUBLIC_BASE_URL: 'https://brightclean.net' });
       delete process.env.OUTBOUND_CALLBACK_MAX_ATTEMPTS;
       udb.exec(`CREATE TABLE leads(id INTEGER PRIMARY KEY AUTOINCREMENT, phone TEXT, stage TEXT, status TEXT, callback_requested INTEGER NOT NULL DEFAULT 0, follow_up_date TEXT, last_callback_at TEXT, callback_calls INTEGER DEFAULT 0, created_at TEXT, updated_at TEXT);
-        CREATE TABLE calls(id INTEGER PRIMARY KEY AUTOINCREMENT, provider_sid TEXT, transcript TEXT, direction TEXT, created_at TEXT);
+        CREATE TABLE calls(id INTEGER PRIMARY KEY AUTOINCREMENT, provider_sid TEXT, transcript TEXT, direction TEXT, phone TEXT, outcome TEXT, summary TEXT, created_at TEXT);
         CREATE TABLE audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT, action TEXT, entity TEXT, entity_id INTEGER, details TEXT, created_at TEXT);`);
       const ins = udb.prepare("INSERT INTO leads(id, phone, stage, callback_requested, callback_calls, created_at) VALUES(?,?,'new',1,?,?)");
       ins.run(1, '5155550101', 0, new Date().toISOString()); ins.run(2, '5155550102', 3, new Date().toISOString()); ins.run(3, '5155550103', 2, new Date().toISOString());

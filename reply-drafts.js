@@ -27,9 +27,12 @@ module.exports = function mountReplyDrafts(app, ctx) {
     if (db.prepare('SELECT 1 FROM reply_drafts WHERE graph_id=?').get(graphId)) return { drafted: false, reason: 'already drafted' };
     const skip = decide({ enabled: true, aiReady: typeof aiCall === 'function', customer: true, from: msg.from_addr, subject: msg.subject, preview: msg.preview, repliedRecently: false, sentToday: 0 });
     if (skip) return { drafted: false, reason: skip };
+    // Read the notes and earlier emails first. An unreadable record, or a request to stop, holds the draft.
+    const ctx = require('./contact-context').readContext(db, { email: msg.from_addr, customerId: msg.customer_id, leadId: msg.lead_id });
+    if (!ctx.ok || ctx.stop) return { drafted: false, reason: 'held: ' + (ctx.reason || ctx.stop) };
     const style = styleExamples(db);
     const sys = style ? `${SYSTEM}\n\n${style}` : SYSTEM;
-    const text = await aiCall([{ role: 'user', content: `Customer email.\nFrom: ${msg.from_name || 'customer'}\nSubject: ${msg.subject || ''}\nMessage:\n"""${String(msg.preview || '').slice(0, 1000)}"""\n\nWrite the reply.` }], sys, 300);
+    const text = await aiCall([{ role: 'user', content: `Customer email.\nFrom: ${msg.from_name || 'customer'}\nSubject: ${msg.subject || ''}\nMessage:\n"""${String(msg.preview || '').slice(0, 1000)}"""\n\n${ctx.briefing}\n\nWrite the reply.` }], sys, 300);
     const body = String(text || '').trim();
     if (body.length < 20 || PRICE_RE.test(body)) return { drafted: false, reason: 'draft was not safe to show' };
     const subject = /^re:/i.test(msg.subject || '') ? msg.subject : 'Re: ' + (msg.subject || 'your message');

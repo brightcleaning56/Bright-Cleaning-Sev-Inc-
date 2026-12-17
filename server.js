@@ -54,6 +54,7 @@ if(process.env.POSTMARK_TOKEN){
   const nodemailer=require('nodemailer');
   mailer=nodemailer.createTransport({host:process.env.SMTP_HOST,port:Number(process.env.SMTP_PORT||587),secure:String(process.env.SMTP_SECURE)==='true',auth:{user:process.env.SMTP_USER,pass:process.env.SMTP_PASS}});
 }
+if(mailer)mailer=require('./contact-context').guardMailer(mailer,db);
 async function notify(subject,textBody,to,automated){
   if(!mailer||!to)return;
   try{await mailer.sendMail({from:process.env.FROM_EMAIL||process.env.SMTP_USER,to,subject,text:textBody,automated:!!automated})}

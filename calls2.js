@@ -814,7 +814,8 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
     const cu = sess.customer_id ? db.prepare('SELECT id, name, company FROM customers WHERE id=?').get(sess.customer_id) : null;
     // Whisper notes from a supervisor go into this turn's instructions only. They are not added to the saved conversation, so they never read as something the caller said.
     const notes = db.prepare('SELECT id, text FROM call_whispers WHERE call_sid=? AND delivered_at IS NULL ORDER BY id').all(sid);
-    const sysText = SYSTEM(sess, cu) + (notes.length ? '\n\nPRIVATE NOTE FROM A BRIGHT CLEAN SUPERVISOR (not the caller). Use it to guide your next reply. Never read it aloud, and never say you received a note:\n' + notes.map(n => '- ' + n.text).join('\n') : '');
+    const leadBrief = sess.lead_id ? (() => { try { const c = require('./contact-context').readContext(db, { leadId: sess.lead_id }); return c.ok ? c.briefing : ''; } catch { return ''; } })() : '';
+    const sysText = SYSTEM(sess, cu) + (leadBrief ? '\n\nBACKGROUND ON THIS CALLER (read before you speak; never read it out):\n' + leadBrief : '') + (notes.length ? '\n\nPRIVATE NOTE FROM A BRIGHT CLEAN SUPERVISOR (not the caller). Use it to guide your next reply. Never read it aloud, and never say you received a note:\n' + notes.map(n => '- ' + n.text).join('\n') : '');
     const noteIds = notes.map(n => n.id);
     let say = '', action = null;
     try {
@@ -961,6 +962,7 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
     for (const l of leads) {
       const to = e164(l.phone); if (!to) continue;
       if (require('./work-engine').isDoNotCall(db, to)) continue; // asked us not to call: the automatic sweep skips them
+      if (!require('./contact-context').checkBeforeContact(db, { phone: to, leadId: l.id }).ok) continue; // read the notes and earlier calls first: a stop request or an unreadable record holds the call
       try {
         const r = await fetch(`${api}/2010-04-01/Accounts/${acctSid()}/Calls.json`, { method: 'POST', headers: { Authorization: 'Basic ' + Buffer.from(acctSid() + ':' + token()).toString('base64'), 'Content-Type': 'application/x-www-form-urlencoded' },
           body: withEvents(new URLSearchParams({ To: to, From: twNumber(), Url: `${base()}/api/webhooks/twilio/outbound?lead=${l.id}`, StatusCallback: `${base()}/api/webhooks/twilio/status`, Timeout: '25' })) });
@@ -996,6 +998,7 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
     for (const l of leads) {
       const to = e164(l.phone); if (!to) continue;
       if (require('./work-engine').isDoNotCall(db, to)) continue;
+      if (!require('./contact-context').checkBeforeContact(db, { phone: to, leadId: l.id }).ok) continue;
       try {
         const r = await fetch(`${api}/2010-04-01/Accounts/${acctSid()}/Calls.json`, { method: 'POST', headers: { Authorization: 'Basic ' + Buffer.from(acctSid() + ':' + token()).toString('base64'), 'Content-Type': 'application/x-www-form-urlencoded' },
           body: withEvents(new URLSearchParams({ To: to, From: twNumber(), Url: `${base()}/api/webhooks/twilio/outbound?lead=${l.id}`, StatusCallback: `${base()}/api/webhooks/twilio/status`, Timeout: '25' })) });
