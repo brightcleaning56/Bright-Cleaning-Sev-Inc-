@@ -11,7 +11,9 @@ module.exports = function (app, { db, auth, logAction, clean }) {
   // Callbacks: a missed call stays in Missed / callbacks until someone marks its follow-up done.
   // Calls that are on the work queue are left alone: the queue owns their state.
   function ensureMissedCallbacks() {
+    // Automatic calls (callbacks and vendor outreach) are the system's own attempts: a missed one is not a callback for staff.
     db.prepare(`UPDATE calls SET follow_up_date=? WHERE outcome='Missed' AND follow_up_done=0 AND (follow_up_date IS NULL OR follow_up_date='')
+      AND COALESCE(source,'') NOT IN ('Automatic callback','Vendor outreach')
       AND id NOT IN (SELECT ref_id FROM work_items WHERE kind='call' AND ref_type='call' AND ref_id IS NOT NULL)`).run(bizdate.today());
   }
 
@@ -50,7 +52,12 @@ module.exports = function (app, { db, auth, logAction, clean }) {
       const later = !c.follow_up_done && !!c.follow_up_date && c.follow_up_date > bizdate.today();
       // A number marked do not call never comes back into the queue; its calls stay in history under Do not call.
       const dn = String(c.phone || '').replace(/\D/g, '').slice(-10);
+      // Automatic calls are the system's own attempts. They leave the queues once placed: only a callback the AI actually
+      // asked for (an open follow-up) comes back to staff. Everything else sits under Completed, as history.
+      const automatic = ['Automatic callback', 'Vendor outreach'].includes(c.source);
+      const openFollowUp = !c.follow_up_done && !!c.follow_up_date;
       if (dn && dnc.has(dn)) queue = 'Do not call';
+      else if (automatic && !openFollowUp) queue = 'Completed';
       else if (later) queue = 'Scheduled';
       else if (c.outcome === 'Missed' && !c.follow_up_done) queue = 'Missed / callbacks';
       else if (finished) queue = 'Completed';
@@ -60,7 +67,7 @@ module.exports = function (app, { db, auth, logAction, clean }) {
         const earlier = (priorByDigits.get(c.id) || 0) > 0 || (leadRow && leadRow.created_at && Date.parse(leadRow.created_at) < Date.parse(c.created_at) - DAY);
         queue = earlier ? 'Returning lead' : 'New lead';
       } else queue = 'Unknown caller';
-      const callbackOpen = !!(c.outcome === 'Missed' && !c.follow_up_done && !later && queue !== 'Do not call');
+      const callbackOpen = queue === 'Missed / callbacks';
       return { ...c, match, queue, callback_open: callbackOpen };
     });
   }

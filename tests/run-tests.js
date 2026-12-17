@@ -6007,6 +6007,46 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     return 'capped lead (3 calls) not called again; leads under the cap called; voicemail transcription and live text all kept on the call';
   });
 
+  await check('Calls', 'Automatic callback: a call that reaches the lead clears the callback request, so the sweep stops calling them', async () => {
+    const keys = ['TWILIO_AUTH_TOKEN', 'TWILIO_ACCOUNT_SID', 'TWILIO_NUMBER', 'DISABLE_SCHEDULER', 'PUBLIC_BASE_URL'];
+    const savedEnv = Object.fromEntries(keys.map(k => [k, process.env[k]]));
+    const realFetch = global.fetch, placed = [];
+    const udb = new Database(':memory:');
+    try {
+      Object.assign(process.env, { TWILIO_AUTH_TOKEN: 'tw-unit-token', TWILIO_ACCOUNT_SID: 'AC' + 'a'.repeat(32), TWILIO_NUMBER: '+15153033024', DISABLE_SCHEDULER: '1', PUBLIC_BASE_URL: 'https://brightclean.net' });
+      udb.exec(`CREATE TABLE leads(id INTEGER PRIMARY KEY AUTOINCREMENT, phone TEXT, stage TEXT, status TEXT, callback_requested INTEGER NOT NULL DEFAULT 0, follow_up_date TEXT, last_callback_at TEXT, callback_calls INTEGER DEFAULT 0, created_at TEXT, updated_at TEXT);
+        CREATE TABLE calls(id INTEGER PRIMARY KEY AUTOINCREMENT, provider_sid TEXT, transcript TEXT, direction TEXT, phone TEXT, contact_name TEXT, company TEXT, outcome TEXT, purpose TEXT, summary TEXT, follow_up_date TEXT, follow_up_done INTEGER DEFAULT 0, handling TEXT, source TEXT, lead_id INTEGER, customer_id INTEGER, created_by TEXT, created_at TEXT, duration_s INTEGER, live_status TEXT);
+        CREATE TABLE customers(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, company TEXT, phone TEXT, email TEXT);
+        CREATE TABLE audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT, action TEXT, entity TEXT, entity_id INTEGER, details TEXT, created_at TEXT);`);
+      const now = new Date().toISOString();
+      udb.prepare("INSERT INTO leads(id, phone, stage, callback_requested, callback_calls, created_at) VALUES(1,'5155550111','new',1,0,?)").run(now);
+      udb.prepare("INSERT INTO leads(id, phone, stage, callback_requested, callback_calls, created_at) VALUES(2,'5155550112','new',1,0,?)").run(now);
+      udb.prepare("INSERT INTO calls(provider_sid, direction, phone, outcome, purpose, source, lead_id, created_by, created_at) VALUES('CAdone1','Outbound','+15155550111','Dialing','Other','Automatic callback',1,'automation',?)").run(now);
+      udb.prepare("INSERT INTO calls(provider_sid, direction, phone, outcome, purpose, source, lead_id, created_by, created_at) VALUES('CAdone2','Outbound','+15155550112','Dialing','Other','Automatic callback',2,'automation',?)").run(now);
+      const routes = {}, app = { locals: {}, use() {}, patch: (p, ...f) => { routes['PATCH ' + p] = f[f.length - 1]; }, delete: (p, ...f) => { routes['DELETE ' + p] = f[f.length - 1]; }, get: (p, ...f) => { routes['GET ' + p] = f[f.length - 1]; }, post: (p, ...f) => { routes['POST ' + p] = f[f.length - 1]; }, put: (p, ...f) => { routes['PUT ' + p] = f[f.length - 1]; } };
+      require('../calls2')(app, { db: udb, auth: (q, s, n) => n(), logAction: () => {}, clean: (v, n) => String(v == null ? '' : v).slice(0, n || 10000) });
+      udb.prepare("INSERT INTO settings(key,value,updated_at) VALUES('outbound_callbacks', ?, ?)").run(JSON.stringify({ enabled: true, legal_review_confirmed: true, start_hour: 0, end_hour: 24, daily_limit: 50 }), now);
+      global.fetch = async (url, opts) => {
+        if (/\/Calls\.json$/.test(String(url))) { placed.push(new URLSearchParams(String(opts.body)).get('To')); return { ok: true, status: 201, text: async () => '', json: async () => ({}) }; }
+        return realFetch(url, opts);
+      };
+      const sign = (p, params) => require('crypto').createHmac('sha1', 'tw-unit-token').update('https://brightclean.net' + p + Object.keys(params).sort().map(k => k + params[k]).join('')).digest('base64');
+      const post = async (p, params) => { const res = { statusCode: 200, headersSent: false, on() { return this; }, status(c) { this.statusCode = c; return this; }, type() { return this; }, send() { return this; } }; await routes['POST ' + p]({ originalUrl: p, path: p, headers: { 'x-twilio-signature': sign(p, params) }, body: params }, res); return res; };
+      // Lead 1 answers: the callback request ends. Lead 2 does not answer (no-answer): the request stays for the next try.
+      await post('/api/webhooks/twilio/status', { CallSid: 'CAdone1', CallStatus: 'completed', Direction: 'outbound-api', From: '+15153033024', To: '+15155550111', CallDuration: '30' });
+      await post('/api/webhooks/twilio/status', { CallSid: 'CAdone2', CallStatus: 'no-answer', Direction: 'outbound-api', From: '+15153033024', To: '+15155550112', CallDuration: '0' });
+      await new Promise(r => setTimeout(r, 200));
+      const l1 = udb.prepare('SELECT callback_requested FROM leads WHERE id=1').get(), l2 = udb.prepare('SELECT callback_requested FROM leads WHERE id=2').get();
+      await app.locals.runOutboundSweep();
+      const chk = { answeredRequestCleared: l1.callback_requested === 0, noAnswerRequestKept: l2.callback_requested === 1, answeredLeadNotCalledAgain: !placed.includes('+15155550111'), noAnswerLeadStillCalled: placed.includes('+15155550112') };
+      const failed = Object.entries(chk).filter(([, v]) => !v).map(([k]) => k);
+      assert(!failed.length, 'failed: ' + failed.join(', ') + ' | placed ' + JSON.stringify(placed));
+    } finally {
+      global.fetch = realFetch; udb.close();
+      for (const k of keys) { if (savedEnv[k] === undefined) delete process.env[k]; else process.env[k] = savedEnv[k]; }
+    }
+    return 'an answered automatic callback clears the request and the lead is not called again; an unanswered one stays on the list';
+  });
   await check('Calls', 'Automatic callback opens an AI conversation only when the owner turns it on and the AI is ready; otherwise the recorded press-1 notice as before', async () => {
     const keys = ['TWILIO_AUTH_TOKEN', 'TWILIO_ACCOUNT_SID', 'TWILIO_NUMBER', 'DISABLE_SCHEDULER', 'PUBLIC_BASE_URL', 'ANTHROPIC_API_KEY'];
     const savedEnv = Object.fromEntries(keys.map(k => [k, process.env[k]]));

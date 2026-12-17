@@ -89,7 +89,10 @@ module.exports = function mountCalls(app, ctx) {
     const cu = matchCustomer(other), dur = Math.max(0, Math.trunc(Number(b.CallDuration) || 0));
     const cur = db.prepare('SELECT id FROM calls WHERE provider_sid=?').get(sid);
     if (cur) { db.prepare("UPDATE calls SET outcome=CASE WHEN outcome IN ('Missed','Voicemail','No answer','Busy') THEN outcome WHEN outcome IN ('Answered') AND source IN ('Click-to-call','Browser') THEN outcome WHEN source IN ('Click-to-call','Browser') AND outcome IN ('Dialing','Connecting') THEN ? WHEN source IN ('Click-to-call','Browser') AND ?='Missed' THEN 'Missed' WHEN source IN ('Click-to-call','Browser') THEN outcome ELSE ? END, duration_s=CASE WHEN source IN ('Click-to-call','Browser') AND duration_s IS NOT NULL THEN duration_s ELSE ? END WHERE id=?").run(outcome, outcome, outcome, dur, cur.id); if (inbound) db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run('phone system', 'captured', 'call', cur.id, `${outcome} from ${clean(other, 40)}`, now());
-      if (inbound && outcome === 'Missed') db.prepare("UPDATE calls SET summary=CASE WHEN summary IS NULL OR summary='' THEN ? ELSE summary END, follow_up_date=COALESCE(follow_up_date, ?) WHERE id=?").run('Missed call — call back.', today(), cur.id); }
+      if (inbound && outcome === 'Missed') db.prepare("UPDATE calls SET summary=CASE WHEN summary IS NULL OR summary='' THEN ? ELSE summary END, follow_up_date=COALESCE(follow_up_date, ?) WHERE id=?").run('Missed call — call back.', today(), cur.id);
+      // An automatic callback that reached the lead ends the callback request, so the sweep stops calling them.
+      const done = db.prepare("SELECT outcome, source, lead_id FROM calls WHERE id=?").get(cur.id);
+      if (done && done.outcome === 'Answered' && done.source === 'Automatic callback' && done.lead_id) db.prepare('UPDATE leads SET callback_requested=0 WHERE id=?').run(done.lead_id); }
     else {
       const id = db.prepare(`INSERT INTO calls(direction,phone,contact_name,company,customer_id,outcome,purpose,summary,follow_up_date,created_by,created_at,duration_s,provider_sid,source) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'Twilio')`)
         .run(inbound ? 'Inbound' : 'Outbound', clean(other, 40), cu ? clean(cu.name, 150) : clean(b.CallerName, 150), cu ? clean(cu.company, 200) : '', cu ? cu.id : null, outcome, 'Other',
@@ -860,7 +863,7 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
     const prev = String(c.transcript || '');
     db.prepare(`UPDATE calls SET handling='AI', lead_id=COALESCE(lead_id,?), customer_id=COALESCE(customer_id,?), contact_name=COALESCE(NULLIF(contact_name,''),?), company=COALESCE(NULLIF(company,''),?), purpose=CASE WHEN ? THEN 'Complaint' WHEN ? THEN 'New work' ELSE purpose END,
       summary=?, follow_up_date=CASE WHEN ? THEN COALESCE(follow_up_date,?) ELSE follow_up_date END, issue_id=COALESCE(issue_id,?), transcript=? WHERE id=?`)
-      .run(sess.lead_id, sess.customer_id, ld && ld.contact_name, ld && ld.company, sess.issue_id ? 1 : 0, sess.lead_id ? 1 : 0, summary.slice(0, 1000), sess.callback || sess.lead_id ? 1 : 0, today(), sess.issue_id, ((prev ? prev + '\n\n' : '') + '[AI receptionist conversation]\n' + lines.join('\n')).slice(0, 60000), c.id);
+      .run(sess.lead_id, sess.customer_id, ld && ld.contact_name, ld && ld.company, sess.issue_id ? 1 : 0, sess.lead_id ? 1 : 0, summary.slice(0, 1000), (sess.callback || (sess.lead_id && !['Automatic callback', 'Vendor outreach'].includes(c.source))) ? 1 : 0, today(), sess.issue_id, ((prev ? prev + '\n\n' : '') + '[AI receptionist conversation]\n' + lines.join('\n')).slice(0, 60000), c.id);
     if (!heard && !sess.transferred) db.prepare("UPDATE calls SET outcome='Missed' WHERE id=?").run(c.id);
     if (sess.callback) createCallbackTask(c.id, `AI receptionist: ${sess.callback}`);
     db.prepare("UPDATE ai_call_sessions SET finalized=1, status=CASE WHEN status='active' THEN 'completed' ELSE status END, summary=?, ended_at=? WHERE call_sid=?").run(summary.slice(0, 1000), now(), sid);
