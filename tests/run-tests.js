@@ -3122,6 +3122,26 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     return 'a $500 payment on a $150 balance is refused (400) with a message that says no customer credit is held; nothing is recorded';
   });
 
+  await check('Money fixes', 'A credit note on a draft invoice is refused; a repeated payment within a minute is refused', async () => {
+    const cu = (await req('GET', '/api/admin/customers', { token: T })).data.customers.find(x => x.company === 'Ledger Test Co');
+    const dr = await req('POST', '/api/admin/invoices', { token: T, json: { invoice_number: 'CN-DRAFT-' + Date.now(), customer_id: cu.id, customer_name: 'Ledger Test', company: 'Ledger Test Co', amount: 90, status: 'Draft', issue_date: '2026-11-01', due_date: '2026-12-01' } });
+    const cn = await req('POST', '/api/admin/invoices/' + dr.data.id + '/credit-note', { token: T, json: { amount: 10, date: '2026-11-02', reason: 'Test' } });
+    const inv = await req('POST', '/api/admin/invoices', { token: T, json: { invoice_number: 'REPAY-' + Date.now(), customer_id: cu.id, customer_name: 'Ledger Test', company: 'Ledger Test Co', amount: 120, status: 'Draft', issue_date: '2026-11-01', due_date: '2026-12-01' } });
+    await sendInvoice(T, inv.data.id);
+    const p1 = await req('POST', '/api/admin/invoices/' + inv.data.id + '/payment', { token: T, json: { amount: 40 } });
+    const p2 = await req('POST', '/api/admin/invoices/' + inv.data.id + '/payment', { token: T, json: { amount: 40 } });
+    assert(dr.status === 201 && cn.status === 400 && /sent invoice/.test(String(cn.data && cn.data.error)) && p1.status === 200 && p2.status === 409, JSON.stringify({ cn: cn.status, msg: cn.data && cn.data.error, p1: p1.status, p2: p2.status }));
+    return 'credit note on a draft refused (400); the second identical payment in the same minute refused (409)';
+  });
+
+  await check('Security', 'Business profile: a sales user cannot change it (403)', async () => {
+    const jwt = require('../node_modules/jsonwebtoken'), mint = em => jwt.sign({ role: 'admin', email: em, tv: 0, mfa: true }, globalThis.__jwtSecret, { expiresIn: '1h' });
+    await req('POST', '/api/admin/users', { token: T, json: { name: 'Bea Sales', email: 'bp.sales@roles.test', password: 'role-test-password-2', role: 'sales' } });
+    const put = await req('PUT', '/api/admin/business-profile', { token: mint('bp.sales@roles.test'), json: { name: 'Changed by sales' } });
+    assert(put.status === 403, 'status ' + put.status);
+    return 'sales user gets 403 on PUT /api/admin/business-profile';
+  });
+
   await check('Projects', 'Recorded costs: the date must be a real date; an owner can correct or remove a cost with a reason (logged); staff cannot', async () => {
     const fst = await mkStaff('costst');
     await req('POST', '/api/admin/projects', { token: T, json: { customer_name: 'Cost Test', company: 'Cost Test Co', name: 'Cost test job', status: 'Planning' } });
