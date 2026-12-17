@@ -271,6 +271,9 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
     const to = normPhone((cust && cust.phone) || (lead && lead.phone) || b.to || '');
     if (!to) return res.status(400).json({ error: 'No phone number on file. Add one on the customer or lead record first.' });
     if (!smsReady()) return res.status(400).json({ error: 'Texting is not set up yet. The owner needs to add TWILIO_ACCOUNT_SID and TWILIO_SMS_FROM in Render.' });
+    // Same text to the same number within 10 minutes is a double click or a retry: refuse it rather than send it twice.
+    const dup = db.prepare("SELECT id FROM sms_messages WHERE to_number=? AND body=? AND status='Sent' AND created_at > ? LIMIT 1").get(to, body, new Date(Date.now() - 10 * 60e3).toISOString());
+    if (dup) return res.status(409).json({ error: 'That same text was already sent to this number in the last 10 minutes.' });
     const now = new Date().toISOString();
     let status = 'Sent', sid = null, error = null;
     try { sid = await sendSms(to, body); } catch (err) { status = 'Failed'; error = err.message; }

@@ -70,12 +70,20 @@ function setUntil(db, key, untilMs) {
 
 // Is this sign-in refused before the password is even checked? Returns a message, or null to continue.
 // The owner's own account is never locked by email: an attacker could otherwise lock the owner out. Network limits still apply.
+// Account lock is per email AND network address, so someone guessing from one network cannot lock the account for everyone.
+const acctKey = (email, ip) => 'acct:' + email + '|' + (ip || '');
+// Clears the lock for an email: one network when ip is given, every network when it is not.
+function clearAcct(db, email, ip) {
+  const prefix = 'acct:' + email + '|';
+  if (ip) return db.prepare('DELETE FROM security_counters WHERE key=?').run(acctKey(email, ip));
+  return db.prepare('DELETE FROM security_counters WHERE substr(key,1,?)=?').run(prefix.length, prefix);
+}
 const isOwnerEmail = e => !!e && !!process.env.ADMIN_EMAIL && String(e).toLowerCase() === String(process.env.ADMIN_EMAIL).trim().toLowerCase();
 function loginBlock(db, { email, ip, now = Date.now() }) {
   if (!isPrivate(ip) && getCounter(db, 'ipblock:' + ip).until_ms > now) {
     return 'Too many failed sign-ins from this network. Try again later.';
   }
-  if (email && !isOwnerEmail(email) && getCounter(db, 'acct:' + email).until_ms > now) {
+  if (email && !isOwnerEmail(email) && getCounter(db, acctKey(email, ip)).until_ms > now) {
     return 'Too many wrong passwords for this account. Wait 15 minutes and try again.';
   }
   return null;
@@ -86,9 +94,9 @@ function loginFailed(db, { email, ip, now = Date.now() }) {
   const started = [];
   record(db, 'sign-in failed', ip, email, '');
   if (email && !isOwnerEmail(email)) {
-    const a = bump(db, 'acct:' + email, ACCT_WINDOW_MS, now);
+    const a = bump(db, acctKey(email, ip), ACCT_WINDOW_MS, now);
     if (a.n >= ACCT_MAX && a.until_ms <= now) {
-      setUntil(db, 'acct:' + email, now + ACCT_LOCK_MS);
+      setUntil(db, acctKey(email, ip), now + ACCT_LOCK_MS);
       record(db, 'account locked', ip, email, `${ACCT_MAX} wrong passwords in 15 minutes`);
       started.push({ kind: 'account locked', email, ip });
     }
@@ -105,7 +113,7 @@ function loginFailed(db, { email, ip, now = Date.now() }) {
 }
 
 function loginSucceeded(db, { email, ip }) {
-  if (email) db.prepare('DELETE FROM security_counters WHERE key=?').run('acct:' + email);
+  if (email) clearAcct(db, email, ip);
   db.prepare('DELETE FROM security_counters WHERE key=?').run('ipfail:' + ip);
   record(db, 'signed in', ip, email, '');
 }
@@ -176,7 +184,7 @@ function adminRoutes(app, { db, auth, requireOwner }) {
       db.prepare('DELETE FROM security_counters WHERE key IN (?,?)').run('ipblock:' + ip, 'ipfail:' + ip);
       scanState.delete(ip);
     }
-    if (email) db.prepare('DELETE FROM security_counters WHERE key=?').run('acct:' + email);
+    if (email) clearAcct(db, email, null);
     record(db, 'unblocked by owner', ip, email, `by ${who}`);
     res.json({ ok: true });
   });

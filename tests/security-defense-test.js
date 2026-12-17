@@ -23,7 +23,8 @@ for (let i = 0; i < sec.ACCT_MAX - 1; i++) sec.loginFailed(db, { email: EMAIL, i
 check('account not locked before the limit', sec.loginBlock(db, { email: EMAIL, ip: '198.51.100.9', now: t0 + 50 }) === null, 'blocked too early');
 const started = sec.loginFailed(db, { email: EMAIL, ip: PUBLIC_IP, now: t0 + 100 });
 check('account locked at the limit', started.some(b => b.kind === 'account locked'), JSON.stringify(started));
-check('locked account is refused', !!sec.loginBlock(db, { email: EMAIL, ip: '198.51.100.9', now: t0 + 200 }), 'not refused');
+check('locked account is refused from the network that failed', !!sec.loginBlock(db, { email: EMAIL, ip: PUBLIC_IP, now: t0 + 200 }), 'not refused');
+check('the same account is not locked for another network', sec.loginBlock(db, { email: EMAIL, ip: '198.51.100.9', now: t0 + 200 }) === null, 'locked for everyone');
 check('lock lifts after 15 minutes', sec.loginBlock(db, { email: EMAIL, ip: '198.51.100.9', now: t0 + 100 + 15 * 60e3 + 1 }) === null, 'still locked');
 
 // 3. A successful sign-in clears the account's count.

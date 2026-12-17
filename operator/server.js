@@ -112,8 +112,14 @@ function failed(ip) {
   else a.n += 1;
 }
 
+// Behind a proxy the socket address is the proxy, so every user would share one bucket. Use the forwarded address only when TRUST_PROXY is set.
+function clientIp(req) {
+  if (process.env.TRUST_PROXY) { const f = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim(); if (f) return f; }
+  return req.socket.remoteAddress || 'unknown';
+}
+
 async function signIn(req, body) {
-  const ip = req.socket.remoteAddress || 'unknown';
+  const ip = clientIp(req);
   if (throttled(ip)) return { status: 429, error: 'Too many attempts. Wait 15 minutes and try again.' };
   const email = String(body.email || '').trim().toLowerCase();
   const password = String(body.password || '');

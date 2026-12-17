@@ -504,6 +504,9 @@ module.exports = function mountSched(app, ctx) {
   const crewBearer = req => {
     const h = String(req.headers.authorization || '').replace(/^Bearer /, '') || crewCookie(req);
     if (!h) return null;
+    // A change made with the cookie alone must come from this site. A page on another site cannot use the crew cookie to change data.
+    const cookieOnly = !req.headers.authorization && !!crewCookie(req);
+    if (cookieOnly && !/^(GET|HEAD|OPTIONS)$/.test(req.method) && req.headers['sec-fetch-site'] === 'cross-site') return null;
     let p; try { p = jwt.verify(h, crewSecret()); } catch { return null; }
     if (!p || p.kind !== 'crew') return null;
     const e = db.prepare('SELECT * FROM employees WHERE id=? AND active=1').get(p.emp);
