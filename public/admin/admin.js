@@ -5495,7 +5495,7 @@
           <div class="lc-audio"><div class="lc-ah"><span>${liveIco('headphones', 15)}&nbsp;Live Audio</span><span style="font-weight:400;color:#cbd5e1">${esc(audio.side)}</span></div><div style="margin-top:4px">${esc(audio.text)}</div></div>
           ${waiting ? `<div class="lc-reason"><b>AI has requested a human takeover.</b>Reason: ${esc(reason)}</div>` : ''}
           <div class="lc-ctrls">
-            <button type="button" class="lc-ctrl${listening ? ' on' : ''}" data-live="listen" data-sid="${esc(sel.provider_sid)}" ${listening || onLine || waiting ? 'disabled title="' + (waiting ? 'This caller is on hold. Accept the takeover first.' : 'Already listening or on the call') + '"' : ''}>${liveIco('headphones', 22)}<b>Listen</b><small>Monitor Only</small></button>
+            <button type="button" class="lc-ctrl${listening ? ' on' : ''}" data-live="listen" data-sid="${esc(sel.provider_sid)}" ${listening || onLine || waiting || !device ? 'disabled title="' + (waiting ? 'This caller is on hold. Accept the takeover first.' : !device ? 'Turn the browser phone on first (Phone chip), so you can hear the call.' : 'Already listening or on the call') + '"' : ''}>${liveIco('headphones', 22)}<b>Listen</b><small>Monitor Only</small></button>
             <button type="button" class="lc-ctrl${liveWhisperOpen && whisperOk ? ' on' : ''}" data-whisper-open ${whisperOk ? '' : 'disabled title="Available while the AI is talking"'}>${liveIco('chat', 22)}<b>Whisper</b><small>Coach AI Privately</small></button>
             <button type="button" class="lc-ctrl takeover" data-live="take-over" data-sid="${esc(sel.provider_sid)}" ${listening ? '' : 'disabled title="Listen first, then take over"'}>${liveIco('user', 22)}<b>Take Over</b><small>Transfer to Human</small></button>
           </div>
@@ -5509,7 +5509,7 @@
           <div class="lc-sec">${liveIco('bot', 16)} AI Discussion (So Far)</div>${ai.length ? `<ul class="lc-checks">${ai.slice(-4).map(x => `<li>${esc(x.text)}</li>`).join('')}</ul>` : '<i class="lc-empty">Nothing said yet.</i>'}
           <div class="lc-sec">${liveIco('clip', 16)} Information Collected</div>${collKeys.length ? `<ul class="lc-bul">${collKeys.map(k => `<li>${esc(liveLabel(k))}: ${esc(coll[k])}</li>`).join('')}</ul>` : '<i class="lc-empty">Nothing saved from the caller yet.</i>'}
           ${waiting ? `<div class="lc-reason" style="margin-top:12px"><b>${liveIco('alert', 14)} Why Takeover Was Requested</b>${esc(reason)}</div>` : ''}
-          <button type="button" class="lc-accept" data-live="accept" data-sid="${esc(sel.provider_sid)}" ${waiting ? '' : 'disabled title="Only when the AI has asked for a person"'}>${liveIco('phone', 16)} Accept Takeover &amp; Join Call</button>`;
+          <button type="button" class="lc-accept" data-live="accept" data-sid="${esc(sel.provider_sid)}" ${waiting && device ? '' : !device ? 'disabled title="Turn the browser phone on first (Phone chip), so you can join the call."' : 'disabled title="Only when the AI has asked for a person"'}>${liveIco('phone', 16)} Accept Takeover &amp; Join Call</button>`;
       side = `<div class="lc-panel">${side}</div>`;
     }
     el.innerHTML = `<div class="lc-head"><h3>AI Call Center — Live Monitoring</h3><span class="lc-live">● Live</span></div>
