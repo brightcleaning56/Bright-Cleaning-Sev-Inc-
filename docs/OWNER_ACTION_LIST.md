@@ -260,3 +260,9 @@ Owner actions:
 - Application: "Apply for Google Business Profile API access" in the GBP API Support page. Not submitted.
 - Blocker: the Business Profile must be verified and active for at least 60 days. Bright Cleaning Sev Inc shows "Verification required".
 - Next: verify the profile, then come back and submit the application, then Connect once.
+
+## Leads, follow-ups and sent mail (added 2026-12-16)
+- **Sign in to the admin again.** The admin session ended, so the system cannot show the sent-mail summary or the reply count until you sign in at brightclean.net/admin.
+- **Lead follow-ups:** should they keep waiting for your approval, or send automatically? Current setting: approval (nothing sends on its own).
+- **Draft tone:** the drafts now copy your tone from sent mail. Say if you want the plain fixed text back.
+- **Live test call:** the fork is ready to place one test call to 469-267-8472 to check that Listen works. It has not been placed; it needs your yes.
