@@ -502,7 +502,20 @@ async function check(name, fn) { try { const ev = await fn(); results.push({ nam
     assert(kept.error === 'held' && kept.earlier_summary && kept.earlier_summary.summary === 'Office clean, two floors', 'a hold must keep the earlier summary: ' + JSON.stringify(kept));
     assert(!JSON.stringify(kept).includes('old draft'), 'the earlier draft reply must not be kept');
     udb.close();
-    return 'earlier email in the prompt; stop request held with no reply written';
+    // Company research: a person is never searched on the web; a new business is searched once; a repeat triage does not search again.
+    const isSearch = (name) => s => s.body && Array.isArray(s.body.tools) && s.body.tools.some(t => t.type === 'web_search_20260318') && new RegExp(name).test(JSON.stringify(s.body));
+    await api('POST', '/api/admin/leads', { contact_name: 'Pat Person', company: 'Pat Person', email: 'pat.person@ai.test', phone: '515-555-0199', details: 'House clean, two bedrooms' }, T);
+    const personIds = Object.fromEntries((await api('GET', '/api/admin/leads', null, T)).data.leads.map(l => [l.email, l.id]));
+    await triage(personIds['pat.person@ai.test']);
+    assert(!seen.some(isSearch('Pat Person')), 'a person is never searched on the web');
+    await api('POST', '/api/admin/leads', { contact_name: 'Ann Owner', company: 'Harbor Realty Group', email: 'ann@harbor.ai.test', phone: '515-555-0188', details: 'Office clean weekly' }, T);
+    const bizIds = Object.fromEntries((await api('GET', '/api/admin/leads', null, T)).data.leads.map(l => [l.email, l.id]));
+    await triage(bizIds['ann@harbor.ai.test']);
+    const harborSearches = () => seen.filter(isSearch('Harbor Realty Group')).length;
+    assert(harborSearches() === 1, 'a new business is searched once, got ' + harborSearches());
+    await triage(bizIds['ann@harbor.ai.test']);
+    assert(harborSearches() === 1, 'a repeat triage does not search the company again, got ' + harborSearches());
+    return 'earlier email in the prompt; stop request held with no reply written; person not searched; business searched once';
   });
   child.kill(); fake.close();
   fs.writeFileSync(path.join(__dirname, 'ai-results.json'), JSON.stringify({ run_at: new Date().toISOString(), results }, null, 2));
