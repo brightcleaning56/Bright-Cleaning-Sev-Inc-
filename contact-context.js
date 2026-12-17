@@ -116,11 +116,30 @@ function checkBeforeContact(db, target) {
 // A held automated email returns { suppressed: true, reason }, the shape the existing senders handle, so nothing is sent.
 // A held owner-typed email throws "Not sent: ...", so the owner sees the reason instead of a false "sent".
 // Every hold is written to the audit log.
+// Global email pause (off by default). CONTACT_EMAIL_PAUSE=1 holds all mail to anyone outside the office's own
+// addresses, automated and owner-typed alike, until the switch is turned off again.
+const OFFICE_EMAIL_ENV = ['NOTIFY_EMAIL', 'ADMIN_EMAIL', 'FROM_EMAIL', 'SMTP_USER', 'ALERT_EMAIL'];
+const pauseOn = () => /^(1|true|yes|on)$/i.test(String(process.env.CONTACT_EMAIL_PAUSE || '').trim());
+function pausedFor(to) {
+  if (!pauseOn()) return null;
+  const office = new Set(['info@brightclean.net']);
+  for (const k of OFFICE_EMAIL_ENV) if (process.env[k]) office.add(String(process.env[k]).trim().toLowerCase());
+  const addrs = String(to || '').toLowerCase().match(/[^\s<>,;]+@[^\s<>,;]+/g) || [];
+  if (addrs.length && addrs.every(a => office.has(a))) return null; // our own inboxes still get mail
+  return 'email pause is on (CONTACT_EMAIL_PAUSE); no mail goes to outside addresses';
+}
+
 function guardMailer(raw, db) {
   if (!raw || typeof raw.sendMail !== 'function') return raw;
   const guarded = Object.create(raw);
   guarded.sendMail = async (msg) => {
     if (!msg || !msg.to) return raw.sendMail(msg);
+    const paused = pausedFor(msg.to);
+    if (paused) {
+      try { db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run(msg.automated ? 'automation' : 'owner', msg.automated ? 'automated email held' : 'email held', 'email', null, `${String(msg.to || '').slice(0, 200)} | ${paused}`.slice(0, 400), new Date().toISOString()); } catch { /* log is best effort */ }
+      if (msg.automated) return { suppressed: true, reason: paused };
+      throw new Error('Not sent: ' + paused);
+    }
     const gate = checkBeforeContact(db, { email: msg.to });
     if (!gate.ok) {
       const isStop = /asked us to stop/.test(gate.reason);

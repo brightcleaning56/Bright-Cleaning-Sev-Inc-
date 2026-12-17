@@ -148,7 +148,37 @@ check('customer notes are read through the lead link or the email, and a stop no
   assert.strictEqual(ctx.checkBeforeContact(db, { email: 'office@ridge.test' }).ok, false, 'a stop note on the customer holds');
 });
 
-Promise.all(pending).then(() => {
+// 12. The global email pause is off by default. When CONTACT_EMAIL_PAUSE is on, mail to outside addresses is held
+// (automated quietly, owner-typed with an error), while the office's own inboxes still get mail.
+// This one changes process.env, so it runs alone after the others (the checks above run concurrently and read the env).
+const pauseName = 'the global email pause holds outside mail only when switched on';
+const pauseTest = async () => {
+  const saved = { p: process.env.CONTACT_EMAIL_PAUSE, n: process.env.NOTIFY_EMAIL };
+  try {
+    delete process.env.CONTACT_EMAIL_PAUSE;
+    process.env.NOTIFY_EMAIL = 'office@brightclean.test';
+    const db = schema();
+    const sent = [];
+    const raw = { sendMail: async m => { sent.push(m.to); return { ok: true }; } };
+    const g = ctx.guardMailer(raw, db);
+    await g.sendMail({ to: 'customer@ridge.test', subject: 's', text: 'hi', automated: true });
+    assert.deepStrictEqual(sent, ['customer@ridge.test'], 'switch off: mail goes out as before');
+    process.env.CONTACT_EMAIL_PAUSE = '1';
+    const held = await g.sendMail({ to: 'customer@ridge.test', subject: 's', text: 'hi', automated: true });
+    assert.strictEqual(held.suppressed, true, 'switch on: automated outside mail is held');
+    await assert.rejects(g.sendMail({ to: 'customer@ridge.test', subject: 's', text: 'owner', automated: false }), /Not sent: email pause is on/);
+    await g.sendMail({ to: 'office@brightclean.test', subject: 's', text: 'alert', automated: true });
+    await g.sendMail({ to: 'Office <OFFICE@brightclean.test>', subject: 's', text: 'alert', automated: true });
+    assert.deepStrictEqual(sent, ['customer@ridge.test', 'office@brightclean.test', 'Office <OFFICE@brightclean.test>'], 'switch on: our own inboxes still get mail');
+    const logged = db.prepare("SELECT COUNT(*) n FROM audit_log WHERE details LIKE '%email pause%'").get().n;
+    assert.strictEqual(logged, 2, 'each pause hold is logged');
+  } finally {
+    if (saved.p === undefined) delete process.env.CONTACT_EMAIL_PAUSE; else process.env.CONTACT_EMAIL_PAUSE = saved.p;
+    if (saved.n === undefined) delete process.env.NOTIFY_EMAIL; else process.env.NOTIFY_EMAIL = saved.n;
+  }
+};
+
+Promise.all(pending).then(() => pauseTest().then(() => results.push(['PASS', pauseName]), e => results.push(['FAIL', pauseName + ': ' + e.message]))).then(() => {
   let failed = 0;
   for (const [status, name] of results) { if (status === 'FAIL') failed++; console.log(`${status} ${name}`); }
   if (failed) { console.log(`FAIL ${failed} contact-context checks failed`); process.exit(1); }
