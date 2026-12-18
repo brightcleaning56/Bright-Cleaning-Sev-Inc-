@@ -35,6 +35,8 @@ async function check(name, fn) { try { const ev = await fn(); results.push({ nam
     if (content.includes('Company records')) { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ content: [{ type: 'text', text: 'For the period shown, 1 invoice is unpaid (sum of unpaid invoice balances).' }] })); }
     if (content.includes('BLUEPRINT READING')) out = { sheets: [{ sheet: 'G0.1', title: 'Cover', discipline: 'General' }, { sheet: 'A1.1', title: 'Level 1 plan', discipline: 'Architectural' }], building_sf: 24000, building_sf_sheet: 'G0.1', floors: 2, floors_sheet: 'G0.1',
       project: { name: 'Riverside Office', name_sheet: 'G0.1', address: '100 Main St, Des Moines, IA', address_sheet: 'G0.1', client_company: 'Ridge Builders', client_sheet: 'G0.1', general_contractor: 'Hawk Construction', gc_sheet: '' },
+      units: [{ unit: '104', bedrooms: 2, type: '2B-1', sheet: 'A1.1' }, { unit: '105', bedrooms: 2, type: '2B-1', sheet: 'A1.1' }, { unit: '113', bedrooms: 3, type: '3B-1', sheet: 'A1.1' }, { unit: 'XX', bedrooms: 2, type: '', sheet: '' }],
+      windows: [{ tag: 'W2', sheet: 'A1.1' }, { tag: 'W2', sheet: '' }],
       rooms: [{ number: '101', name: 'Lobby', area_sf: 1200, floor_finish: 'Terrazzo', sheet: 'A1.1', confidence: 'High' }, { number: '102', name: 'Open office', area_sf: 9000, floor_finish: 'Carpet tile', sheet: 'A1.1', confidence: 'Medium' }, { number: '103', name: 'Guessed room', area_sf: 500 }],
       counts: [{ item: 'Restrooms', quantity: 6, sheet: 'A1.1', confidence: 'High' }], finishes: [{ finish: 'Terrazzo', areas: 'Lobby', sheet: 'A6.1' }], cleaning_notes: [{ note: '24 ft atrium glass', sheet: 'A3.1' }, { note: 'no sheet note' }], questions: ['Is level 2 tenant space in scope?'] };
     else if (content.includes('Fill in the expense bill from this receipt')) out = content.includes('nototal')
@@ -150,6 +152,19 @@ async function check(name, fn) { try { const ev = await fn(); results.push({ nam
     const r2 = await api('POST', `/api/admin/ai/documents/${up2.ids[0]}/blueprint`, null, T);
     assert(r.status === 200 && bp.files && bp.files.length === 2 && bp.skipped_files === 3 && bp.sheets.length === 2 && bp.rooms.length === 2 && bp.project.name.value === 'Riverside Office' && tk.status === 200 && est && est.project_name === 'Riverside Office' && r2.status === 400 && /no PDF files/.test(r2.data.error), JSON.stringify({ s: r.status, bp: { files: bp.files, skipped: bp.skipped_files, sheets: bp.sheets && bp.sheets.length, rooms: bp.rooms && bp.rooms.length }, tk: tk.status, est: est && est.project_name, r2: r2.data }));
     return `2 PDFs read from the zip, 3 entries skipped, merged to ${bp.sheets.length} sheets and ${bp.rooms.length} rooms; takeoff drafted as estimate #${est.id}; empty zip refused`;
+  });
+  await check('AI unit schedule becomes priced lines on the draft; bath count and window tags are questions, not invented prices', async () => {
+    await api('POST', '/api/admin/scopes/import-pricebook', {}, T);
+    const fd = new FormData(); fd.append('files', new Blob([Buffer.from('%PDF-1.4 unit schedule set')]), 'Unit Plans.pdf'); fd.append('kind', 'Drawings');
+    const up = await (await fetch(B + '/api/admin/documents', { method: 'POST', headers: { Authorization: 'Bearer ' + T }, body: fd })).json();
+    const r = await api('POST', `/api/admin/ai/documents/${up.ids[0]}/blueprint`, null, T);
+    const tk = await api('POST', `/api/admin/ai/documents/${up.ids[0]}/takeoff`, null, T);
+    const t = (await api('GET', '/api/admin/takeoffs', null, T)).data.takeoffs.find(x => x.id === tk.data.takeoff_id);
+    const bp = r.data.blueprint;
+    const unitLines = (t && t.lines || []).filter(l => l.method === 'Counted from unit schedule');
+    const asks = t && t.questions || '';
+    assert(r.status === 200 && bp.units.length === 3 && !bp.units.some(u => u.unit === 'XX') && bp.windows.length === 1 && tk.status === 200 && unitLines.length === 2 && unitLines.reduce((s, l) => s + l.quantity, 0) === 3 && /Bathrooms are not printed/.test(asks) && /W2/.test(asks) && !/No price-book item|no priced size/.test(asks), JSON.stringify({ units: bp.units, lines: unitLines, q: asks, tk: tk.status }));
+    return `${bp.units.length} units read (1 without sheet dropped): ${unitLines.map(l => l.quantity + ' x ' + l.note).join('; ')}; bath count and window tags asked, not priced`;
   });
   await check('AI title block fills the draft estimate: project name, site address and client company; a fact without its sheet is dropped', async () => {
     await api('POST', '/api/admin/scopes/import-pricebook', {}, T);

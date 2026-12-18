@@ -222,7 +222,11 @@ Only report numbers you can trace to a sheet. Never invent quantities; leave the
       // Create a takeoff draft: building SF and the base construction phases, plus the questions.
       const ph = ['Clean #1', 'Clean #2', 'Clean #3'].map(p => db.prepare("SELECT id FROM scope_items WHERE active=1 AND category='construction' AND name LIKE ? AND unit_price IS NOT NULL").get(p + '%')).filter(Boolean);
       const lines = analysis.building_sf ? ph.map(p => ({ scope_id: p.id, quantity: analysis.building_sf, sheet: analysis.building_sf_sheet || 'see sheet index', method: 'From schedule', note: 'AI-read building area' })) : [];
-      const qs = [...analysis.questions, ...analysis.quantities.map(q => `Check ${q.item}: ${q.quantity} (sheet ${q.sheet}, ${q.method}, ${q.confidence} confidence)`)].join('\n');
+      // Units from the unit schedule become priced lines too; the bath assumption and window tags become questions on the draft.
+      const bpTk = (() => { try { return JSON.parse(d.blueprint || 'null') || {}; } catch { return {}; } })();
+      const unitRead = unitLinesFrom(bpTk);
+      lines.push(...unitRead.lines);
+      const qs = [...analysis.questions, ...unitRead.questions, ...analysis.quantities.map(q => `Check ${q.item}: ${q.quantity} (sheet ${q.sheet}, ${q.method}, ${q.confidence} confidence)`)].join('\n');
       const t = db.prepare(`INSERT INTO takeoffs(document_id,customer_id,project_id,name,category,building_sf,lines,questions,status,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,'Draft','AI',?,?)`)
         .run(d.id, d.customer_id, d.project_id, `AI takeoff – ${d.title}`, 'construction', analysis.building_sf, JSON.stringify(lines), qs.slice(0, 5000), now(), now());
       logRun('ai_takeoff', docId, 'ok', `${analysis.sheets.length} sheets, ${analysis.quantities.length} quantities, takeoff #${t.lastInsertRowid}`);
@@ -235,8 +239,8 @@ Only report numbers you can trace to a sheet. Never invent quantities; leave the
         const projName = (tb.name && tb.name.value) || d.title, siteAddr = (c && c.address) || (tb.address && tb.address.value) || '';
         const company = (c && c.company) || (tb.client_company && tb.client_company.value) || '';
         const info = db.prepare(`INSERT INTO estimates(customer_name,company,email,project_name,site_address,scope,area_sqft,line_items,line_items_total,use_line_items,proposal_total,status,public_token,expires_on,created_at,updated_at,scope_category) VALUES(?,?,?,?,?,?,?,?,?,1,?,'Draft',?,?,?,?,'construction')`)
-          .run((c && (c.name || c.company)) || company || d.title, company, (c && c.email) || '', projName, siteAddr, `Construction cleaning, Clean #1–#3, from AI takeoff of ${d.title}${d.revision ? ' (Rev ' + d.revision + ')' : ''}. Building area ${analysis.building_sf.toLocaleString('en-US')} SF read from sheet ${analysis.building_sf_sheet || 'index'}. Review the takeoff and questions before sending.`,
-            analysis.building_sf, JSON.stringify(items), total, total, require('crypto').randomBytes(24).toString('hex'), new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10), now(), now());
+          .run((c && (c.name || c.company)) || company || d.title, company, (c && c.email) || '', projName, siteAddr, `${analysis.building_sf ? 'Construction cleaning, Clean #1–#3' : 'Unit cleaning'} from AI takeoff of ${d.title}${d.revision ? ' (Rev ' + d.revision + ')' : ''}.${analysis.building_sf ? ' Building area ' + analysis.building_sf.toLocaleString('en-US') + ' SF read from sheet ' + (analysis.building_sf_sheet || 'index') + '.' : ' No building area stated, so construction clean per SF is not priced.'}${unitRead.lines.length ? ' Units counted from the unit schedule and priced from the multifamily book.' : ''} Review the takeoff and questions before sending.${unitRead.questions.length ? ' Open questions: ' + unitRead.questions.join(' | ') : ''}`,
+            analysis.building_sf || 0, JSON.stringify(items), total, total, require('crypto').randomBytes(24).toString('hex'), new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10), now(), now());
         estimateId = info.lastInsertRowid;
         db.prepare("UPDATE takeoffs SET estimate_id=?, status='Estimated' WHERE id=?").run(estimateId, t.lastInsertRowid);
       }
@@ -394,12 +398,14 @@ Return ONLY JSON:
 "building_sf":number or null,"building_sf_sheet":"",
 "floors":number or null,"floors_sheet":"",
 "project":{"name":"project name from the title block","name_sheet":"","address":"site address from the cover or title block","address_sheet":"","client_company":"owner or client company named on the title block","client_sheet":"","general_contractor":"","gc_sheet":""},
+"units":[{"unit":"104","bedrooms":2,"type":"2B-1","sheet":"A1.1"}],
+"windows":[{"tag":"W2","sheet":"A1.1"}],
 "rooms":[{"number":"101","name":"Lobby","area_sf":number or null,"floor_finish":"","sheet":"A1.1","confidence":"High|Medium|Low"}],
 "counts":[{"item":"Restrooms|Elevators|Stairwells|Exterior glass areas|Interior glass partitions|Kitchens|Other: ...","quantity":number,"sheet":"","confidence":"High|Medium|Low"}],
 "finishes":[{"finish":"LVT|Carpet tile|Sealed concrete|Ceramic tile|Terrazzo|Other","areas":"where","sheet":""}],
 "cleaning_notes":[{"note":"anything that changes cleaning effort, e.g. high ceilings, atrium glass, exposed structure, specialty floors, phased occupancy","sheet":""}],
 "questions":["short questions for the general contractor about missing or conflicting information"]}
-Only report what you can read on a sheet, and always give the sheet. Read the project name, site address, client company and general contractor only from the cover or title block, and leave them blank if they are not printed there. Never guess areas or counts: leave them out and ask a question instead.` }] }], 'You read construction drawings for Bright Cleaning Sev Inc. You never invent quantities.', 6000, {}, DRAWING_TIMEOUT_MS);
+Only report what you can read on a sheet, and always give the sheet. Read the project name, site address, client company and general contractor only from the cover or title block, and leave them blank if they are not printed there. The owner or developer address on a title block is not the site address unless the sheet says so. Units: list every residential unit label on the floor plans, taken from its tag (unit number, bedroom count, type code), and only where the unit number and bedroom count are printed; do not count rooms. Windows: list each distinct window tag once per sheet where it appears (tag and sheet), without counting windows. Never guess areas or counts: leave them out and ask a question instead.` }] }], 'You read construction drawings for Bright Cleaning Sev Inc. You never invent quantities.', 6000, {}, DRAWING_TIMEOUT_MS);
     const r = parseJSON(text), sh = x => clean(x, 40), cf = x => ['High', 'Medium', 'Low'].includes(x) ? x : 'Low';
     // A title-block fact is kept only with the sheet it was read from.
     const pjf = (v, s) => { const val = clean(v, 200), sheet = sh(s); return val && sheet ? { value: val, sheet } : null; };
@@ -410,6 +416,9 @@ Only report what you can read on a sheet, and always give the sheet. Read the pr
       building_sf: Number(r.building_sf) > 0 && r.building_sf_sheet ? Number(r.building_sf) : null, building_sf_sheet: sh(r.building_sf_sheet),
       floors: Number(r.floors) > 0 && r.floors_sheet ? Number(r.floors) : null, floors_sheet: sh(r.floors_sheet),
       project,
+      // A unit counts only with its number, bedroom count and sheet; a window is a tag on a sheet (never a count).
+      units: (r.units || []).slice(0, 400).map(u => ({ unit: clean(u.unit, 20), bedrooms: Number.isInteger(Number(u.bedrooms)) && Number(u.bedrooms) >= 0 && Number(u.bedrooms) <= 6 ? Number(u.bedrooms) : null, type: clean(u.type, 20), sheet: sh(u.sheet) })).filter(u => u.unit && u.bedrooms !== null && u.sheet),
+      windows: (r.windows || []).slice(0, 200).map(w => ({ tag: clean(w.tag, 20), sheet: sh(w.sheet) })).filter(w => w.tag && w.sheet),
       rooms: (r.rooms || []).slice(0, 800).map(x => ({ number: clean(x.number, 20), name: clean(x.name, 120), area_sf: Number(x.area_sf) > 0 && Number(x.area_sf) < 1e7 ? Number(x.area_sf) : null, floor_finish: clean(x.floor_finish, 80), sheet: sh(x.sheet), confidence: cf(x.confidence) })).filter(x => x.name && x.sheet),
       counts: (r.counts || []).slice(0, 100).map(x => ({ item: clean(x.item, 120), quantity: Number(x.quantity) || 0, sheet: sh(x.sheet), confidence: cf(x.confidence) })).filter(x => x.item && x.quantity > 0 && x.sheet),
       finishes: (r.finishes || []).slice(0, 60).map(x => ({ finish: clean(x.finish, 80), areas: clean(x.areas, 300), sheet: sh(x.sheet) })).filter(x => x.finish && x.sheet),
@@ -435,6 +444,8 @@ Only report what you can read on a sheet, and always give the sheet. Read the pr
       floors: flo ? flo.floors : null, floors_sheet: flo ? flo.floors_sheet : '',
       project: { name: pick('name'), address: pick('address'), client_company: pick('client_company'), general_contractor: pick('general_contractor') },
       rooms: uniq(list.flatMap(b => b.rooms), x => x.number + '|' + x.name + '|' + x.sheet).slice(0, 800),
+      units: uniq(list.flatMap(b => b.units || []), u => u.unit).slice(0, 400),
+      windows: uniq(list.flatMap(b => b.windows || []), w => w.tag + '|' + w.sheet).slice(0, 400),
       counts: list.flatMap(b => b.counts).slice(0, 300),
       finishes: list.flatMap(b => b.finishes).slice(0, 120),
       cleaning_notes: list.flatMap(b => b.cleaning_notes).slice(0, 160),
@@ -443,6 +454,26 @@ Only report what you can read on a sheet, and always give the sheet. Read the pr
       model: model(), at: now(),
       dropped_without_sheet: list.reduce((t, b) => t + (b.dropped_without_sheet || 0), 0)
     };
+  }
+
+  // Unit lines from the unit schedule: counted from the plan tags, priced from the multifamily book by bedroom count.
+  // Bathrooms are not printed on the plans read so far, so the bath count is an assumption and the draft asks about it.
+  function unitLinesFrom(bp) {
+    const units = (bp && bp.units) || [], lines = [], questions = [], BATH = { 1: 1, 2: 2, 3: 2 };
+    const byBed = new Map();
+    for (const u of units) { if (!byBed.has(u.bedrooms)) byBed.set(u.bedrooms, []); byBed.get(u.bedrooms).push(u); }
+    const assumed = [];
+    for (const [bed, list] of [...byBed.entries()].sort((a, b) => a[0] - b[0])) {
+      if (!BATH[bed]) { questions.push(`${list.length} unit(s) with ${bed} bedrooms have no priced size in the book (1, 2 and 3 bedrooms are priced); price them by hand.`); continue; }
+      const sc = db.prepare("SELECT id, name FROM scope_items WHERE active=1 AND category='multifamily' AND name LIKE ? AND unit_price IS NOT NULL").get(`Move-in / move-out clean – ${bed} Bed / ${BATH[bed]} Bath%`);
+      if (!sc) { questions.push(`No price-book item for a ${bed} Bed / ${BATH[bed]} Bath unit clean; ${list.length} unit(s) are not priced.`); continue; }
+      lines.push({ scope_id: sc.id, quantity: list.length, sheet: [...new Set(list.map(u => u.sheet))].join(', '), method: 'Counted from unit schedule', note: `Units ${list.map(u => u.unit).join(', ')}` });
+      assumed.push(`${list.length} x ${bed} bedroom`);
+    }
+    if (assumed.length) questions.push(`Bathrooms are not printed on the plans read so far. Units are priced as ${[...byBed.keys()].filter(b => BATH[b]).sort((a, b) => a - b).map(b => `${b} Bed / ${BATH[b]} Bath`).join(', ')} (${assumed.join(', ')}). Confirm the bath count from the unit plans before sending.`);
+    const wins = (bp && bp.windows) || [];
+    if (wins.length) questions.push(`Window tags on the plans (${[...new Set(wins.map(w => w.tag))].join(', ')}) are not priced: the price book has no exterior window cleaning item, and no window schedule is in this set.`);
+    return { lines, questions };
   }
 
   // Takeoff input for a zip, taken from the blueprint already read for it (the PDFs are not read twice).
