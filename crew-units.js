@@ -478,7 +478,9 @@ module.exports = function mountCrewUnits(app, { db, auth, logAction, who, now, J
   // Owners and managers only. The invoice is a draft: nothing is sent until someone sends it from Invoices.
   const billRole = req => ['owner', 'manager'].includes(roleOf(req));
   const dueDateOf = iso => { const d = new Date(new Date(iso).getTime() + 30 * 864e5); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).toISOString().slice(0, 10); };
-  const locationOf = r => [r.building, r.floor ? 'Floor ' + r.floor : '', r.area, r.room].filter(Boolean).join(' · ');
+  // A floor typed as "Floor", "Floor 3" or "3" all read as one floor label. A bare "Floor" means no floor.
+  const floorLabel = f => { const n = String(f || '').replace(/^(floor\s*)+/i, '').trim(); return n ? 'Floor ' + n : ''; };
+  const locationOf = r => [r.building, floorLabel(r.floor), r.area, r.room].filter(Boolean).join(' · ');
   // Price columns and the unit-draft flag. Added on first use, so an older database gets them without a restart.
   const ensureBillingCols = () => {
     const cols = t => db.prepare(`PRAGMA table_info(${t})`).all().map(c => c.name);

@@ -24,7 +24,7 @@
   const csvText = v => { const t = String(v ?? ''); return (/^[=+\-@\t\r]/.test(t) ? "'" + t : t).replace(/"/g, '""'); };
   const money = v => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(Number(v || 0));
   // A unit's floor may be stored as "2", "Floor 2" or just "Floor": always show "Floor 2", or nothing when there is no number.
-  const floorTxt = f => { const n = String(f || '').replace(/^floor\s*/i, '').trim(); return n ? 'Floor ' + n : ''; };
+  const floorTxt = f => { const n = String(f || '').replace(/^(floor\s*)+/i, '').trim(); return n ? 'Floor ' + n : ''; };
   // Local calendar date of this device (Central time for the office), not UTC — UTC flips to tomorrow every evening.
   const localISO = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   const todayISO = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
@@ -5796,7 +5796,7 @@
       || (a.area || '').localeCompare(b.area || '') || (a.room || '').localeCompare(b.room || '') || String(a.unit_number).localeCompare(String(b.unit_number), undefined, { numeric: true }));
     let last = null;
     const rows = units.map(u => {
-      const floorNo = String(u.floor || '').replace(/^floor\s*/i, '').trim(); // "Floor 2" and "2" both mean floor 2; a bare "Floor" means none
+      const floorNo = String(u.floor || '').replace(/^(floor\s*)+/i, '').trim(); // "Floor 2" and "2" both mean floor 2; a bare "Floor" means none
       const grp = [u.building || 'No building', floorNo ? 'Floor ' + floorNo : 'No floor'].join(' · ');
       const head = grp !== last ? `<tr><td colspan="6" style="background:#eef3f9;font-weight:700">${esc(grp)}</td></tr>` : ''; last = grp;
       return head + `<tr data-unit-job="${u.visit_id}" style="cursor:pointer"><td><b>Unit ${esc(u.unit_number)}</b>${u.phase ? ` <small class="muted">${esc(u.phase)}</small>` : ''}</td>
