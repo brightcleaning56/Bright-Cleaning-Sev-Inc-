@@ -193,11 +193,13 @@ Return ONLY JSON with keys:
     const d = db.prepare('SELECT * FROM documents WHERE id=?').get(docId);
     if (!d) throw new Error('Document not found.');
     const file = path.join(uploadDir, path.basename(d.file_url));
-    if (!/\.pdf$/i.test(d.file_name || '') || !fs.existsSync(file)) throw new Error('AI takeoff reads PDF drawing sets. Upload the drawings as a PDF.');
-    const size = fs.statSync(file).size;
-    if (size > 30 * 1024 * 1024) throw new Error('This PDF is over 30 MB. Split the set (for example architectural sheets only) and try again.');
+    const zip = isZipName(d.file_name);
+    if (!zip && (!/\.pdf$/i.test(d.file_name || '') || !fs.existsSync(file))) throw new Error('AI takeoff reads PDF drawing sets or a zip of them. Upload the drawings as a PDF or zip.');
+    if (!zip && fs.statSync(file).size > ZIP_MAX_PDF_BYTES) throw new Error('This PDF is over 30 MB. Split the set (for example architectural sheets only) and try again.');
     db.prepare("UPDATE documents SET analysis_status='Analyzing' WHERE id=?").run(docId);
     try {
+      let analysis;
+      if (zip) analysis = analysisFromBlueprint(d); else {
       const data = fs.readFileSync(file).toString('base64');
       const text = await call([{ role: 'user', content: [
         { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data } },
@@ -210,9 +212,10 @@ Return ONLY JSON with:
 "questions": [short questions for the general contractor about missing or conflicting information].
 Only report numbers you can trace to a sheet. Never invent quantities; leave them out and add a question instead.` }] }], COMPANY, 4000);
       const r = parseJSON(text);
-      const analysis = { sheets: (r.sheets || []).slice(0, 400), building_sf: Number(r.building_sf) > 0 ? Number(r.building_sf) : null, building_sf_sheet: clean(r.building_sf_sheet, 40),
+      analysis = { sheets: (r.sheets || []).slice(0, 400), building_sf: Number(r.building_sf) > 0 ? Number(r.building_sf) : null, building_sf_sheet: clean(r.building_sf_sheet, 40),
         quantities: (r.quantities || []).slice(0, 200).map(q => ({ item: clean(q.item, 120), quantity: Number(q.quantity) || 0, sheet: clean(q.sheet, 40), method: clean(q.method, 20), confidence: clean(q.confidence, 10), note: clean(q.note, 300) })).filter(q => q.quantity > 0),
         questions: (r.questions || []).slice(0, 40).map(q => clean(q, 300)), model: model(), at: now() };
+      }
       db.prepare("UPDATE documents SET analysis=?, analysis_status='Analyzed' WHERE id=?").run(JSON.stringify(analysis), docId);
       // Create a takeoff draft: building SF and the base construction phases, plus the questions.
       const ph = ['Clean #1', 'Clean #2', 'Clean #3'].map(p => db.prepare("SELECT id FROM scope_items WHERE active=1 AND category='construction' AND name LIKE ? AND unit_price IS NOT NULL").get(p + '%')).filter(Boolean);
@@ -339,17 +342,49 @@ Only use facts stated in the call. Leave anything not mentioned empty or null.` 
   });
   // AI blueprint reading: sheet index, rooms with areas and finishes, cleaning-relevant notes and questions.
   // Every finding must cite a sheet; anything without a sheet is dropped. Nothing is priced here.
-  app.post('/api/admin/ai/documents/:id/blueprint', auth, async (req, res) => {
-    const d = db.prepare('SELECT * FROM documents WHERE id=?').get(Number(req.params.id));
-    if (!d) return res.status(404).json({ error: 'Document not found.' });
-    const file = path.join(uploadDir, path.basename(d.file_url || ''));
-    if (!/\.pdf$/i.test(d.file_name || '') || !fs.existsSync(file)) return res.status(400).json({ error: 'Blueprint reading needs a PDF drawing set.' });
-    if (fs.statSync(file).size > 30 * 1024 * 1024) return res.status(400).json({ error: 'This PDF is over 30 MB. Split the set (for example architectural sheets only) and try again.' });
-    db.prepare("UPDATE documents SET blueprint_status='Analyzing' WHERE id=?").run(d.id);
-    try {
-      const text = await call([{ role: 'user', content: [
-        { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: fs.readFileSync(file).toString('base64') } },
-        { type: 'text', text: `BLUEPRINT READING for a commercial cleaning contractor. Read every page of this drawing set.
+  // A zip of PDFs is unpacked to a private temp folder, each PDF is read on its own, and the readings are merged.
+  const os = require('os'), yauzl = require('yauzl');
+  const ZIP_MAX_PDFS = 12, ZIP_MAX_PDF_BYTES = 30 * 1024 * 1024, ZIP_MAX_TOTAL_BYTES = 200 * 1024 * 1024;
+  const userError = msg => Object.assign(new Error(msg), { userError: true });
+  const isZipName = n => /\.zip$/i.test(String(n || ''));
+
+  // Pulls the PDFs out of a zip into outDir under generated names (the zip's own names are never used as paths).
+  // Folders, macOS metadata, hidden files and non-PDF entries are skipped. Zips that break the limits are refused.
+  function pdfsFromZip(zipPath, outDir) {
+    return new Promise((resolve, reject) => {
+      yauzl.open(zipPath, { lazyEntries: true }, (err, zf) => {
+        if (err || !zf) return reject(userError('This zip could not be opened. Create it again and upload it.'));
+        const files = []; let total = 0, skipped = 0, settled = false;
+        const finish = (e, v) => { if (settled) return; settled = true; try { zf.close(); } catch { /* already closed */ } e ? reject(e) : resolve(v); };
+        zf.on('error', () => finish(userError('This zip could not be read. Create it again and upload it.')));
+        zf.on('end', () => finish(null, { files, skipped }));
+        zf.on('entry', entry => {
+          const name = String(entry.fileName || '').replace(/\\/g, '/'), base = name.split('/').pop() || '';
+          if (/\/$/.test(name) || !/\.pdf$/i.test(base) || name.includes('__MACOSX') || base.startsWith('.')) { skipped++; return zf.readEntry(); }
+          if (files.length >= ZIP_MAX_PDFS) return finish(userError(`This zip has more than ${ZIP_MAX_PDFS} PDFs. Split it into smaller zips and upload each one.`));
+          if (entry.uncompressedSize > ZIP_MAX_PDF_BYTES) return finish(userError(`${clean(base, 80)} is over 30 MB. Split it and try again.`));
+          if (total + entry.uncompressedSize > ZIP_MAX_TOTAL_BYTES) return finish(userError('The PDFs inside this zip add up to more than 200 MB. Split the zip and try again.'));
+          zf.openReadStream(entry, (e, rs) => {
+            if (e || !rs) return finish(userError(`${clean(base, 80)} could not be read from the zip.`));
+            const out = path.join(outDir, `drawing-${files.length + 1}.pdf`), ws = fs.createWriteStream(out);
+            let bytes = 0;
+            rs.on('data', c => { bytes += c.length; if (bytes > ZIP_MAX_PDF_BYTES) rs.destroy(userError(`${clean(base, 80)} is over 30 MB once unpacked.`)); });
+            rs.on('error', e2 => finish(e2.userError ? e2 : userError(`${clean(base, 80)} could not be read from the zip.`)));
+            ws.on('error', () => finish(userError('The unpacked PDFs could not be saved. Try again.')));
+            ws.on('finish', () => { total += bytes; files.push({ name: clean(base, 120), path: out }); zf.readEntry(); });
+            rs.pipe(ws);
+          });
+        });
+        zf.readEntry();
+      });
+    });
+  }
+
+  // Reads one PDF drawing set and returns the sanitized blueprint. Nothing is saved here.
+  async function blueprintFromPdf(file) {
+    const text = await call([{ role: 'user', content: [
+      { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: fs.readFileSync(file).toString('base64') } },
+      { type: 'text', text: `BLUEPRINT READING for a commercial cleaning contractor. Read every page of this drawing set.
 Return ONLY JSON:
 {"sheets":[{"sheet":"A1.1","title":"","discipline":"Architectural","revision":""}],
 "building_sf":number or null,"building_sf_sheet":"",
@@ -361,29 +396,93 @@ Return ONLY JSON:
 "cleaning_notes":[{"note":"anything that changes cleaning effort, e.g. high ceilings, atrium glass, exposed structure, specialty floors, phased occupancy","sheet":""}],
 "questions":["short questions for the general contractor about missing or conflicting information"]}
 Only report what you can read on a sheet, and always give the sheet. Read the project name, site address, client company and general contractor only from the cover or title block, and leave them blank if they are not printed there. Never guess areas or counts: leave them out and ask a question instead.` }] }], 'You read construction drawings for Bright Cleaning Sev Inc. You never invent quantities.', 6000);
-      const r = parseJSON(text), sh = x => clean(x, 40), cf = x => ['High', 'Medium', 'Low'].includes(x) ? x : 'Low';
-      // A title-block fact is kept only with the sheet it was read from.
-      const pjf = (v, s) => { const val = clean(v, 200), sheet = sh(s); return val && sheet ? { value: val, sheet } : null; };
-      const pj = r.project || {};
-      const project = { name: pjf(pj.name, pj.name_sheet), address: pjf(pj.address, pj.address_sheet), client_company: pjf(pj.client_company, pj.client_sheet), general_contractor: pjf(pj.general_contractor, pj.gc_sheet) };
-      const bp = {
-        sheets: (r.sheets || []).slice(0, 600).map(s => ({ sheet: sh(s.sheet), title: clean(s.title, 200), discipline: clean(s.discipline, 30), revision: clean(s.revision, 30) })).filter(s => s.sheet),
-        building_sf: Number(r.building_sf) > 0 && r.building_sf_sheet ? Number(r.building_sf) : null, building_sf_sheet: sh(r.building_sf_sheet),
-        floors: Number(r.floors) > 0 && r.floors_sheet ? Number(r.floors) : null, floors_sheet: sh(r.floors_sheet),
-        project,
-        rooms: (r.rooms || []).slice(0, 800).map(x => ({ number: clean(x.number, 20), name: clean(x.name, 120), area_sf: Number(x.area_sf) > 0 && Number(x.area_sf) < 1e7 ? Number(x.area_sf) : null, floor_finish: clean(x.floor_finish, 80), sheet: sh(x.sheet), confidence: cf(x.confidence) })).filter(x => x.name && x.sheet),
-        counts: (r.counts || []).slice(0, 100).map(x => ({ item: clean(x.item, 120), quantity: Number(x.quantity) || 0, sheet: sh(x.sheet), confidence: cf(x.confidence) })).filter(x => x.item && x.quantity > 0 && x.sheet),
-        finishes: (r.finishes || []).slice(0, 60).map(x => ({ finish: clean(x.finish, 80), areas: clean(x.areas, 300), sheet: sh(x.sheet) })).filter(x => x.finish && x.sheet),
-        cleaning_notes: (r.cleaning_notes || []).slice(0, 80).map(x => ({ note: clean(x.note, 400), sheet: sh(x.sheet) })).filter(x => x.note && x.sheet),
-        questions: (r.questions || []).slice(0, 60).map(q => clean(q, 300)).filter(Boolean), model: model(), at: now(), dropped_without_sheet: 0 };
-      bp.dropped_without_sheet = ((r.rooms || []).length - bp.rooms.length) + ((r.counts || []).length - bp.counts.length) + ((r.cleaning_notes || []).length - bp.cleaning_notes.length);
+    const r = parseJSON(text), sh = x => clean(x, 40), cf = x => ['High', 'Medium', 'Low'].includes(x) ? x : 'Low';
+    // A title-block fact is kept only with the sheet it was read from.
+    const pjf = (v, s) => { const val = clean(v, 200), sheet = sh(s); return val && sheet ? { value: val, sheet } : null; };
+    const pj = r.project || {};
+    const project = { name: pjf(pj.name, pj.name_sheet), address: pjf(pj.address, pj.address_sheet), client_company: pjf(pj.client_company, pj.client_sheet), general_contractor: pjf(pj.general_contractor, pj.gc_sheet) };
+    const bp = {
+      sheets: (r.sheets || []).slice(0, 600).map(s => ({ sheet: sh(s.sheet), title: clean(s.title, 200), discipline: clean(s.discipline, 30), revision: clean(s.revision, 30) })).filter(s => s.sheet),
+      building_sf: Number(r.building_sf) > 0 && r.building_sf_sheet ? Number(r.building_sf) : null, building_sf_sheet: sh(r.building_sf_sheet),
+      floors: Number(r.floors) > 0 && r.floors_sheet ? Number(r.floors) : null, floors_sheet: sh(r.floors_sheet),
+      project,
+      rooms: (r.rooms || []).slice(0, 800).map(x => ({ number: clean(x.number, 20), name: clean(x.name, 120), area_sf: Number(x.area_sf) > 0 && Number(x.area_sf) < 1e7 ? Number(x.area_sf) : null, floor_finish: clean(x.floor_finish, 80), sheet: sh(x.sheet), confidence: cf(x.confidence) })).filter(x => x.name && x.sheet),
+      counts: (r.counts || []).slice(0, 100).map(x => ({ item: clean(x.item, 120), quantity: Number(x.quantity) || 0, sheet: sh(x.sheet), confidence: cf(x.confidence) })).filter(x => x.item && x.quantity > 0 && x.sheet),
+      finishes: (r.finishes || []).slice(0, 60).map(x => ({ finish: clean(x.finish, 80), areas: clean(x.areas, 300), sheet: sh(x.sheet) })).filter(x => x.finish && x.sheet),
+      cleaning_notes: (r.cleaning_notes || []).slice(0, 80).map(x => ({ note: clean(x.note, 400), sheet: sh(x.sheet) })).filter(x => x.note && x.sheet),
+      questions: (r.questions || []).slice(0, 60).map(q => clean(q, 300)).filter(Boolean), model: model(), at: now(), dropped_without_sheet: 0 };
+    bp.dropped_without_sheet = ((r.rooms || []).length - bp.rooms.length) + ((r.counts || []).length - bp.counts.length) + ((r.cleaning_notes || []).length - bp.cleaning_notes.length);
+    return bp;
+  }
+
+  // Joins the readings of several PDFs into one blueprint. Each fact keeps its sheet; the first set that states it wins.
+  // Sets that disagree on the building area get a question instead of a silent pick.
+  function mergeBlueprints(readings) {
+    const list = readings.map(x => x.bp);
+    const uniq = (arr, key) => { const seen = new Set(); return arr.filter(x => { const k = key(x); if (seen.has(k)) return false; seen.add(k); return true; }); };
+    const questions = list.flatMap(b => b.questions);
+    const sfHits = readings.filter(x => x.bp.building_sf);
+    if (new Set(sfHits.map(x => x.bp.building_sf)).size > 1) questions.push(`Building area differs between the sets: ${sfHits.map(x => x.bp.building_sf.toLocaleString('en-US') + ' SF (' + x.name + ')').join(', ')}. Confirm which is correct.`);
+    const sf = sfHits[0] ? sfHits[0].bp : null, flo = list.find(b => b.floors) || null;
+    const pick = k => list.map(b => b.project && b.project[k]).find(Boolean) || null;
+    return {
+      sheets: uniq(list.flatMap(b => b.sheets), s => s.sheet + '|' + s.title).slice(0, 600),
+      building_sf: sf ? sf.building_sf : null, building_sf_sheet: sf ? sf.building_sf_sheet : '',
+      floors: flo ? flo.floors : null, floors_sheet: flo ? flo.floors_sheet : '',
+      project: { name: pick('name'), address: pick('address'), client_company: pick('client_company'), general_contractor: pick('general_contractor') },
+      rooms: uniq(list.flatMap(b => b.rooms), x => x.number + '|' + x.name + '|' + x.sheet).slice(0, 800),
+      counts: list.flatMap(b => b.counts).slice(0, 300),
+      finishes: list.flatMap(b => b.finishes).slice(0, 120),
+      cleaning_notes: list.flatMap(b => b.cleaning_notes).slice(0, 160),
+      questions: uniq(questions, q => q).slice(0, 80),
+      files: readings.map(x => ({ name: x.name, sheets: x.bp.sheets.length, rooms: x.bp.rooms.length })),
+      model: model(), at: now(),
+      dropped_without_sheet: list.reduce((t, b) => t + (b.dropped_without_sheet || 0), 0)
+    };
+  }
+
+  // Takeoff input for a zip, taken from the blueprint already read for it (the PDFs are not read twice).
+  function analysisFromBlueprint(d) {
+    let bp = null; try { bp = JSON.parse(d.blueprint || 'null'); } catch { bp = null; }
+    if (!bp || d.blueprint_status !== 'Analyzed') throw userError('Read the blueprint for this zip first (Read blueprint with AI), then create the takeoff.');
+    return { sheets: bp.sheets || [], building_sf: bp.building_sf || null, building_sf_sheet: bp.building_sf_sheet || '',
+      quantities: (bp.counts || []).map(c => ({ item: c.item, quantity: c.quantity, sheet: c.sheet, method: 'Read from sheet', confidence: c.confidence, note: 'From the blueprint reading' })),
+      questions: bp.questions || [], model: model(), at: now() };
+  }
+
+  app.post('/api/admin/ai/documents/:id/blueprint', auth, async (req, res) => {
+    const d = db.prepare('SELECT * FROM documents WHERE id=?').get(Number(req.params.id));
+    if (!d) return res.status(404).json({ error: 'Document not found.' });
+    const file = path.join(uploadDir, path.basename(d.file_url || ''));
+    const zip = isZipName(d.file_name);
+    if (!(zip || /\.pdf$/i.test(d.file_name || '')) || !fs.existsSync(file)) return res.status(400).json({ error: 'Blueprint reading needs a PDF drawing set or a zip of PDFs.' });
+    if (!zip && fs.statSync(file).size > ZIP_MAX_PDF_BYTES) return res.status(400).json({ error: 'This PDF is over 30 MB. Split the set (for example architectural sheets only) and try again.' });
+    db.prepare("UPDATE documents SET blueprint_status='Analyzing' WHERE id=?").run(d.id);
+    let tmp = null;
+    try {
+      let bp;
+      if (zip) {
+        tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bc-zip-'));
+        const { files, skipped } = await pdfsFromZip(file, tmp);
+        if (!files.length) throw userError('This zip has no PDF files in it. Put the drawing PDFs in the zip and upload it again.');
+        const readings = [];
+        for (const f of files) readings.push({ name: f.name, bp: await blueprintFromPdf(f.path) });
+        bp = mergeBlueprints(readings);
+        bp.skipped_files = skipped;
+      } else bp = await blueprintFromPdf(file);
       const cur = (() => { try { return JSON.parse(d.sheets || '[]'); } catch { return []; } })();
       const disc = app.locals.docDiscipline || (() => 'Other');
       const sheets = cur.length ? cur : bp.sheets.map(s => ({ ...s, discipline: s.discipline || disc(s.sheet), revision: s.revision || d.revision || '', source: 'AI' }));
       db.prepare("UPDATE documents SET blueprint=?, blueprint_status='Analyzed', sheets=? WHERE id=?").run(JSON.stringify(bp), JSON.stringify(sheets), d.id);
-      logAction(req, 'read blueprint with AI', 'document', d.id, `${bp.sheets.length} sheets, ${bp.rooms.length} rooms, ${bp.questions.length} questions`);
+      logAction(req, 'read blueprint with AI', 'document', d.id, `${zip ? 'zip of ' + bp.files.length + ' PDFs, ' : ''}${bp.sheets.length} sheets, ${bp.rooms.length} rooms, ${bp.questions.length} questions`);
       res.json({ blueprint: bp });
-    } catch (e) { db.prepare("UPDATE documents SET blueprint_status='Failed' WHERE id=?").run(d.id); fail(res, e); }
+    } catch (e) {
+      db.prepare("UPDATE documents SET blueprint_status='Failed' WHERE id=?").run(d.id);
+      if (e.userError) return res.status(400).json({ error: e.message });
+      fail(res, e);
+    } finally {
+      if (tmp) { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* temp cleanup is best effort */ } }
+    }
   });
   app.post('/api/admin/ai/documents/:id/takeoff', auth, async (req, res) => {
     try { const r = await takeoffFromDocument(Number(req.params.id)); logAction(req, 'ran AI takeoff', 'document', Number(req.params.id), `takeoff #${r.takeoff_id}`); res.json(r); }

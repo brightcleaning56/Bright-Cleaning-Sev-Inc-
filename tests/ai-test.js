@@ -121,6 +121,36 @@ async function check(name, fn) { try { const ev = await fn(); results.push({ nam
     assert(r.status === 200 && bp.rooms.length === 2 && !bp.rooms.some(x => x.name === 'Guessed room') && bp.cleaning_notes.length === 1 && bp.dropped_without_sheet === 2 && bp.building_sf === 24000 && d.blueprint_status === 'Analyzed' && d.sheets.length === 2 && d.sheets[0].source === 'AI' && tk.status === 201 && t && t.building_sf === 24000 && /Room areas add up to 10,200 SF/.test(t.questions) && /Lobby: 1200 SF, Terrazzo \(sheet A1.1, High\)/.test(t.questions), JSON.stringify({ bp, d: d.blueprint_status, tk: tk.data, q: t && t.questions }));
     return `${bp.sheets.length} sheets, ${bp.rooms.length} rooms (1 without sheet dropped), ${bp.counts.length} count, 1 note kept / 1 dropped; sheet index filled from AI; takeoff #${tk.data.takeoff_id} 24,000 SF flags rooms 10,200 SF vs building`;
   });
+  // Minimal zip writer for the test (stored entries, no compression).
+  function makeZip(entries) {
+    const zlib = require('zlib'), locals = [], centrals = []; let offset = 0;
+    for (const e of entries) {
+      const name = Buffer.from(e.name), data = Buffer.from(e.data), crc = zlib.crc32(data);
+      const lh = Buffer.alloc(30); lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(20, 4); lh.writeUInt32LE(crc, 14); lh.writeUInt32LE(data.length, 18); lh.writeUInt32LE(data.length, 22); lh.writeUInt16LE(name.length, 26);
+      locals.push(lh, name, data);
+      const ch = Buffer.alloc(46); ch.writeUInt32LE(0x02014b50, 0); ch.writeUInt16LE(20, 4); ch.writeUInt16LE(20, 6); ch.writeUInt32LE(crc, 16); ch.writeUInt32LE(data.length, 20); ch.writeUInt32LE(data.length, 24); ch.writeUInt16LE(name.length, 28); ch.writeUInt32LE(offset, 42);
+      centrals.push(ch, name);
+      offset += lh.length + name.length + data.length;
+    }
+    const cd = Buffer.concat(centrals), eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(entries.length, 8); eocd.writeUInt16LE(entries.length, 10); eocd.writeUInt32LE(cd.length, 12); eocd.writeUInt32LE(offset, 16);
+    return Buffer.concat([...locals, cd, eocd]);
+  }
+  await check('AI zip of drawings: each PDF in the zip is read, folders and other files skipped, readings merged, takeoff drafted from the blueprint; a zip with no PDFs is refused', async () => {
+    await api('POST', '/api/admin/scopes/import-pricebook', {}, T);
+    const zipBuf = makeZip([{ name: 'A101 - 1ST FLOOR PLAN.pdf', data: '%PDF-1.7 sheet one' }, { name: 'Plans/A102 - 2ND FLOOR PLAN.pdf', data: '%PDF-1.7 sheet two' }, { name: 'notes.txt', data: 'hello' }, { name: 'Plans/', data: '' }, { name: '__MACOSX/._A101.pdf', data: 'x' }]);
+    const fd = new FormData(); fd.append('files', new Blob([zipBuf], { type: 'application/zip' }), 'Foundry Site Plans.zip'); fd.append('kind', 'Drawings');
+    const up = await (await fetch(B + '/api/admin/documents', { method: 'POST', headers: { Authorization: 'Bearer ' + T }, body: fd })).json();
+    const r = await api('POST', `/api/admin/ai/documents/${up.ids[0]}/blueprint`, null, T);
+    const bp = r.data.blueprint || {};
+    const tk = await api('POST', `/api/admin/ai/documents/${up.ids[0]}/takeoff`, null, T);
+    const est = tk.data.estimate_id ? (await api('GET', '/api/admin/estimates/' + tk.data.estimate_id, null, T)).data.estimate : null;
+    const fd2 = new FormData(); fd2.append('files', new Blob([makeZip([{ name: 'notes.txt', data: 'no drawings here' }])], { type: 'application/zip' }), 'Empty.zip'); fd2.append('kind', 'Drawings');
+    const up2 = await (await fetch(B + '/api/admin/documents', { method: 'POST', headers: { Authorization: 'Bearer ' + T }, body: fd2 })).json();
+    const r2 = await api('POST', `/api/admin/ai/documents/${up2.ids[0]}/blueprint`, null, T);
+    assert(r.status === 200 && bp.files && bp.files.length === 2 && bp.skipped_files === 3 && bp.sheets.length === 2 && bp.rooms.length === 2 && bp.project.name.value === 'Riverside Office' && tk.status === 200 && est && est.project_name === 'Riverside Office' && r2.status === 400 && /no PDF files/.test(r2.data.error), JSON.stringify({ s: r.status, bp: { files: bp.files, skipped: bp.skipped_files, sheets: bp.sheets && bp.sheets.length, rooms: bp.rooms && bp.rooms.length }, tk: tk.status, est: est && est.project_name, r2: r2.data }));
+    return `2 PDFs read from the zip, 3 entries skipped, merged to ${bp.sheets.length} sheets and ${bp.rooms.length} rooms; takeoff drafted as estimate #${est.id}; empty zip refused`;
+  });
   await check('AI title block fills the draft estimate: project name, site address and client company; a fact without its sheet is dropped', async () => {
     await api('POST', '/api/admin/scopes/import-pricebook', {}, T);
     const fd = new FormData(); fd.append('files', new Blob([Buffer.from('%PDF-1.4 title block set')]), 'Riverside Title Block.pdf'); fd.append('kind', 'Drawings');
