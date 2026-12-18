@@ -356,8 +356,9 @@ Only use facts stated in the call. Leave anything not mentioned empty or null.` 
     return new Promise((resolve, reject) => {
       yauzl.open(zipPath, { lazyEntries: true }, (err, zf) => {
         if (err || !zf) return reject(userError('This zip could not be opened. Create it again and upload it.'));
-        const files = []; let total = 0, skipped = 0, settled = false;
-        const finish = (e, v) => { if (settled) return; settled = true; try { zf.close(); } catch { /* already closed */ } e ? reject(e) : resolve(v); };
+        const files = []; let total = 0, skipped = 0, settled = false, openWs = null;
+        // On failure, the PDF being written is closed too, so no file handle is left open in the temp folder.
+        const finish = (e, v) => { if (settled) return; settled = true; try { zf.close(); } catch { /* already closed */ } if (e && openWs) openWs.destroy(); e ? reject(e) : resolve(v); };
         zf.on('error', () => finish(userError('This zip could not be read. Create it again and upload it.')));
         zf.on('end', () => finish(null, { files, skipped }));
         zf.on('entry', entry => {
@@ -369,6 +370,7 @@ Only use facts stated in the call. Leave anything not mentioned empty or null.` 
           zf.openReadStream(entry, (e, rs) => {
             if (e || !rs) return finish(userError(`${clean(base, 80)} could not be read from the zip.`));
             const out = path.join(outDir, `drawing-${files.length + 1}.pdf`), ws = fs.createWriteStream(out);
+            openWs = ws;
             let bytes = 0;
             rs.on('data', c => { bytes += c.length; if (bytes > ZIP_MAX_PDF_BYTES) rs.destroy(userError(`${clean(base, 80)} is over 30 MB once unpacked.`)); });
             rs.on('error', e2 => finish(e2.userError ? e2 : userError(`${clean(base, 80)} could not be read from the zip.`)));
