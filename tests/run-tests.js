@@ -2502,7 +2502,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     const d = (await req('GET', '/api/admin/bids/' + e.id, { token: T })).data.estimate;
     const pub = (await req('GET', '/api/proposal/' + e.public_token)).data;
     const f = d.flags.map(x => x.text).join(' | ');
-    assert(pdf.status === 200 && /application\/pdf/.test(pdf.headers.get('content-type')) && txt.startsWith('%PDF-1.4') && /%%EOF$/.test(txt) && txt.includes('Power and water provided') && txt.includes('Exterior windows') && !txt.includes('SECRET-MARGIN-NOTE') && pubDraft.status === 404 && anon.status === 401 && /per sq ft/.test(f) && /labor hours/.test(f) && !JSON.stringify(pub).includes('SECRET-MARGIN-NOTE'), f + ' ' + pdf.status);
+    assert(pdf.status === 200 && /application\/pdf/.test(pdf.headers.get('content-type')) && txt.startsWith('%PDF-1.4') && /%%EOF$/.test(txt) && txt.includes('Power and water provided') && txt.includes('Exterior windows') && txt.includes('Lift Equipment') && txt.includes('Safety Compliance') && txt.includes('Additional Work') && txt.includes('per labor hour') && !txt.includes('SECRET-MARGIN-NOTE') && pubDraft.status === 404 && anon.status === 401 && /per sq ft/.test(f) && /labor hours/.test(f) && !JSON.stringify(pub).includes('SECRET-MARGIN-NOTE'), f + ' ' + pdf.status);
     return `PDF ${buf.length} bytes (valid header/trailer, assumptions + exclusions, no internal note); customer PDF of a draft 404; signed-out 401; flags: ${d.flags.length} (${f.slice(0, 160)}…)`;
   });
   await check('Proposals', 'Dashboard: drafts, review, waiting, approved, declined, expiring, proposed vs contracted value, projected gross profit (estimate), win rate; GC bids listed separately', async () => {
