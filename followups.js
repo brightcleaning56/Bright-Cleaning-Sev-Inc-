@@ -118,6 +118,9 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
 
   // ---- Follow-up sending ----
   const addDays = (ymd, n) => { const d = new Date(ymd + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+  // Follow-ups go out on weekdays only: dates are counted in business days, weekend dates are refused, and nothing is sent on Saturday or Sunday.
+  const isWeekendDay = (ymd) => { const wd = new Date(ymd + 'T12:00:00Z').getUTCDay(); return wd === 0 || wd === 6; };
+  const addBusinessDays = (ymd, n) => { let d = ymd; let added = 0; while (added < n) { d = addDays(d, 1); if (!isWeekendDay(d)) added++; } return d; };
   function defaultMessage(e) {
     return `Hello ${require('./first-name').firstNameOf(e.customer_name) || 'there'},\n\nThis is ${COMPANY_NAME} following up to make sure our proposal${e.project_name ? ' for ' + e.project_name : ''} reached you. ` +
       'Have you had a chance to look it over? If anything is unclear, or you would like to talk through the scope or price, reply to this message or call us at (515) 303-3024. We are glad to help you decide.\n\nBright Cleaning Sev Inc.';
@@ -128,7 +131,7 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
     const channel = isEmail(e.email) ? 'email' : (phoneOf(e) && smsAutoOn() && hasSmsConsent(phoneOf(e)) ? 'sms' : null);
     if (!channel) return;
     db.prepare("INSERT INTO proposal_followups(estimate_id,due_date,channel,message,status,auto,created_by,created_at) VALUES(?,?,?,?,'Scheduled',1,'system',?)")
-      .run(e.id, addDays(bizdate.today(), 2), channel, defaultMessage(e), new Date().toISOString());
+      .run(e.id, addBusinessDays(bizdate.today(), 2), channel, defaultMessage(e), new Date().toISOString());
   }
   // The send route is unchanged; after a successful send, the default follow-up is scheduled.
   app.use((req, res, next) => {
@@ -182,6 +185,8 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
     } catch (err) { done('Failed', err.message); }
   }
   async function runDue() {
+    // Nothing goes out on a weekend. Anything due then waits and sends on the next weekday.
+    if (isWeekendDay(bizdate.today())) return;
     const rows = db.prepare("SELECT * FROM proposal_followups WHERE status='Scheduled' AND due_date<=? ORDER BY id LIMIT 50").all(bizdate.today());
     for (const f of rows) await sendFollowup(f, 'system');
   }
@@ -218,6 +223,7 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
     const b = req.body || {};
     const due = String(b.due_date || '');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(due)) return res.status(400).json({ error: 'Pick the date for the follow-up.' });
+    if (isWeekendDay(due)) return res.status(400).json({ error: 'Follow-ups go out on weekdays only. Pick a Monday to Friday date.' });
     const channel = b.channel === 'sms' ? 'sms' : b.channel === 'email' ? 'email' : null;
     if (!channel) return res.status(400).json({ error: 'Choose email or text.' });
     const message = clean(b.message, 1000);
