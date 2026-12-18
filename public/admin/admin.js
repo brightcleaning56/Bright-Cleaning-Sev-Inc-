@@ -2123,8 +2123,9 @@
       $$('[data-iss]').forEach(r => r.onclick = () => openIssue(d.issues.find(i => i.id === Number(r.dataset.iss)), { id: c.id }));
     } else if (t === 'estimates' || t === 'proposals') {
       const list = t === 'estimates' ? d.estimates : d.proposals;
-      B.innerHTML = `<div class="card"><h2>${t === 'estimates' ? 'Estimates (internal drafts)' : 'Proposals (sent to the customer)'}</h2><button class="btn" id="cpEst">${t === 'estimates' ? 'Create estimate' : 'Create proposal'}</button>${rowsOr(list.map(e => `<tr class="click" data-est="${e.id}"><td>#${e.id} <b>${esc(e.project_name || '')}</b></td><td>${esc(e.scope_category || 'Not categorized')}</td><td class="num">${money(e.proposal_total)}</td><td>${badge(e.status)}${e.archived_at ? ' <span class="badge">Archived</span>' : ''}</td><td>${e.sent_at ? fmtDate(e.sent_at) : '—'}</td></tr>`), ['Proposal', 'Service', 'Total', 'Status', 'Sent'], t === 'estimates' ? 'No draft estimates.' : 'No proposals sent yet.')}</div>`;
+      B.innerHTML = `<div class="card"><h2>${t === 'estimates' ? 'Estimates (internal drafts)' : 'Proposals (sent to the customer)'}</h2><button class="btn" id="cpEst">${t === 'estimates' ? 'Create estimate' : 'Create proposal'}</button> <button class="btn ghost" id="cpDraw">Upload drawings &amp; draft</button>${rowsOr(list.map(e => `<tr class="click" data-est="${e.id}"><td>#${e.id} <b>${esc(e.project_name || '')}</b></td><td>${esc(e.scope_category || 'Not categorized')}</td><td class="num">${money(e.proposal_total)}</td><td>${badge(e.status)}${e.archived_at ? ' <span class="badge">Archived</span>' : ''}</td><td>${e.sent_at ? fmtDate(e.sent_at) : '—'}</td></tr>`), ['Proposal', 'Service', 'Total', 'Status', 'Sent'], t === 'estimates' ? 'No draft estimates.' : 'No proposals sent yet.')}</div>`;
       $('#cpEst').onclick = () => custAction(t === 'estimates' ? 'estimate' : 'proposal'); bindOpeners(B);
+      $('#cpDraw').onclick = () => uploadDocs({ customer_id: c.id, kind: 'Drawings', onUploaded: res => draftFromDrawings(res.ids, { button: $('#cpDraw') }) });
     } else if (t === 'contracts') {
       B.innerHTML = `<div class="card"><h2>Contracts</h2>${rowsOr(d.contracts.map(k => `<tr class="click" data-rec="contracts:${k.id}"><td><b>${esc(k.title || 'Contract #' + k.id)}</b></td><td class="num">${money(k.value)}</td><td>${badge(k.status)}</td><td>${badge(k.signature_status || 'Not sent')}</td><td>${k.start_date ? fmtDate(k.start_date) : '—'} – ${k.end_date ? fmtDate(k.end_date) : '—'}</td></tr>`), ['Contract', 'Value', 'Status', 'Signature', 'Term'], 'No contracts.')}</div>`; bindOpeners(B);
     } else if (t === 'projects') {
@@ -2293,6 +2294,7 @@
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([rows.map(r => r.map(q).join(',')).join('\n')], { type: 'text/csv' })); a.download = 'proposals.csv'; a.click();
   });
   $('#propAiBtn').addEventListener('click', () => { $('#propAiDesc').focus(); $('#propAiDesc').scrollIntoView && $('#propAiDesc').scrollIntoView({ block: 'center' }); });
+  $('#propAiUp').addEventListener('click', () => uploadDocs({ kind: 'Drawings', onUploaded: res => draftFromDrawings(res.ids, { button: $('#propAiUp') }) }));
   $('#propAiGo').addEventListener('click', async () => {
     const d = $('#propAiDesc').value.trim(); if (d.length < 20) return toast('Describe the project in a sentence or two, with square footage or unit counts.', true);
     const b = $('#propAiGo'); b.disabled = true; b.textContent = 'Reading the price book…'; $('#propAiOut').textContent = '';
@@ -6390,6 +6392,23 @@
     $$('#docSide [data-dopen]').forEach(b => b.onclick = () => showDoc(Number(b.dataset.dopen)));
     $$('#docSide [data-tko]').forEach(b => b.onclick = () => { go('takeoffs'); });
   }
+  // Drawings uploaded for a customer: read each PDF, then draft the estimate. Project name, site address and client company come from the title block.
+  async function draftFromDrawings(ids, ui) {
+    const btn = ui && ui.button, label = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = 'Reading the drawings… (up to a few minutes)'; }
+    const made = [], notes = [];
+    try {
+      for (const id of ids) {
+        await api('/api/admin/ai/documents/' + id + '/blueprint', { method: 'POST' });
+        const tk = await api('/api/admin/ai/documents/' + id + '/takeoff', { method: 'POST' });
+        if (tk.estimate_id) made.push(tk.estimate_id); else notes.push(...((tk.analysis && tk.analysis.questions) || []));
+      }
+      await loadEstimates();
+      if (made.length) { toast('Draft estimate created from the drawings. Review it before sending.'); openBid(made[0]); }
+      else toast(notes.length ? 'Drawings read, but no draft yet: ' + notes[0] : 'Drawings read, but no draft estimate yet.', true);
+    } catch (e) { toast(e.message, true); }
+    finally { if (btn) { btn.disabled = false; btn.textContent = label; } }
+  }
   function uploadDocs(preset) {
     preset = preset || {};
     openForm({ title: 'Upload drawings & documents', values: preset, defs: [
@@ -6397,7 +6416,7 @@
       { name: 'revision', label: 'Revision', placeholder: 'e.g. IFC, Rev 3, Addendum 2' }, { name: 'title', label: 'Title (single file only)' },
       { name: 'project_id', label: 'Project', type: 'project' }, { name: 'customer_id', label: 'Customer', type: 'customer' }],
       submit: async b => { const fd = new FormData(); [...(b.files || [])].forEach(f => fd.append('files', f)); for (const k of ['kind', 'revision', 'title', 'project_id', 'customer_id']) fd.append(k, b[k] || ''); return api('/api/admin/documents', { method: 'POST', body: fd }); },
-      after: res => { toast(`${res.ids.length} file(s) uploaded`); if (preset.project_id && state.view === 'projects') openProject(Number(preset.project_id)); else { go('documents'); loadDocuments(); } } });
+      after: res => { if (preset.onUploaded) return preset.onUploaded(res); toast(`${res.ids.length} file(s) uploaded`); if (preset.project_id && state.view === 'projects') openProject(Number(preset.project_id)); else { go('documents'); loadDocuments(); } } });
   }
 
   // ---------- Email Center ----------

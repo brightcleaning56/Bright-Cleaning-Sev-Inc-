@@ -225,8 +225,12 @@ Only report numbers you can trace to a sheet. Never invent quantities; leave the
       if (lines.length) {
         const items = lines.map(x => { const sc = db.prepare('SELECT * FROM scope_items WHERE id=?').get(x.scope_id); return { scope_id: sc.id, description: `${sc.name} (${Number(x.quantity).toLocaleString('en-US')} ${sc.unit})`, category: sc.category, unit: sc.unit, quantity: x.quantity, unit_price: sc.unit_price, production_rate: sc.production_rate || 0, pricing_method: sc.pricing_method, hours: 0, labor_rate: 0, amount: Math.round(x.quantity * sc.unit_price * 100) / 100 }; });
         const total = Math.round(items.reduce((a, i) => a + i.amount, 0) * 100) / 100, c = d.customer_id ? db.prepare('SELECT * FROM customers WHERE id=?').get(d.customer_id) : null;
+        // Title-block facts from the blueprint fill the blanks; a linked customer's own record wins for company, email and address.
+        const bpd = (() => { try { return JSON.parse(d.blueprint || 'null') || {}; } catch { return {}; } })(), tb = bpd.project || {};
+        const projName = (tb.name && tb.name.value) || d.title, siteAddr = (c && c.address) || (tb.address && tb.address.value) || '';
+        const company = (c && c.company) || (tb.client_company && tb.client_company.value) || '';
         const info = db.prepare(`INSERT INTO estimates(customer_name,company,email,project_name,site_address,scope,area_sqft,line_items,line_items_total,use_line_items,proposal_total,status,public_token,expires_on,created_at,updated_at,scope_category) VALUES(?,?,?,?,?,?,?,?,?,1,?,'Draft',?,?,?,?,'construction')`)
-          .run((c && (c.name || c.company)) || d.title, (c && c.company) || '', (c && c.email) || '', d.title, (c && c.address) || '', `Construction cleaning, Clean #1–#3, from AI takeoff of ${d.title}${d.revision ? ' (Rev ' + d.revision + ')' : ''}. Building area ${analysis.building_sf.toLocaleString('en-US')} SF read from sheet ${analysis.building_sf_sheet || 'index'}. Review the takeoff and questions before sending.`,
+          .run((c && (c.name || c.company)) || company || d.title, company, (c && c.email) || '', projName, siteAddr, `Construction cleaning, Clean #1–#3, from AI takeoff of ${d.title}${d.revision ? ' (Rev ' + d.revision + ')' : ''}. Building area ${analysis.building_sf.toLocaleString('en-US')} SF read from sheet ${analysis.building_sf_sheet || 'index'}. Review the takeoff and questions before sending.`,
             analysis.building_sf, JSON.stringify(items), total, total, require('crypto').randomBytes(24).toString('hex'), new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10), now(), now());
         estimateId = info.lastInsertRowid;
         db.prepare("UPDATE takeoffs SET estimate_id=?, status='Estimated' WHERE id=?").run(estimateId, t.lastInsertRowid);
@@ -350,17 +354,23 @@ Return ONLY JSON:
 {"sheets":[{"sheet":"A1.1","title":"","discipline":"Architectural","revision":""}],
 "building_sf":number or null,"building_sf_sheet":"",
 "floors":number or null,"floors_sheet":"",
+"project":{"name":"project name from the title block","name_sheet":"","address":"site address from the cover or title block","address_sheet":"","client_company":"owner or client company named on the title block","client_sheet":"","general_contractor":"","gc_sheet":""},
 "rooms":[{"number":"101","name":"Lobby","area_sf":number or null,"floor_finish":"","sheet":"A1.1","confidence":"High|Medium|Low"}],
 "counts":[{"item":"Restrooms|Elevators|Stairwells|Exterior glass areas|Interior glass partitions|Kitchens|Other: ...","quantity":number,"sheet":"","confidence":"High|Medium|Low"}],
 "finishes":[{"finish":"LVT|Carpet tile|Sealed concrete|Ceramic tile|Terrazzo|Other","areas":"where","sheet":""}],
 "cleaning_notes":[{"note":"anything that changes cleaning effort, e.g. high ceilings, atrium glass, exposed structure, specialty floors, phased occupancy","sheet":""}],
 "questions":["short questions for the general contractor about missing or conflicting information"]}
-Only report what you can read on a sheet, and always give the sheet. Never guess areas or counts: leave them out and ask a question instead.` }] }], 'You read construction drawings for Bright Cleaning Sev Inc. You never invent quantities.', 6000);
+Only report what you can read on a sheet, and always give the sheet. Read the project name, site address, client company and general contractor only from the cover or title block, and leave them blank if they are not printed there. Never guess areas or counts: leave them out and ask a question instead.` }] }], 'You read construction drawings for Bright Cleaning Sev Inc. You never invent quantities.', 6000);
       const r = parseJSON(text), sh = x => clean(x, 40), cf = x => ['High', 'Medium', 'Low'].includes(x) ? x : 'Low';
+      // A title-block fact is kept only with the sheet it was read from.
+      const pjf = (v, s) => { const val = clean(v, 200), sheet = sh(s); return val && sheet ? { value: val, sheet } : null; };
+      const pj = r.project || {};
+      const project = { name: pjf(pj.name, pj.name_sheet), address: pjf(pj.address, pj.address_sheet), client_company: pjf(pj.client_company, pj.client_sheet), general_contractor: pjf(pj.general_contractor, pj.gc_sheet) };
       const bp = {
         sheets: (r.sheets || []).slice(0, 600).map(s => ({ sheet: sh(s.sheet), title: clean(s.title, 200), discipline: clean(s.discipline, 30), revision: clean(s.revision, 30) })).filter(s => s.sheet),
         building_sf: Number(r.building_sf) > 0 && r.building_sf_sheet ? Number(r.building_sf) : null, building_sf_sheet: sh(r.building_sf_sheet),
         floors: Number(r.floors) > 0 && r.floors_sheet ? Number(r.floors) : null, floors_sheet: sh(r.floors_sheet),
+        project,
         rooms: (r.rooms || []).slice(0, 800).map(x => ({ number: clean(x.number, 20), name: clean(x.name, 120), area_sf: Number(x.area_sf) > 0 && Number(x.area_sf) < 1e7 ? Number(x.area_sf) : null, floor_finish: clean(x.floor_finish, 80), sheet: sh(x.sheet), confidence: cf(x.confidence) })).filter(x => x.name && x.sheet),
         counts: (r.counts || []).slice(0, 100).map(x => ({ item: clean(x.item, 120), quantity: Number(x.quantity) || 0, sheet: sh(x.sheet), confidence: cf(x.confidence) })).filter(x => x.item && x.quantity > 0 && x.sheet),
         finishes: (r.finishes || []).slice(0, 60).map(x => ({ finish: clean(x.finish, 80), areas: clean(x.areas, 300), sheet: sh(x.sheet) })).filter(x => x.finish && x.sheet),

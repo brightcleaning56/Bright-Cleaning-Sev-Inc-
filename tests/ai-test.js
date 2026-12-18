@@ -34,6 +34,7 @@ async function check(name, fn) { try { const ev = await fn(); results.push({ nam
     if (content.includes('Approved Bright Clean price book')) { const ids = [...content.matchAll(/id[^0-9]{1,6}(\d+)/g)].map(m => Number(m[1])); res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({ project_name: 'Riverside Office final clean', scope_category: 'construction', area_sqft: 24000, lines: [{ scope_id: ids[0], quantity: 24000, basis: '24,000 sq ft stated' }, { scope_id: 999999, quantity: 5, basis: 'bogus' }], assumptions: ['Power and water on site'], exclusions: ['Exterior windows'], questions: ['How many floors?'] }) }] })); }
     if (content.includes('Company records')) { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ content: [{ type: 'text', text: 'For the period shown, 1 invoice is unpaid (sum of unpaid invoice balances).' }] })); }
     if (content.includes('BLUEPRINT READING')) out = { sheets: [{ sheet: 'G0.1', title: 'Cover', discipline: 'General' }, { sheet: 'A1.1', title: 'Level 1 plan', discipline: 'Architectural' }], building_sf: 24000, building_sf_sheet: 'G0.1', floors: 2, floors_sheet: 'G0.1',
+      project: { name: 'Riverside Office', name_sheet: 'G0.1', address: '100 Main St, Des Moines, IA', address_sheet: 'G0.1', client_company: 'Ridge Builders', client_sheet: 'G0.1', general_contractor: 'Hawk Construction', gc_sheet: '' },
       rooms: [{ number: '101', name: 'Lobby', area_sf: 1200, floor_finish: 'Terrazzo', sheet: 'A1.1', confidence: 'High' }, { number: '102', name: 'Open office', area_sf: 9000, floor_finish: 'Carpet tile', sheet: 'A1.1', confidence: 'Medium' }, { number: '103', name: 'Guessed room', area_sf: 500 }],
       counts: [{ item: 'Restrooms', quantity: 6, sheet: 'A1.1', confidence: 'High' }], finishes: [{ finish: 'Terrazzo', areas: 'Lobby', sheet: 'A6.1' }], cleaning_notes: [{ note: '24 ft atrium glass', sheet: 'A3.1' }, { note: 'no sheet note' }], questions: ['Is level 2 tenant space in scope?'] };
     else if (content.includes('Fill in the expense bill from this receipt')) out = content.includes('nototal')
@@ -119,6 +120,17 @@ async function check(name, fn) { try { const ev = await fn(); results.push({ nam
     const bp = r.data.blueprint;
     assert(r.status === 200 && bp.rooms.length === 2 && !bp.rooms.some(x => x.name === 'Guessed room') && bp.cleaning_notes.length === 1 && bp.dropped_without_sheet === 2 && bp.building_sf === 24000 && d.blueprint_status === 'Analyzed' && d.sheets.length === 2 && d.sheets[0].source === 'AI' && tk.status === 201 && t && t.building_sf === 24000 && /Room areas add up to 10,200 SF/.test(t.questions) && /Lobby: 1200 SF, Terrazzo \(sheet A1.1, High\)/.test(t.questions), JSON.stringify({ bp, d: d.blueprint_status, tk: tk.data, q: t && t.questions }));
     return `${bp.sheets.length} sheets, ${bp.rooms.length} rooms (1 without sheet dropped), ${bp.counts.length} count, 1 note kept / 1 dropped; sheet index filled from AI; takeoff #${tk.data.takeoff_id} 24,000 SF flags rooms 10,200 SF vs building`;
+  });
+  await check('AI title block fills the draft estimate: project name, site address and client company; a fact without its sheet is dropped', async () => {
+    await api('POST', '/api/admin/scopes/import-pricebook', {}, T);
+    const fd = new FormData(); fd.append('files', new Blob([Buffer.from('%PDF-1.4 title block set')]), 'Riverside Title Block.pdf'); fd.append('kind', 'Drawings');
+    const up = await (await fetch(B + '/api/admin/documents', { method: 'POST', headers: { Authorization: 'Bearer ' + T }, body: fd })).json();
+    const r = await api('POST', `/api/admin/ai/documents/${up.ids[0]}/blueprint`, null, T);
+    const tk = await api('POST', `/api/admin/ai/documents/${up.ids[0]}/takeoff`, null, T);
+    const est = (await api('GET', '/api/admin/estimates/' + tk.data.estimate_id, null, T)).data.estimate;
+    const bp = r.data.blueprint;
+    assert(r.status === 200 && bp.project.name.value === 'Riverside Office' && bp.project.general_contractor === null && tk.status === 200 && est.project_name === 'Riverside Office' && /100 Main St/.test(est.site_address) && est.company === 'Ridge Builders', JSON.stringify({ p: bp.project, est: { p: est.project_name, a: est.site_address, c: est.company } }));
+    return `draft estimate #${est.id}: project "${est.project_name}", site ${est.site_address}, client ${est.company}; GC without a sheet reference dropped`;
   });
   await check('AI takeoff reads a PDF drawing set: sheet index, building SF with source sheet, questions; drafts a priced takeoff', async () => {
     await api('POST', '/api/admin/scopes/import-pricebook', {}, T);
