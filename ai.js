@@ -191,6 +191,25 @@ Return ONLY JSON with keys:
   }
 
   // ---------- Drawing set -> takeoff draft ----------
+  // Final construction clean from a blueprint: the price-book final phase (Clean #3) per SF, with the company markup a
+  // manual construction quote carries (overhead, then gross margin). The markup is learned from past construction quotes
+  // when at least 3 are on file; otherwise the standard form settings (overhead 10%, margin 25%) are used and the draft says so.
+  function finalCleanPlan(sf, sheet) {
+    const questions = [];
+    const rows = db.prepare("SELECT margin_pct, overhead_pct FROM estimates WHERE scope_category='construction' AND status IN ('Approved','Sent','Viewed','Ready','Superseded') AND margin_pct > 0").all();
+    const median = xs => { const s = xs.slice().sort((a, b) => a - b); if (!s.length) return null; const k = Math.floor(s.length / 2); return s.length % 2 ? s[k] : (s[k - 1] + s[k]) / 2; };
+    const learned = rows.length >= 3;
+    const margin = Math.min(learned ? median(rows.map(r => Number(r.margin_pct))) : 25, 85);
+    const overhead = learned ? median(rows.map(r => Number(r.overhead_pct) || 0)) : 10;
+    const factor = (1 + overhead / 100) / (1 - margin / 100);
+    const markup = { margin_pct: margin, overhead_pct: overhead, factor: Math.round(factor * 1e6) / 1e6, pct: Math.round((factor - 1) * 1e4) / 100, learned, sample: rows.length, label: `Company markup: ${overhead}% overhead, ${margin}% margin` };
+    const item = db.prepare("SELECT * FROM scope_items WHERE active=1 AND category='construction' AND name LIKE 'Clean #3%' AND unit_price IS NOT NULL ORDER BY id LIMIT 1").get();
+    if (!(sf > 0)) questions.push('What is the gross building square footage? The drawings do not state it, so the final clean is not priced yet.');
+    if (!item) questions.push('Import the price book: the final construction clean price (Clean #3) is missing.');
+    const lines = item && sf > 0 ? [{ scope_id: item.id, quantity: sf, sheet: sheet || 'see sheet index', method: 'From schedule', note: 'Blueprint building area' }] : [];
+    return { lines, questions, markup, item };
+  }
+
   async function takeoffFromDocument(docId) {
     const d = db.prepare('SELECT * FROM documents WHERE id=?').get(docId);
     if (!d) throw new Error('Document not found.');
@@ -219,31 +238,31 @@ Only report numbers you can trace to a sheet. Never invent quantities; leave the
         questions: (r.questions || []).slice(0, 40).map(q => clean(q, 300)), model: model(), at: now() };
       }
       db.prepare("UPDATE documents SET analysis=?, analysis_status='Analyzed' WHERE id=?").run(JSON.stringify(analysis), docId);
-      // Create a takeoff draft: building SF and the base construction phases, plus the questions.
-      const ph = ['Clean #1', 'Clean #2', 'Clean #3'].map(p => db.prepare("SELECT id FROM scope_items WHERE active=1 AND category='construction' AND name LIKE ? AND unit_price IS NOT NULL").get(p + '%')).filter(Boolean);
-      const lines = analysis.building_sf ? ph.map(p => ({ scope_id: p.id, quantity: analysis.building_sf, sheet: analysis.building_sf_sheet || 'see sheet index', method: 'From schedule', note: 'AI-read building area' })) : [];
-      // Units from the unit schedule become priced lines too; the bath assumption and window tags become questions on the draft.
-      const bpTk = (() => { try { return JSON.parse(d.blueprint || 'null') || {}; } catch { return {}; } })();
-      const unitRead = unitLinesFrom(bpTk);
-      lines.push(...unitRead.lines);
-      const qs = [...analysis.questions, ...unitRead.questions, ...analysis.quantities.map(q => `Check ${q.item}: ${q.quantity} (sheet ${q.sheet}, ${q.method}, ${q.confidence} confidence)`)].join('\n');
+      // A blueprint upload is a final construction clean: priced per SF on the price-book final phase with the company
+      // markup, the way a manual construction quote is built. Unit counts are not priced as janitorial move-outs.
+      const fc = finalCleanPlan(analysis.building_sf, analysis.building_sf_sheet);
+      const lines = fc.lines, m = fc.markup, sf = analysis.building_sf || 0;
+      const qs = [...fc.questions, ...analysis.questions, ...analysis.quantities.map(q => `Check ${q.item}: ${q.quantity} (sheet ${q.sheet}, ${q.method}, ${q.confidence} confidence)`)].join('\n');
       const t = db.prepare(`INSERT INTO takeoffs(document_id,customer_id,project_id,name,category,building_sf,lines,questions,status,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,'Draft','AI',?,?)`)
         .run(d.id, d.customer_id, d.project_id, `AI takeoff – ${d.title}`, 'construction', analysis.building_sf, JSON.stringify(lines), qs.slice(0, 5000), now(), now());
+      db.prepare('UPDATE takeoffs SET adjustments=? WHERE id=?').run(JSON.stringify({ custom: [{ label: m.label, pct: m.pct }] }), t.lastInsertRowid);
       logRun('ai_takeoff', docId, 'ok', `${analysis.sheets.length} sheets, ${analysis.quantities.length} quantities, takeoff #${t.lastInsertRowid}`);
-      let estimateId = null;
-      if (lines.length) {
-        const items = lines.map(x => { const sc = db.prepare('SELECT * FROM scope_items WHERE id=?').get(x.scope_id); return { scope_id: sc.id, description: `${sc.name} (${Number(x.quantity).toLocaleString('en-US')} ${sc.unit})`, category: sc.category, unit: sc.unit, quantity: x.quantity, unit_price: sc.unit_price, production_rate: sc.production_rate || 0, pricing_method: sc.pricing_method, hours: 0, labor_rate: 0, amount: Math.round(x.quantity * sc.unit_price * 100) / 100 }; });
-        const total = Math.round(items.reduce((a, i) => a + i.amount, 0) * 100) / 100, c = d.customer_id ? db.prepare('SELECT * FROM customers WHERE id=?').get(d.customer_id) : null;
-        // Title-block facts from the blueprint fill the blanks; a linked customer's own record wins for company, email and address.
-        const bpd = (() => { try { return JSON.parse(d.blueprint || 'null') || {}; } catch { return {}; } })(), tb = bpd.project || {};
-        const projName = (tb.name && tb.name.value) || d.title, siteAddr = (c && c.address) || (tb.address && tb.address.value) || '';
-        const company = (c && c.company) || (tb.client_company && tb.client_company.value) || '';
-        const info = db.prepare(`INSERT INTO estimates(customer_name,company,email,project_name,site_address,scope,area_sqft,line_items,line_items_total,use_line_items,proposal_total,status,public_token,expires_on,created_at,updated_at,scope_category) VALUES(?,?,?,?,?,?,?,?,?,1,?,'Draft',?,?,?,?,'construction')`)
-          .run((c && (c.name || c.company)) || company || d.title, company, (c && c.email) || '', projName, siteAddr, `${analysis.building_sf ? 'Construction cleaning, Clean #1–#3' : 'Unit cleaning'} from AI takeoff of ${d.title}${d.revision ? ' (Rev ' + d.revision + ')' : ''}.${analysis.building_sf ? ' Building area ' + analysis.building_sf.toLocaleString('en-US') + ' SF read from sheet ' + (analysis.building_sf_sheet || 'index') + '.' : ' No building area stated, so construction clean per SF is not priced.'}${unitRead.lines.length ? ' Units counted from the unit schedule and priced from the multifamily book.' : ''} Review the takeoff and questions before sending.${unitRead.questions.length ? ' Open questions: ' + unitRead.questions.join(' | ') : ''}`,
-            analysis.building_sf || 0, JSON.stringify(items), total, total, require('crypto').randomBytes(24).toString('hex'), new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10), now(), now());
-        estimateId = info.lastInsertRowid;
-        db.prepare("UPDATE takeoffs SET estimate_id=?, status='Estimated' WHERE id=?").run(estimateId, t.lastInsertRowid);
-      }
+      // Draft estimate: the marked-up per-SF rate on the line, so the customer sees one rate per SF, as on a manual quote.
+      const items = lines.map(x => { const sc = fc.item, rate = Math.round(sc.unit_price * m.factor * 10000) / 10000;
+        return { scope_id: sc.id, description: `${sc.name} (${Number(x.quantity).toLocaleString('en-US')} SF, with company markup)`, category: sc.category, unit: sc.unit, quantity: x.quantity, unit_price: rate, production_rate: sc.production_rate || 0, pricing_method: sc.pricing_method, hours: 0, labor_rate: 0, amount: Math.round(x.quantity * rate * 100) / 100 }; });
+      const total = Math.round(items.reduce((a, i) => a + i.amount, 0) * 100) / 100, c = d.customer_id ? db.prepare('SELECT * FROM customers WHERE id=?').get(d.customer_id) : null;
+      // Title-block facts from the blueprint fill the blanks; a linked customer's own record wins for company, email and address.
+      const bpd = (() => { try { return JSON.parse(d.blueprint || 'null') || {}; } catch { return {}; } })(), tb = bpd.project || {};
+      const projName = (tb.name && tb.name.value) || d.title, siteAddr = (c && c.address) || (tb.address && tb.address.value) || '';
+      const company = (c && c.company) || (tb.client_company && tb.client_company.value) || '';
+      const scope = [`Final construction clean from ${d.title}${d.revision ? ' (Rev ' + d.revision + ')' : ''}.`,
+        sf ? `Building area ${sf.toLocaleString('en-US')} SF read from sheet ${analysis.building_sf_sheet || 'index'}. Priced per SF on the price-book final clean (Clean #3) with ${m.overhead_pct}% overhead and ${m.margin_pct}% margin, ${m.learned ? `learned from ${m.sample} past construction quotes` : 'the standard form settings, since fewer than 3 construction quotes are on file'}.`
+          : 'Building area is not stated on the drawings, so the final clean is not priced yet. Enter the gross square footage to price it.',
+        'Review before sending.'].join(' ') + (qs ? ' Open questions: ' + qs.split('\n').join(' | ') : '');
+      const info = db.prepare(`INSERT INTO estimates(customer_name,company,email,project_name,site_address,scope,area_sqft,line_items,line_items_total,use_line_items,proposal_total,status,public_token,expires_on,created_at,updated_at,scope_category,margin_pct,overhead_pct) VALUES(?,?,?,?,?,?,?,?,?,1,?,'Draft',?,?,?,?,'construction',?,?)`)
+        .run((c && (c.name || c.company)) || company || d.title, company, (c && c.email) || '', projName, siteAddr, scope, sf, JSON.stringify(items), total, total, require('crypto').randomBytes(24).toString('hex'), new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10), now(), now(), m.margin_pct, m.overhead_pct);
+      const estimateId = info.lastInsertRowid;
+      db.prepare("UPDATE takeoffs SET estimate_id=?, status='Estimated' WHERE id=?").run(estimateId, t.lastInsertRowid);
       return { analysis, takeoff_id: t.lastInsertRowid, estimate_id: estimateId };
     } catch (e) {
       db.prepare("UPDATE documents SET analysis_status='Failed' WHERE id=?").run(docId);

@@ -162,9 +162,11 @@ async function check(name, fn) { try { const ev = await fn(); results.push({ nam
     const t = (await api('GET', '/api/admin/takeoffs', null, T)).data.takeoffs.find(x => x.id === tk.data.takeoff_id);
     const bp = r.data.blueprint;
     const unitLines = (t && t.lines || []).filter(l => l.method === 'Counted from unit schedule');
-    const asks = t && t.questions || '';
-    assert(r.status === 200 && bp.units.length === 3 && !bp.units.some(u => u.unit === 'XX') && bp.windows.length === 1 && tk.status === 200 && unitLines.length === 2 && unitLines.reduce((s, l) => s + l.quantity, 0) === 3 && /Bathrooms are not printed/.test(asks) && /W2/.test(asks) && !/No price-book item|no priced size/.test(asks), JSON.stringify({ units: bp.units, lines: unitLines, q: asks, tk: tk.status }));
-    return `${bp.units.length} units read (1 without sheet dropped): ${unitLines.map(l => l.quantity + ' x ' + l.note).join('; ')}; bath count and window tags asked, not priced`;
+    const est = (await api('GET', '/api/admin/estimates/' + tk.data.estimate_id, null, T)).data.estimate;
+    const items = typeof est.line_items === 'string' ? JSON.parse(est.line_items) : est.line_items;
+    // A blueprint is a final construction clean: unit counts are read, but never priced as janitorial move-outs.
+    assert(r.status === 200 && bp.units.length === 3 && !bp.units.some(u => u.unit === 'XX') && bp.windows.length === 1 && tk.status === 200 && unitLines.length === 0 && items.length === 1 && /Clean #3/.test(items[0].description) && !items.some(i => /Move-in|move-out|Bed \/ /i.test(i.description)), JSON.stringify({ units: bp.units, lines: unitLines, items, tk: tk.status }));
+    return `${bp.units.length} units read (1 without sheet dropped); not priced as move-outs; the draft carries only the final clean per SF`;
   });
   await check('AI title block fills the draft estimate: project name, site address and client company; a fact without its sheet is dropped', async () => {
     await api('POST', '/api/admin/scopes/import-pricebook', {}, T);
@@ -186,10 +188,13 @@ async function check(name, fn) { try { const ev = await fn(); results.push({ nam
     const t = (await api('GET', '/api/admin/takeoffs', null, T)).data.takeoffs.find(x => x.id === r.data.takeoff_id);
     const sent = seen.find(s => JSON.stringify(s.body).includes('"type":"document"'));
     const block = sent.body.messages[0].content[0];
-    assert(r.status === 200 && doc.analysis_status === 'Analyzed' && t.building_sf === 136600 && t.lines.length === 3 && t.lines.every(l => l.sheet === 'G0.1' && l.method === 'From schedule') && /Exterior glass/.test(t.questions) && /Restrooms: 28 \(sheet A6.1/.test(t.questions) && block.source.media_type === 'application/pdf' && block.source.data.length > 10, JSON.stringify({ t, s: doc.analysis_status }));
+    // A blueprint final clean prices only the final phase (Clean #3) per SF, marked up the way a manual quote is.
+    assert(r.status === 200 && doc.analysis_status === 'Analyzed' && t.building_sf === 136600 && t.lines.length === 1 && t.lines.every(l => l.sheet === 'G0.1' && l.method === 'From schedule') && /Exterior glass/.test(t.questions) && /Restrooms: 28 \(sheet A6.1/.test(t.questions) && block.source.media_type === 'application/pdf' && block.source.data.length > 10, JSON.stringify({ t, s: doc.analysis_status }));
     const est = (await api('GET', '/api/admin/estimates/' + r.data.estimate_id, null, T)).data.estimate;
-    assert(est && est.status === 'Draft' && est.proposal_total === Math.round(136600 * (0.18375 + 0.13125 + 0.1575) * 100) / 100, JSON.stringify(est && est.proposal_total));
-    return `PDF sent as a document block; draft estimate #${est.id} $${est.proposal_total.toLocaleString()} created automatically; ${r.data.analysis.sheets.length} sheets indexed; 136,600 SF from G0.1; takeoff #${t.id} drafted with Clean #1–#3 and GC questions; status Analyzed`;
+    const markup = 1 + est.overhead_pct / 100, base = 136600 * 0.1575;
+    const expected = Math.round(base * markup / (1 - est.margin_pct / 100) * 100) / 100;
+    assert(est && est.status === 'Draft' && est.overhead_pct > 0 && est.margin_pct > 0 && Math.abs(est.proposal_total - expected) < 0.05, JSON.stringify({ total: est && est.proposal_total, expected, oh: est && est.overhead_pct, m: est && est.margin_pct }));
+    return `PDF sent as a document block; draft estimate #${est.id} $${est.proposal_total.toLocaleString()} created automatically; ${r.data.analysis.sheets.length} sheets indexed; 136,600 SF from G0.1; takeoff #${t.id} drafted with the final clean (Clean #3) per SF plus company markup, and GC questions; status Analyzed`;
   });
   await check('AI outage is reported, logged as an AI failure (not an email failure), and the document is marked Failed', async () => {
     const fd = new FormData(); fd.append('files', new Blob([Buffer.from('%PDF-1.4 x')]), 'Set2.pdf');
