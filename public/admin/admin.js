@@ -5913,7 +5913,7 @@
     const jobs = []; const seen = new Set();
     try {
       const [a, b] = await Promise.all([api('/api/admin/dispatch/board?date=' + today0), api('/api/admin/dispatch/board?date=' + in7)]);
-      for (const v of [...(a.week || []), ...(b.week || [])]) if (v.date >= today0 && (v.crew || []).some(c => c.id === e.id) && !seen.has(v.id)) { seen.add(v.id); jobs.push(v); }
+      for (const v of [...(a.visits || []), ...(b.visits || [])]) if (v.date >= today0 && (v.crew || []).some(c => c.id === e.id) && !seen.has(v.id)) { seen.add(v.id); jobs.push(v); }
       jobs.sort((x, y) => (x.date + (x.start_time || '')).localeCompare(y.date + (y.start_time || '')));
     } catch { /* the board is optional here */ }
     const jobsHtml = jobs.length ? `<ul class="plain">${jobs.slice(0, 20).map(v => `<li>${esc(fmtDate(v.date))}${v.start_time ? ' ' + esc(v.start_time) : ''} · <b>${esc(v.title || 'Job')}</b> <small class="muted">${esc(v.customer_company || v.customer_name || v.project_name || '')}</small></li>`).join('')}</ul>` : '<p class="muted">No jobs on the schedule in the next two weeks.</p>';
