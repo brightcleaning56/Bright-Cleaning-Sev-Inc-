@@ -6607,12 +6607,11 @@
   if ($('#wqAddTask')) $('#wqAddTask').onclick = () => { go('issues'); setTimeout(() => { const b = $('#issAdd'); if (b) b.click(); }, 300); };
   async function loadWorkQueue() {
     await wqLoadUsers();
+    // Company-wide count for the nav badge only. The tabs and KPIs come from wqRender, which uses the owner scope shown.
     const s = await api('/api/admin/work-queue/summary');
-    wq.counts = s.counts;
     const dueNow = WQ_DEPTS.reduce((n, [k]) => n + (s.counts[k].today || 0) + (s.counts[k].overdue || 0), 0);
     const nav = $('#navToday'); if (nav) { nav.hidden = !dueNow; nav.textContent = String(dueNow); }
     $('#wqDate').textContent = `Business day ${s.today} · ${s.timezone}`;
-    wqKpis(s.counts);
     $('#wqScopeMine').onclick = () => setWqScope(true);
     $('#wqScopeAll').onclick = () => setWqScope(false);
     loadWqAssist(); loadWqSchedule();
