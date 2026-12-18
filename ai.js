@@ -194,7 +194,9 @@ Return ONLY JSON with keys:
   // Final construction clean from a blueprint: the price-book final phase (Clean #3) per SF, with the company markup a
   // manual construction quote carries (overhead, then gross margin). The markup is learned from past construction quotes
   // when at least 3 are on file; otherwise the standard form settings (overhead 10%, margin 25%) are used and the draft says so.
-  function finalCleanPlan(sf, sheet) {
+  // Priced per unit with the construction price-book rates (1, 2 and 3 bedroom apartments). Never per square foot.
+  // The touch-up visit is not added on its own: the draft asks how many touch-up visits apply.
+  function finalCleanPlan(sf, units) {
     const questions = [];
     const rows = db.prepare("SELECT margin_pct, overhead_pct FROM estimates WHERE scope_category='construction' AND status IN ('Approved','Sent','Viewed','Ready','Superseded') AND margin_pct > 0").all();
     const median = xs => { const s = xs.slice().sort((a, b) => a - b); if (!s.length) return null; const k = Math.floor(s.length / 2); return s.length % 2 ? s[k] : (s[k - 1] + s[k]) / 2; };
@@ -203,11 +205,19 @@ Return ONLY JSON with keys:
     const overhead = learned ? median(rows.map(r => Number(r.overhead_pct) || 0)) : 10;
     const factor = (1 + overhead / 100) / (1 - margin / 100);
     const markup = { margin_pct: margin, overhead_pct: overhead, factor: Math.round(factor * 1e6) / 1e6, pct: Math.round((factor - 1) * 1e4) / 100, learned, sample: rows.length, label: `Company markup: ${overhead}% overhead, ${margin}% margin` };
-    const item = db.prepare("SELECT * FROM scope_items WHERE active=1 AND category='construction' AND name LIKE 'Clean #3%' AND unit_price IS NOT NULL ORDER BY id LIMIT 1").get();
-    if (!(sf > 0)) questions.push('What is the gross building square footage? The drawings do not state it, so the final clean is not priced yet.');
-    if (!item) questions.push('Import the price book: the final construction clean price (Clean #3) is missing.');
-    const lines = item && sf > 0 ? [{ scope_id: item.id, quantity: sf, sheet: sheet || 'see sheet index', method: 'From schedule', note: 'Blueprint building area' }] : [];
-    return { lines, questions, markup, item };
+    const NAME = { 1: 'Construction final clean - apartment 1 bed', 2: 'Construction final clean - apartment 2 bed', 3: 'Construction final clean - apartment 3 bed' };
+    const byBed = new Map();
+    for (const u of units || []) { if (!byBed.has(u.bedrooms)) byBed.set(u.bedrooms, []); byBed.get(u.bedrooms).push(u); }
+    const pairs = [];
+    for (const [bed, list] of [...byBed.entries()].sort((a, b) => a[0] - b[0])) {
+      const item = NAME[bed] ? db.prepare("SELECT * FROM scope_items WHERE active=1 AND category='construction' AND name=? AND unit_price IS NOT NULL").get(NAME[bed]) : null;
+      if (!item) { questions.push(`${list.length} unit(s) with ${bed} bedroom(s) are not priced: the construction price book has no final-clean rate for that size (1, 2 and 3 bedrooms are priced).`); continue; }
+      pairs.push({ item, line: { scope_id: item.id, quantity: list.length, sheet: [...new Set(list.map(u => u.sheet))].join(', '), method: 'Counted from unit schedule', note: `Units ${list.map(u => u.unit).join(', ')}` } });
+    }
+    if (!pairs.length) questions.push('No apartment unit counts were read from the drawings, so the final clean is not priced. Count the apartments by bedroom (1, 2 or 3) from the unit plans.');
+    else questions.push('Touch-up visits are not priced. Confirm whether a touch-up clean applies and how many visits.');
+    if (sf > 0) questions.push(`Building area ${sf.toLocaleString('en-US')} SF is recorded for reference only. The final clean is priced per unit, not per square foot.`);
+    return { pairs, lines: pairs.map(p => p.line), questions, markup };
   }
 
   async function takeoffFromDocument(docId) {
@@ -229,18 +239,20 @@ Return ONLY JSON with:
 "sheets": [{"sheet":"A1.1","title":"...","revision":"..."}] for every sheet you can identify,
 "building_sf": total building area if stated on a code/area plan or schedule, else null,
 "building_sf_sheet": sheet where you read it,
+"units": [{"unit":"104","bedrooms":2,"type":"2B-1","sheet":"A1.1"}] for every apartment you can count on a unit schedule or unit plan, with its bedroom count (1, 2 or 3) and the sheet it was read from; leave out any unit without a sheet,
 "quantities": [{"item":"Restrooms|Patient rooms|Floors|Interior windows|Exterior windows|Stairwells|Elevators|Corridors|Other: ...","quantity":number,"sheet":"A2.1","method":"From schedule|Measured|Inferred","confidence":"High|Medium|Low","note":"how you got it"}],
 "questions": [short questions for the general contractor about missing or conflicting information].
 Only report numbers you can trace to a sheet. Never invent quantities; leave them out and add a question instead.` }] }], COMPANY, 4000, {}, DRAWING_TIMEOUT_MS);
       const r = parseJSON(text);
       analysis = { sheets: (r.sheets || []).slice(0, 400), building_sf: Number(r.building_sf) > 0 ? Number(r.building_sf) : null, building_sf_sheet: clean(r.building_sf_sheet, 40),
+        units: (r.units || []).slice(0, 400).map(u => ({ unit: clean(u.unit, 20), bedrooms: Number.isInteger(Number(u.bedrooms)) && Number(u.bedrooms) >= 0 && Number(u.bedrooms) <= 6 ? Number(u.bedrooms) : null, type: clean(u.type, 20), sheet: clean(u.sheet, 40) })).filter(u => u.unit && u.bedrooms !== null && u.sheet),
         quantities: (r.quantities || []).slice(0, 200).map(q => ({ item: clean(q.item, 120), quantity: Number(q.quantity) || 0, sheet: clean(q.sheet, 40), method: clean(q.method, 20), confidence: clean(q.confidence, 10), note: clean(q.note, 300) })).filter(q => q.quantity > 0),
         questions: (r.questions || []).slice(0, 40).map(q => clean(q, 300)), model: model(), at: now() };
       }
       db.prepare("UPDATE documents SET analysis=?, analysis_status='Analyzed' WHERE id=?").run(JSON.stringify(analysis), docId);
-      // A blueprint upload is a final construction clean: priced per SF on the price-book final phase with the company
-      // markup, the way a manual construction quote is built. Unit counts are not priced as janitorial move-outs.
-      const fc = finalCleanPlan(analysis.building_sf, analysis.building_sf_sheet);
+      // A blueprint upload is a construction final clean: priced per unit (1, 2 or 3 bedroom) on the construction price-book
+      // rates, with the company markup, the way a manual construction quote is built. Square footage is never the price basis.
+      const fc = finalCleanPlan(analysis.building_sf, analysis.units || []);
       const lines = fc.lines, m = fc.markup, sf = analysis.building_sf || 0;
       const qs = [...fc.questions, ...analysis.questions, ...analysis.quantities.map(q => `Check ${q.item}: ${q.quantity} (sheet ${q.sheet}, ${q.method}, ${q.confidence} confidence)`)].join('\n');
       const t = db.prepare(`INSERT INTO takeoffs(document_id,customer_id,project_id,name,category,building_sf,lines,questions,status,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,'Draft','AI',?,?)`)
@@ -248,16 +260,16 @@ Only report numbers you can trace to a sheet. Never invent quantities; leave the
       db.prepare('UPDATE takeoffs SET adjustments=? WHERE id=?').run(JSON.stringify({ custom: [{ label: m.label, pct: m.pct }] }), t.lastInsertRowid);
       logRun('ai_takeoff', docId, 'ok', `${analysis.sheets.length} sheets, ${analysis.quantities.length} quantities, takeoff #${t.lastInsertRowid}`);
       // Draft estimate: the marked-up per-SF rate on the line, so the customer sees one rate per SF, as on a manual quote.
-      const items = lines.map(x => { const sc = fc.item, rate = Math.round(sc.unit_price * m.factor * 10000) / 10000;
-        return { scope_id: sc.id, description: `${sc.name} (${Number(x.quantity).toLocaleString('en-US')} SF, with company markup)`, category: sc.category, unit: sc.unit, quantity: x.quantity, unit_price: rate, production_rate: sc.production_rate || 0, pricing_method: sc.pricing_method, hours: 0, labor_rate: 0, amount: Math.round(x.quantity * rate * 100) / 100 }; });
+      const items = fc.pairs.map(({ item: sc, line: x }) => { const rate = Math.round(sc.unit_price * m.factor * 10000) / 10000;
+        return { scope_id: sc.id, description: `${sc.name} (${Number(x.quantity).toLocaleString('en-US')} ${Number(x.quantity) === 1 ? 'unit' : 'units'}, with company markup)`, category: sc.category, unit: sc.unit, quantity: x.quantity, unit_price: rate, production_rate: sc.production_rate || 0, pricing_method: sc.pricing_method, hours: 0, labor_rate: 0, amount: Math.round(x.quantity * rate * 100) / 100 }; });
       const total = Math.round(items.reduce((a, i) => a + i.amount, 0) * 100) / 100, c = d.customer_id ? db.prepare('SELECT * FROM customers WHERE id=?').get(d.customer_id) : null;
       // Title-block facts from the blueprint fill the blanks; a linked customer's own record wins for company, email and address.
       const bpd = (() => { try { return JSON.parse(d.blueprint || 'null') || {}; } catch { return {}; } })(), tb = bpd.project || {};
       const projName = (tb.name && tb.name.value) || d.title, siteAddr = (c && c.address) || (tb.address && tb.address.value) || '';
       const company = (c && c.company) || (tb.client_company && tb.client_company.value) || '';
       const scope = [`Final construction clean from ${d.title}${d.revision ? ' (Rev ' + d.revision + ')' : ''}.`,
-        sf ? `Building area ${sf.toLocaleString('en-US')} SF read from sheet ${analysis.building_sf_sheet || 'index'}. Priced per SF on the price-book final clean (Clean #3) with ${m.overhead_pct}% overhead and ${m.margin_pct}% margin, ${m.learned ? `learned from ${m.sample} past construction quotes` : 'the standard form settings, since fewer than 3 construction quotes are on file'}.`
-          : 'Building area is not stated on the drawings, so the final clean is not priced yet. Enter the gross square footage to price it.',
+        items.length ? `Priced per unit on the construction final-clean rates, by bedroom count, with ${m.overhead_pct}% overhead and ${m.margin_pct}% margin, ${m.learned ? `learned from ${m.sample} past construction quotes` : 'the standard form settings, since fewer than 3 construction quotes are on file'}.`
+          : 'No unit counts were read, so the final clean is not priced yet. Count the apartments by bedroom to price it.',
         'Review before sending.'].join(' ') + (qs ? ' Open questions: ' + qs.split('\n').join(' | ') : '');
       const info = db.prepare(`INSERT INTO estimates(customer_name,company,email,project_name,site_address,scope,area_sqft,line_items,line_items_total,use_line_items,proposal_total,status,public_token,expires_on,created_at,updated_at,scope_category,margin_pct,overhead_pct) VALUES(?,?,?,?,?,?,?,?,?,1,?,'Draft',?,?,?,?,'construction',?,?)`)
         .run((c && (c.name || c.company)) || company || d.title, company, (c && c.email) || '', projName, siteAddr, scope, sf, JSON.stringify(items), total, total, require('crypto').randomBytes(24).toString('hex'), new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10), now(), now(), m.margin_pct, m.overhead_pct);
@@ -499,7 +511,7 @@ Only report what you can read on a sheet, and always give the sheet. Read the pr
   function analysisFromBlueprint(d) {
     let bp = null; try { bp = JSON.parse(d.blueprint || 'null'); } catch { bp = null; }
     if (!bp || d.blueprint_status !== 'Analyzed') throw userError('Read the blueprint for this zip first (Read blueprint with AI), then create the takeoff.');
-    return { sheets: bp.sheets || [], building_sf: bp.building_sf || null, building_sf_sheet: bp.building_sf_sheet || '',
+    return { sheets: bp.sheets || [], building_sf: bp.building_sf || null, building_sf_sheet: bp.building_sf_sheet || '', units: bp.units || [],
       quantities: (bp.counts || []).map(c => ({ item: c.item, quantity: c.quantity, sheet: c.sheet, method: 'Read from sheet', confidence: c.confidence, note: 'From the blueprint reading' })),
       questions: bp.questions || [], model: model(), at: now() };
   }

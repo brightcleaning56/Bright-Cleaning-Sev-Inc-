@@ -2047,7 +2047,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
   });
 
   // ---------- Price book: bid the way Bright Clean bids ----------
-  await check('Price book', 'Import loads 41 items with prices; labor hours optional; re-import keeps owner edits', async () => {
+  await check('Price book', 'Import loads 51 items with prices (incl. 10 construction unit rates); labor hours optional; re-import keeps owner edits', async () => {
     const a = (await req('POST', '/api/admin/scopes/import-pricebook', { token: T })).data;
     const items = (await req('GET', '/api/admin/scopes', { token: T })).data.items;
     const c1 = items.find(i => i.name.startsWith('Clean #1'));
@@ -2055,7 +2055,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     const b = (await req('POST', '/api/admin/scopes/import-pricebook', { token: T })).data;
     const c1b = (await req('GET', '/api/admin/scopes', { token: T })).data.items.find(i => i.id === c1.id);
     await req('PATCH', '/api/admin/scopes/' + c1.id, { token: T, json: { unit_price: 0.18375 } });
-    assert(a.created === 41 && c1.missing.length === 0 && c1.production_rate == null && b.created === 0 && b.kept === 41 && c1b.unit_price === 0.2, JSON.stringify({ a, b, p: c1b.unit_price }));
+    assert(a.created === 51 && c1.missing.length === 0 && c1.production_rate == null && b.created === 0 && b.kept === 51 && c1b.unit_price === 0.2, JSON.stringify({ a, b, p: c1b.unit_price }));
     return `first import: ${a.created} created; Clean #1 ready with no labor hours; second import: 0 created, ${b.kept} kept (owner's edited price untouched)`;
   });
   await check('Price book', 'Terrell State Hospital reproduced exactly: 417,000 SF x Clean #1-#3 = $197,032.50; + rental allowance + 8.25% tax = $224,653.93', async () => {

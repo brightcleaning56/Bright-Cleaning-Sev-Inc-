@@ -45,7 +45,8 @@ async function check(name, fn) { try { const ev = await fn(); results.push({ nam
     else if (content.includes('Read this receipt')) out ={ vendor: 'Glass Co', date: '2026-11-26', total: 80, tax: 4, line_items: [{ description: 'Squeegee', amount: 76, suggested_category: 'Supplies' }] };
     else if (content.includes('Suggest the expense category') && content.includes('amtrust')) out = { category: 'Insurance', confidence: 0.95, reason: 'workers compensation premium' };
     else if (content.includes('Suggest the expense category')) out ={ category: 'Materials', confidence: 0.9, reason: 'cleaning squeegees' };
-    else if (content.includes('"type":"document"')) out ={ sheets: [{ sheet: 'G0.1', title: 'Code plan', revision: 'IFC' }, { sheet: 'A1.1', title: 'Level 1 plan' }], building_sf: 136600, building_sf_sheet: 'G0.1', quantities: [{ item: 'Restrooms', quantity: 28, sheet: 'A6.1', method: 'From schedule', confidence: 'High', note: 'toilet room schedule' }], questions: ['Exterior glass quantity is not shown on the A-sheets.'] };
+    else if (content.includes('"type":"document"')) out ={ sheets: [{ sheet: 'G0.1', title: 'Code plan', revision: 'IFC' }, { sheet: 'A1.1', title: 'Level 1 plan' }], building_sf: 136600, building_sf_sheet: 'G0.1',
+      units: [{ unit: '201', bedrooms: 2, type: '2B', sheet: 'A1.1' }, { unit: '202', bedrooms: 2, type: '2B', sheet: 'A1.1' }, { unit: '203', bedrooms: 3, type: '3B', sheet: 'A1.1' }, { unit: '204', bedrooms: 2, type: '2B', sheet: '' }], quantities: [{ item: 'Restrooms', quantity: 28, sheet: 'A6.1', method: 'From schedule', confidence: 'High', note: 'toilet room schedule' }], questions: ['Exterior glass quantity is not shown on the A-sheets.'] };
     else if (content.includes('CALL ANALYSIS')) out = { summary: 'Pat from Phone Match Co wants a final clean quote for 20,000 SF next month.', intent: 'New bid request', sentiment: 'Positive', urgency: 'High', lead_score: 82, score_reasons: ['Defined scope', 'Near-term timeline'], details: { service: 'Final clean', square_feet: 20000, site_address: '', timeline: 'next month', budget: '' }, action_items: [{ task: 'Send final clean quote', owner: 'Estimator', due: '2026-11-06' }, { task: '', owner: 'x' }], follow_up_date: '2026-11-05', reply_draft: 'Hi Pat, thanks for calling...', risks: [] };
     else if (content.includes('Phone call notes')) out = { contact_name: 'Dana Ruiz', company: 'Ridge Builders', phone: '515-555-0100', email: '', purpose: 'Bid request', service: 'Final clean', square_footage: '80,000', deadline: 'December walkthrough', summary: 'GC needs final clean for 80,000 SF building.', follow_up: 'Request drawings' };
     else out = { summary: 'Ridge Builders needs a construction final clean for an 80,000 SF office.', category: 'construction', priority: 'High', missing: ['Drawing set', 'Site access details'], next_step: 'Request drawings and schedule a walkthrough.', reply_subject: 'Your final cleaning request', reply_body: 'Thank you for contacting Bright Clean. Could you send the drawing set?' };
@@ -164,9 +165,10 @@ async function check(name, fn) { try { const ev = await fn(); results.push({ nam
     const unitLines = (t && t.lines || []).filter(l => l.method === 'Counted from unit schedule');
     const est = (await api('GET', '/api/admin/estimates/' + tk.data.estimate_id, null, T)).data.estimate;
     const items = typeof est.line_items === 'string' ? JSON.parse(est.line_items) : est.line_items;
-    // A blueprint is a final construction clean: unit counts are read, but never priced as janitorial move-outs.
-    assert(r.status === 200 && bp.units.length === 3 && !bp.units.some(u => u.unit === 'XX') && bp.windows.length === 1 && tk.status === 200 && unitLines.length === 0 && items.length === 1 && /Clean #3/.test(items[0].description) && !items.some(i => /Move-in|move-out|Bed \/ /i.test(i.description)), JSON.stringify({ units: bp.units, lines: unitLines, items, tk: tk.status }));
-    return `${bp.units.length} units read (1 without sheet dropped); not priced as move-outs; the draft carries only the final clean per SF`;
+    // A blueprint is a construction final clean priced per unit by bedroom: 2 x 2 bed and 1 x 3 bed here. Never per SF, never janitorial move-outs.
+    const descs = items.map(i => i.description);
+    assert(r.status === 200 && bp.units.length === 3 && !bp.units.some(u => u.unit === 'XX') && bp.windows.length === 1 && tk.status === 200 && unitLines.length === 2 && items.length === 2 && descs.some(d => /apartment 2 bed/.test(d)) && descs.some(d => /apartment 3 bed/.test(d)) && !descs.some(d => /Clean #3|Move-in|move-out|Bed \/ /i.test(d)), JSON.stringify({ units: bp.units, lines: unitLines, items, tk: tk.status }));
+    return `${bp.units.length} units read (1 without sheet dropped); priced per unit as construction final clean (2 x 2 bed, 1 x 3 bed); no per-SF line, not priced as move-outs`;
   });
   await check('AI title block fills the draft estimate: project name, site address and client company; a fact without its sheet is dropped', async () => {
     await api('POST', '/api/admin/scopes/import-pricebook', {}, T);
@@ -188,13 +190,13 @@ async function check(name, fn) { try { const ev = await fn(); results.push({ nam
     const t = (await api('GET', '/api/admin/takeoffs', null, T)).data.takeoffs.find(x => x.id === r.data.takeoff_id);
     const sent = seen.find(s => JSON.stringify(s.body).includes('"type":"document"'));
     const block = sent.body.messages[0].content[0];
-    // A blueprint final clean prices only the final phase (Clean #3) per SF, marked up the way a manual quote is.
-    assert(r.status === 200 && doc.analysis_status === 'Analyzed' && t.building_sf === 136600 && t.lines.length === 1 && t.lines.every(l => l.sheet === 'G0.1' && l.method === 'From schedule') && /Exterior glass/.test(t.questions) && /Restrooms: 28 \(sheet A6.1/.test(t.questions) && block.source.media_type === 'application/pdf' && block.source.data.length > 10, JSON.stringify({ t, s: doc.analysis_status }));
+    // A blueprint final clean is priced per unit by bedroom (2 x 2 bed at $225, 1 x 3 bed at $270), marked up the way a manual quote is. Not per SF.
+    assert(r.status === 200 && doc.analysis_status === 'Analyzed' && t.building_sf === 136600 && t.lines.length === 2 && t.lines.every(l => l.method === 'Counted from unit schedule') && t.lines.some(l => l.sheet === 'A1.1' && l.quantity === 2) && t.lines.some(l => l.quantity === 1) && /Touch-up visits are not priced/.test(t.questions) && /Exterior glass/.test(t.questions) && /Restrooms: 28 \(sheet A6.1/.test(t.questions) && block.source.media_type === 'application/pdf' && block.source.data.length > 10, JSON.stringify({ t, s: doc.analysis_status }));
     const est = (await api('GET', '/api/admin/estimates/' + r.data.estimate_id, null, T)).data.estimate;
-    const markup = 1 + est.overhead_pct / 100, base = 136600 * 0.1575;
+    const markup = 1 + est.overhead_pct / 100, base = 2 * 225 + 1 * 270;
     const expected = Math.round(base * markup / (1 - est.margin_pct / 100) * 100) / 100;
     assert(est && est.status === 'Draft' && est.overhead_pct > 0 && est.margin_pct > 0 && Math.abs(est.proposal_total - expected) < 0.05, JSON.stringify({ total: est && est.proposal_total, expected, oh: est && est.overhead_pct, m: est && est.margin_pct }));
-    return `PDF sent as a document block; draft estimate #${est.id} $${est.proposal_total.toLocaleString()} created automatically; ${r.data.analysis.sheets.length} sheets indexed; 136,600 SF from G0.1; takeoff #${t.id} drafted with the final clean (Clean #3) per SF plus company markup, and GC questions; status Analyzed`;
+    return `PDF sent as a document block; draft estimate #${est.id} $${est.proposal_total.toLocaleString()} created automatically; ${r.data.analysis.sheets.length} sheets indexed; 136,600 SF from G0.1; takeoff #${t.id} drafted with the final clean priced per unit (2 x 2 bed, 1 x 3 bed) plus company markup, touch-up and GC questions; status Analyzed`;
   });
   await check('AI outage is reported, logged as an AI failure (not an email failure), and the document is marked Failed', async () => {
     const fd = new FormData(); fd.append('files', new Blob([Buffer.from('%PDF-1.4 x')]), 'Set2.pdf');
