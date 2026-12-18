@@ -33,12 +33,14 @@ module.exports = function mountAI(app, ctx) {
   const COMPANY = `You work for Bright Cleaning Sev Inc., a cleaning company serving single-family homes, multifamily properties and commercial buildings. Services include construction final cleaning (rough, final, touch-up/punch, FF&E turnover), interior and exterior window cleaning, commercial janitorial, multifamily common areas, unit turnovers, power washing, parking lot upkeep and valet trash. Phone +1 (515) 303-3024, info@brightclean.net, brightclean.net.
 Never invent prices, rates, availability, insurance, licenses, certifications or contract promises. Never state a price. If something is unknown, say it will be confirmed.`;
 
-  async function call(messages, system, maxTokens = 1500, extra = {}) {
+  // Reading a drawing set is slow (a full PDF can take minutes), so those calls get their own, longer limit.
+  const DRAWING_TIMEOUT_MS = Number(process.env.AI_DRAWING_TIMEOUT_MS) || 240000;
+  async function call(messages, system, maxTokens = 1500, extra = {}, timeoutMs = 0) {
     if (!key()) { const e = new Error('AI is off: add ANTHROPIC_API_KEY in Render to turn it on.'); e.code = 'AI_OFF'; throw e; }
     const cap = monthlyCap(), spent = spentThisMonth();
     if (spent >= cap) { const e = new Error(`AI is paused for the rest of this month: spending reached the $${cap} limit ($${spent.toFixed(2)} used). The owner can raise the limit in AI settings.`); e.code = 'AI_CAP'; throw e; }
     // A stalled request must not hang the caller: give up after AI_TIMEOUT_MS (default 30 s).
-    const ctl = new AbortController(), limit = Number(process.env.AI_TIMEOUT_MS) || 30000, timer = setTimeout(() => ctl.abort(), limit);
+    const ctl = new AbortController(), limit = timeoutMs || Number(process.env.AI_TIMEOUT_MS) || 30000, timer = setTimeout(() => ctl.abort(), limit);
     let r, j;
     try {
       r = await fetch(apiUrl(), { method: 'POST', signal: ctl.signal, headers: { 'content-type': 'application/json', 'x-api-key': key(), 'anthropic-version': '2023-06-01' },
@@ -210,7 +212,7 @@ Return ONLY JSON with:
 "building_sf_sheet": sheet where you read it,
 "quantities": [{"item":"Restrooms|Patient rooms|Floors|Interior windows|Exterior windows|Stairwells|Elevators|Corridors|Other: ...","quantity":number,"sheet":"A2.1","method":"From schedule|Measured|Inferred","confidence":"High|Medium|Low","note":"how you got it"}],
 "questions": [short questions for the general contractor about missing or conflicting information].
-Only report numbers you can trace to a sheet. Never invent quantities; leave them out and add a question instead.` }] }], COMPANY, 4000);
+Only report numbers you can trace to a sheet. Never invent quantities; leave them out and add a question instead.` }] }], COMPANY, 4000, {}, DRAWING_TIMEOUT_MS);
       const r = parseJSON(text);
       analysis = { sheets: (r.sheets || []).slice(0, 400), building_sf: Number(r.building_sf) > 0 ? Number(r.building_sf) : null, building_sf_sheet: clean(r.building_sf_sheet, 40),
         quantities: (r.quantities || []).slice(0, 200).map(q => ({ item: clean(q.item, 120), quantity: Number(q.quantity) || 0, sheet: clean(q.sheet, 40), method: clean(q.method, 20), confidence: clean(q.confidence, 10), note: clean(q.note, 300) })).filter(q => q.quantity > 0),
@@ -395,7 +397,7 @@ Return ONLY JSON:
 "finishes":[{"finish":"LVT|Carpet tile|Sealed concrete|Ceramic tile|Terrazzo|Other","areas":"where","sheet":""}],
 "cleaning_notes":[{"note":"anything that changes cleaning effort, e.g. high ceilings, atrium glass, exposed structure, specialty floors, phased occupancy","sheet":""}],
 "questions":["short questions for the general contractor about missing or conflicting information"]}
-Only report what you can read on a sheet, and always give the sheet. Read the project name, site address, client company and general contractor only from the cover or title block, and leave them blank if they are not printed there. Never guess areas or counts: leave them out and ask a question instead.` }] }], 'You read construction drawings for Bright Cleaning Sev Inc. You never invent quantities.', 6000);
+Only report what you can read on a sheet, and always give the sheet. Read the project name, site address, client company and general contractor only from the cover or title block, and leave them blank if they are not printed there. Never guess areas or counts: leave them out and ask a question instead.` }] }], 'You read construction drawings for Bright Cleaning Sev Inc. You never invent quantities.', 6000, {}, DRAWING_TIMEOUT_MS);
     const r = parseJSON(text), sh = x => clean(x, 40), cf = x => ['High', 'Medium', 'Low'].includes(x) ? x : 'Low';
     // A title-block fact is kept only with the sheet it was read from.
     const pjf = (v, s) => { const val = clean(v, 200), sheet = sh(s); return val && sheet ? { value: val, sheet } : null; };
