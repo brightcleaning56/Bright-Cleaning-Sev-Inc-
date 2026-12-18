@@ -83,9 +83,9 @@ screens must keep saying so.
 
 These are real defects or gaps in the admin. Each still needs a check in the browser before it is called done.
 
-1. **Today's work** says "Nothing here right now" while its side card lists 13 overdue items (`admin.js` ~line 883 and ~977). *From doc; not re-checked.*
-2. **Numbers that disagree across screens** (Command Center, Today's work, Reports, Invoices, Accounting: collected, leads, active contracts, gross profit). *From doc.*
-3. **Units page:** a "Floor Floor" header, inconsistent area values, and every checklist reads 0/0. *From doc.*
+1. **Today's work: RESOLVED 2026-12-18** (`9e598c4`, `1d3fa80`). The owner filter now drives the tabs, KPIs and "other departments" links, as well as the list.
+2. **Numbers across screens: checked 2026-12-18, no code fault found.** Collected 10,194.96 matches on Command Center, Reports and the invoice sum. Active contracts 4 and 4. Billed 10,074 on Reports and the ledger. Leads use the same definition; Command Center counts 30 days and Reports counts the calendar month. Gross profit has three definitions: estimate (11,689.44, Reports executive), booked P&L (8,878.34 year to date, ledger), and job actuals (none recorded). **Owner decision:** which one "Gross profit" should mean on each screen. Also: December collected (10,194.96) is higher than December billed (10,074); confirm whether that is sales tax.
+3. **Units page: largely RESOLVED on live 2026-12-18.** The "Floor Floor" header is gone ("Floor 2", or "No floor"). Checklists read "No checklist items on this job" rather than 0/0. **Still open (data, owner decision):** all 37 units have blank area, and room names are mixed ("1", "1Bedroom"). Checklists need defining for the touch-up and move-in job type.
 4. **Projects:** a "(copy)" duplicate and a truncated name ("es Moines Christian High School"). Data fix needs owner yes. *From doc.*
 5. **Cleaning scopes:** near-duplicate items. Data fix needs owner yes. *From doc.*
 6. **Goldfinch inspections:** QC-2026-1003 and QC-2026-1005 are both signed passed. Owner decides which stays. *From doc.*
