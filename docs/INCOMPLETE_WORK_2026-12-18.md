@@ -89,10 +89,10 @@ These are real defects or gaps in the admin. Each still needs a check in the bro
 4. **Projects:** a "(copy)" duplicate and a truncated name ("es Moines Christian High School"). Data fix needs owner yes. *From doc.*
 5. **Cleaning scopes:** near-duplicate items. Data fix needs owner yes. *From doc.*
 6. **Goldfinch inspections:** QC-2026-1003 and QC-2026-1005 are both signed passed. Owner decides which stays. *From doc.*
-7. **Projects not linked to their property** when created. *From doc.*
+7. **Projects not linked to their property: diagnosed 2026-12-18, open.** Two live projects have no property: BRICKTOWNE APARTMENTS (id 11) and the Goldfinch "(copy)" (id 10). Handoff from a proposal copies `property_id` from the proposal, so a proposal with no property gives a project with none. **Owner decision:** match the property by customer and address on handoff (proposed), or pick the property by hand.
 8. **Unit request, change order, override and client approval screens** were tested by server chain only, not clicked in a browser. *From doc.*
 9. **Crew member panel:** upcoming-jobs list needs a check with real data. *From doc.*
-10. **Marketing nav link** to `/admin/marketing` is missing. *Verified in doc; check admin shell.*
+10. **Marketing nav link: exists, RESOLVED 2026-12-18.** `#navMarketing` is shown to owner and manager; it sits in a collapsed menu group.
 11. **Automatic callback duplicates:** the new code stops repeats for new calls. Older tasks were closed by hand on 2026-12-18.
 12. **AI triage** depends on the Anthropic balance; no low-balance alert exists. *From doc.*
 
