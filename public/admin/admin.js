@@ -6548,6 +6548,10 @@
     wqRender().catch(err => toast(err.message, true));
   };
   async function wqRender() {
+    // Counts follow the owner filter, so the tabs, the KPIs and the "other departments" links match the list shown.
+    const scoped = await api('/api/admin/work-queue/summary?assigned_to=' + encodeURIComponent(wq.owner || ''));
+    wq.counts = scoped.counts;
+    wqKpis(scoped.counts);
     wqTabs();
     const priority = wq.dept === 'tasks' ? $('#wqPriority').value : '';
     $('#wqPriority').hidden = wq.dept !== 'tasks';

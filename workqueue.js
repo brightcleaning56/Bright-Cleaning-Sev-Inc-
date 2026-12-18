@@ -335,12 +335,16 @@ module.exports = function (app, { db, auth, logAction, clean }) {
   });
 
   // Counts for the command center: one number per department and bucket. Counts come from the same rules as the lists.
-  function summary() {
+  // assignee: same rule as the list route ('unassigned' or an email). Counts follow the owner filter the page is showing.
+  function summary(assignee) {
     const out = {};
     for (const d of DEPTS) {
       if (d === 'invoices' && !viewerFinance) continue;
       if (d === 'estimates' && !viewerFinance && !viewerSales) continue;
-      const list = items(d), c = { all: list.length };
+      let list = items(d);
+      if (assignee === 'unassigned') list = list.filter(x => !x.assigned_to);
+      else if (assignee) list = list.filter(x => x.assigned_to === assignee);
+      const c = { all: list.length };
       // open: what still needs doing (not completed or closed). The tab count shows this.
       c.open = list.filter(x => !['completed', 'closed'].includes(x.bucket)).length;
       for (const x of list) c[x.bucket] = (c[x.bucket] || 0) + 1;
@@ -422,7 +426,7 @@ module.exports = function (app, { db, auth, logAction, clean }) {
       res.json({ ok: true, item });
     } catch (e) { res.status(400).json({ error: e.message }); }
   });
-  app.get('/api/admin/work-queue/summary', auth, (req, res) => { setViewer(req); res.json({ today: today(), timezone: TZ, counts: summary() }); });
+  app.get('/api/admin/work-queue/summary', auth, (req, res) => { setViewer(req); const assignee = req.query.assigned_to ? String(req.query.assigned_to) : null; res.json({ today: today(), timezone: TZ, assigned_to: assignee, counts: summary(assignee) }); });
 
   // ---- Actions (each one is audited) ----
   // Emails: handle, wait, schedule (follow-up date or snooze), or assign. Opening an email never changes its state.

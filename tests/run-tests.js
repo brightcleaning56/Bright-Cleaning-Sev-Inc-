@@ -1625,6 +1625,14 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     assert(day.status === 200 && Array.isArray(day.data.appointments) && Array.isArray(day.data.follow_ups), 'schedule should load: ' + day.status);
     const bad = await req('GET', '/api/admin/work-queue/schedule?date=not-a-date', { token: T });
     assert(bad.status === 200 && bad.data.date === day.data.date, 'a bad date should fall back to today');
+    // Owner scope: the counts follow the owner filter the list uses, so an owner with no work sees zeros, never the company total.
+    const nobody = 'scope-check-nobody@example.test';
+    const scopedSum = await req('GET', '/api/admin/work-queue/summary?assigned_to=' + encodeURIComponent(nobody), { token: T });
+    assert(scopedSum.status === 200 && scopedSum.data.assigned_to === nobody, 'summary should echo the owner filter: ' + scopedSum.status);
+    for (const d of Object.keys(scopedSum.data.counts)) assert((scopedSum.data.counts[d].all || 0) === 0 && (scopedSum.data.counts[d].overdue || 0) === 0, 'an owner with no work should show zero in ' + d);
+    const wholeSum = await req('GET', '/api/admin/work-queue/summary', { token: T });
+    const unSum = await req('GET', '/api/admin/work-queue/summary?assigned_to=unassigned', { token: T });
+    assert(unSum.status === 200 && unSum.data.counts.tasks.all <= wholeSum.data.counts.tasks.all, 'a scope should never count more than the company total');
     const help = await req('GET', '/api/admin/work-queue/assistant', { token: T });
     assert(help.status === 200 && Array.isArray(help.data.suggestions) && /Suggestions only/.test(help.data.note), 'assistant should load with its note');
     return 'messages department, summary, schedule and assistant load; suggestions only';
