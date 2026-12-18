@@ -47,6 +47,7 @@ screens must keep saying so.
 - Upload malware scanning: `filecheck.js` is not a virus scanner. (`clamav-test.js` exists; confirm whether ClamAV is live.)
 - Backup restore: unproven. Needs `BACKUP_KEY` from owner (must match the key the backups were encrypted with).
 - Zero-downtime deploys: intermittent 502 after some deploys, cause not diagnosed.
+  - Checked 2026-12-18: the server code has no process exit path; uncaught errors are only recorded (monitoring.js). Live sampling caught a 502 followed by uptime reset to 38 seconds, so the process is restarting outside the app code, most likely a platform restart or memory limit on the starter plan. Needs the Render Logs and Metrics for the restart times (owner account, view only).
 - Crew phone test (`CREW_PHONE_TEST.md`): one real phone with a crew member, owner-run.
 - Operator console: Render service not created (owner step, `render-operator.yaml`).
 - Test company copy (`render-staging.yaml`): not created (owner step).
