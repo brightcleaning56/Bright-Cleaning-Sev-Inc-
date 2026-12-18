@@ -53,11 +53,13 @@ Never invent prices, rates, availability, insurance, licenses, certifications or
     if (!r.ok) {
       // Out of credit is an account problem, not a fault in the app: say what to do.
       const raw = (j.error && j.error.message) || 'unknown error';
-      if (/credit balance is too low|credit/i.test(raw)) { const e = new Error('AI is paused: the Anthropic account has no credit left. The owner adds credit under Plans & Billing in Anthropic, then AI works again.'); e.code = 'AI_CREDIT'; throw e; }
+      if (/credit balance is too low|credit/i.test(raw)) { const e = new Error('AI is paused: the Anthropic account has no credit left. The owner adds credit under Plans & Billing in Anthropic, then AI works again.'); e.code = 'AI_CREDIT'; recordBlock(e); throw e; }
       // A rejected key is a setup problem: the owner replaces ANTHROPIC_API_KEY in Render.
-      if (r.status === 401 || /invalid x-api-key/i.test(raw)) { const e = new Error('AI is off: the ANTHROPIC_API_KEY set in Render was rejected by Anthropic. The owner replaces it with a valid key in Render, then AI works again.'); e.code = 'AI_KEY'; throw e; }
+      if (r.status === 401 || /invalid x-api-key/i.test(raw)) { const e = new Error('AI is off: the ANTHROPIC_API_KEY set in Render was rejected by Anthropic. The owner replaces it with a valid key in Render, then AI works again.'); e.code = 'AI_KEY'; recordBlock(e); throw e; }
       throw new Error(`AI request failed (${r.status}): ${raw}`);
     }
+    // A call that worked means AI is running again: clear any earlier credit or key block.
+    try { db.prepare("DELETE FROM ai_settings WHERE key='ai_block'").run(); } catch { /* table missing: nothing to clear */ }
     // Record what this call cost. A missing usage block still counts as a call at the average rate, so spend is never undercounted to zero.
     const inT = Number((j.usage || {}).input_tokens) || 0, outT = Number((j.usage || {}).output_tokens) || 0;
     const cost = (inT * PRICE_IN() + outT * PRICE_OUT()) / 1e6;
@@ -65,6 +67,11 @@ Never invent prices, rates, availability, insurance, licenses, certifications or
     const text = (j.content || []).filter(c => c.type === 'text').map(c => c.text).join('\n');
     return text;
   }
+  // A credit or key refusal is kept until the next call succeeds, so the Command Center shows AI as paused rather than On.
+  function recordBlock(e) {
+    try { db.prepare("INSERT INTO ai_settings(key,value) VALUES('ai_block',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify({ code: e.code, message: e.message, at: now() })); } catch (err) { console.error('ai block log failed', err.message); }
+  }
+  app.locals.aiBlock = () => { try { const r = db.prepare("SELECT value FROM ai_settings WHERE key='ai_block'").get(); return r ? JSON.parse(r.value) : null; } catch { return null; } };
   app.locals.aiOn = () => !!key();
   app.locals.aiCall = (messages, system, maxTokens) => call(messages, system, maxTokens);
   // For other AI paths (the phone receptionist): the same monthly cap and the same usage log as above.

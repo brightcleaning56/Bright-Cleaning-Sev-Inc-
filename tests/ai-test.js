@@ -12,6 +12,7 @@ async function check(name, fn) { try { const ev = await fn(); results.push({ nam
     if (/HANGTEST/.test(b)) return; // never answers: the app must give up on its own
     seen.push({ url: req.url, key: req.headers['x-api-key'], ver: req.headers['anthropic-version'], body: j });
     if (/REJECTKEY/.test(b)) { res.writeHead(401, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } })); }
+    if (/NOCREDIT/.test(b)) { res.writeHead(400, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: 'Your credit balance is too low to access the Anthropic API.' } })); }
     if (failNext) { failNext = false; res.writeHead(529, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: { message: 'Overloaded' } })); }
     if (Array.isArray(j.tools) && /virtual phone receptionist/.test(j.system || '')) {
       const last = j.messages[j.messages.length - 1], said = typeof last.content === 'string' ? last.content.toLowerCase() : '';
@@ -102,6 +103,17 @@ async function check(name, fn) { try { const ev = await fn(); results.push({ nam
     const r = await api('POST', '/api/admin/ai/calls/extract', { notes: 'REJECTKEY call notes' }, T);
     assert(r.status === 502 && /ANTHROPIC_API_KEY/.test(r.data.error) && /rejected/.test(r.data.error), JSON.stringify(r.data));
     return r.data.error;
+  });
+  await check('AI out of credit: the Command Center shows AI as Paused with the fix, and the next successful call turns it back on', async () => {
+    const r = await api('POST', '/api/admin/ai/calls/extract', { notes: 'NOCREDIT call notes' }, T);
+    assert(r.status === 502 && /no credit left/.test(r.data.error), 'credit refusal should say so: ' + JSON.stringify(r.data));
+    const paused = (await api('GET', '/api/admin/command-center', null, T)).data.modules.blueprint;
+    assert(paused.connected === false && /^Paused: the Anthropic account has no credit left/.test(paused.status) && /Plans & Billing/.test(paused.needs), 'Command Center should show paused: ' + JSON.stringify(paused));
+    const ok = await api('POST', '/api/admin/ai/calls/extract', { notes: 'Dana from Ridge called, 80k sf office final clean, Dec walkthrough, 515-555-0100' }, T);
+    assert(ok.status === 200, 'a normal call should succeed again: ' + ok.status);
+    const back = (await api('GET', '/api/admin/command-center', null, T)).data.modules.blueprint;
+    assert(back.connected === true && /^On:/.test(back.status), 'Command Center should show On again: ' + JSON.stringify(back));
+    return `paused: "${paused.status}"; after a good call: "${back.status.slice(0, 30)}"`;
   });
   await check('AI: a stalled request gives up with a clear message', async () => {
     const t0 = Date.now(); const r = await api('POST', '/api/admin/ai/calls/extract', { notes: 'HANGTEST call notes' }, T); const took = Date.now() - t0;

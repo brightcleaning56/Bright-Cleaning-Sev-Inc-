@@ -74,6 +74,8 @@ module.exports = function mountCommand(app, ctx) {
     const viaPostmark = !!process.env.POSTMARK_TOKEN;
     const emailReady = viaPostmark || !!(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
     const aiKey = !!process.env.ANTHROPIC_API_KEY;
+    // Set by ai.js when Anthropic refuses for credit or key; cleared on the next successful call.
+    const aiBlock = app.locals.aiBlock ? app.locals.aiBlock() : null;
 
     res.json({
       days,
@@ -94,7 +96,8 @@ module.exports = function mountCommand(app, ctx) {
         email: { connected: emailReady, label: 'Email', status: emailReady ? `Sending enabled via ${viaPostmark ? 'Postmark' : 'Microsoft 365'} (outgoing only)` : 'Not set up',
           needs: emailReady ? 'Inbox inside Bright Clean needs a Microsoft 365 app registration.' : 'Add POSTMARK_TOKEN in Render (Postmark server API token). The full inbox needs a Microsoft 365 app registration.' },
         calls: process.env.TWILIO_AUTH_TOKEN ? { connected: true, label: 'Call Center', status: 'Connected (Twilio): calls ring your phones, log, record and transcribe automatically', needs: '' } : { connected: false, label: 'Call Center', status: 'Not connected', needs: 'Add TWILIO_AUTH_TOKEN in Render and point the Twilio number at /api/webhooks/twilio/voice.' },
-        blueprint: { connected: aiKey, label: 'AI (takeoff & leads)', status: aiKey ? 'On: leads are triaged automatically; AI takeoff runs from Drawings' : 'Off', needs: aiKey ? '' : 'Add ANTHROPIC_API_KEY in Render to turn on AI lead triage, reply drafts, call notes and drawing takeoff.' },
+        blueprint: aiBlock ? { connected: false, label: 'AI (takeoff & leads)', status: 'Paused: ' + (aiBlock.code === 'AI_CREDIT' ? 'the Anthropic account has no credit left' : 'the ANTHROPIC_API_KEY was rejected'), needs: aiBlock.code === 'AI_CREDIT' ? 'Add credit under Plans & Billing in Anthropic. AI starts again on the next call.' : 'Paste a valid key into ANTHROPIC_API_KEY in Render. AI starts again on the next call.' }
+          : { connected: aiKey, label: 'AI (takeoff & leads)', status: aiKey ? 'On: leads are triaged automatically; AI takeoff runs from Drawings' : 'Off', needs: aiKey ? '' : 'Add ANTHROPIC_API_KEY in Render to turn on AI lead triage, reply drafts, call notes and drawing takeoff.' },
         scopes: { connected: scopes.total > 0 && !scopes.missing, label: 'Cleaning scopes', status: scopes.missing ? `${scopes.total - scopes.missing} of ${scopes.total} items priced` : 'All items priced', needs: scopes.missing ? `${scopes.missing} items have no price yet. Price or archive them under Cleaning scopes; import the price book for your standard rates.` : '' }
       }
     });
