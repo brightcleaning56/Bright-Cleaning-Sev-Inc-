@@ -26,7 +26,7 @@ module.exports = function mountPortal(app, ctx) {
     const actionable = ['Sent', 'Viewed'].includes(p.status) && !expired;
     return {
       id: p.id, number: numberOf(p), title: p.project_name || 'Proposal', site: p.site_address || '', company: p.company || '', customer: p.customer_name || '',
-      total: p.proposal_total || 0, tax_pct: p.tax_pct || 0, scope: p.scope || '', area_sqft: p.area_sqft || 0, items, terms: p.terms || '',
+      total: p.proposal_total || 0, tax_pct: p.tax_pct || 0, scope: p.scope || '', area_sqft: p.area_sqft || 0, items, terms: require('./proposal-clauses').termsWithClauses(p),
       status: expired ? 'Expired' : p.status, raw_status: p.status, issued: String(p.created_at || '').slice(0, 10), expires: p.expires_on || '',
       decided_at: p.decided_at ? String(p.decided_at).slice(0, 10) : '', decline_reason: p.decline_reason || '', signer_name: p.signer_name || '',
       options: opts, selected_option_id: p.selected_option_id || null,

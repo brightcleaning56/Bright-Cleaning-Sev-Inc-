@@ -204,6 +204,8 @@ module.exports = function mountBids(app, ctx) {
     if (e.assumptions) { d.heading('Assumptions', 11); d.para(e.assumptions); }
     if (e.exclusions) { d.heading('Exclusions', 11); d.para(e.exclusions); }
     if (e.terms) { d.heading('Terms', 11); d.para(e.terms, { size: 9 }); }
+    // Standard clauses on every proposal (see proposal-clauses.js).
+    { d.heading('Standard clauses', 11); for (const c of require('./proposal-clauses').standardClauses(e)) d.para(`${c.title}: ${c.text}`, { size: 9 }); }
     d.heading('Acceptance', 11);
     if (e.signed_at) d.para(`Accepted electronically by ${e.signer_name}${e.signer_title ? ', ' + e.signer_title : ''} on ${String(e.signed_at).slice(0, 16).replace('T', ' ')} UTC.`);
     else { d.gap(18); d.rule('0.3 0.3 0.3'); d.para('Authorized signature / name / title / date', { size: 8 }); }
