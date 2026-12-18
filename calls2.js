@@ -93,7 +93,9 @@ module.exports = function mountCalls(app, ctx) {
       if (inbound && outcome === 'Missed') db.prepare("UPDATE calls SET summary=CASE WHEN summary IS NULL OR summary='' THEN ? ELSE summary END, follow_up_date=COALESCE(follow_up_date, ?) WHERE id=?").run('Missed call — call back.', today(), cur.id);
       // An automatic callback that reached the lead ends the callback request, so the sweep stops calling them.
       const done = db.prepare("SELECT outcome, source, lead_id FROM calls WHERE id=?").get(cur.id);
-      if (done && done.outcome === 'Answered' && done.source === 'Automatic callback' && done.lead_id) db.prepare('UPDATE leads SET callback_requested=0 WHERE id=?').run(done.lead_id); }
+      if (done && done.outcome === 'Answered' && done.source === 'Automatic callback' && done.lead_id) db.prepare('UPDATE leads SET callback_requested=0 WHERE id=?').run(done.lead_id);
+      // The automatic call reached the caller: close the callback tasks already open for that number, so staff do not call them again.
+      if (done && done.outcome === 'Answered' && done.source === 'Automatic callback') { const ph = (db.prepare('SELECT phone FROM calls WHERE id=?').get(cur.id) || {}).phone; if (ph) for (const r of db.prepare("SELECT DISTINCT callback_issue_id AS iid FROM calls WHERE phone=? AND callback_issue_id IS NOT NULL").all(ph)) db.prepare("UPDATE customer_issues SET status='Resolved', resolution=COALESCE(resolution,?), resolved_at=?, updated_at=? WHERE id=? AND status NOT IN ('Resolved','Verified','Closed')").run('Reached by the automatic callback', now(), now(), r.iid); } }
     else {
       const id = db.prepare(`INSERT INTO calls(direction,phone,contact_name,company,customer_id,outcome,purpose,summary,follow_up_date,created_by,created_at,duration_s,provider_sid,source) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'Twilio')`)
         .run(inbound ? 'Inbound' : 'Outbound', clean(other, 40), cu ? clean(cu.name, 150) : clean(b.CallerName, 150), cu ? clean(cu.company, 200) : '', cu ? cu.id : null, outcome, 'Other',
@@ -119,6 +121,11 @@ module.exports = function mountCalls(app, ctx) {
   // ---- Callback ownership: every promised callback / voicemail becomes ONE assigned Follow-up task (owner, due today, High). ----
   try { if (!db.prepare('PRAGMA table_info(calls)').all().some(c => c.name === 'callback_issue_id')) db.exec('ALTER TABLE calls ADD COLUMN callback_issue_id INTEGER'); } catch { /* */ }
   const callbackOwner = () => (getS('callback_owner') || ctx.adminEmail || '').toLowerCase();
+  // The open lead for a phone number (matched on the last 10 digits), so a caller who asked for a callback joins the daily callback sweep.
+  function leadForPhone(phone) {
+    const d = String(phone || '').replace(/\D/g, '').slice(-10); if (d.length !== 10) return null;
+    return db.prepare("SELECT id FROM leads WHERE phone IS NOT NULL AND phone<>'' AND COALESCE(stage,'') NOT IN ('done','converted') AND replace(replace(replace(replace(replace(replace(phone,'-',''),' ',''),'(',''),')',''),'+',''),'.','') LIKE ? ORDER BY id DESC LIMIT 1").get('%' + d) || null;
+  }
   function createCallbackTask(callId, reason) {
     try {
       const c = db.prepare('SELECT * FROM calls WHERE id=?').get(callId); if (!c || c.callback_issue_id) return c && c.callback_issue_id;
@@ -126,6 +133,8 @@ module.exports = function mountCalls(app, ctx) {
       const id = db.prepare(`INSERT INTO customer_issues(customer_id,type,title,description,priority,status,assigned_to,due_date,customer_comms,created_by,created_at,updated_at) VALUES(?,?,?,?,?,'Open',?,?,'Not needed',?,?,?)`)
         .run(c.customer_id || null, 'follow_up', `Call back ${who}`.slice(0, 200), `${String(reason || 'Call back').slice(0, 1500)}\n\nPhone: ${c.phone || 'unknown'} · Call #${c.id}${c.provider_sid ? ' (' + c.provider_sid + ')' : ''}`, 'High', owner || null, today(), 'phone system', t, t).lastInsertRowid;
       db.prepare('UPDATE calls SET callback_issue_id=?, follow_up_date=COALESCE(follow_up_date,?) WHERE id=?').run(id, today(), c.id);
+      // The caller asked for a callback: a matching lead joins the daily automatic callback sweep (which dials only marked leads).
+      const lead = leadForPhone(c.phone); if (lead) { db.prepare('UPDATE leads SET callback_requested=1 WHERE id=?').run(lead.id); db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run('phone system', 'queued for automatic callback', 'lead', lead.id, `from call #${c.id}`, t); }
       db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run('phone system', 'created callback task', 'issue', id, `for call #${c.id}, assigned to ${owner || 'nobody'}`, t);
       const m = ctx.getMailer && ctx.getMailer(); if (m && owner) m.sendMail({ from: process.env.FROM_EMAIL || process.env.SMTP_USER || ctx.adminEmail, to: owner, subject: `Callback needed today: ${who}`, text: `${reason}\n\nPhone: ${c.phone || 'unknown'}\nOpen Issues in the admin (FUP-${1000 + id}) and mark it resolved once you have called back.` }).catch(() => {});
       return id;

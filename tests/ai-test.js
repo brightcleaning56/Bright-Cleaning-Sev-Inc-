@@ -198,6 +198,20 @@ async function check(name, fn) { try { const ev = await fn(); results.push({ nam
     assert(est && est.status === 'Draft' && est.overhead_pct > 0 && est.margin_pct > 0 && Math.abs(est.proposal_total - expected) < 0.05, JSON.stringify({ total: est && est.proposal_total, expected, oh: est && est.overhead_pct, m: est && est.margin_pct }));
     return `PDF sent as a document block; draft estimate #${est.id} $${est.proposal_total.toLocaleString()} created automatically; ${r.data.analysis.sheets.length} sheets indexed; 136,600 SF from G0.1; takeoff #${t.id} drafted with the final clean priced per unit (2 x 2 bed, 1 x 3 bed) plus company markup, touch-up and GC questions; status Analyzed`;
   });
+  await check('Callback: a caller who gets voicemail and matches a lead is queued for the automatic callback sweep, with one callback task (no duplicate)', async () => {
+    const base = 'https://brightclean.net';
+    const sign = (p, prm) => crypto.createHmac('sha1', 'tw-ai-token').update(base + p + Object.keys(prm).sort().map(k => k + prm[k]).join('')).digest('base64');
+    const post = (p, prm) => fetch(B + p, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Twilio-Signature': sign(p, prm) }, body: new URLSearchParams(prm) }).then(r => r.text());
+    const L = await api('POST', '/api/admin/leads', { contact_name: 'Callback Caller', company: 'Callback Co', email: 'callback.caller@ai.test', phone: '515-555-0777', details: 'Asked for a callback about a final clean' }, T);
+    const lid = L.data.id || (L.data.lead && L.data.lead.id);
+    const sid = 'CAcb1' + 'a'.repeat(27), from = '+15155550777';
+    await post('/api/webhooks/twilio/dial-result?ai=done&try=6', { CallSid: sid, From: from, DialCallStatus: 'no-answer' });
+    await post('/api/webhooks/twilio/dial-result?ai=done&try=6', { CallSid: sid, From: from, DialCallStatus: 'no-answer' });
+    const lead = ((await api('GET', '/api/admin/leads', null, T)).data.leads || []).find(x => x.id === lid);
+    const issues = ((await api('GET', '/api/admin/issues', null, T)).data.issues || []).filter(i => /^Call back/.test(i.title || '') && (i.description || '').includes('+15155550777') && !/Resolved|Closed|Verified/.test(i.status));
+    assert(lid && lead && lead.callback_requested == 1 && issues.length === 1, JSON.stringify({ lid, flag: lead && lead.callback_requested, issues: issues.map(i => [i.id, i.title, i.status]) }));
+    return `voicemail from a matching lead: lead #${lid} queued for the automatic callback; one open callback task (repeat webhook not duplicated)`;
+  });
   await check('AI outage is reported, logged as an AI failure (not an email failure), and the document is marked Failed', async () => {
     const fd = new FormData(); fd.append('files', new Blob([Buffer.from('%PDF-1.4 x')]), 'Set2.pdf');
     const up = await (await fetch(B + '/api/admin/documents', { method: 'POST', headers: { Authorization: 'Bearer ' + T }, body: fd })).json();
