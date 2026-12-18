@@ -94,7 +94,7 @@ These are real defects or gaps in the admin. Each still needs a check in the bro
 9. **Crew member panel:** upcoming-jobs list needs a check with real data. *From doc.*
 10. **Marketing nav link: exists, RESOLVED 2026-12-18.** `#navMarketing` is shown to owner and manager; it sits in a collapsed menu group.
 11. **Automatic callback duplicates:** the new code stops repeats for new calls. Older tasks were closed by hand on 2026-12-18.
-12. **AI triage** depends on the Anthropic balance; no low-balance alert exists. *From doc.*
+12. **AI out of credit: RESOLVED 2026-12-18** (`87a9f54`, live build `d1966efb1d62`). A credit or key refusal is recorded and the Command Center shows AI as Paused with the fix; the next successful call clears it. The Command Center showed On because no refusal had been recorded yet.
 
 ## H. By design, deferred (not incomplete)
 
