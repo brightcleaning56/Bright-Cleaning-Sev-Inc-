@@ -90,8 +90,8 @@ These are real defects or gaps in the admin. Each still needs a check in the bro
 5. **Cleaning scopes:** near-duplicate items. Data fix needs owner yes. *From doc.*
 6. **Goldfinch inspections:** QC-2026-1003 and QC-2026-1005 are both signed passed. Owner decides which stays. *From doc.*
 7. **Projects not linked to their property: diagnosed 2026-12-18. No code change needed; the matcher is working.** `property-link.js` links only on an exact address match for the same customer, and never guesses. BRICKTOWNE (id 11): its customer has no property at all, so a property record must be created (owner). Goldfinch "(copy)" (id 10): the copy has site 515 Railroad Ave, but the customer's only property is 3404 Ingersoll Ave, so the copy's site address is wrong (owner to correct). Both are live data changes that need your yes.
-8. **Unit request, change order, override and client approval screens** were tested by server chain only, not clicked in a browser. *From doc.*
-9. **Crew member panel:** upcoming-jobs list needs a check with real data. *From doc.*
+8. **Unit request screens: still open.** No unit requests exist on live yet. The Request work button is on the property page, not the project page. Not clicked through; needs a view-only pass and then one test request with your yes.
+9. **Crew member panel upcoming jobs: code fixed 2026-12-18** (live build `828665baab06`). The panel read a week key the dispatch board no longer returns, so it was always empty. It now reads visits. No visits exist from today onward on live yet, so it cannot be seen with real data until jobs are scheduled.
 10. **Marketing nav link: exists, RESOLVED 2026-12-18.** `#navMarketing` is shown to owner and manager; it sits in a collapsed menu group.
 11. **Automatic callback duplicates:** the new code stops repeats for new calls. Older tasks were closed by hand on 2026-12-18.
 12. **AI out of credit: RESOLVED 2026-12-18** (`87a9f54`, live build `d1966efb1d62`). A credit or key refusal is recorded and the Command Center shows AI as Paused with the fix; the next successful call clears it. The Command Center showed On because no refusal had been recorded yet.
