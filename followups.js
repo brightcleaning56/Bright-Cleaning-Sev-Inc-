@@ -119,7 +119,7 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
   // ---- Follow-up sending ----
   const addDays = (ymd, n) => { const d = new Date(ymd + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
   function defaultMessage(e) {
-    return `Hello ${e.customer_name || ''},\n\nThis is ${COMPANY_NAME} following up to make sure our proposal${e.project_name ? ' for ' + e.project_name : ''} reached you. ` +
+    return `Hello ${require('./first-name').firstNameOf(e.customer_name) || 'there'},\n\nThis is ${COMPANY_NAME} following up to make sure our proposal${e.project_name ? ' for ' + e.project_name : ''} reached you. ` +
       'Have you had a chance to look it over? If anything is unclear, or you would like to talk through the scope or price, reply to this message or call us at (515) 303-3024. We are glad to help you decide.\n\nBright Cleaning Sev Inc.';
   }
   function scheduleAuto(estId) {

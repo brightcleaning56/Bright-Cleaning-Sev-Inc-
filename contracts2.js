@@ -94,7 +94,7 @@ module.exports = function mountContracts(app, ctx) {
     const token = crypto.randomBytes(24).toString('hex');
     db.prepare("UPDATE contracts SET public_token=?, terms=COALESCE(NULLIF(terms,''),?), signature_status='Sent', status=CASE WHEN status='Draft' THEN 'Review' ELSE status END, sent_at=?, decline_reason=NULL, updated_at=? WHERE id=?").run(token, DEFAULT_TERMS, now(), now(), k.id);
     const link = `${base()}/contract/${token}`;
-    const sent = await mail(k.email, `Contract for signature: ${k.title || k.number}`, `Hello ${k.customer_name || ''},\n\nPlease review and sign the contract for ${k.title || 'your project'} (${k.number}).\n\nReview and sign: ${link}\n\nThank you,\nBright Cleaning Sev Inc.`);
+    const sent = await mail(k.email, `Contract for signature: ${k.title || k.number}`, `Hello ${require('./first-name').firstNameOf(k.customer_name) || 'there'},\n\nPlease review and sign the contract for ${k.title || 'your project'} (${k.number}).\n\nReview and sign: ${link}\n\nThank you,\nBright Cleaning Sev Inc.`);
     logAction(req, 'sent for signature', 'contract', k.id, `${k.number} to ${k.email}${sent ? '' : ' (email not delivered — share the link)'}`);
     res.json({ ok: true, link, emailed: sent });
   });

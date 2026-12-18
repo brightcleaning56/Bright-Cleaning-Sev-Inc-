@@ -2354,7 +2354,7 @@
     const viewedTxt = v.count
       ? `Reviewed: opened ${v.count} time${v.count === 1 ? '' : 's'}. First ${esc(fmtWhen(v.first))}${v.count > 1 && v.last ? ', last ' + esc(fmtWhen(v.last)) : ''}.`
       : (d.sent_at ? 'Not opened yet. The customer has not viewed this proposal.' : 'Not sent yet, so there is nothing to review.');
-    const defMsg = `Hello ${custName || ''}, this is Bright Clean checking that our proposal reached you. Have you had a chance to look it over? Reply here or call (515) 303-3024 with any questions, and we will help you decide.`;
+    const defMsg = `Hello ${String(custName || '').trim().split(/\s+/)[0] || 'there'}, this is Bright Clean checking that our proposal reached you. Have you had a chance to look it over? Reply here or call (515) 303-3024 with any questions, and we will help you decide.`;
     const rows = d.followups.map(f => `<tr><td>${fmtDate(f.due_date)}</td><td>${f.channel === 'sms' ? 'Text' : 'Email'}${f.auto ? ' <small class="muted">automatic</small>' : ''}</td><td>${badge(f.status)}<small>${esc(f.result || '')}</small></td><td class="num">${f.status === 'Scheduled' ? `<button class="btn small ghost" type="button" data-fcancel="${f.id}">Cancel</button> <button class="btn small ghost" type="button" data-fsend="${f.id}">Send now</button>` : f.status === 'Failed' ? `<button class="btn small ghost" type="button" data-fsend="${f.id}">Try again</button>` : ''}</td></tr>`).join('');
     const texts = d.texts.map(t => `<li><b>${esc(fmtWhen(t.created_at))}</b> · ${esc(t.status)}${t.error ? ' <span class="err">' + esc(t.error) + '</span>' : ''}<br><small>${esc(t.body)}</small></li>`).join('');
     const d2 = new Date(todayISO() + 'T12:00:00'); d2.setDate(d2.getDate() + 2);
