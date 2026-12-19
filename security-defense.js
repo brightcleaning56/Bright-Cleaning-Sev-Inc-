@@ -69,7 +69,7 @@ function setUntil(db, key, untilMs) {
 }
 
 // Is this sign-in refused before the password is even checked? Returns a message, or null to continue.
-// The owner's own account is never locked by email: an attacker could otherwise lock the owner out. Network limits still apply.
+// The owner account is locked like any other after repeated wrong passwords. The lock lasts 15 minutes and lifts on its own.
 // Account lock is per email AND network address, so someone guessing from one network cannot lock the account for everyone.
 const acctKey = (email, ip) => 'acct:' + email + '|' + (ip || '');
 // Clears the lock for an email: one network when ip is given, every network when it is not.
@@ -83,7 +83,7 @@ function loginBlock(db, { email, ip, now = Date.now() }) {
   if (!isPrivate(ip) && getCounter(db, 'ipblock:' + ip).until_ms > now) {
     return 'Too many failed sign-ins from this network. Try again later.';
   }
-  if (email && !isOwnerEmail(email) && getCounter(db, acctKey(email, ip)).until_ms > now) {
+  if (email && getCounter(db, acctKey(email, ip)).until_ms > now) {
     return 'Too many wrong passwords for this account. Wait 15 minutes and try again.';
   }
   return null;
@@ -93,7 +93,7 @@ function loginBlock(db, { email, ip, now = Date.now() }) {
 function loginFailed(db, { email, ip, now = Date.now() }) {
   const started = [];
   record(db, 'sign-in failed', ip, email, '');
-  if (email && !isOwnerEmail(email)) {
+  if (email) {
     const a = bump(db, acctKey(email, ip), ACCT_WINDOW_MS, now);
     if (a.n >= ACCT_MAX && a.until_ms <= now) {
       setUntil(db, acctKey(email, ip), now + ACCT_LOCK_MS);

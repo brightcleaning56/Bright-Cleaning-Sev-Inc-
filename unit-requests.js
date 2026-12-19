@@ -8,6 +8,9 @@ const SERVICES = ['Touch-up', 'Move-in', 'Move-out'];
 const CONDITIONS = ['Light', 'Moderate', 'Heavy'];
 const APPROVAL_METHODS = ['link', 'phone', 'email', 'owner'];
 // Starting rates. These are placeholders until the owner sets the real ones on the rate card.
+// Bedroom tiers: a unit whose room says how many bedrooms it has is priced from its tier instead of the base. Other units use the base.
+const DEFAULT_BEDROOM_RATES = { 'Move-in': { 1: 70, 2: 90, 3: 120 } };
+const bedroomsOf = u => { const m = String(((u && u.room) || '') + ' ' + ((u && u.unit_detail) || '')).match(/(\d+)\s*(?:bed|bd|br)/i); return m ? Number(m[1]) : null; };
 const DEFAULT_RATES = {
   'Touch-up': { base: 120, unit_moderate: 40, unit_heavy: 90, build_moderate: 30, build_heavy: 60 },
   'Move-in': { base: 180, unit_moderate: 40, unit_heavy: 90, build_moderate: 30, build_heavy: 60 },
@@ -24,6 +27,7 @@ module.exports = function mountUnitRequests(app, ctx) {
   const isAmount = v => Number.isFinite(Number(v)) && Number(v) >= 0;
 
   db.exec(`
+  CREATE TABLE IF NOT EXISTS unit_bedroom_rates(service TEXT NOT NULL, bedrooms INTEGER NOT NULL, base REAL NOT NULL DEFAULT 0, updated_by TEXT, updated_at TEXT, PRIMARY KEY(service, bedrooms));
   CREATE TABLE IF NOT EXISTS unit_rates(service TEXT PRIMARY KEY, base REAL NOT NULL DEFAULT 0, unit_moderate REAL NOT NULL DEFAULT 0, unit_heavy REAL NOT NULL DEFAULT 0,
     build_moderate REAL NOT NULL DEFAULT 0, build_heavy REAL NOT NULL DEFAULT 0, updated_by TEXT, updated_at TEXT);
   CREATE TABLE IF NOT EXISTS unit_requests(id INTEGER PRIMARY KEY AUTOINCREMENT, source_project_id INTEGER NOT NULL, request_project_id INTEGER,
@@ -41,9 +45,10 @@ module.exports = function mountUnitRequests(app, ctx) {
   const rateFor = service => db.prepare('SELECT * FROM unit_rates WHERE service=?').get(service);
   const surcharge = (c, moderate, heavy) => (c === 'Heavy' ? heavy : c === 'Moderate' ? moderate : 0);
   // Price = base for the service + surcharge for the unit's condition + surcharge for the build's condition.
-  const priceFor = (service, unitCond, buildCond) => {
+  const priceFor = (service, unitCond, buildCond, bedrooms) => {
     const r = rateFor(service); if (!r) return 0;
-    return money(r.base + surcharge(unitCond, r.unit_moderate, r.unit_heavy) + surcharge(buildCond, r.build_moderate, r.build_heavy));
+    const tier = bedrooms ? db.prepare('SELECT base FROM unit_bedroom_rates WHERE service=? AND bedrooms=?').get(service, bedrooms) : null;
+    return money((tier ? tier.base : r.base) + surcharge(unitCond, r.unit_moderate, r.unit_heavy) + surcharge(buildCond, r.build_moderate, r.build_heavy));
   };
   // Invoice for a request project: its approved units become the invoice lines. It is rebuilt as units are approved,
   // until the invoice is sent (a sent invoice is never changed here). The customer's billing emails are copied on.
@@ -87,7 +92,26 @@ module.exports = function mountUnitRequests(app, ctx) {
   const publicView = r => ({ id: r.id, service: r.service, unit: r.unit_label, unit_condition: r.unit_condition, build_condition: r.build_condition, amount: r.amount, status: r.status, approved_at: r.approved_at });
 
   // ---- Rate card ----
-  app.get('/api/admin/unit-rates', auth, (req, res) => res.json({ rates: db.prepare('SELECT * FROM unit_rates ORDER BY service').all(), services: SERVICES, conditions: CONDITIONS }));
+  app.get('/api/admin/unit-rates', auth, (req, res) => res.json({ rates: db.prepare('SELECT * FROM unit_rates ORDER BY service').all(), bedroom_tiers: db.prepare('SELECT service, bedrooms, base FROM unit_bedroom_rates ORDER BY service, bedrooms').all(), services: SERVICES, conditions: CONDITIONS }));
+  for (const [service, tiers] of Object.entries(DEFAULT_BEDROOM_RATES)) for (const [n, amt] of Object.entries(tiers)) db.prepare('INSERT OR IGNORE INTO unit_bedroom_rates(service,bedrooms,base,updated_at) VALUES(?,?,?,?)').run(service, Number(n), amt, now());
+  // Owner or manager sets the bedroom tiers for one service: { tiers: { "1": 70, "2": 90, "3": 120 } }. A tier of 0 or blank removes it.
+  app.put('/api/admin/unit-rates/:service/bedrooms', auth, (req, res) => {
+    if (!canRate(req)) return res.status(403).json({ error: 'Only an owner or manager can change the rate card.' });
+    const service = String(req.params.service || '');
+    if (!SERVICES.includes(service)) return res.status(404).json({ error: 'Unknown service.' });
+    const tiers = (req.body && req.body.tiers) || {};
+    for (const [n, amt] of Object.entries(tiers)) {
+      const bed = Number(n);
+      if (!Number.isInteger(bed) || bed < 1 || bed > 9) return res.status(400).json({ error: 'Bedroom tiers are for 1 to 9 bedrooms.' });
+      if (amt !== '' && amt !== null && !isAmount(amt)) return res.status(400).json({ error: 'Each tier must be an amount of $0 or more.' });
+    }
+    for (const [n, amt] of Object.entries(tiers)) {
+      const bed = Number(n);
+      if (amt === '' || amt === null || Number(amt) === 0) db.prepare('DELETE FROM unit_bedroom_rates WHERE service=? AND bedrooms=?').run(service, bed);
+      else db.prepare('INSERT INTO unit_bedroom_rates(service,bedrooms,base,updated_by,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(service,bedrooms) DO UPDATE SET base=excluded.base, updated_by=excluded.updated_by, updated_at=excluded.updated_at').run(service, bed, money(amt), who(req), now());
+    }
+    res.json({ ok: true, bedroom_tiers: db.prepare('SELECT service, bedrooms, base FROM unit_bedroom_rates WHERE service=? ORDER BY bedrooms').all(service) });
+  });
   app.put('/api/admin/unit-rates/:service', auth, (req, res) => {
     if (!canRate(req)) return res.status(403).json({ error: 'Only an owner or manager can change the rate card.' });
     const service = String(req.params.service || '');
@@ -122,8 +146,8 @@ module.exports = function mountUnitRequests(app, ctx) {
     for (const u of units) {
       const x = over.get(u.id); if (!x) continue;
       if (!isAmount(x.amount)) return res.status(400).json({ error: `The amount for unit ${u.unit_number} must be $0 or more.` });
-      if (money(x.amount) !== priceFor(service, unitCond, buildCond) && !canRate(req)) return res.status(403).json({ error: 'Only an owner or manager can change a unit price.' });
-      if (money(x.amount) !== priceFor(service, unitCond, buildCond) && !clean(x.reason, 300)) return res.status(400).json({ error: `Give a reason for changing the price of unit ${u.unit_number}.` });
+      if (money(x.amount) !== priceFor(service, unitCond, buildCond, bedroomsOf(u)) && !canRate(req)) return res.status(403).json({ error: 'Only an owner or manager can change a unit price.' });
+      if (money(x.amount) !== priceFor(service, unitCond, buildCond, bedroomsOf(u)) && !clean(x.reason, 300)) return res.status(400).json({ error: `Give a reason for changing the price of unit ${u.unit_number}.` });
     }
     const t = now();
     const name = clean(b.name, 200) || `${service}: ${src.name || 'project'} (${units.length} unit${units.length === 1 ? '' : 's'})`;
@@ -131,7 +155,7 @@ module.exports = function mountUnitRequests(app, ctx) {
       .run(src.customer_id || null, src.customer_name || '', src.company || '', name, src.site_address || '', src.property_id || null, t, t).lastInsertRowid;
     const rows = [];
     for (const u of units) {
-      const rate = priceFor(service, unitCond, buildCond);
+      const rate = priceFor(service, unitCond, buildCond, bedroomsOf(u));
       const x = over.get(u.id);
       const amount = x && isAmount(x.amount) ? money(x.amount) : rate;
       const label = [u.unit_type, u.unit_number, u.floor && `floor ${u.floor}`, u.area].filter(Boolean).join(' ');
@@ -162,7 +186,8 @@ module.exports = function mountUnitRequests(app, ctx) {
     const b = req.body || {};
     const unitCond = CONDITIONS.includes(b.unit_condition) ? b.unit_condition : r.unit_condition;
     const buildCond = CONDITIONS.includes(b.build_condition) ? b.build_condition : r.build_condition;
-    const rate = priceFor(r.service, unitCond, buildCond);
+    const pu = r.project_unit_id ? db.prepare('SELECT room, unit_detail FROM project_units WHERE id=?').get(r.project_unit_id) : null;
+    const rate = priceFor(r.service, unitCond, buildCond, bedroomsOf(pu));
     let amount = 'amount' in b ? (isAmount(b.amount) ? money(b.amount) : null) : (r.amount_reason ? money(r.amount) : money(rate));
     if (amount === null) return res.status(400).json({ error: 'The amount must be $0 or more.' });
     const reason = clean(b.reason, 300) || (r.amount_reason && !('amount' in b) ? r.amount_reason : null);

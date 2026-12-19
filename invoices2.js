@@ -36,7 +36,7 @@ module.exports = function mountInvoices(app, ctx) {
   function pdf(inv) {
     const d = new Doc(), fig = owedOf(inv), paid = fig.paid, bal = Math.max(0, fig.owed), tax = Math.round(Number(inv.tax_amount || 0) * 100) / 100, k = contractFor(inv);
     d.box(0, 742, 612, 50, '0.06 0.15 0.26'); d.y = 768; d.text('BRIGHT CLEANING SEV INC.', { size: 15, bold: true, color: '1 1 1' }); d.text('INVOICE', { size: 15, bold: true, color: '1 1 1', align: 'right' }); d.y = 752;
-    d.text('Office +1 (515) 303-3024  |  Eric Moore, Owner: 469-267-8472  |  info@brightclean.net  |  brightclean.net', { size: 8, color: '0.8 0.88 0.95' }); d.y = 718;
+    d.text('Office +1 (515) 303-3024  |  info@brightclean.net  |  brightclean.net', { size: 8, color: '0.8 0.88 0.95' }); d.y = 718;
     d.text(`Invoice ${inv.invoice_number}`, { size: 12, bold: true }); d.text(`Issued ${String(inv.issue_date || inv.sent_at || inv.created_at).slice(0, 10)}${inv.due_date ? '   Due ' + inv.due_date : ''}`, { size: 9, align: 'right' }); d.y -= 22;
     d.heading('Bill to', 11); d.para([inv.company, inv.customer_name, inv.email].filter(Boolean).join('\n') || '-');
     // The property and project this invoice is for, so invoices for one company's properties can be told apart.
@@ -188,7 +188,7 @@ module.exports = function mountInvoices(app, ctx) {
     const m = getMailer && getMailer(); if (!m) return res.status(503).json({ error: 'Email is not set up, so the invoice was not sent.' });
     try {
       await m.sendMail({ from: process.env.FROM_EMAIL || process.env.SMTP_USER || adminEmail, to, cc: extraTo.length ? extraTo.join(', ') : undefined, subject: `Invoice ${inv.invoice_number} from Bright Cleaning Sev Inc. — ${money(Math.max(0, owedOf(inv).owed))} due ${inv.due_date}`,
-        text: `Hello${inv.customer_name ? ' ' + inv.customer_name : ''},\n\nPlease find invoice ${inv.invoice_number} attached.\nAmount: ${money(owedOf(inv).billed)}\nBalance due: ${money(Math.max(0, owedOf(inv).owed))}\nDue date: ${inv.due_date}\n\nThank you for your business.\nBright Cleaning Sev Inc.\nOffice +1 (515) 303-3024 · Eric Moore (Owner) 469-267-8472`,
+        text: `Hello${inv.customer_name ? ' ' + inv.customer_name : ''},\n\nPlease find invoice ${inv.invoice_number} attached.\nAmount: ${money(owedOf(inv).billed)}\nBalance due: ${money(Math.max(0, owedOf(inv).owed))}\nDue date: ${inv.due_date}\n\nThank you for your business.\nBright Cleaning Sev Inc.\nOffice +1 (515) 303-3024`,
         attachments: [{ filename: `${inv.invoice_number || 'invoice'}.pdf`, content: pdf(inv), contentType: 'application/pdf' }, { filename: 'Bright Cleaning Sev Inc W-9.pdf', content: w9, contentType: 'application/pdf' }] });
     } catch (e) {
       logAction(req, 'invoice send FAILED', 'invoice', inv.id, `${inv.invoice_number} to ${to}: ${e.message}`);

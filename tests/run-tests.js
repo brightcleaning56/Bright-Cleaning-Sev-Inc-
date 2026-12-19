@@ -4047,6 +4047,17 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     return 'sign-in checks the saved owner password before the Render hash';
   });
 
+  await check('Security', 'People list: staff see only their own entry; owner and manager see everyone', async () => {
+    const jwtP = require('../node_modules/jsonwebtoken');
+    const em = 'peoplecheck@brightclean.test';
+    await req('POST', '/api/admin/users', { token: T, json: { name: 'People Check', email: em, password: 'people-check-password-1', role: 'staff' } });
+    const staffTok = jwtP.sign({ role: 'admin', email: em, tv: 0, mfa: true }, globalThis.__jwtSecret, { expiresIn: '1h' });
+    const r = await req('GET', '/api/admin/people', { token: staffTok });
+    const list = (r.data && r.data.people) || [];
+    assert(r.status === 200 && list.length === 1 && list[0].email === em, 'staff saw ' + list.length + ' entries, status ' + r.status);
+    return 'staff see only themselves in the people list';
+  });
+
   await check('Security', 'Sign out of this device: the token used stops working at once; other devices keep working; a copied token is refused', async () => {
     const jwt = require('../node_modules/jsonwebtoken');
     const em = 'sess@brightclean.test';

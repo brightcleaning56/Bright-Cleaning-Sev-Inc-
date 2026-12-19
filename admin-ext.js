@@ -315,7 +315,11 @@ module.exports = function mountAdminExt(app, ctx) {
     const people = [];
     if (adminEmail) people.push({ email: adminEmail, name: ownerName(), role: 'owner' });
     for (const r of rows) people.push({ email: r.email, name: r.name || '', role: r.role });
-    res.json({ people: people.map(p => ({ ...p, label: (R.ROLES[p.role] || {}).label || p.role })) });
+    // Owners and managers see everyone. Other roles see only their own entry, so the list does not expose other staff.
+    const me = String((req.user && req.user.email) || '').toLowerCase();
+    const seeAll = ['owner', 'manager'].includes(roleOf(req.user && req.user.email));
+    const visible = seeAll ? people : people.filter(p => String(p.email).toLowerCase() === me);
+    res.json({ people: visible.map(p => ({ ...p, label: (R.ROLES[p.role] || {}).label || p.role })) });
   });
   // Labor assumptions from the business plan (planning values). Stored in settings. The estimator keeps using per-scope
   // labor rates until these are wired in as a separate, previewed change.

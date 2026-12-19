@@ -59,6 +59,19 @@ const call = async (method, path, body, user = 'owner@x.test') => {
   assert.strictEqual(r.status, 201); assert.notStrictEqual(r.data.project_id, pid); ok('a second request is its own project');
   const moveOut = db.prepare('SELECT amount FROM unit_requests WHERE id=?').get(r.data.request_ids[0]);
   assert.strictEqual(moveOut.amount, 220 + 90 + 30); ok('Move-out with a Heavy unit and Moderate build is $340 (220 + 90 + 30)');
+  // Bedroom tiers: Move-in for a 2-bedroom unit is $90, a unit with no bedroom count uses the $180 base.
+  db.prepare("INSERT INTO project_units(id,project_id,location_key,unit_type,unit_number,room,created_at,updated_at) VALUES(90,1,'kb2','Apartment','901','2 Bedroom','2026-11-01','2026-11-01'),(91,1,'kst','Apartment','902','Studio','2026-11-01','2026-11-01')").run();
+  r = await call('POST', '/api/admin/unit-requests', { source_project_id: 1, service: 'Move-in', project_unit_ids: [90, 91] });
+  assert.strictEqual(r.status, 201);
+  const bedAmt = db.prepare("SELECT unit_label, amount FROM unit_requests WHERE request_project_id IS NOT NULL AND project_unit_id=90 ORDER BY id DESC LIMIT 1").get();
+  const studioAmt = db.prepare("SELECT amount FROM unit_requests WHERE project_unit_id=91 ORDER BY id DESC LIMIT 1").get();
+  assert.strictEqual(bedAmt.amount, 90); assert.strictEqual(studioAmt.amount, 180); ok('Move-in prices a 2-bedroom unit from its tier ($90) and a unit with no bedroom count from the base ($180)');
+  // Owner sets a tier; staff cannot.
+  r = await call('PUT', '/api/admin/unit-rates/Move-in/bedrooms', { tiers: { 2: 95 } }, { 'x-test-user': 'staff@x.test' });
+  assert.strictEqual(r.status, 403); ok('staff cannot change a bedroom tier');
+  r = await call('PUT', '/api/admin/unit-rates/Move-in/bedrooms', { tiers: { 2: 95 } });
+  assert.strictEqual(r.status, 200); assert.strictEqual(db.prepare("SELECT base FROM unit_bedroom_rates WHERE service='Move-in' AND bedrooms=2").get().base, 95); ok('owner changes the 2-bedroom Move-in tier');
+  db.prepare("UPDATE unit_bedroom_rates SET base=90 WHERE service='Move-in' AND bedrooms=2").run();
 
   // Price override: a different amount needs a reason.
   r = await call('POST', '/api/admin/unit-requests', { source_project_id: 1, service: 'Touch-up', project_unit_ids: [1], amounts: [{ project_unit_id: 1, amount: 150 }] });
