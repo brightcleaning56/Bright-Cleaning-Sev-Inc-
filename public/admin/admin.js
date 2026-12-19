@@ -5410,7 +5410,7 @@
   }
   // ---- Live monitoring screen: laid out to match the approved markup. Every value comes from the live data; nothing is invented. ----
   let liveCallRows = [], liveStats = {}, liveSelected = null, liveTab = 'tx', liveFilter = 'all', liveSearch = '', liveSearchOpen = false, liveWhisperOpen = false, liveDraft = '', liveAudit = { sid: null, at: 0, events: null };
-  const LIVE_AI_MODES = ['AI talking', 'Back with AI', 'AI could not answer'], LIVE_HUMAN_MODES = ['With you', 'With a person', 'Listening', 'Joining'];
+  const LIVE_AI_MODES = ['AI talking', 'Back with AI', 'AI could not answer'], LIVE_HUMAN_MODES = ['With you', 'With a person', 'Listening', 'Joining', 'In call'];
   const LIVE_CSS = '.lc-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.lc-head h3{margin:0;font-size:20px}.lc-live{background:#e7f6ec;color:#067647;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:600}.lc-sub{color:#667085;font-size:13px;margin:2px 0 12px}' +
     '.lc-kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;margin-bottom:12px}@media(max-width:1200px){.lc-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}}' +
     '.lc-kpi{border:1px solid #e3e8ef;border-radius:12px;padding:10px 12px;display:flex;gap:10px;align-items:center;background:#fff;min-width:0}.lc-kpi .lc-ico{width:34px;height:34px;border-radius:8px;display:flex;align-items:center;justify-content:center;background:#eef2f7;color:#344054;flex:none}.lc-kpi b{display:block;font-size:22px;line-height:1.15}.lc-kpi small{color:#667085;display:block}.lc-kpi .lc-note{font-size:11px;color:#98a2b3}' +

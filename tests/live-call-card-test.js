@@ -57,6 +57,12 @@ check('Card is started after sign-in and on session restore', () => {
   assert.match(src, /probeSession\(\)\.then\(ok => \{ if \(ok\) \{ initPhone\(\); startLiveCard\(\);/);
 });
 
+check('An answered call with no AI session says In call, not Connecting, and counts as a human call', () => {
+  const calls = fs.readFileSync(path.join(__dirname, '..', 'calls2.js'), 'utf8');
+  assert.match(calls, /r\.live_status === 'in-progress' && !r\.ai_status \? 'In call' : 'Connecting'/);
+  assert.match(src, /LIVE_HUMAN_MODES = \['With you', 'With a person', 'Listening', 'Joining', 'In call'\]/);
+});
+
 let fails = 0;
 for (const [s, n] of results) { console.log(s, n); if (s === 'FAIL') fails++; }
 console.log(`${results.length - fails} passed, ${fails} failed`);

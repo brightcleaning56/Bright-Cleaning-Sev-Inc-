@@ -397,7 +397,7 @@ module.exports = function mountCalls(app, ctx) {
       } catch { /* keep what we have */ }
     }));
     // Until Twilio reports the call answered, the AI has not spoken yet: show it as ringing, not as talking.
-    const modeOf = r => r.handoff_status === 'waiting' ? 'Takeover requested' : r.handoff_status === 'accepting' ? 'Joining' : r.monitor_state === 'listening' ? 'Listening' : r.monitor_state === 'live' ? 'With you' : r.monitor_state === 'ai' ? 'Back with AI' : ['queued', 'initiated', 'ringing'].includes(r.live_status) ? 'Ringing' : r.transferred ? 'With a person' : r.ai_status === 'fallback' ? 'AI could not answer' : r.reason ? 'AI talking' : 'Connecting';
+    const modeOf = r => r.handoff_status === 'waiting' ? 'Takeover requested' : r.handoff_status === 'accepting' ? 'Joining' : r.monitor_state === 'listening' ? 'Listening' : r.monitor_state === 'live' ? 'With you' : r.monitor_state === 'ai' ? 'Back with AI' : ['queued', 'initiated', 'ringing'].includes(r.live_status) ? 'Ringing' : r.transferred ? 'With a person' : r.ai_status === 'fallback' ? 'AI could not answer' : r.reason ? 'AI talking' : r.live_status === 'in-progress' && !r.ai_status ? 'In call' : 'Connecting';
     // What has been said so far: the AI conversation when the AI handled the call; otherwise the live transcript.
     const recentFor = (sid, dir) => {
       let out = [];
