@@ -179,6 +179,8 @@ module.exports = function mountPM(app, ctx) {
     const b = req.body || {}, set = {};
     // Link the project to an existing customer record (a link only; it does not create a customer).
     if ('customer_id' in b) { const cid = Number(b.customer_id) || null; if (cid && !db.prepare('SELECT 1 FROM customers WHERE id=?').get(cid)) return res.status(400).json({ error: 'That customer was not found.' }); set.customer_id = cid; }
+    // Link the project to its signed contract (only a signed, unarchived contract that no other project uses).
+    if ('contract_id' in b) { const kid = Number(b.contract_id) || null; if (kid) { const k = db.prepare('SELECT id, signature_status, archived_at FROM contracts WHERE id=?').get(kid); if (!k || k.archived_at) return res.status(400).json({ error: 'That contract was not found.' }); if (k.signature_status !== 'Signed') return res.status(400).json({ error: 'Only a signed contract can be linked to a project.' }); if (db.prepare('SELECT 1 FROM projects WHERE contract_id=? AND id<>?').get(kid, p.id)) return res.status(409).json({ error: 'That contract is already linked to another project.' }); } set.contract_id = kid; }
     if ('service' in b) { if (b.service && !SERVICES[b.service]) return res.status(400).json({ error: 'Choose a valid service.' }); set.service = b.service || null; }
     for (const k of ['frequency', 'hold_reason', 'contract_waiver', 'signoff_waiver', 'manager', 'site_address', 'name']) if (k in b) set[k] = clean(b[k], 1000);
     for (const k of ['start_date', 'due_date', 'actual_start', 'actual_end']) if (k in b) { const d = clean(b[k], 10); if (d && !/^\d{4}-\d{2}-\d{2}$/.test(d)) return res.status(400).json({ error: 'Dates must be dates.' }); set[k] = d || null; }
