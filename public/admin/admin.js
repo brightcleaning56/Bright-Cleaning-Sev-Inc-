@@ -7572,7 +7572,7 @@
     state.projects = r.projects;
     const k = r.kpis;
     $('#pjKpis').innerHTML = [kt('overview', 'blue', 'Active projects', k.active, ''), kt('cal', 'purple', 'Awaiting kickoff', k.kickoff, k.awaiting_approval ? `${k.awaiting_approval} awaiting approval` : 'In planning'), kt('issues', 'red', 'Behind schedule', k.behind, k.on_hold ? `${k.on_hold} on hold` : ''), kt('check', 'green', 'Completed (this month)', k.completed_month, ''),
-      kt('money', 'navy', 'Contracted value', money(k.contracted), 'Signed contracts'), kt('reports', 'blue', 'Actual cost', money(k.actual_cost), k.budget ? `Budget ${money(k.budget)}` : 'Recorded expenses only'), kt('check', 'teal', 'Gross profit', k.actual_cost ? money(k.gross_profit) : '—', k.actual_cost ? 'Projects with recorded costs' : 'No costs recorded yet')]
+      kt('money', 'navy', 'Contracted value', money(k.contracted), 'Signed contracts'), kt('reports', 'blue', 'Actual cost', money(k.actual_cost), k.budget ? `Budget ${money(k.budget)}` : 'Recorded expenses only'), kt('check', 'teal', 'Contract margin', k.actual_cost ? money(k.gross_profit) : '—', k.actual_cost ? 'Projects with recorded costs' : 'No costs recorded yet')]
       .map((h, i) => i >= 4 ? h.replace('class="ktile"', 'class="ktile money"') : h).join('');
     $('#pjTabs').innerHTML = PJ_TABS.map(([v, l]) => `<button data-t="${esc(v)}" class="${pj.tab === v ? 'on' : ''}">${l} (${r.projects.filter(p => pjMatch(p, v)).length})</button>`).join('');
     $$('#pjTabs button').forEach(b => b.onclick = () => { pj.tab = b.dataset.t; pj.page = 1; loadProjects(); });
