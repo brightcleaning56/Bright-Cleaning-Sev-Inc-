@@ -6184,6 +6184,8 @@
         const projRows = (f.projects || []).filter(p => p.invoiced > 0 || p.cost > 0).sort((a, b) => Math.abs(b.profit || 0) - Math.abs(a.profit || 0)).slice(0, 5);
         const checks = f.checks || [];
         const projPick = `<div class="filt"><label>Project <select id="repPl"><option value="">All projects</option>${(f.projects || []).map(p => `<option value="${p.id}" ${String(p.id) === String(pid) ? 'selected' : ''}>${esc(p.name || '#' + p.id)}</option>`).join('')}</select></label></div>`;
+        // Booked gross profit comes from the ledger P&L and is company-wide, so it is shown only when no project is selected.
+        const led = pid ? null : await api('/api/admin/ledger/pnl?' + q).catch(() => null);
         B.innerHTML = projPick + `<div class="kpis6">${kt('money', 'blue', 'Invoiced (revenue)', money(f.invoiced), `${f.invoices} invoice(s)`)}${kt('check', 'green', 'Collected on those', money(f.collected), '')}${kt('reports', 'amber', 'Recorded costs', money(f.costs), '')}${kt('money', 'teal', 'Job margin', money(f.gross_profit), '')}${kt('scopes', 'navy', 'Gross margin', pct(f.margin), '')}${kt('cal', 'blue', 'Period', fmtDate(f.from), 'to ' + fmtDate(f.to))}${f.operating_expenses != null ? kt('money', 'amber', 'Operating expenses', money(f.operating_expenses), 'Bills and unassigned payroll') + kt('money', 'navy', 'Net profit', money(f.net_profit), 'After operating expenses') : ''}</div>
           <div class="card" style="margin:12px 0"><h2 style="font-size:16px">Revenue against costs, by month</h2>
             ${mo.months.length ? (() => {
@@ -6204,6 +6206,7 @@
                 <tr><td>Revenue (invoiced)</td><td class="num">${money(f.invoiced)}</td><td class="num">100%</td></tr>
                 <tr><td>Recorded costs</td><td class="num">${money(f.costs)}</td><td class="num">${f.invoiced > 0 ? Math.round(f.costs / f.invoiced * 1000) / 10 + '%' : '—'}</td></tr>
                 <tr><td><b>Job margin</b></td><td class="num"><b>${money(f.gross_profit)}</b></td><td class="num"><b>${pct(f.margin)}</b></td></tr>
+                ${led ? `<tr><td><b>Booked gross profit (ledger)</b></td><td class="num"><b>${money(led.gross_profit)}</b></td><td class="num">—</td></tr>` : (pid ? '<tr><td colspan="3" class="muted">Booked gross profit is company-wide. Choose All projects to see it.</td></tr>' : '<tr><td colspan="3" class="muted">Booked gross profit is not available for this period.</td></tr>')}
               </tbody></table>
               <p class="muted">Net profit = job margin less operating expenses (recorded bills and unassigned payroll). Costs that were never entered in this system are not included, so net profit can be overstated.</p></div>
             <div class="card"><h2 style="font-size:16px">Cost breakdown</h2>${costRows.length ? costRows.map(([k, v]) => `<div style="margin:8px 0"><div style="display:flex;justify-content:space-between;gap:12px"><span>${esc(k)}</span><span>${money(v)}</span></div><div style="background:#eef2f6;border-radius:4px;height:8px;margin-top:4px"><div style="background:#1f6fd1;height:8px;border-radius:4px;width:${Math.round(v / maxCost * 100)}%"></div></div></div>`).join('') : '<p class="muted">No costs recorded in this period. Record costs on projects, or approve crew time.</p>'}</div>
