@@ -4886,7 +4886,8 @@
     // Only owners and managers manage company settings. Everyone else sees just their own password and name.
     const own = state.me && !['owner', 'manager'].includes(state.me.role);
     if (own) { $$('#v-settings .card').forEach(c => { if (!['pwForm', 'mfaCard'].includes(c.id)) c.hidden = true; }); document.querySelectorAll('#sTabs .stab').forEach(b => { b.hidden = b.dataset.stab !== 'security'; }); setSettingsTab('security'); return; }
-    await Promise.all([loadUsers(), loadAutomation(), loadBackups(), loadApprovalRules(), loadAISettings(), loadPhoneSettings(), loadApiKeys(), loadCallbackSettings(), loadSettingsOverview(), loadHealthTab()]);
+    // Only owners and managers load company settings. Other roles load nothing here (their own password and MFA forms need no load).
+    if (!own) await Promise.all([loadUsers(), loadAutomation(), loadBackups(), loadApprovalRules(), loadAISettings(), loadPhoneSettings(), loadApiKeys(), loadCallbackSettings(), loadSettingsOverview(), loadHealthTab()]);
   }
   async function loadCallbackSettings() {
     if (!$('#callbackForm')) return;
