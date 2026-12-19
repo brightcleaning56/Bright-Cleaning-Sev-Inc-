@@ -218,6 +218,25 @@ module.exports = function mountPM(app, ctx) {
     res.json({ ok: true, project: summary(get(p.id)) });
   });
 
+  // Link a project to a signed contract. Owner only. The contract must be executed and not archived, and no live
+  // project may already use it. Changes only projects.contract_id; the old and new links are written to the audit log.
+  app.post('/api/admin/pm/projects/:id/link-contract', auth, (req, res) => {
+    const p = get(req.params.id); if (!p) return res.status(404).json({ error: 'Project not found.' });
+    if (roleOf(req) !== 'owner') return res.status(403).json({ error: 'Only the owner can change which contract a project uses.' });
+    const cid = Number(req.body && req.body.contract_id);
+    if (!Number.isInteger(cid) || cid <= 0) return res.status(400).json({ error: 'contract_id must be a contract number.' });
+    const k = db.prepare('SELECT * FROM contracts WHERE id=?').get(cid);
+    if (!k) return res.status(404).json({ error: 'Contract not found.' });
+    if (k.archived_at) return res.status(409).json({ error: 'That contract is archived.' });
+    if (!executed(k)) return res.status(409).json({ error: `That contract is not signed (it is "${k.signature_status || 'Not sent'}").` });
+    const other = db.prepare("SELECT id, name FROM projects WHERE contract_id=? AND id<>? AND status<>'Archived'").get(cid, p.id);
+    if (other) return res.status(409).json({ error: `That contract is already used by live project ${other.id} (${other.name}).` });
+    if (p.contract_id === cid) return res.json({ ok: true, unchanged: true, project: summary(get(p.id)) });
+    db.prepare('UPDATE projects SET contract_id=?, updated_at=? WHERE id=?').run(cid, now(), p.id);
+    logAction(req, 'linked contract', 'project', p.id, { from_contract_id: p.contract_id || null, to_contract_id: cid });
+    res.json({ ok: true, project: summary(get(p.id)) });
+  });
+
   // Work plan from the service template (idempotent: only when the project has no tasks yet).
   app.post('/api/admin/pm/projects/:id/plan', auth, (req, res) => {
     const p = get(req.params.id); if (!p) return res.status(404).json({ error: 'Project not found.' });
