@@ -1074,7 +1074,9 @@ function mount(app, ctx) {
     const count = s => (byStatus.find(x => x.status === s) || { n: 0 }).n;
     const localLeads = db.prepare("SELECT COUNT(*) n FROM marketing_attribution WHERE first_landing_path LIKE '/service-areas%'").get().n;
     const recent = db.prepare("SELECT actor, action, entity_type, created_at FROM marketing_audit WHERE entity_type IN ('service_area','provider') ORDER BY id DESC LIMIT 8").all();
-    res.json({ active_areas: count('active'), paused_areas: count('paused'), local_leads: localLeads, location_pages: locationPages(), recent_activity: recent });
+    // Paid invoices on projects whose lead first landed on a service-area page. Same join as campaign revenue; each invoice counted once.
+    const localRevenue = db.prepare(`SELECT ROUND(COALESCE(SUM(x.amt),0),2) s, COUNT(*) n FROM (SELECT DISTINCT i.id, i.amount amt FROM invoices i JOIN projects p ON p.id=i.project_id JOIN contracts k ON k.id=p.contract_id JOIN estimates e ON e.id=k.estimate_id JOIN marketing_attribution a ON a.lead_id=e.lead_id WHERE i.status='Paid' AND a.first_landing_path LIKE '/service-areas%') x`).get();
+    res.json({ active_areas: count('active'), paused_areas: count('paused'), local_leads: localLeads, local_revenue: localRevenue.s, local_revenue_invoices: localRevenue.n, location_pages: locationPages(), recent_activity: recent });
   }));
 
   // Territory list. Search covers name, cities, ZIP codes and services; status filters by lifecycle stage.

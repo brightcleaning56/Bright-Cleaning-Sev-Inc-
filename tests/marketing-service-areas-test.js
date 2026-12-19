@@ -222,9 +222,18 @@ async function ready(routes, name = 'Des Moines metro', state = 'Iowa') {
     await call(routes, PATCH, { params: { id: p }, body: { status: 'paused' } });
     db.prepare("INSERT INTO leads(id,kind,contact_name,status,created_at,service) VALUES(1,'bid','Test','New','2026-12-01T00:00:00Z','Cleaning')").run();
     db.prepare("INSERT INTO marketing_attribution(lead_id,first_landing_path,created_at,updated_at) VALUES(?,?,?,?)").run(1, '/service-areas/iowa.html', 'x', 'x');
+    // Revenue: a service-area lead's paid invoices count once each; unpaid and non-local leads do not count.
+    db.exec(`DROP TABLE IF EXISTS invoices; CREATE TABLE invoices(id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER, amount REAL DEFAULT 0, status TEXT DEFAULT 'Draft', created_at TEXT);`);
+    db.prepare("INSERT INTO leads(id,kind,contact_name,status,created_at,service) VALUES(2,'bid','Other','New','2026-12-01T00:00:00Z','Cleaning')").run();
+    db.prepare("INSERT INTO marketing_attribution(lead_id,first_landing_path,created_at,updated_at) VALUES(?,?,?,?)").run(2, '/', 'x', 'x');
+    db.prepare("INSERT INTO estimates(id,lead_id) VALUES(1,1),(2,2)").run();
+    db.prepare("INSERT INTO contracts(id,estimate_id) VALUES(1,1),(2,2)").run();
+    db.prepare("INSERT INTO projects(id,contract_id) VALUES(1,1),(2,2)").run();
+    db.prepare("INSERT INTO invoices(project_id,amount,status,created_at) VALUES(1,1000,'Paid','x'),(1,250,'Paid','x'),(1,500,'Sent','x'),(2,900,'Paid','x')").run();
     const r = await call(routes, 'GET /api/admin/marketing/local-seo/summary');
     assert(r.body.active_areas === 1 && r.body.paused_areas === 1, 'area counts wrong: ' + JSON.stringify([r.body.active_areas, r.body.paused_areas]));
     assert(r.body.local_leads === 1, 'local leads wrong: ' + r.body.local_leads);
+    assert(r.body.local_revenue === 1250 && r.body.local_revenue_invoices === 2, 'local revenue wrong: ' + JSON.stringify([r.body.local_revenue, r.body.local_revenue_invoices]));
     assert(Array.isArray(r.body.location_pages) && r.body.location_pages.length >= 1, 'no location pages found');
     return r.body.location_pages.length + ' location pages, ' + r.body.local_leads + ' local lead';
   });
