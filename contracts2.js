@@ -128,6 +128,8 @@ module.exports = function mountContracts(app, ctx) {
     // Executed copy: a frozen snapshot of the signed content and its SHA-256, written once at countersignature. Later edits or amendments never change it.
     if (!k.executed_hash) {
       const row = get(k.id); const { updated_at, executed_hash, executed_snapshot, ...signed } = row;
+      // The standard clauses are printed from code, so the frozen copy records the wording in force at signing.
+      signed.standard_clauses = require('./proposal-clauses').standardClausesText(row);
       const canon = JSON.stringify(Object.keys(signed).sort().reduce((o, key) => { o[key] = signed[key]; return o; }, {}));
       db.prepare('UPDATE contracts SET executed_snapshot=?, executed_hash=? WHERE id=?').run(canon, crypto.createHash('sha256').update(canon).digest('hex'), k.id);
     }
@@ -173,6 +175,8 @@ module.exports = function mountContracts(app, ctx) {
     d.para(`Contract value: $${Number(k.value || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}${k.payment_terms ? '   Payment terms: ' + k.payment_terms : ''}${k.billing ? '   Billing: ' + k.billing : ''}`, { bold: true });
     d.heading('Scope of work', 11); d.para(k.scope || '-');
     d.heading('Terms and conditions', 11); for (const line of String(k.terms || DEFAULT_TERMS).split('\n')) d.para(line);
+    // Standard clauses from the proposal, so the signed contract carries them too (see proposal-clauses.js).
+    { d.heading('Standard clauses', 11); for (const c of require('./proposal-clauses').standardClauses(k)) d.para(`${c.title}: ${c.text}`, { size: 9 }); }
     if (k.auto_renew) d.para(`Renews automatically unless either party gives ${k.notice_days || 30} days' written notice before the end date.`);
     d.heading('Signatures', 11);
     d.para(k.signed_at ? `Customer: ${k.signer_name}${k.signer_title ? ', ' + k.signer_title : ''} — signed electronically ${k.signed_at.slice(0, 16).replace('T', ' ')} UTC (IP ${k.signed_ip || 'n/a'})` : 'Customer: not signed');
@@ -187,7 +191,7 @@ module.exports = function mountContracts(app, ctx) {
 
   // ---------- Customer signing (public, by private link) ----------
   const byToken = t => { const k = db.prepare('SELECT * FROM contracts WHERE public_token=?').get(clean(t, 80)); return k && { ...k, number: number(k) }; };
-  const pub = k => ({ number: k.number, title: k.title, kind: k.kind, company: k.company, customer_name: k.customer_name, scope: k.scope, terms: k.terms || DEFAULT_TERMS, payment_terms: k.payment_terms, billing: k.billing,
+  const pub = k => ({ number: k.number, title: k.title, kind: k.kind, company: k.company, customer_name: k.customer_name, scope: k.scope, terms: `${k.terms || DEFAULT_TERMS}\n\n${require('./proposal-clauses').standardClausesText(k)}`, payment_terms: k.payment_terms, billing: k.billing,
     start_date: k.start_date, end_date: k.end_date, value: k.value, auto_renew: !!k.auto_renew, notice_days: k.notice_days, signature_status: k.signature_status, signer_name: k.signer_name, signed_at: k.signed_at, countersigned_at: k.countersigned_at, decline_reason: k.decline_reason });
   app.get('/api/contract/:token', (req, res) => {
     const k = byToken(req.params.token); if (!k) return res.status(404).json({ error: 'This contract link is not valid or was replaced. Ask Bright Cleaning Sev Inc. for the current link.' });

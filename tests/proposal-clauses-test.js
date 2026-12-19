@@ -61,6 +61,13 @@ check('PDF, public proposal route and portal all use the clauses', () => {
   assert.match(portal, /termsWithClauses\(p\)/, 'portal carries the clauses');
 });
 
+check('Contract PDF, public contract page and the executed copy carry the clauses', () => {
+  const c2 = fs.readFileSync(path.join(root, 'contracts2.js'), 'utf8');
+  assert.match(c2, /standardClauses\(k\)/, 'contract PDF prints the clauses');
+  assert.match(c2, /standardClausesText\(k\)/, 'public contract page carries the clauses');
+  assert.match(c2, /signed\.standard_clauses = .*standardClausesText\(row\)/, 'executed copy records the clauses in force');
+});
+
 let fails = 0;
 for (const [s, n] of results) { console.log(s, n); if (s === 'FAIL') fails++; }
 console.log(`${results.length - fails} passed, ${fails} failed`);
