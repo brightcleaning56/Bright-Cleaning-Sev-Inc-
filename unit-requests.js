@@ -10,7 +10,8 @@ const APPROVAL_METHODS = ['link', 'phone', 'email', 'owner'];
 // Starting rates. These are placeholders until the owner sets the real ones on the rate card.
 // Bedroom tiers: a unit whose room says how many bedrooms it has is priced from its tier instead of the base. Other units use the base.
 const DEFAULT_BEDROOM_RATES = { 'Move-in': { 1: 70, 2: 90, 3: 120 } };
-const bedroomsOf = u => { const m = String(((u && u.room) || '') + ' ' + ((u && u.unit_detail) || '')).match(/(\d+)\s*(?:bed|bd|br)/i); return m ? Number(m[1]) : null; };
+// A room that says "2 Bedrooms" / "3BR" gives that count. A room that is just one digit ("1") is taken as the bedroom count too.
+const bedroomsOf = u => { const room = String((u && u.room) || '').trim(); if (/^[1-9]$/.test(room)) return Number(room); const m = String(room + ' ' + ((u && u.unit_detail) || '')).match(/(\d+)\s*(?:bed|bd|br)/i); return m ? Number(m[1]) : null; };
 const DEFAULT_RATES = {
   'Touch-up': { base: 120, unit_moderate: 40, unit_heavy: 90, build_moderate: 30, build_heavy: 60 },
   'Move-in': { base: 180, unit_moderate: 40, unit_heavy: 90, build_moderate: 30, build_heavy: 60 },
