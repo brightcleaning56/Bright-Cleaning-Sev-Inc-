@@ -335,7 +335,7 @@ module.exports = function mountSuite(app, ctx) {
       overdue: { value: recv.overdue, count: recv.overdue_n || 0 },
       active_projects: ops.projects_active, completed_projects: ops.projects_completed,
       est_gross_profit: { value: approved.gp == null ? null : Math.round(approved.gp * 100) / 100, based_on: approved.costed || 0, of: approved.n || 0, note: 'Estimate: approved proposal price minus estimated cost. Not recorded profit.' },
-      actual_gross_profit: { value: null, note: 'No job costs are recorded yet (labor time, supplies and expenses), so actual profit cannot be calculated.' }
+      actual_gross_profit: { value: null, note: 'Actual profit is not totalled in this summary. Job costs are recorded per project; see the Profit & loss report.' }
     };
     const decidedN = w + l;
     const win = { rate: decidedN ? Math.round(w / decidedN * 1000) / 10 : null, won: w, lost: l, sample: decidedN,
