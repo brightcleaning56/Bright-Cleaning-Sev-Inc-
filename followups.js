@@ -105,7 +105,10 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
     if (!dest) throw new Error('No valid phone number on file for this customer.');
     if (smsOptedOut(dest)) throw new Error('This number replied STOP and is opted out of texts.');
     // A text the carrier did not deliver means the number is not reachable this way. Do not keep texting it.
-    if (db.prepare("SELECT id FROM sms_messages WHERE to_number=? AND status IN ('undelivered','failed') AND created_at >= ? LIMIT 1").get(dest, new Date(Date.now() - 30 * 864e5).toISOString())) throw new Error('A recent text to this number was not delivered. Check the number before texting it again.');
+    // An owner-cleared number (sms_block_clear:<last 10 digits>) ignores failures from before the clear.
+    const clr = (() => { try { const r = db.prepare("SELECT value FROM settings WHERE key=?").get('sms_block_clear:' + dest.replace(/\D/g, '').slice(-10)); return r ? r.value : ''; } catch { return ''; } })();
+    const since = [new Date(Date.now() - 30 * 864e5).toISOString(), clr].sort().pop();
+    if (db.prepare("SELECT id FROM sms_messages WHERE to_number=? AND status IN ('undelivered','failed') AND created_at >= ? LIMIT 1").get(dest, since)) throw new Error('A recent text to this number was not delivered. Check the number before texting it again.');
     const r = await fetch(`${c.base}/2010-04-01/Accounts/${encodeURIComponent(c.sid)}/Messages.json`, {
       method: 'POST',
       headers: { Authorization: 'Basic ' + Buffer.from(c.sid + ':' + c.token).toString('base64'), 'Content-Type': 'application/x-www-form-urlencoded' },

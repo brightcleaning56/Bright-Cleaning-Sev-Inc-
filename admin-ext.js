@@ -338,6 +338,14 @@ module.exports = function mountAdminExt(app, ctx) {
     logAction(req, 'restated break time', 'time', 0, `${out.restated} entries; cost down $${out.totals.cost_reduction}; paid hours down ${out.totals.paid_hours_removed}`);
     res.json(out);
   });
+  app.post('/api/admin/texting/clear-block', auth, (req, res) => {
+    if (!['owner', 'manager'].includes(roleOf(req.user && req.user.email))) return res.status(403).json({ error: 'Only an owner or manager can clear a texting block.' });
+    const d = String((req.body || {}).phone || '').replace(/\D/g, '').slice(-10);
+    if (d.length !== 10) return res.status(400).json({ error: 'Enter a 10-digit phone number.' });
+    const t = new Date().toISOString();
+    db.prepare('INSERT INTO settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at').run('sms_block_clear:' + d, t, t);
+    res.json({ ok: true, cleared_at: t });
+  });
   app.get('/api/admin/labor-assumptions', auth, (req, res) => res.json({ labor: laborGet(), defaults: LABOR_DEFAULTS, can_change: ['owner', 'manager'].includes(roleOf(req.user && req.user.email)) }));
   app.put('/api/admin/labor-assumptions', auth, (req, res) => {
     if (!['owner', 'manager'].includes(roleOf(req.user && req.user.email))) return res.status(403).json({ error: 'Only an owner or manager can change labor assumptions.' });
