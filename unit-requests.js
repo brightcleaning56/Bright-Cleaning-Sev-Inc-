@@ -27,6 +27,7 @@ module.exports = function mountUnitRequests(app, ctx) {
   const isAmount = v => Number.isFinite(Number(v)) && Number(v) >= 0;
 
   db.exec(`
+  CREATE TABLE IF NOT EXISTS unit_bedroom_seed(id INTEGER PRIMARY KEY);
   CREATE TABLE IF NOT EXISTS unit_bedroom_rates(service TEXT NOT NULL, bedrooms INTEGER NOT NULL, base REAL NOT NULL DEFAULT 0, updated_by TEXT, updated_at TEXT, PRIMARY KEY(service, bedrooms));
   CREATE TABLE IF NOT EXISTS unit_rates(service TEXT PRIMARY KEY, base REAL NOT NULL DEFAULT 0, unit_moderate REAL NOT NULL DEFAULT 0, unit_heavy REAL NOT NULL DEFAULT 0,
     build_moderate REAL NOT NULL DEFAULT 0, build_heavy REAL NOT NULL DEFAULT 0, updated_by TEXT, updated_at TEXT);
@@ -93,7 +94,11 @@ module.exports = function mountUnitRequests(app, ctx) {
 
   // ---- Rate card ----
   app.get('/api/admin/unit-rates', auth, (req, res) => res.json({ rates: db.prepare('SELECT * FROM unit_rates ORDER BY service').all(), bedroom_tiers: db.prepare('SELECT service, bedrooms, base FROM unit_bedroom_rates ORDER BY service, bedrooms').all(), services: SERVICES, conditions: CONDITIONS }));
+  // Seeded once. A later change to a tier (even removing it) is kept across restarts.
+  if (!db.prepare('SELECT id FROM unit_bedroom_seed').get()) {
   for (const [service, tiers] of Object.entries(DEFAULT_BEDROOM_RATES)) for (const [n, amt] of Object.entries(tiers)) db.prepare('INSERT OR IGNORE INTO unit_bedroom_rates(service,bedrooms,base,updated_at) VALUES(?,?,?,?)').run(service, Number(n), amt, now());
+  db.prepare('INSERT INTO unit_bedroom_seed(id) VALUES(1)').run();
+  }
   // Owner or manager sets the bedroom tiers for one service: { tiers: { "1": 70, "2": 90, "3": 120 } }. A tier of 0 or blank removes it.
   app.put('/api/admin/unit-rates/:service/bedrooms', auth, (req, res) => {
     if (!canRate(req)) return res.status(403).json({ error: 'Only an owner or manager can change the rate card.' });
