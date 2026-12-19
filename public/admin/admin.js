@@ -378,7 +378,7 @@
       e.target.reset();
       showMfaStep(false);
       st.textContent = '';
-      loadPrefs().finally(() => { start(); setTimeout(connectLive, 800); setTimeout(() => { if (token) initPhone(); }, 1500); });
+      loadPrefs().finally(() => { start(); setTimeout(connectLive, 800); setTimeout(startLiveCard, 1200); setTimeout(() => { if (token) initPhone(); }, 1500); });
     } catch (err) { st.className = 'msg err'; st.textContent = err.message; if (mfaToken && /Start again/.test(err.message)) showMfaStep(false); }
   });
   $('#logout').addEventListener('click', () => signOut());
@@ -834,6 +834,7 @@
   function applyLive() {
     const ents = [...pending]; pending.clear();
     if ($('#drawerRoot') && $('#drawerRoot').children.length) { ents.forEach(e => pending.add(e)); esTimer = setTimeout(applyLive, 4000); return; } // never refresh under an open panel
+    if (ents.some(e => /call/.test(e))) refreshLiveCard();
     const v = state.view;
     if (v === 'overview') loadOverview().catch(() => {});
     else if (v === 'calls' && ents.some(e => /call/.test(e))) loadCalls().catch(() => {});
@@ -5347,6 +5348,65 @@
     liveCallRows = list;
     renderLive();
   }
+  // ---- Global live-call card: shown on every admin screen except the Calls screen (which already lists them). ----
+  // Owner and manager only: the server answers 403 to anyone else, and the card then stops asking.
+  // Same data and rules as the Calls screen; awareness only, it never answers or places a call by itself.
+  let liveCardTimer = null, liveCardOff = false, liveCardRows = [], liveCardEnded = new Map(), liveCardSeen = new Map(), liveCardDismissed = new Set();
+  const LIVE_CARD_MS = 4000, LIVE_CARD_ENDED_MS = 30000;
+  const liveCardWho = c => c.company || c.contact_name || fmtNum(c.phone);
+  const liveCardKind = c => c.ai_status || c.reason ? 'AI call' : c.direction === 'Inbound' ? 'Incoming call' : c.source === 'Automatic callback' ? 'Automatic callback' : c.source === 'Vendor outreach' ? 'Vendor call' : c.source === 'Click-to-call' ? 'Your call' : 'Call';
+  function liveCardButtons(c) {
+    const listening = c.monitor_state === 'listening', onLine = c.monitor_state === 'live', waiting = c.handoff_status === 'waiting';
+    const sid = esc(c.provider_sid);
+    return `<button type="button" class="btn small ghost" data-lcard="open" data-sid="${sid}">Open call</button>` +
+      `<button type="button" class="btn small ghost" data-lcard="listen" data-sid="${sid}" ${listening || onLine || waiting || !device ? 'disabled title="' + (waiting ? 'This caller is on hold. Accept the takeover first.' : !device ? 'Turn the browser phone on first (Phone chip).' : 'Already listening or with you.') + '"' : ''}>Listen</button>` +
+      `<button type="button" class="btn small" data-lcard="take-over" data-sid="${sid}" ${listening ? '' : 'disabled title="Listen first, then take over"'}>Take over</button>` +
+      (waiting && device ? `<button type="button" class="btn small" data-lcard="accept" data-sid="${sid}">Accept takeover</button>` : '');
+  }
+  function paintLiveCard() {
+    let el = document.getElementById('liveCallCard');
+    if (!el) {
+      el = document.createElement('div'); el.id = 'liveCallCard'; el.setAttribute('role', 'region'); el.setAttribute('aria-label', 'Live calls');
+      el.style.cssText = 'position:fixed;right:18px;top:64px;z-index:9990;width:320px;max-height:70vh;overflow:auto;background:#fff;border:1px solid #d6dee8;border-radius:14px;box-shadow:0 10px 30px rgba(15,38,66,.18);padding:10px 12px;font:14px/1.4 inherit;display:none';
+      el.onclick = async e => {
+        const b = e.target.closest('[data-lcard]'); if (!b) return;
+        const act = b.dataset.lcard, sid = b.dataset.sid;
+        if (act === 'open') { liveSelected = sid; go('calls'); return; }
+        b.disabled = true;
+        try { await api('/api/admin/calls/live/' + encodeURIComponent(sid) + '/' + act, { method: 'POST', json: {} }); toast(LIVE_ACTIONS[act] + ': done'); }
+        catch (err) { toast(err.message || 'Could not do that'); }
+        refreshLiveCard();
+      };
+      document.body.appendChild(el);
+    }
+    const now = Date.now();
+    liveCardEnded.forEach((v, k) => { if (now - v.at > LIVE_CARD_ENDED_MS) liveCardEnded.delete(k); });
+    const shown = liveCardRows.filter(c => !liveCardDismissed.has(c.provider_sid));
+    const live = shown.map(c => `<div style="border-top:1px solid #eef2f6;padding:8px 0">
+        <div><b>${esc(liveCardWho(c))}</b> <span class="muted">${esc(liveCardKind(c))}</span></div>
+        <div class="muted" style="font-size:12px">${esc(c.mode || 'Connecting')}${c.phone ? ' · ' + esc(fmtNum(c.phone)) : ''}</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">${liveCardButtons(c)}</div></div>`).join('');
+    const ended = [...liveCardEnded.values()].map(v => `<div class="muted" style="font-size:12px;border-top:1px solid #eef2f6;padding:6px 0">Call ended: ${esc(v.label)}</div>`).join('');
+    el.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center"><b>${shown.length ? 'Live calls (' + shown.length + ')' : 'Calls'}</b><button type="button" class="btn small ghost" data-lcard-hide aria-label="Hide">×</button></div>${live}${ended}`;
+    el.querySelector('[data-lcard-hide]').onclick = () => { liveCardRows.forEach(c => liveCardDismissed.add(c.provider_sid)); liveCardEnded.clear(); paintLiveCard(); };
+    el.style.display = (shown.length || liveCardEnded.size) && state.view !== 'calls' && !signedOut ? 'block' : 'none';
+  }
+  async function refreshLiveCard() {
+    if (liveCardOff || signedOut || !token || document.hidden || state.view === 'calls') { paintLiveCard(); return; }
+    let j;
+    try { j = await api('/api/admin/calls/live'); }
+    catch (err) { if (/only the owner or a manager/i.test(err.message || '')) { liveCardOff = true; liveCardRows = []; paintLiveCard(); } return; }
+    const rows = j.calls || [], nowIds = new Set(rows.map(c => c.provider_sid));
+    liveCardSeen.forEach((v, sid) => { if (!nowIds.has(sid)) liveCardEnded.set(sid, { label: v.label, at: Date.now() }); });
+    liveCardSeen = new Map(rows.map(c => [c.provider_sid, { label: liveCardWho(c) }]));
+    liveCardRows = rows;
+    paintLiveCard();
+  }
+  function startLiveCard() {
+    if (liveCardTimer) return;
+    refreshLiveCard();
+    liveCardTimer = setInterval(() => { refreshLiveCard(); }, LIVE_CARD_MS);
+  }
   // ---- Live monitoring screen: laid out to match the approved markup. Every value comes from the live data; nothing is invented. ----
   let liveCallRows = [], liveStats = {}, liveSelected = null, liveTab = 'tx', liveFilter = 'all', liveSearch = '', liveSearchOpen = false, liveWhisperOpen = false, liveDraft = '', liveAudit = { sid: null, at: 0, events: null };
   const LIVE_AI_MODES = ['AI talking', 'Back with AI', 'AI could not answer'], LIVE_HUMAN_MODES = ['With you', 'With a person', 'Listening', 'Joining'];
@@ -8215,5 +8275,5 @@
   const enhanceAll = root => (root || document).querySelectorAll('table.t').forEach(enhanceTable);
   new MutationObserver(muts => { const seen = new Set(); for (const m of muts) { const host = m.target && m.target.closest ? m.target.closest('table.t') : null; if (host) seen.add(host); for (const n of m.addedNodes) if (n.nodeType === 1) { if (n.matches && n.matches('table.t')) seen.add(n); else if (n.querySelectorAll) n.querySelectorAll('table.t').forEach(t => seen.add(t)); } } seen.forEach(t => { if (!t.dataset.enh) enhanceTable(t); }); }).observe(document.body, { childList: true, subtree: true });
   enhanceAll();
-  probeSession().then(ok => { if (ok) { initPhone(); loadPrefs().then(() => { const cc = prefs.command_center || {}, cf = prefs.calls_filters || {}; if (cc.days && $('#ccDays') && [...$('#ccDays').options].some(o => o.value === String(cc.days))) $('#ccDays').value = String(cc.days); if ($('#callFollow')) $('#callFollow').checked = !!cf.follow; if ($('#callVm')) $('#callVm').checked = !!cf.vm; }).finally(() => { start(); setTimeout(connectLive, 800); }); } else signOut(); });
+  probeSession().then(ok => { if (ok) { initPhone(); startLiveCard(); loadPrefs().then(() => { const cc = prefs.command_center || {}, cf = prefs.calls_filters || {}; if (cc.days && $('#ccDays') && [...$('#ccDays').options].some(o => o.value === String(cc.days))) $('#ccDays').value = String(cc.days); if ($('#callFollow')) $('#callFollow').checked = !!cf.follow; if ($('#callVm')) $('#callVm').checked = !!cf.vm; }).finally(() => { start(); setTimeout(connectLive, 800); }); } else signOut(); });
 })();
