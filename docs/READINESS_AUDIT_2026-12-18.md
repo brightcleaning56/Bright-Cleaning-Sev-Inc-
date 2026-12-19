@@ -59,7 +59,7 @@ Scope: whole codebase (static read), CRM, marketing, users/roles/account, overla
 ## Status 2026-12-19
 Done and pushed:
 - Project 6 renamed to "Des Moines Christian High School (DMCS)" (owner yes). Estimate 12 left as is: it is Approved and the app locks approved proposals (409). Renaming it needs a decision to edit the signed proposal.
-- Defect 1 fixed (7f35156): sign-in checks the saved owner password first; the Render hash applies only when none is saved. Recovery: `scripts/clear-saved-password.js`. Live build 6c95d009e170. Owner to confirm by changing the password and signing in.
+- Defect 1 fixed (7f35156): sign-in checks the saved owner password first; the Render hash applies only when none is saved. Recovery: `scripts/clear-saved-password.js`. Live build 6c95d009e170. Confirmed by the owner on 2026-12-19: a changed password signs in.
 - Defect 4 partly fixed (e186ada): temporary password field is masked. Password reset for other users is still missing.
 - Suite: exit 0, 1182 PASS, 0 FAIL. Follow-up test made weekend-aware (today is a Saturday).
 
