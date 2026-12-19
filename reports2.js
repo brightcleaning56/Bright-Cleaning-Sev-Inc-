@@ -195,7 +195,7 @@ module.exports = function mountReports2(app, ctx) {
     d.box(0, 742, 612, 50, '0.06 0.15 0.26'); d.y = 762; d.text('BRIGHT CLEANING SEV INC.  -  BUSINESS REPORT', { size: 13, bold: true, color: '1 1 1' }); d.y = 712;
     d.heading(`${rg.from} to ${rg.to}`, 14); d.para(`Prepared ${today()} by ${who(req) || ''}`);
     d.heading('Profit & loss', 12);
-    d.table([{ label: 'Item', w: 70 }, { label: 'Amount', w: 30, align: 'right' }], [['Invoiced (revenue)', money(f.invoiced)], ['Collected on those invoices', money(f.collected)], ...Object.entries(f.cost_by_category).map(([k, v]) => ['Cost: ' + k, money(v)]), ['Total recorded costs', money(f.costs)], ['Gross profit', money(f.gross_profit)], ['Gross margin', f.margin == null ? '-' : f.margin + '%'], ...(f.operating_expenses != null ? [['Operating expenses (bills, unassigned payroll)', money(f.operating_expenses)], ['Net profit', money(f.net_profit)]] : [])]);
+    d.table([{ label: 'Item', w: 70 }, { label: 'Amount', w: 30, align: 'right' }], [['Invoiced (revenue)', money(f.invoiced)], ['Collected on those invoices', money(f.collected)], ...Object.entries(f.cost_by_category).map(([k, v]) => ['Cost: ' + k, money(v)]), ['Total recorded costs', money(f.costs)], ['Job margin (invoiced less job costs)', money(f.gross_profit)], ['Gross margin', f.margin == null ? '-' : f.margin + '%'], ...(f.operating_expenses != null ? [['Operating expenses (bills, unassigned payroll)', money(f.operating_expenses)], ['Net profit', money(f.net_profit)]] : [])]);
     d.para(f.basis, { size: 8 }); for (const c of f.checks) d.para('Note: ' + c, { size: 8 });
     d.heading('Accounts receivable aging', 12);
     d.table([{ label: 'Bucket', w: 60 }, { label: 'Balance', w: 40, align: 'right' }], [...Object.entries(a.buckets).map(([k, v]) => [k === 'Current' ? 'Current (not yet due)' : k + ' days past due', money(v)]), ['Total open', money(a.total)]]);
@@ -212,7 +212,7 @@ module.exports = function mountReports2(app, ctx) {
   // ---------- Scheduled report emails ----------
   function summaryText(rg) {
     const f = finance(rg), a = aging(), l = labor(rg);
-    return [`Bright Clean business summary, ${rg.from} to ${rg.to}`, '', `Invoiced: ${money(f.invoiced)}   Collected on those: ${money(f.collected)}`, `Recorded costs: ${money(f.costs)}   Gross profit: ${money(f.gross_profit)}${f.margin != null ? ` (${f.margin}%)` : ''}`,
+    return [`Bright Clean business summary, ${rg.from} to ${rg.to}`, '', `Invoiced: ${money(f.invoiced)}   Collected on those: ${money(f.collected)}`, `Recorded costs: ${money(f.costs)}   Job margin: ${money(f.gross_profit)}${f.margin != null ? ` (${f.margin}%)` : ''}`,
       `Open receivables: ${money(a.total)} — 61–90 days: ${money(a.buckets['61–90'])}, 90+ days: ${money(a.buckets['90+'])}`, `Labor: ${l.totals.hours} h, ${money(l.totals.cost)}, overtime ${l.totals.overtime_hours} h, awaiting approval ${l.totals.pending_hours} h`,
       ...(f.checks.length ? ['', 'Data checks:', ...f.checks.map(c => '- ' + c)] : []), '', `Full report and PDF: ${process.env.PUBLIC_URL || 'https://brightclean.net'}/admin/#reports`, '', f.basis].join('\n');
   }
