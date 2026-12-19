@@ -72,3 +72,12 @@ Still open, needs owner decisions:
 - Rate card tiers (Move-in 70 / 90 / 120 for 1 / 2 / 3 bedrooms, needs confirmation).
 - Duplicate inspections and "(copy)" records: which to keep.
 - Render Logs and Metrics for the restart times.
+
+## Status 2026-12-19 (owner's option: accept suggestions, in order)
+1. Done (7d9d1f7): customer documents, emails, contract page and AI receptionist show the office number (515) 303-3024 and no personal name or number. Rendered PDFs not checked by eye.
+2. Done (7d9d1f7): owner account locks after repeated wrong passwords like any other account, for 15 minutes. Test updated.
+3. Done (7d9d1f7): /api/admin/people returns all users to owner and manager; other roles see only themselves.
+4. Partly done: projects 7 and 10 ("(copy)") archived; originals kept. Not done: inspections QC-2026-1003 and QC-2026-1005 are both signed completed records for the same area; owner to choose which to cancel. Estimate 15 ("(copy)") is Approved and locked, so it stays unless owner decides otherwise.
+5. Done (7d9d1f7): Move-in bedroom tiers 1 = $70, 2 = $90, 3 = $120 are live. A unit prices from its tier when its room says how many bedrooms it has ("2 Bedroom", "3BR"); other units use the $180 base. The tiers are changed through PUT /api/admin/unit-rates/:service/bedrooms; the rate-card screen does not show them yet.
+
+Other session (PR #10, 6eb3506): standard clauses added to the contract PDF and public contract page. Signed contracts from before that keep their frozen copy with no clauses. Approval records still store the proposal's own terms; needs owner yes to change.
