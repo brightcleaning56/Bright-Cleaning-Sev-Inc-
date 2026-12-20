@@ -955,6 +955,23 @@
   #v-workqueue .wqrow-act input { max-width: 124px; min-width: 0; padding: 5px 6px; }
   #v-workqueue .wqrow-act .btn { padding: 5px 9px; font-size: 12px; white-space: nowrap; }
   #v-workqueue .wqrow-act input[type=datetime-local] { max-width: 170px; }
+  .side nav button { white-space: nowrap; }
+  /* The shared site stylesheet gives every table a 760px minimum; the admin needs tables to shrink to their card. */
+  table { min-width: 0; }
+  /* Tab strips and button rows wrap onto a second line instead of running off the right edge. */
+  .view [class*="tabs"], .view [class*="chips"], .view [class*="toolbar"], .view [class*="acts"], .view [class*="head"] { flex-wrap: wrap; }
+  .view [class*="tabs"] { overflow-x: visible; }
+  .view .btn { white-space: normal; }
+  .view table.t td .btn { white-space: nowrap; }
+  /* Tables: headers and long text wrap inside their cells instead of forcing the card wider than the screen. */
+  table.t th { white-space: normal; }
+  table.t td { overflow-wrap: anywhere; }
+  table.t td.num, table.t th.num { white-space: nowrap; }
+  @media (max-width: 1440px) {
+    table.t { font-size: 13px; }
+    table.t th, table.t td { padding: 9px 10px; }
+    .rpgrid, .cust2 { grid-template-columns: minmax(0, 1fr); }
+  }
   @media (max-width: 980px) {
     main.content { padding: 16px 14px 84px; }
     .topbar { margin: 0 -14px 16px; padding: 10px 14px; }
