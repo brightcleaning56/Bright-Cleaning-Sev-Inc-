@@ -6545,8 +6545,14 @@
     const id = it.id, d = it.dept;
     const dueText = it.due ? `<small>${wqIsDue(it.bucket) || it.bucket === 'scheduled' ? 'Due' : 'Date'} ${esc(it.due)}</small>` : '';
     const when = `<td>${esc(fmtWhen(it.when))}${dueText ? '<br>' + dueText : ''}<br><small class="muted">${esc(WQ_LABEL_TEXT[it.bucket] || it.bucket)}</small>${it.escalated ? '<br><b style="color:#b42318">Escalated: not returned in time</b>' : ''}</td>`;
-    const owner = `<td><div class="wqrow-act"><input list="wqOwners" data-owner-for="${id}" data-dept="${d}" value="${esc(it.assigned_to || '')}" placeholder="Unassigned" aria-label="Owner"><button class="btn ghost" type="button" data-wq-act="assign" data-wq-dept="${d}" data-id="${id}">Save</button></div></td>`;
-    const itemCell = `<td>${esc(it.title || '')}${it.note ? `<br><small class="muted">${esc(String(it.note).slice(0, 160))}</small>` : ''}</td>`;
+    // Owners show as names; a person's email with no owner yet shows the person it routes to.
+    const ownerName = it.assigned_name ? `<small class="muted">${esc(it.assigned_name)}</small><br>` : (it.suggested ? `<small class="muted">Suggested: ${esc(it.suggested.name)}</small><br>` : '');
+    const owner = `<td>${ownerName}<div class="wqrow-act"><input list="wqOwners" data-owner-for="${id}" data-dept="${d}" value="${esc(it.assigned_to || '')}" placeholder="Unassigned" aria-label="Owner"><button class="btn ghost" type="button" data-wq-act="assign" data-wq-dept="${d}" data-id="${id}">Save</button></div></td>`;
+    // An email's subject opens the email's conversation; the Outlook link opens it in Outlook when Outlook gave one.
+    const titleHtml = d === 'emails'
+      ? `<button type="button" data-wq-act="thread" data-wq-dept="emails" data-id="${id}" style="background:none;border:0;padding:0;font:inherit;color:inherit;text-align:left;cursor:pointer;text-decoration:underline">${esc(it.title || '')}</button>${it.web_link ? ` <a href="${esc(it.web_link)}" target="_blank" rel="noopener" class="muted">Open in Outlook</a>` : ''}`
+      : esc(it.title || '');
+    const itemCell = `<td>${titleHtml}${it.note ? `<br><small class="muted">${esc(String(it.note).slice(0, 160))}</small>` : ''}</td>`;
     const typeCell = `<td><span class="pill" style="font-size:11px">${esc((WQ_DEPTS.find(x => x[0] === d) || [d, d])[1])}</span></td>`;
     const relatedCell = `<td>${esc(it.who || '—')}</td>`;
     const prioCell = `<td>${it.priority ? esc(it.priority) : '—'}</td>`;
@@ -6673,7 +6679,8 @@
     await wqLoadUsers();
     // Company-wide count for the nav badge only. The tabs and KPIs come from wqRender, which uses the owner scope shown.
     const s = await api('/api/admin/work-queue/summary');
-    const dueNow = WQ_DEPTS.reduce((n, [k]) => n + (s.counts[k].today || 0) + (s.counts[k].overdue || 0), 0);
+    // A department the role cannot see (for example invoices for office staff) has no counts, so it adds nothing.
+    const dueNow = WQ_DEPTS.reduce((n, [k]) => n + ((s.counts[k] || {}).today || 0) + ((s.counts[k] || {}).overdue || 0), 0);
     const nav = $('#navToday'); if (nav) { nav.hidden = !dueNow; nav.textContent = String(dueNow); }
     $('#wqDate').textContent = `Business day ${s.today} · ${s.timezone}`;
     $('#wqScopeMine').onclick = () => setWqScope(true);

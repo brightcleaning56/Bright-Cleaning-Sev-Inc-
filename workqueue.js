@@ -109,6 +109,8 @@ module.exports = function (app, { db, auth, logAction, clean }) {
     if (!cols(t).includes(c)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} TEXT`);
   }
   const today = () => bizToday();
+  // Mail triage: classify mail that arrived before triage existed (once; later mail is classed on arrival).
+  try { require('./mail-triage').backfill(db); } catch (e) { console.error('mail triage backfill failed', e.message); }
 
   // ---- Items, sorted into buckets ----
   let viewerFinance = false; // set by the queue routes before they build a list
@@ -118,16 +120,20 @@ module.exports = function (app, { db, auth, logAction, clean }) {
     const t = today(), now = nowIso();
     if (dept === 'emails') {
       // The state of each email comes from the work engine (one lifecycle for all work). Project links stay on the email's own record.
-      const WE = require('./work-engine');
-      return db.prepare(`SELECT m.id, m.from_name, m.from_addr, m.subject, m.preview, m.received_at, m.lead_id, m.customer_id,
+      const WE = require('./work-engine'), MT = require('./mail-triage');
+      const suggest = MT.suggestions(db);
+      // Automated and marketing mail never reaches the queue (it stays in the record; see mail-triage.js).
+      return db.prepare(`SELECT m.id, m.from_name, m.from_addr, m.subject, m.preview, m.received_at, m.lead_id, m.customer_id, m.web_link, m.triage_role,
           (SELECT project_id FROM inbox_state WHERE message_id = m.id) AS project_id
         FROM inbox_messages m
-        WHERE m.from_addr NOT LIKE '%@brightclean.net' ORDER BY m.received_at DESC LIMIT 1000`).all().map(r => {
+        WHERE m.from_addr NOT LIKE '%@brightclean.net' AND COALESCE(m.triage, 'person') = 'person' ORDER BY m.received_at DESC LIMIT 1000`).all().map(r => {
           const st = WE.emailState(db, r.id);
+          const sug = r.triage_role && suggest[r.triage_role] ? { role: r.triage_role, email: suggest[r.triage_role].email, name: suggest[r.triage_role].name } : null;
           return {
             dept, id: r.id, title: r.subject || '(no subject)', who: r.from_name || r.from_addr, when: r.received_at,
             assigned_to: st ? st.assigned_to : null, lead_id: r.lead_id, customer_id: r.customer_id, project_id: r.project_id || null,
-            due: st && st.follow_up_date ? st.follow_up_date : null,
+            due: st && st.follow_up_date ? st.follow_up_date : null, web_link: r.web_link || null,
+            suggested: st && st.assigned_to ? null : sug,
             bucket: emailBucket(r, st, t, now), note: st ? st.note : null
           };
         });
@@ -331,7 +337,9 @@ module.exports = function (app, { db, auth, logAction, clean }) {
     if (priority && dept === 'tasks') list = list.filter(x => String(x.priority || '').toLowerCase() === priority.toLowerCase());
     if (assignee === 'unassigned') list = list.filter(x => !x.assigned_to);
     else if (assignee) list = list.filter(x => x.assigned_to === assignee);
-    res.json({ dept, bucket: bucket || 'all', today: today(), timezone: TZ, items: sortItems(list).slice(0, 500) });
+    // Owners show as names on the queue; the stored owner stays the staff email the work item uses.
+    const names = require('./mail-triage').nameMap(db);
+    res.json({ dept, bucket: bucket || 'all', today: today(), timezone: TZ, items: sortItems(list).slice(0, 500).map(x => x.assigned_to ? { ...x, assigned_name: names[String(x.assigned_to).toLowerCase()] || x.assigned_to } : x) });
   });
 
   // Counts for the command center: one number per department and bucket. Counts come from the same rules as the lists.
@@ -487,6 +495,8 @@ module.exports = function (app, { db, auth, logAction, clean }) {
     const id = Number(req.params.id);
     const m = db.prepare('SELECT * FROM inbox_messages WHERE id=?').get(id);
     if (!m) return res.status(404).json({ error: 'Email not found.' });
+    // Automated and marketing mail is not a conversation: no task is made from it.
+    if (m.triage && m.triage !== 'person') return res.status(422).json({ error: 'This is automated or marketing mail, so no task is made from it.' });
     const st = db.prepare('SELECT * FROM inbox_state WHERE message_id=?').get(id);
     if (st && st.task_id) {
       const open = db.prepare("SELECT id FROM customer_issues WHERE id=? AND status NOT IN ('Resolved','Verified','Closed')").get(st.task_id);
@@ -494,9 +504,12 @@ module.exports = function (app, { db, auth, logAction, clean }) {
     }
     const b = req.body || {}, t = nowIso(), who = (req.user && req.user.email) || 'admin';
     const due = validDate(b.due_date) ? b.due_date : null;
+    // No owner chosen: the task goes to the person the email routes to.
+    const routed = m.triage_role ? require('./mail-triage').suggestions(db)[m.triage_role] : null;
+    const owner = clean(b.assigned_to, 120) || (routed ? routed.email : null) || null;
     const title = clean(`Reply: ${m.subject || m.from_name || m.from_addr}`, 200);
     const tid = db.prepare("INSERT INTO customer_issues(type,title,description,priority,status,assigned_to,due_date,customer_comms,created_by,created_at,updated_at,customer_id) VALUES('task',?,?,?,?,?,?,?,?,?,?,?)")
-      .run(title, clean(`From email from ${m.from_name || ''} <${m.from_addr || ''}>\n${m.preview || ''}`, 1500), 'Normal', 'Open', clean(b.assigned_to, 120) || null, due, 'Not needed', who, t, t, m.customer_id || null).lastInsertRowid;
+      .run(title, clean(`From email from ${m.from_name || ''} <${m.from_addr || ''}>\n${m.preview || ''}`, 1500), 'Normal', 'Open', owner, due, 'Not needed', who, t, t, m.customer_id || null).lastInsertRowid;
     db.prepare(`INSERT INTO inbox_state(message_id,status,task_id,updated_by,updated_at) VALUES(?,'open',?,?,?)
       ON CONFLICT(message_id) DO UPDATE SET task_id=excluded.task_id, updated_by=excluded.updated_by, updated_at=excluded.updated_at`).run(id, tid, who, t);
     logAction(req, 'created task from email', 'inbox_message', id, `task #${tid}`);
