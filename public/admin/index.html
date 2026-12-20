@@ -960,7 +960,11 @@
   table { min-width: 0; }
   /* Tab strips and button rows wrap onto a second line instead of running off the right edge. */
   .view [class*="tabs"], .view [class*="chips"], .view [class*="toolbar"], .view [class*="acts"], .view [class*="head"] { flex-wrap: wrap; }
-  .view [class*="tabs"] { overflow-x: visible; }
+  .view [class*="tabs"], .segtabs, .stabs { overflow-x: visible; flex-wrap: wrap; }
+  @media (max-width: 1440px) {
+    table.t td .btn { padding: 5px 9px; font-size: 12px; }
+    table.t td:last-child > .btn, table.t td:last-child > div > .btn { display: inline-flex; margin: 2px 0; }
+  }
   .view .btn { white-space: normal; }
   .view table.t td .btn { white-space: nowrap; }
   /* Tables: headers and long text wrap inside their cells instead of forcing the card wider than the screen. */
