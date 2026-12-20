@@ -537,10 +537,10 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
   app.post('/api/admin/inbox/review-today', auth, (req, res) => {
     const ai = !!(app.locals.aiOn && app.locals.aiOn());
     if (!ai) return res.status(400).json({ error: 'AI is off, so the emails were not reviewed. Turn AI on, then run this again.' });
-    const since = new Date(Date.now() - 14 * 864e5).toISOString();
+    const since = new Date(Date.now() - 120 * 864e5).toISOString(); // older open items too; each email is reviewed once
     const hasTriage = cols('inbox_messages').includes('triage');
-    const rows = db.prepare(`SELECT m.id FROM inbox_messages m LEFT JOIN inbox_state s ON s.message_id=m.id
-      WHERE m.received_at >= ? AND COALESCE(s.status,'open') NOT IN ('completed','cancelled')${hasTriage ? " AND COALESCE(m.triage,'person') <> 'marketing'" : ''}
+    const rows = db.prepare(`SELECT m.id FROM inbox_messages m LEFT JOIN work_items w ON w.kind='email' AND w.ref_type='inbox' AND w.ref_id=m.id
+      WHERE m.received_at >= ? AND COALESCE(w.status,'open') NOT IN ('completed','cancelled')${hasTriage ? " AND COALESCE(m.triage,'person') <> 'marketing'" : ''}
       AND NOT EXISTS (SELECT 1 FROM email_reviews r WHERE r.message_id=m.id) ORDER BY m.received_at DESC LIMIT 40`).all(since);
     const er = require('./email-review');
     const WE = require('./work-engine');
