@@ -101,7 +101,7 @@ function taskBucket(row, today) {
   return 'new';
 }
 
-module.exports = function (app, { db, auth, logAction, clean }) {
+module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
   const cols = t => db.prepare(`PRAGMA table_info(${t})`).all().map(c => c.name);
   db.exec(`CREATE TABLE IF NOT EXISTS inbox_state(message_id INTEGER PRIMARY KEY, status TEXT NOT NULL DEFAULT 'open', follow_up_date TEXT,
     snooze_until TEXT, assigned_to TEXT, note TEXT, updated_by TEXT, updated_at TEXT NOT NULL)`);
@@ -490,6 +490,31 @@ module.exports = function (app, { db, auth, logAction, clean }) {
     res.json({ address: addr, messages: [...received, ...sent].sort((a, b) => String(a.at).localeCompare(String(b.at))) });
   });
 
+  // Reply to an email from Today's work. Same guards as a lead reply: a real address, a subject and a message,
+  // and no prices (pricing goes through a proposal). The mailer logs the sent reply, so it shows in the conversation.
+  app.post('/api/admin/inbox/:id/reply', auth, async (req, res) => {
+    const m = db.prepare('SELECT id, from_addr, subject FROM inbox_messages WHERE id=?').get(Number(req.params.id));
+    if (!m) return res.status(404).json({ error: 'Email not found.' });
+    const to = String(m.from_addr || '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) return res.status(400).json({ error: 'This email has no valid sender address.' });
+    const b = req.body || {};
+    const subject = clean(b.subject || ('Re: ' + (m.subject || 'your email')), 200);
+    const body = clean(b.body, 8000);
+    if (!subject || !body) return res.status(400).json({ error: 'Write a subject and a message.' });
+    if (/\$\s?\d/.test(body)) return res.status(400).json({ error: 'Replies from here cannot include prices. Send pricing through a proposal so approval rules apply.' });
+    const mailer = getMailer && getMailer();
+    if (!mailer) return res.status(503).json({ error: 'Email is not set up yet, so the reply could not be sent.' });
+    const em = String((req.user && req.user.email) || '').toLowerCase();
+    const who = db.prepare('SELECT name, role FROM admin_users WHERE lower(email)=?').get(em) || {};
+    const sender = who.name ? who.name + (who.role ? ', ' + who.role : '') : (em || 'the Bright Clean team');
+    let r;
+    try { r = await mailer.sendMail({ from: process.env.FROM_EMAIL || process.env.SMTP_USER || 'info@brightclean.net', to, subject, text: `${body}\n\nSent by ${sender}, Bright Cleaning Sev Inc.` }); }
+    catch (e) { return res.status(502).json({ error: 'Not sent: ' + e.message }); }
+    if (r && r.suppressed) return res.status(409).json({ error: 'Not sent: ' + (r.reason || 'this address is blocked') });
+    logAction(req, 'replied to email', 'inbox_message', m.id, subject.slice(0, 200));
+    res.json({ ok: true });
+  });
+
   // Create a task from an email. Pressing it again returns the same open task (no duplicates).
   app.post('/api/admin/inbox/:id/task', auth, (req, res) => {
     const id = Number(req.params.id);
@@ -581,10 +606,12 @@ module.exports = function (app, { db, auth, logAction, clean }) {
 
   // Conversation with a set of addresses (a customer's contacts, or a lead's email): mail we sent, and replies we received.
   // Replies only arrive when the Outlook inbox is connected; the response says so.
-  function conversationFor(addresses) {
+  function conversationFor(addresses, customerId) {
     const list = [...new Set(addresses.map(a => String(a || '').trim().toLowerCase()).filter(a => a.includes('@')))];
-    if (!list.length) return { addresses: [], inbox_connected: inboxConnected(), messages: [] };
-    const q = list.map(() => '?').join(',');
+    const cid = Number(customerId) || 0;
+    if (!list.length && !cid) return { addresses: [], inbox_connected: inboxConnected(), messages: [] };
+    // An address with no matches still lets the customer's linked emails show (linked by hand or matched on arrival).
+    const q = list.length ? list.map(() => '?').join(',') : "''";
     // Open tracking columns are read separately so an older schema still lists the sent emails.
     const opens = {};
     try { for (const r of db.prepare(`SELECT id, open_token, open_count, opened_at, human_open_count, human_opened_at FROM email_log WHERE LOWER(to_addr) IN (${q})`).all(...list)) opens[r.id] = r; } catch { /* columns not there yet */ }
@@ -592,7 +619,7 @@ module.exports = function (app, { db, auth, logAction, clean }) {
     const sent = db.prepare(`SELECT id, to_addr, subject, body, status, error, created_at AS at FROM email_log WHERE LOWER(to_addr) IN (${q}) ORDER BY created_at DESC LIMIT 500`).all(...list)
       .map(r => { const o = opens[r.id] || {}; return { kind: 'sent', id: r.id, who: r.to_addr, subject: r.subject, text: r.body, status: r.status, error: r.error, at: r.at,
         tracked: !!o.open_token, open_label: openLabel(o) || null }; });
-    const received = db.prepare(`SELECT id, from_addr, from_name, subject, preview, received_at AS at FROM ${require('./mail-triage').personMail(db)} WHERE LOWER(from_addr) IN (${q}) ORDER BY received_at DESC LIMIT 500`).all(...list)
+    const received = db.prepare(`SELECT id, from_addr, from_name, subject, preview, received_at AS at FROM ${require('./mail-triage').personMail(db)} WHERE (LOWER(from_addr) IN (${q})${cid ? ' OR customer_id=?' : ''}) ORDER BY received_at DESC LIMIT 500`).all(...list, ...(cid ? [cid] : []))
       .map(r => ({ kind: 'reply', id: r.id, who: r.from_name || r.from_addr, subject: r.subject, text: r.preview, at: r.at }));
     return { addresses: list, inbox_connected: inboxConnected(), messages: [...sent, ...received].sort((a, b) => String(b.at).localeCompare(String(a.at))) };
   }
@@ -602,7 +629,7 @@ module.exports = function (app, { db, auth, logAction, clean }) {
   }
   app.get('/api/admin/conversation', auth, (req, res) => {
     const addresses = String(req.query.addresses || '').split(',').slice(0, 20);
-    res.json(conversationFor(addresses));
+    res.json(conversationFor(addresses, req.query.customer_id));
   });
   module.exports.conversationFor = conversationFor;
 

@@ -1503,13 +1503,13 @@
   // Flag email addresses the email provider refused (bounced / spam complaint / suppressed).
   function markBounced() { const spans = $$('#drawerRoot [data-bounce]'); if (!spans.length) return; api('/api/admin/email-undeliverable').then(r => { const bad = new Map((r.addresses || []).map(a => [a.address, a])); spans.forEach(sp => { const a = bad.get(sp.dataset.bounce); if (a) { sp.innerHTML = '<span class="pill" style="background:#c0392b;color:#fff" title="' + esc(a.reason || '') + '">⚠ Email bounced — check the spelling</span>'; } }); }).catch(() => {}); }
   // ---------- Conversation: sent mail and replies for a set of addresses ----------
-  async function loadConversation(targetId, addresses) {
+  async function loadConversation(targetId, addresses, customerId) {
     const box = document.getElementById(targetId);
     if (!box) return;
     const list = [...new Set((addresses || []).map(x => String(x || '').trim()).filter(Boolean))];
-    if (!list.length) { box.innerHTML = '<p class="muted">Add an email address to see the conversation.</p>'; return; }
+    if (!list.length && !customerId) { box.innerHTML = '<p class="muted">Add an email address to see the conversation.</p>'; return; }
     try {
-      const j = await api('/api/admin/conversation?addresses=' + encodeURIComponent(list.join(',')));
+      const j = await api('/api/admin/conversation?addresses=' + encodeURIComponent(list.join(',')) + (customerId ? '&customer_id=' + encodeURIComponent(customerId) : ''));
       const note = j.inbox_connected ? '' : '<p style="color:#a46a00;margin:6px 0"><b>Replies are not being captured.</b> The company inbox is not connected, so a reply from this customer will not appear here. Connect Outlook in Settings to see replies.</p>';
       box.innerHTML = note + (j.messages.length
         ? '<table class="t"><thead><tr><th>When</th><th></th><th>Who</th><th>Subject</th><th>Opened</th></tr></thead><tbody>' + j.messages.map(m => `<tr class="click" data-conv="${m.kind}:${m.id}"><td>${esc(fmtWhen(m.at))}</td><td>${m.kind === 'sent' ? '<span class="badge teal">Sent</span>' : '<span class="badge green">Reply</span>'}${m.status === 'failed' ? ' <span class="badge red">Failed</span>' : ''}</td><td>${esc(m.who || '')}</td><td>${esc(m.subject || '')}</td><td>${m.kind !== 'sent' ? '—' : m.open_label ? esc(m.open_label) : m.tracked ? '<span class="muted">No open recorded</span>' : '<span class="muted">Not tracked</span>'}</td></tr>`).join('') + '</tbody></table>'
@@ -2114,7 +2114,8 @@
     } else if (t === 'emails') {
       B.innerHTML = `<div class="card"><h2>Emails</h2><p class="muted">Emails we sent to this customer and the replies that came back.</p><button class="btn" id="cpMail">Send email</button><div id="cpConv"><p class="muted">Loading…</p></div></div>`;
       $('#cpMail').onclick = () => custAction('email');
-      loadConversation('cpConv', [d.customer.email, ...(d.contacts || []).map(c => c.email)]);
+      // Billing emails count too, and replies linked to this customer show even when their address is not on file.
+      loadConversation('cpConv', [d.customer.email, ...(d.contacts || []).map(c => c.email), ...String(d.customer.billing_emails || '').split(/[\s,;]+/)], d.customer.id);
     } else if (t === 'issues') {
       const cmp = d.complaints || [];
       B.innerHTML = `<div class="card"><h2>Issues &amp; complaints</h2><button class="btn" id="cpIss">Create issue</button>${rowsOr(d.issues.map(i => `<tr class="click" data-iss="${i.id}"><td><b>${esc(i.title)}</b><small>${esc(i.type)} · ${esc(i.category || '')}</small></td><td>${badge(i.priority)}</td><td>${badge(i.status)}</td><td>${esc(i.assigned_to || 'Unassigned')}</td><td>${i.due_date ? fmtDate(i.due_date) : '—'}</td></tr>`), ['Item', 'Priority', 'Status', 'Assigned', 'Due'], 'No issues for this customer.')}</div>
@@ -6852,7 +6853,17 @@
     const body = j.messages.length
       ? j.messages.map(m => `<div class="thread-msg ${m.kind === 'sent' ? 'sent' : ''}"><small>${esc(fmtWhen(m.at))} · ${m.kind === 'sent' ? 'Sent' : 'Received'}${m.status ? ' · ' + esc(m.status) : ''} · ${esc(m.who || '')}</small><p><b>${esc(m.subject || '')}</b></p><p>${esc(m.text || '')}</p></div>`).join('')
       : '<p class="muted">No messages with this address yet.</p>';
-    openDrawer({ title: 'Conversation', sub: j.address, body: body + '<h3>Attachments on this email</h3><div id="wqAtt"><p class="muted">Loading…</p></div>', footer: '' });
+    const lastIn = [...j.messages].reverse().find(x => x.kind === 'received');
+    const replyForm = `<h3>Reply</h3><div id="wqReplyBox" style="display:grid;gap:8px"><label>Subject<input id="wqReplySubj" value="${esc('Re: ' + ((lastIn && lastIn.subject) || 'your email'))}"></label><label>Message<textarea id="wqReplyBody" rows="6" placeholder="Write the reply. Prices go through a proposal, not here."></textarea></label><div><button class="btn" id="wqReplySend" type="button">Send reply to ${esc(j.address)}</button></div></div>`;
+    openDrawer({ title: 'Conversation', sub: j.address, body: body + replyForm + '<h3>Attachments on this email</h3><div id="wqAtt"><p class="muted">Loading…</p></div>', footer: '' });
+    $('#wqReplySend').onclick = async () => {
+      const text = $('#wqReplyBody').value.trim();
+      if (text.length < 10) return toast('Write the reply first.', true);
+      if (!confirm(`Send this reply to ${j.address}?`)) return;
+      const btn = $('#wqReplySend'); btn.disabled = true;
+      try { await api(`/api/admin/inbox/${id}/reply`, { method: 'POST', json: { subject: $('#wqReplySubj').value.trim(), body: text } }); toast('Reply sent'); wqThread(id); }
+      catch (e) { toast(e.message, true); btn.disabled = false; }
+    };
     try {
       const att = await api(`/api/admin/inbox/${id}/attachments`);
       $('#wqAtt').innerHTML = att.attachments.length

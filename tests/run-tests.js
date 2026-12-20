@@ -5724,6 +5724,18 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     return 'email links to a real lead only; thread shows received and sent mail; priority filter works on tasks';
   });
 
+  await check('Work queue', "Reply from Today's work: a reply needs a message, refuses prices, and an unknown email is a 404", async () => {
+    const pdb = new Database(path.join(dataDir, 'brightclean.db'));
+    const rid = pdb.prepare("INSERT INTO inbox_messages(graph_id,from_addr,from_name,subject,preview,received_at,created_at) VALUES('wq-reply','reply.person@example.com','Reply Person','Reply question','Question',?,?)").run(new Date().toISOString(), new Date().toISOString()).lastInsertRowid;
+    pdb.close();
+    const priceRe = await req('POST', `/api/admin/inbox/${rid}/reply`, { token: T, json: { body: 'That will be $450 for the job, thank you for asking.' } });
+    const noBody = await req('POST', `/api/admin/inbox/${rid}/reply`, { token: T, json: { body: '' } });
+    const missing = await req('POST', '/api/admin/inbox/999999/reply', { token: T, json: { body: 'Thank you for your message, we will reply shortly.' } });
+    const chk = { priceRefused: priceRe.status === 400, emptyRefused: noBody.status === 400, missing404: missing.status === 404 };
+    assert(Object.values(chk).every(Boolean), JSON.stringify({ chk, priceRe: priceRe.status, noBody: noBody.status, missing: missing.status }));
+    return 'replies are guarded (no price, body needed, unknown email 404)';
+  });
+
   await check('Leads', 'Partner leads without an email: the drawer says "None on file" and explains why a reply cannot be sent; partner leads saved before origins were set are backfilled to API', async () => {
     const adminJs = (await req('GET', '/admin/admin.js')).data.toString();
     const leadstage = require('fs').readFileSync(require('path').join(__dirname, '..', 'leadstage.js'), 'utf8');
