@@ -555,6 +555,15 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
     res.json({ ok: true, queued: rows.length, note: "Reviewing in the background, one email at a time. Closed emails show a note in Completed; drafts wait for your approval in Email Center." });
   });
 
+  // Read-only: what the Today's work review decided, newest first, so the owner can see each close, draft and held email.
+  app.get('/api/admin/inbox/reviews', auth, (req, res) => {
+    require('./email-review').ensureSchema(db);
+    const rows = db.prepare(`SELECT r.id, r.message_id, r.decision, r.reason, r.applied, r.answered, r.created_at, m.from_addr, m.from_name, m.subject
+      FROM email_reviews r LEFT JOIN inbox_messages m ON m.id=r.message_id ORDER BY r.id DESC LIMIT 200`).all();
+    const tally = db.prepare('SELECT decision, COUNT(*) AS n FROM email_reviews GROUP BY decision').all();
+    res.json({ tally, reviews: rows });
+  });
+
   // Backfill: reads recent mail that has not been matched yet (last 14 days, newest first, at most 30, marketing skipped).
   // Needs AI on, so nothing is written as an empty result when AI is off. Runs in the background, one email at a time.
   app.post('/api/admin/inbox/match-recent', auth, (req, res) => {
