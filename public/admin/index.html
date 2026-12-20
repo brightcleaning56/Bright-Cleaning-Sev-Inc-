@@ -940,6 +940,10 @@
   /* Fit pass: the admin must show full tables at normal laptop widths (about 1280-1600 CSS px) without zooming out. */
   /* Proposals and Projects: the 340px side panel stacks below the table up to 1560px so the 9-10 column tables get the full width. */
   @media (max-width: 1560px) { .propgrid { grid-template-columns: minmax(0, 1fr); } .propside { position: static; } }
+  /* Settings: the section tabs wrap into rows instead of scrolling sideways; the AI test form wraps and its input can shrink. */
+  #v-settings .stabs { flex-wrap: wrap; overflow-x: visible; }
+  #aiTestForm { flex-wrap: wrap; }
+  #aiTestIn { min-width: 0; }
   .shell { grid-template-columns: 204px minmax(0, 1fr); }
   .side { padding: 18px 12px; }
   main.content { padding: 22px 22px 84px; }
