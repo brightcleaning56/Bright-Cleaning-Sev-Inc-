@@ -276,3 +276,8 @@ Owner actions:
 - **Lead follow-ups:** should they keep waiting for your approval, or send automatically? Current setting: approval (nothing sends on its own).
 - **Draft tone:** the drafts now copy your tone from sent mail. Say if you want the plain fixed text back.
 - **Live test call:** the fork is ready to place one test call to 469-267-8472 to check that Listen works. It has not been placed; it needs your yes.
+
+## Mail routing staff (added 2026-12-20)
+- **Add the people who should own mail by role.** The staff list has only you (owner) and one inspector test account. Mail for sales, managers, office staff and general mail now suggests the owner because nobody holds those roles. Add the people in Settings > Users & Access with the right role (sales, manager, staff). Creating accounts is yours to do.
+- **Check the test account.** "Test Account" (inspector) is still on the live staff list.
+- **Check a few suspicious items.** "Tienes una factura pendiente" from Phoenix Crystal Clear is a payment-style notice from an outside sender; the system treats it as a person's email. Tell us if it is spam so we can block that sender.
