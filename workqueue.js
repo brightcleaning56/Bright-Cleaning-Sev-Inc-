@@ -531,6 +531,24 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
       res.json(out);
     } catch (e) { res.status(400).json({ error: e.message }); }
   });
+  // Backfill: reads recent mail that has not been matched yet (last 14 days, newest first, at most 30, marketing skipped).
+  // Needs AI on, so nothing is written as an empty result when AI is off. Runs in the background, one email at a time.
+  app.post('/api/admin/inbox/match-recent', auth, (req, res) => {
+    const ai = !!(app.locals.aiOn && app.locals.aiOn());
+    if (!ai) return res.status(400).json({ error: 'AI is off, so the recent mail was not read. Turn AI on, then run this again.' });
+    const since = new Date(Date.now() - 14 * 864e5).toISOString();
+    const hasTriage = cols('inbox_messages').includes('triage');
+    const rows = db.prepare(`SELECT id, graph_id FROM inbox_messages WHERE received_at >= ? AND ai_extract IS NULL${hasTriage ? " AND COALESCE(triage,'person') <> 'marketing'" : ''} ORDER BY received_at DESC LIMIT 30`).all(since);
+    const em = require('./email-match');
+    let chain = Promise.resolve();
+    for (const r of rows) {
+      chain = chain.then(() => em.processMessage({ db, messageId: r.id, graphId: r.graph_id, person: true, graphGet: app.locals.m365Graph, aiCall: (...a) => app.locals.aiCall(...a) }))
+        .catch(e => console.error('backfill match failed', r.id, e.message));
+    }
+    logAction(req, 'matched recent mail', 'inbox_message', null, `${rows.length} emails`);
+    res.json({ ok: true, queued: rows.length, note: 'Matching runs in the background, one email at a time. Open an email to see its Matches.' });
+  });
+
   // A person confirms a suggestion. Confirming a bill creates an OPEN bill for approval; nothing is approved or paid here.
   app.post('/api/admin/inbox/:id/suggestions/:sid/confirm', auth, (req, res) => {
     try {
