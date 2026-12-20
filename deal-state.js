@@ -27,8 +27,8 @@ function facts(db, leadId) {
   const outreach = rows(db, "SELECT kind, summary, created_at, angle FROM lead_activity WHERE lead_id=? AND kind IN ('email_out','text_out','call_attempt','call','voicemail','meeting') AND summary NOT LIKE 'Text not sent%' ORDER BY created_at", leadId);
   const textIn = rows(db, "SELECT created_at AS at FROM lead_activity WHERE lead_id=? AND kind='text_in' ORDER BY created_at", leadId).map(r => r.at);
   const emailIn = lead.email
-    ? rows(db, 'SELECT received_at AS at FROM inbox_messages WHERE lead_id=? OR lower(from_addr)=lower(?) ORDER BY received_at', leadId, lead.email).map(r => r.at)
-    : rows(db, 'SELECT received_at AS at FROM inbox_messages WHERE lead_id=? ORDER BY received_at', leadId).map(r => r.at);
+    ? rows(db, 'SELECT received_at AS at FROM ' + require('./mail-triage').personMail(db) + ' WHERE lead_id=? OR lower(from_addr)=lower(?) ORDER BY received_at', leadId, lead.email).map(r => r.at)
+    : rows(db, 'SELECT received_at AS at FROM ' + require('./mail-triage').personMail(db) + ' WHERE lead_id=? ORDER BY received_at', leadId).map(r => r.at);
   const replies = [...textIn, ...emailIn].filter(Boolean).sort();
   const estimates = rows(db, 'SELECT id, status, proposal_total, sent_at, viewed_at, view_count, decided_at, version, root_id FROM estimates WHERE lead_id=? ORDER BY id DESC', leadId);
   // The latest proposal in the chain is the one that counts: a revision replaces the earlier version.

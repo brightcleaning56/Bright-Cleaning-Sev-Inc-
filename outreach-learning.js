@@ -69,7 +69,8 @@ function outreachSuggestions(by_angle, totalSent, untaggedSent) {
 function build(db, review) {
   const outreach = db.prepare("SELECT id, lead_id, kind, summary, angle, created_at FROM lead_activity WHERE kind IN ('email_out','text_out') ORDER BY created_at").all();
   const textIn = db.prepare("SELECT lead_id, created_at AS at, 'text' AS kind FROM lead_activity WHERE kind IN ('text_in') AND lead_id IS NOT NULL").all();
-  const emailIn = db.prepare("SELECT lead_id, received_at AS at, 'email' AS kind FROM inbox_messages WHERE lead_id IS NOT NULL AND received_at IS NOT NULL").all();
+  // Replies from people only (automated and marketing mail are not replies).
+  const emailIn = db.prepare("SELECT lead_id, received_at AS at, 'email' AS kind FROM " + require('./mail-triage').personMail(db) + " WHERE lead_id IS NOT NULL AND received_at IS NOT NULL").all();
   const { by_angle, examples } = replyRates({ outreach, inbound: [...textIn, ...emailIn] });
   const sentRows = outreach.filter(o => sentOk(o.summary));
   const untagged = sentRows.filter(o => !o.angle).length;

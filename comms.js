@@ -47,7 +47,7 @@ module.exports = function (app, { db, auth }) {
       } catch { /* mail log not present yet */ }
     }
     try {
-      const inbound = db.prepare('SELECT * FROM inbox_messages WHERE (? IS NOT NULL AND lead_id=?) OR (?<>\'\' AND lower(from_addr)=?) ORDER BY id DESC LIMIT 300').all(lid, lid, email, email);
+      const inbound = db.prepare('SELECT * FROM ' + require('./mail-triage').personMail(db) + ' WHERE (? IS NOT NULL AND lead_id=?) OR (?<>\'\' AND lower(from_addr)=?) ORDER BY id DESC LIMIT 300').all(lid, lid, email, email);
       for (const m of inbound) out.push({ at: m.received_at, channel: 'email_in', title: 'Email received: ' + (m.subject || '(no subject)'), detail: m.from_addr || '', actor: 'Customer', ref: 'inbox:' + m.id });
     } catch { /* inbox not connected */ }
 

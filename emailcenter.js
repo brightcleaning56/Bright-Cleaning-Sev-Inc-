@@ -47,7 +47,7 @@ module.exports = function (app, { db, auth }) {
   function build() {
     const cache = new Map();
     const sent = safe("SELECT id, to_addr, subject, body, status, error, created_at, sent_by, provider_id, delivered_at, bounced_at, bounce_reason, opened_at, open_count, human_opened_at, human_open_count FROM email_log ORDER BY id DESC LIMIT 500");
-    const inbound = safe("SELECT id, from_addr, from_name, subject, preview, received_at, lead_id, customer_id, conversation_id FROM inbox_messages ORDER BY id DESC LIMIT 500");
+    const inbound = safe("SELECT id, from_addr, from_name, subject, preview, received_at, lead_id, customer_id, conversation_id FROM " + require('./mail-triage').personMail(db) + " ORDER BY id DESC LIMIT 500");
     const suppressed = new Map(safe('SELECT address, reason FROM email_suppression').map(r => [low(r.address), r.reason]));
     const out = sent.map(m => {
       const addr = m.to_addr;

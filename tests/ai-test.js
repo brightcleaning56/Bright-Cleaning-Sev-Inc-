@@ -227,6 +227,8 @@ async function check(name, fn) { try { const ev = await fn(); results.push({ nam
   await check('AI outage is reported, logged as an AI failure (not an email failure), and the document is marked Failed', async () => {
     const fd = new FormData(); fd.append('files', new Blob([Buffer.from('%PDF-1.4 x')]), 'Set2.pdf');
     const up = await (await fetch(B + '/api/admin/documents', { method: 'POST', headers: { Authorization: 'Bearer ' + T }, body: fd })).json();
+    // Background AI work (lead triage) started by earlier steps must finish first, or it would use the forced failure.
+    for (let quiet = 0, last = -1; quiet < 3;) { await new Promise(r => setTimeout(r, 300)); quiet = seen.length === last ? quiet + 1 : 0; last = seen.length; }
     failNext = true; const r = await api('POST', `/api/admin/ai/documents/${up.ids[0]}/takeoff`, null, T);
     const doc = (await api('GET', '/api/admin/documents', null, T)).data.documents.find(d => d.id === up.ids[0]);
     const cc = (await api('GET', '/api/admin/command-center', null, T)).data;

@@ -122,7 +122,7 @@ function timeline(db, lead, today) {
   const loggedHere = recorded.filter(e => e.kind === 'email');
   sent = sent.filter(m => !loggedHere.some(e => String(e.summary).includes(m.subject || '') && Math.abs(Date.parse(e.created_at) - Date.parse(m.created_at)) < 300000));
   let received = [];
-  try { received = db.prepare('SELECT id, subject, received_at AS created_at FROM inbox_messages WHERE lead_id=? OR (? <> \'\' AND lower(from_addr)=?) ORDER BY received_at').all(lead.id, address, address); } catch { received = []; }
+  try { received = db.prepare('SELECT id, subject, received_at AS created_at FROM ' + require('./mail-triage').personMail(db) + ' WHERE lead_id=? OR (? <> \'\' AND lower(from_addr)=?) ORDER BY received_at').all(lead.id, address, address); } catch { received = []; }
   const emails = [
     ...sent.map(m => ({ id: 'email-out-' + m.id, kind: 'email', summary: 'Email sent: ' + (m.subject || '(no subject)'), detail: null, actor: m.sent_by || 'Email Center', created_at: m.created_at, source: 'email' })),
     ...received.map(m => ({ id: 'email-in-' + m.id, kind: 'email_in', summary: 'Email received: ' + (m.subject || '(no subject)'), detail: null, actor: 'Customer', created_at: m.received_at, source: 'email' }))

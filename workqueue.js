@@ -142,7 +142,7 @@ module.exports = function (app, { db, auth, logAction, clean }) {
       // Outgoing emails. A reply from the same address after sending means the email is answered.
       // Handled by a person (Mark handled) or answered by the customer: both finish the item.
       return db.prepare(`SELECT e.id, e.to_addr, e.subject, e.status, e.error, e.created_at, e.handled_at, e.handled_by,
-          (SELECT MIN(m.received_at) FROM inbox_messages m WHERE LOWER(m.from_addr) = LOWER(e.to_addr) AND m.received_at > e.created_at) AS replied_at
+          (SELECT MIN(m.received_at) FROM ${require('./mail-triage').personMail(db)} m WHERE LOWER(m.from_addr) = LOWER(e.to_addr) AND m.received_at > e.created_at) AS replied_at
         FROM email_log e ORDER BY e.created_at DESC LIMIT 1000`).all().map(r => {
           const done = !!r.handled_at || !!r.replied_at;
           return {
@@ -483,7 +483,7 @@ module.exports = function (app, { db, auth, logAction, clean }) {
     const m = db.prepare('SELECT id, from_addr FROM inbox_messages WHERE id=?').get(Number(req.params.id));
     if (!m) return res.status(404).json({ error: 'Email not found.' });
     const addr = String(m.from_addr || '').toLowerCase();
-    const received = db.prepare('SELECT id, from_name, from_addr, subject, preview, received_at AS at FROM inbox_messages WHERE LOWER(from_addr)=? ORDER BY received_at').all(addr)
+    const received = db.prepare('SELECT id, from_name, from_addr, subject, preview, received_at AS at FROM ' + require('./mail-triage').personMail(db) + ' WHERE LOWER(from_addr)=? ORDER BY received_at').all(addr)
       .map(r => ({ kind: 'received', id: r.id, who: r.from_name || r.from_addr, subject: r.subject, text: r.preview, at: r.at }));
     const sent = db.prepare('SELECT id, to_addr, subject, body, status, created_at AS at FROM email_log WHERE LOWER(to_addr)=? ORDER BY created_at').all(addr)
       .map(r => ({ kind: 'sent', id: r.id, who: r.to_addr, subject: r.subject, text: r.body, status: r.status, at: r.at }));
@@ -592,7 +592,7 @@ module.exports = function (app, { db, auth, logAction, clean }) {
     const sent = db.prepare(`SELECT id, to_addr, subject, body, status, error, created_at AS at FROM email_log WHERE LOWER(to_addr) IN (${q}) ORDER BY created_at DESC LIMIT 500`).all(...list)
       .map(r => { const o = opens[r.id] || {}; return { kind: 'sent', id: r.id, who: r.to_addr, subject: r.subject, text: r.body, status: r.status, error: r.error, at: r.at,
         tracked: !!o.open_token, open_label: openLabel(o) || null }; });
-    const received = db.prepare(`SELECT id, from_addr, from_name, subject, preview, received_at AS at FROM inbox_messages WHERE LOWER(from_addr) IN (${q}) ORDER BY received_at DESC LIMIT 500`).all(...list)
+    const received = db.prepare(`SELECT id, from_addr, from_name, subject, preview, received_at AS at FROM ${require('./mail-triage').personMail(db)} WHERE LOWER(from_addr) IN (${q}) ORDER BY received_at DESC LIMIT 500`).all(...list)
       .map(r => ({ kind: 'reply', id: r.id, who: r.from_name || r.from_addr, subject: r.subject, text: r.preview, at: r.at }));
     return { addresses: list, inbox_connected: inboxConnected(), messages: [...sent, ...received].sort((a, b) => String(b.at).localeCompare(String(a.at))) };
   }

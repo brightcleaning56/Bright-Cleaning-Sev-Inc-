@@ -280,4 +280,5 @@ Owner actions:
 ## Mail routing staff (added 2026-12-20)
 - **Add the people who should own mail by role.** The staff list has only you (owner) and one inspector test account. Mail for sales, managers, office staff and general mail now suggests the owner because nobody holds those roles. Add the people in Settings > Users & Access with the right role (sales, manager, staff). Creating accounts is yours to do.
 - **Check the test account.** "Test Account" (inspector) is still on the live staff list.
-- **Check a few suspicious items.** "Tienes una factura pendiente" from Phoenix Crystal Clear is a payment-style notice from an outside sender; the system treats it as a person's email. Tell us if it is spam so we can block that sender.
+- **Phoenix Crystal Clear bills (checked 2026-12-20):** the "factura pendiente" and "factura nueva" emails are real vendor invoices sent through Square ($2,500 #000008 and $1,800 #000015, due 15 Dec 2026). They stay in the queue for finance. Pay or dispute them.
+- **Project costs do not match the ledger:** the project tiles show $711.95 of recorded costs, but the ledger shows $1,195.66 of job costs since 1 Oct 2026 (direct labor $1,174.30, materials $21.36). Someone should check which is right before the margins are used.

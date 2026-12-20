@@ -51,7 +51,7 @@ module.exports = function mountReplyDrafts(app, ctx) {
     for (const s of sends) {
       const l = db.prepare('SELECT id, email, contact_name, company, status FROM leads WHERE id=?').get(s.lead_id);
       if (!l || !l.email || ['Won', 'Lost', 'Archived'].includes(l.status)) continue;
-      const replied = db.prepare('SELECT 1 FROM inbox_messages WHERE lower(from_addr)=lower(?) AND received_at>=?').get(l.email, s.sent_at);
+      const replied = db.prepare('SELECT 1 FROM ' + require('./mail-triage').personMail(db) + ' WHERE lower(from_addr)=lower(?) AND received_at>=?').get(l.email, s.sent_at);
       if (replied) continue;
       // Read first: the notes and earlier emails. A stop request, or a record that cannot be read, means no draft is written.
       const cx = require('./contact-context').readContext(db, { email: l.email, leadId: l.id });

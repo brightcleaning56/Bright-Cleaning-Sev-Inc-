@@ -17,6 +17,8 @@ const cases = [
   [{ from_addr: 'quarantine@godaddy.com', subject: 'Quarantine List - GoDaddy Advanced Email Security' }, 'automated'],
   [{ from_addr: 'deals@shop.com', subject: 'Spring sale', preview: '30% off this week. Unsubscribe any time.' }, 'marketing'],
   [{ from_addr: 'pat@gmail.com', subject: 'Quote for Mulberry Apartments', preview: 'Can you send pricing?' }, 'person'],
+  [{ from_addr: 'notifications@buildingconnected.com', subject: 'Invitation to bid: Warehouse final clean', preview: 'Please submit your bid' }, 'person'],
+  [{ from_addr: 'updates@lumber.com', subject: 'Your order has shipped' }, 'person'],
   [{ from_addr: 'jo@acme.com', subject: 'Invoice 1042 payment' }, 'person'],
   [{ from_addr: 'pm@acme.com', subject: 'Reschedule the Tuesday cleaning' }, 'person']
 ];
@@ -27,7 +29,9 @@ ok('machine, marketing and person mail are told apart', () => {
 // A known customer or lead is not hidden as marketing by its words, but a machine sender is still machine mail.
 ok('a known contact is not hidden by marketing words, machine senders still are', () => {
   assert.strictEqual(MT.classify({ from_addr: 'pat@gmail.com', subject: 'Special offer on our quote', customer_id: 4 }).triage, 'person');
-  assert.strictEqual(MT.classify({ from_addr: 'noreply@acme.com', subject: 'Hello', customer_id: 4 }).triage, 'automated');
+  assert.strictEqual(MT.classify({ from_addr: 'noreply@acme.com', subject: 'Action Required: Submit Applications for Payment', customer_id: 4 }).triage, 'person', 'a known customer portal notice that needs action stays');
+  assert.strictEqual(MT.classify({ from_addr: 'noreply@acme.com', subject: 'Report domain: acme.com', customer_id: 4 }).triage, 'automated');
+  assert.strictEqual(MT.classify({ from_addr: 'noreply@acme.com', subject: 'Hello' }).triage, 'automated');
 });
 
 // 2. Routing by what the mail is about.

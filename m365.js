@@ -13,6 +13,7 @@ module.exports = function mountM365(app, ctx) {
     CREATE INDEX IF NOT EXISTS sent_to ON sent_messages(to_addr); CREATE INDEX IF NOT EXISTS sent_at ON sent_messages(sent_at);
     CREATE TABLE IF NOT EXISTS mail_index(graph_id TEXT PRIMARY KEY, from_addr TEXT, received_at TEXT);
     CREATE INDEX IF NOT EXISTS mail_index_from ON mail_index(from_addr);`);
+  require('./mail-triage').ensureColumns(db); // triage columns and the person-mail view, before any screen reads mail
   const cfg = () => ({ id: process.env.MS365_CLIENT_ID || '', secret: process.env.MS365_CLIENT_SECRET || '', tenant: process.env.MS365_TENANT_ID || 'organizations',
     login: (process.env.MS365_LOGIN_BASE || 'https://login.microsoftonline.com').replace(/\/$/, ''), graph: (process.env.MS365_GRAPH_BASE || 'https://graph.microsoft.com').replace(/\/$/, '') });
   const configured = () => !!(cfg().id && cfg().secret);
@@ -97,7 +98,9 @@ module.exports = function mountM365(app, ctx) {
         const r = db.prepare('INSERT OR IGNORE INTO inbox_messages(graph_id,from_addr,from_name,subject,preview,received_at,conversation_id,web_link,lead_id,customer_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
           .run(String(m.id).slice(0, 300), String(from.address || '').toLowerCase().slice(0, 254), String(from.name || '').slice(0, 150), String(m.subject || '').slice(0, 300), String(m.bodyPreview || '').slice(0, 1000), m.receivedDateTime, m.conversationId || null, /^https:\/\//.test(m.webLink || '') ? m.webLink : null, mm.lead_id, mm.customer_id, now());
         // Triage: a new email is classed as a person, automated or marketing. Only a person's email gets a task, an owner and any reply.
-        const tri = r.changes ? require('./mail-triage').triageNew(db, r.lastInsertRowid, { from_addr: from.address, from_name: from.name, subject: m.subject, preview: m.bodyPreview, lead_id: mm.lead_id, customer_id: mm.customer_id }) : null;
+        // A failed triage leaves the message visible as a person's mail and does not stop the sync.
+        let tri = null;
+        if (r.changes) { try { tri = require('./mail-triage').triageNew(db, r.lastInsertRowid, { from_addr: from.address, from_name: from.name, subject: m.subject, preview: m.bodyPreview, lead_id: mm.lead_id, customer_id: mm.customer_id }); } catch (e) { console.error('mail triage failed', e.message); } }
         const person = !!tri && tri.triage === 'person';
         // The customer has written back: stop the automatic follow-ups on their proposals, so no repeat email goes out after a reply. Manual follow-ups are left for the owner to decide.
         if (r.changes && person && from.address) { try { db.prepare("UPDATE proposal_followups SET status='Cancelled', result='Customer replied' WHERE auto=1 AND status='Scheduled' AND estimate_id IN (SELECT id FROM estimates WHERE lower(email)=lower(?) OR (? IS NOT NULL AND lead_id=?))").run(String(from.address), mm.lead_id || null, mm.lead_id || null); } catch (e) { console.error('follow-up stop on reply failed', e.message); } }
@@ -178,7 +181,7 @@ module.exports = function mountM365(app, ctx) {
   });
   app.get('/api/admin/inbox', auth, (req, res) => {
     const w = [], a = []; for (const k of ['lead_id', 'customer_id']) if (req.query[k]) { w.push(`${k}=?`); a.push(Number(req.query[k])); }
-    res.json({ messages: db.prepare(`SELECT id, from_addr, from_name, subject, preview, received_at, web_link, lead_id, customer_id FROM inbox_messages ${w.length ? 'WHERE ' + w.join(' AND ') : ''} ORDER BY received_at DESC LIMIT 200`).all(...a) });
+    res.json({ messages: db.prepare(`SELECT id, from_addr, from_name, subject, preview, received_at, web_link, lead_id, customer_id FROM ${require('./mail-triage').personMail(db)} ${w.length ? 'WHERE ' + w.join(' AND ') : ''} ORDER BY received_at DESC LIMIT 200`).all(...a) });
   });
   // Attachments are read from Outlook when someone asks for them; nothing is copied to the server.
   const inboxGraphId = id => db.prepare('SELECT graph_id FROM inbox_messages WHERE id=?').get(Number(id));

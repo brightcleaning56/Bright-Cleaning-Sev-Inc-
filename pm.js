@@ -144,7 +144,10 @@ module.exports = function mountPM(app, ctx) {
         awaiting_approval: live.filter(p => p.awaiting_approval).length, behind: live.filter(p => p.behind).length, on_hold: live.filter(p => p.status === 'On Hold').length,
         completed_month: live.filter(p => p.status === 'Completed' && String(p.actual_end || p.updated_at || '').slice(0, 7) === month).length,
         contracted: sum(live.filter(p => p.contract_signed), p => p.contract_value), budget: sum(live, p => p.budget), actual_cost: sum(live, p => p.actual_cost),
-        gross_profit: sum(live.filter(p => p.contract_signed && p.actual_cost > 0), p => p.contract_value - p.actual_cost) } });
+        // Contract margin covers only the signed contracts that have recorded costs: say how many of the signed ones that is.
+        gross_profit: sum(live.filter(p => p.contract_signed && p.actual_cost > 0), p => p.contract_value - p.actual_cost),
+        signed_count: live.filter(p => p.contract_signed).length, costed_count: live.filter(p => p.contract_signed && p.actual_cost > 0).length,
+        costed_contract: sum(live.filter(p => p.contract_signed && p.actual_cost > 0), p => p.contract_value) } });
   });
 
   app.get('/api/admin/pm/projects/:id', auth, (req, res) => {

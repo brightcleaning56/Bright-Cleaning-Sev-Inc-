@@ -224,7 +224,7 @@ module.exports = function (app, { db, auth, logAction, clean }) {
       texts_in: n("SELECT COUNT(*) n FROM sms_messages WHERE created_at>=? AND direction='in'", since),
       texts_out: n("SELECT COUNT(*) n FROM sms_messages WHERE created_at>=? AND (direction IS NULL OR direction<>'in')", since),
       emails_sent: n("SELECT COUNT(*) n FROM email_log WHERE created_at>=? AND status='sent'", since),
-      emails_received: n('SELECT COUNT(*) n FROM inbox_messages WHERE received_at>=?', since)
+      emails_received: n('SELECT COUNT(*) n FROM ' + require('./mail-triage').personMail(db) + ' WHERE received_at>=?', since)
     });
   });
 

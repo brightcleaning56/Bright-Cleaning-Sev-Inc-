@@ -157,7 +157,7 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
     if (by === 'system') {
       let lead = null, wrote = null;
       try { lead = e.lead_id ? db.prepare('SELECT status FROM leads WHERE id=?').get(e.lead_id) : null; } catch { lead = null; }
-      try { wrote = e.email ? db.prepare('SELECT 1 FROM inbox_messages WHERE lower(from_addr)=lower(?) AND received_at > ? LIMIT 1').get(e.email, e.sent_at || '') : null; } catch { wrote = null; }
+      try { wrote = e.email ? db.prepare('SELECT 1 FROM ' + require('./mail-triage').personMail(db) + ' WHERE lower(from_addr)=lower(?) AND received_at > ? LIMIT 1').get(e.email, e.sent_at || '') : null; } catch { wrote = null; }
       if (lead && ['Won', 'Lost', 'Archived'].includes(lead.status)) return done('Cancelled', 'The lead is ' + lead.status.toLowerCase() + '. No automatic follow-up.');
       if (wrote) return done('Cancelled', 'The customer wrote back after the proposal was sent. A person follows up.');
     }

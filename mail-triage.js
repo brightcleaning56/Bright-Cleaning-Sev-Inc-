@@ -6,11 +6,16 @@
 // Hidden mail stays in the database (so duplicates are still caught and the record is kept); the queue simply never shows it.
 // Routing, for person mail only: owner, finance, sales, manager or general. The owner is the person with that role on the
 // staff list (admin_users). Nothing here sends mail or changes a customer record.
-// Sender local parts that only machines send from.
-const AUTO_SENDER = /^(no-?reply[\w.+-]*|do-?not-?reply|donotreply|mailer-daemon|postmaster|bounces?|notifications?|notify|alerts?|automated|system|dmarc[\w.+-]*|reports?|digest|newsletters?|marketing|promo(tions?)?|updates?|news)$/i;
-// Subjects and previews that are machine notices.
-const AUTO_TEXT = /\b(dmarc|report domain|report-id|quarantine list|delivery (status )?(notification|failure)|undeliverable|mail delivery|out of office|automatic reply|auto-?reply|verification code|one-time (code|passcode)|password reset|reset your password|security alert|new sign-?in|two-factor|(your|the) (\w+ ){0,2}(access|trial|subscription|account|plan) (will|has) (end|expire|been|ended|expired)\w*|will end soon|renewal (notice|reminder)|receipt for your)\b/i;
-// Newsletters, promotions and webinars. A known customer or lead is not treated as marketing by these words alone.
+// Senders that only machines use. Automated for anyone we do not know; a known customer's portal notice can need action, so it stays.
+const STRONG_SENDER = /^(no-?reply[\w.+-]*|do-?not-?reply|donotreply|mailer-daemon|postmaster|bounces?|dmarc[\w.+-]*)$/i;
+// Senders that are often machines but also used by real companies (bid platforms send bid invitations from notifications@).
+// They are hidden only when the text is also a notice or a promotion, and never for a known contact.
+const WEAK_SENDER = /^(notifications?|notify|alerts?|automated|system|reports?|digest|newsletters?|marketing|promo(tions?)?|updates?|news|offers?)$/i;
+// Machine notices in the subject or preview. Strong ones hide mail from anyone.
+const AUTO_TEXT = /\b(dmarc|report domain|report-id|quarantine list|delivery (status )?(notification|failure)|undeliverable|mail delivery|out of office|automatic reply|auto-?reply|verification code|one-time (code|passcode)|password reset|reset your password|security alert|new sign-?in|two-factor|will end soon)\b/i;
+// Weaker notice wording. Hides mail only from people we do not know.
+const AUTO_TEXT_WEAK = /\b((your|the) (\w+ ){0,2}(access|trial|subscription|account|plan) (will|has) (end|expire|been|ended|expired)\w*|renewal (notice|reminder)|receipt for your)\b/i;
+// Newsletters, promotions and webinars. Hidden only from people we do not know.
 const MARKETING_TEXT = /\b(unsubscribe|manage (your )?preferences|view (this |in )?(email|browser|online)|webinar|newsletter|limited[- ]time|\d{1,2}% off|sale ends|special offer|exclusive offer|act now|free trial|don'?t miss|last chance|promo(tion)? code|coupon|flash sale|shop now|register now|book now and save)\b/i;
 
 // Who should own a person's email. Owner first, then finance, sales, manager, general.
@@ -27,7 +32,7 @@ const ROUTES = {
   general: ['staff', 'manager', 'owner']
 };
 
-// Pure: { triage, role, reason }. `known` is true when the sender is already a lead or customer.
+// Pure: { triage, role, reason }. A known contact is a lead or customer: their mail is hidden only for strong notices (for example a DMARC report).
 function classify(msg = {}) {
   const from = String(msg.from_addr || '').trim().toLowerCase();
   const local = from.split('@')[0] || '';
@@ -35,14 +40,23 @@ function classify(msg = {}) {
   const text = `${msg.subject || ''} ${msg.preview || ''}`;
   const known = !!(msg.lead_id || msg.customer_id);
   if (!from) return { triage: 'automated', role: null, reason: 'no sender address' };
-  if (AUTO_SENDER.test(local) || /dmarc/.test(domain)) return { triage: 'automated', role: null, reason: 'machine sender' };
+  if (/dmarc/.test(domain) || (!known && STRONG_SENDER.test(local))) return { triage: 'automated', role: null, reason: 'machine sender' };
   if (AUTO_TEXT.test(text)) return { triage: 'automated', role: null, reason: 'system notice' };
+  if (!known && AUTO_TEXT_WEAK.test(text)) return { triage: 'automated', role: null, reason: 'system notice' };
   if (!known && MARKETING_TEXT.test(text)) return { triage: 'marketing', role: null, reason: 'newsletter or promotion' };
   if (OWNER_RE.test(text)) return { triage: 'person', role: 'owner', reason: 'owner matter' };
   if (FINANCE_RE.test(text)) return { triage: 'person', role: 'finance', reason: 'accounting or payment' };
   if (SALES_RE.test(text) || msg.lead_id) return { triage: 'person', role: 'sales', reason: msg.lead_id && !SALES_RE.test(text) ? 'lead email' : 'sales request' };
   if (MANAGER_RE.test(text) || msg.customer_id) return { triage: 'person', role: 'manager', reason: msg.customer_id && !MANAGER_RE.test(text) ? 'customer email' : 'operations' };
   return { triage: 'person', role: 'general', reason: 'general' };
+}
+
+// The source for person mail: a subquery that drops automated and marketing mail. It is built from the table as it is, so it
+// works in every database (a database without the triage columns reads all mail, as it did before triage existed).
+function personMail(db) {
+  const cols = db.prepare('PRAGMA table_info(inbox_messages)').all().map(c => c.name);
+  if (!cols.includes('triage')) return 'inbox_messages';
+  return "(SELECT * FROM inbox_messages WHERE COALESCE(triage, 'person') = 'person')";
 }
 
 function ensureColumns(db) {
@@ -60,7 +74,7 @@ function staffByRole(db) {
     if (!out[role]) out[role] = { email: String(r.email).toLowerCase(), name: r.name || r.email };
   }
   const env = String(process.env.ADMIN_EMAIL || '').trim().toLowerCase();
-  if (env && !out.owner) out.owner = { email: env, name: (out.manager && out.manager.name && 'Owner') || 'Owner' };
+  if (env && !out.owner) out.owner = { email: env, name: 'Owner' };
   return out;
 }
 
@@ -95,12 +109,19 @@ function triageNew(db, messageId, msg) {
   return c;
 }
 
-// Existing mail that was never classified: classify it once, without changing owners (owners of existing mail stay as they are).
+// Rules version. When the rules change, existing mail is classed again once (owners are not changed).
+const RULES_VERSION = '2';
+// Existing mail that was never classified, or was classed under older rules, is classed here.
 function backfill(db) {
   ensureColumns(db);
-  const rows = db.prepare('SELECT id, from_addr, from_name, subject, preview, lead_id, customer_id FROM inbox_messages WHERE triage IS NULL').all();
+  db.exec('CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT, updated_at TEXT)');
+  const v = db.prepare("SELECT value FROM settings WHERE key='mail_triage_rules'").get();
+  const all = !v || v.value !== RULES_VERSION;
+  const rows = db.prepare(all ? 'SELECT id, from_addr, from_name, subject, preview, lead_id, customer_id FROM inbox_messages'
+    : 'SELECT id, from_addr, from_name, subject, preview, lead_id, customer_id FROM inbox_messages WHERE triage IS NULL').all();
   const up = db.prepare('UPDATE inbox_messages SET triage=?, triage_role=?, triage_reason=? WHERE id=?');
   for (const r of rows) { const c = classify(r); up.run(c.triage, c.role, c.reason, r.id); }
+  if (all) db.prepare("INSERT INTO settings(key,value,updated_at) VALUES('mail_triage_rules',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at").run(RULES_VERSION, new Date().toISOString());
   return rows.length;
 }
 
@@ -112,4 +133,4 @@ function suggestions(db) {
   return out;
 }
 
-module.exports = { classify, triageNew, backfill, ensureColumns, staffByRole, nameMap, suggestions, pick, ROUTES, AUTO_TEXT, MARKETING_TEXT };
+module.exports = { classify, triageNew, backfill, ensureColumns, personMail, staffByRole, nameMap, suggestions, pick, ROUTES, AUTO_TEXT, AUTO_TEXT_WEAK, MARKETING_TEXT };

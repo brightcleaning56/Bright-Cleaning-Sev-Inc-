@@ -4787,12 +4787,13 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     const s1 = (await req('POST', '/api/admin/m365/sync', { token: T, json: {} })).data, s2 = (await req('POST', '/api/admin/m365/sync', { token: T, json: {} })).data;
     const inbox = (await req('GET', '/api/admin/inbox', { token: T })).data.messages, mine = (await req('GET', '/api/admin/inbox?lead_id=' + lid, { token: T })).data.messages;
     const db = new (require('../node_modules/better-sqlite3'))(require('path').join(globalThis.__dataDir || '', 'brightclean.db'), { readonly: true, fileMustExist: false });
-    let plain = null; try { plain = db.prepare("SELECT value FROM settings WHERE key='m365_token'").get(); } catch { /* */ } try { db.close(); } catch { /* */ }
+    let plain = null; try { plain = db.prepare("SELECT value FROM settings WHERE key='m365_token'").get(); } catch { /* */ }
+    // The newsletter is stored (its link is checked here) but it is marketing, so the mail list does not show it.
+    let vendorRow = null; try { vendorRow = db.prepare("SELECT web_link, triage FROM inbox_messages WHERE from_addr='news@vendor.test'").get(); } catch { /* */ } try { db.close(); } catch { /* */ }
     const staffDisc = await req('POST', '/api/admin/m365/disconnect', { token: globalThis.__st, json: {} });
     const disc = await req('POST', '/api/admin/m365/disconnect', { token: T, json: {} }), st2 = (await req('GET', '/api/admin/m365/status', { token: T })).data;
-    const vendor = inbox.find(m => m.from_addr === 'news@vendor.test');
     const chk = { configured: st0.configured && !st0.connected, staffConn: staffConn.status === 403, url: /oauth2\/v2\.0\/authorize/.test(conn.url) && /Mail\.Read/.test(conn.url) && !!state, badState: badState.status === 400, cb: cb.status === 302, reuse: reuse.status === 400,
-      connected: st1.connected && st1.account === 'info@brightclean.test', once: inbox.filter(m => m.subject === 'Re: Your Quote Request').length === 1 && (s2.added || 0) === 0, matched: mine.length === 1 && mine[0].from_addr === 'sharon@bortunco.test', badLink: vendor && vendor.web_link === null,
+      connected: st1.connected && st1.account === 'info@brightclean.test', once: inbox.filter(m => m.subject === 'Re: Your Quote Request').length === 1 && (s2.added || 0) === 0, matched: mine.length === 1 && mine[0].from_addr === 'sharon@bortunco.test', badLink: !!vendorRow && vendorRow.web_link === null && vendorRow.triage === 'marketing', vendorHidden: !inbox.some(m => m.from_addr === 'news@vendor.test'),
       encrypted: !plain || !/rt-secret-value/.test(plain.value || ''), staffDisc: staffDisc.status === 403, disc: disc.status === 200 && !st2.connected };
     const failed = Object.entries(chk).filter(([, v]) => !v).map(([k]) => k);
     assert(!failed.length, 'failed: ' + failed.join(', ') + ' | ' + JSON.stringify({ st0, conn: conn.url && conn.url.slice(0, 120), bad: badState.status, cb: cb.status, reuse: reuse.status, st1, s1, s2, inbox: inbox.map(m => [m.from_addr, m.lead_id, m.web_link]), mine: mine.length }).slice(0, 1500));
