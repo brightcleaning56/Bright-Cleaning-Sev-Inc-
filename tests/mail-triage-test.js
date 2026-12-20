@@ -14,6 +14,7 @@ const cases = [
   [{ from_addr: 'enterprise.protection.outlook.com', subject: '[Preview] Report Domain: brightclean.net', preview: 'Report-ID: 368de' }, 'automated'],
   [{ from_addr: 'noreply-dmarc-support@google.com', subject: 'Report domain: brightclean.net Submitter: google.com' }, 'automated'],
   [{ from_addr: 'noreply@openai.com', subject: 'Your Go access will end soon' }, 'automated'],
+  [{ from_addr: 'support@vendor.test', subject: 'Password Successfully Updated' }, 'automated'],
   [{ from_addr: 'quarantine@godaddy.com', subject: 'Quarantine List - GoDaddy Advanced Email Security' }, 'automated'],
   [{ from_addr: 'deals@shop.com', subject: 'Spring sale', preview: '30% off this week. Unsubscribe any time.' }, 'marketing'],
   [{ from_addr: 'pat@gmail.com', subject: 'Quote for Mulberry Apartments', preview: 'Can you send pricing?' }, 'person'],

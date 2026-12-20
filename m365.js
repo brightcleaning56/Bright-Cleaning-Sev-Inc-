@@ -13,7 +13,7 @@ module.exports = function mountM365(app, ctx) {
     CREATE INDEX IF NOT EXISTS sent_to ON sent_messages(to_addr); CREATE INDEX IF NOT EXISTS sent_at ON sent_messages(sent_at);
     CREATE TABLE IF NOT EXISTS mail_index(graph_id TEXT PRIMARY KEY, from_addr TEXT, received_at TEXT);
     CREATE INDEX IF NOT EXISTS mail_index_from ON mail_index(from_addr);`);
-  require('./mail-triage').ensureColumns(db); // triage columns and the person-mail view, before any screen reads mail
+  require('./mail-triage').ensureColumns(db); // triage columns, before any screen reads mail
   const cfg = () => ({ id: process.env.MS365_CLIENT_ID || '', secret: process.env.MS365_CLIENT_SECRET || '', tenant: process.env.MS365_TENANT_ID || 'organizations',
     login: (process.env.MS365_LOGIN_BASE || 'https://login.microsoftonline.com').replace(/\/$/, ''), graph: (process.env.MS365_GRAPH_BASE || 'https://graph.microsoft.com').replace(/\/$/, '') });
   const configured = () => !!(cfg().id && cfg().secret);

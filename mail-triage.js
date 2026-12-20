@@ -12,7 +12,7 @@ const STRONG_SENDER = /^(no-?reply[\w.+-]*|do-?not-?reply|donotreply|mailer-daem
 // They are hidden only when the text is also a notice or a promotion, and never for a known contact.
 const WEAK_SENDER = /^(notifications?|notify|alerts?|automated|system|reports?|digest|newsletters?|marketing|promo(tions?)?|updates?|news|offers?)$/i;
 // Machine notices in the subject or preview. Strong ones hide mail from anyone.
-const AUTO_TEXT = /\b(dmarc|report domain|report-id|quarantine list|delivery (status )?(notification|failure)|undeliverable|mail delivery|out of office|automatic reply|auto-?reply|verification code|one-time (code|passcode)|password reset|reset your password|security alert|new sign-?in|two-factor|will end soon)\b/i;
+const AUTO_TEXT = /\b(dmarc|report domain|report-id|quarantine list|delivery (status )?(notification|failure)|undeliverable|mail delivery|out of office|automatic reply|auto-?reply|verification code|one-time (code|passcode)|password reset|password (successfully )?(updated|changed)|reset your password|security alert|new sign-?in|two-factor|will end soon)\b/i;
 // Weaker notice wording. Hides mail only from people we do not know.
 const AUTO_TEXT_WEAK = /\b((your|the) (\w+ ){0,2}(access|trial|subscription|account|plan) (will|has) (end|expire|been|ended|expired)\w*|renewal (notice|reminder)|receipt for your)\b/i;
 // Newsletters, promotions and webinars. Hidden only from people we do not know.
@@ -110,7 +110,7 @@ function triageNew(db, messageId, msg) {
 }
 
 // Rules version. When the rules change, existing mail is classed again once (owners are not changed).
-const RULES_VERSION = '2';
+const RULES_VERSION = '3';
 // Existing mail that was never classified, or was classed under older rules, is classed here.
 function backfill(db) {
   ensureColumns(db);
