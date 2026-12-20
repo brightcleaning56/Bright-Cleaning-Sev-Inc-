@@ -538,6 +538,7 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
     const ai = !!(app.locals.aiOn && app.locals.aiOn());
     if (!ai) return res.status(400).json({ error: 'AI is off, so the emails were not reviewed. Turn AI on, then run this again.' });
     const since = new Date(Date.now() - 120 * 864e5).toISOString(); // older open items too; each email is reviewed once
+    require('./email-review').ensureSchema(db); // the query below reads email_reviews, so make sure it exists first
     const hasTriage = cols('inbox_messages').includes('triage');
     const rows = db.prepare(`SELECT m.id FROM inbox_messages m LEFT JOIN work_items w ON w.kind='email' AND w.ref_type='inbox' AND w.ref_id=m.id
       WHERE m.received_at >= ? AND COALESCE(w.status,'open') NOT IN ('completed','cancelled')${hasTriage ? " AND COALESCE(m.triage,'person') <> 'marketing'" : ''}
