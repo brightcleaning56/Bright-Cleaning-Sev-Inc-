@@ -813,7 +813,6 @@
     btns[0].onclick = () => { box.remove(); openCrewMessages(t.id).catch(err => toast(err.message, true)); };
     btns[1].onclick = () => box.remove();
     document.body.appendChild(box);
-    setTimeout(() => { if (box.isConnected) box.classList.add('faded'); }, 15000); // dims after 15 seconds; stays until dismissed or opened
   }
   setInterval(() => { checkCrewMessages().catch(() => {}); }, 15000);
   // ---- Personal preferences (per user) ----
@@ -6522,7 +6521,7 @@
   function wqKpis(counts) {
     $('#wqKpis').innerHTML = WQ_DEPTS.map(([k, l]) => {
       const c = counts[k] || {};
-      return `<div class="st pt-${['blue', 'red', 'purple', 'green', 'teal', 'amber'][WQ_DEPTS.findIndex(d => d[0] === k)] || 'blue'}"><span>${l}</span><b>${(c.new || 0) + (c.missed || 0) + (c.contact_today || 0)}</b><small>need attention · ${c.today || 0} due today · ${c.overdue || 0} overdue</small></div>`;
+      return `<button type="button" data-wq-tile="${k}" class="st pt-${['blue', 'red', 'purple', 'green', 'teal', 'amber'][WQ_DEPTS.findIndex(d => d[0] === k)] || 'blue'}"><span>${l}</span><b>${(c.new || 0) + (c.missed || 0) + (c.contact_today || 0)}</b><small>need attention · ${c.today || 0} due today · ${c.overdue || 0} overdue</small></button>`;
     }).join('');
     // Untouched leads sit in the overdue bucket by rule, but they are not overdue follow-ups: keep them out of these totals.
     const sum = b => WQ_DEPTS.reduce((n, [k]) => n + (k === 'leads' && b === 'overdue' ? 0 : (((counts[k] || {})[b]) || 0)), 0);
@@ -6886,6 +6885,11 @@
   $('#wqDepts').addEventListener('click', e => {
     const b = e.target.closest('[data-wq-dept]'); if (!b) return;
     wq.dept = b.dataset.wqDept; wq.bucket = WQ_BUCKETS[wq.dept][0][0];
+    wqRender().catch(err => toast(err.message, true));
+  });
+  $('#wqKpis').addEventListener('click', e => {
+    const b = e.target.closest('[data-wq-tile]'); if (!b) return;
+    wq.dept = b.dataset.wqTile; wq.bucket = WQ_BUCKETS[wq.dept][0][0];
     wqRender().catch(err => toast(err.message, true));
   });
   $('#wqBuckets').addEventListener('click', e => {

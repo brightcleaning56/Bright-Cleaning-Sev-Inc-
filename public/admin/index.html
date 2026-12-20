@@ -425,7 +425,6 @@
   .toast.err { background: var(--red); }
   /* A see-through message card: clicks pass through it to the page, except on its own buttons. */
   .crew-alert { position: fixed; top: 12px; right: 12px; z-index: 70; background: rgba(255, 255, 255, 0.8); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); color: var(--navy); border: 1px solid rgba(31, 111, 209, 0.55); border-radius: 12px; box-shadow: 0 4px 16px rgba(15, 30, 60, 0.18); padding: 8px 10px; display: flex; gap: 8px; align-items: center; max-width: min(92vw, 320px); pointer-events: none; transition: opacity 1.2s ease; animation: crewAlertIn 0.35s ease-out; }
-  .crew-alert.faded { opacity: 0.45; }
   .crew-alert button { pointer-events: auto; }
   @keyframes crewAlertIn { from { transform: translateX(24px); opacity: 0; } to { transform: none; opacity: 1; } }
   @media (prefers-reduced-motion: reduce) { .crew-alert { animation: none; transition: none; } }
@@ -718,10 +717,11 @@
   @container (min-width: 480px) { .lpmock { grid-template-columns: repeat(2, minmax(0, 1fr)); } .lpmock > .lpmid { grid-column: 1 / -1; } }
   @container (min-width: 780px) { .lpmock { grid-template-columns: minmax(0, 1fr) minmax(0, 1.9fr) minmax(0, 1fr); } .lpmock > .lpmid { grid-column: auto; } }
   #invAging .st small, #wqKpis .st small { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
-  #wqKpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+  #wqKpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-bottom: 10px; }
+  #wqKpis .st { text-align: left; cursor: pointer; font: inherit; padding: 6px 10px; }
+  #wqKpis .st:hover, #wqKpis .st:focus-visible { box-shadow: 0 0 0 2px var(--tone, #1f6fd1); outline: none; }
+  #wqKpis .st b { font-size: 18px; }
   #wqKpis .st:nth-child(1) { --tone: #1f6fd1; } #wqKpis .st:nth-child(2) { --tone: #d1382f; } #wqKpis .st:nth-child(3) { --tone: #7a4bd8; } #wqKpis .st:nth-child(4) { --tone: #17904c; } #wqKpis .st:nth-child(5) { --tone: #128a85; } #wqKpis .st:nth-child(6) { --tone: #d98a00; }
-  @media (max-width: 1100px) { #wqKpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-  @media (max-width: 700px) { #wqKpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   /* Projects: status tabs on one line (scroll inside their strip), wrap on phones; KPI tiles in a 4-column grid so labels fit */
   #pjTabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; padding-bottom: 2px; }
   #pjTabs button { flex: none; white-space: nowrap; padding: 9px 12px; }
