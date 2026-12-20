@@ -89,6 +89,7 @@ module.exports = function mountM365(app, ctx) {
   let replyChain = Promise.resolve(); // automatic customer replies run one after another
   let draftChain = Promise.resolve(); // reply drafts for the owner also run one at a time
   let emailMatchChain = Promise.resolve(); // bill and vendor matching runs one email at a time
+  let reviewChain = Promise.resolve(); // Today's work review runs one email at a time
   async function sync() {
     if (syncing || !configured() || !tok()) return { skipped: true }; syncing = true;
     try {
@@ -114,6 +115,9 @@ module.exports = function mountM365(app, ctx) {
         // anything else is a suggestion a person confirms. The AI reads the email unless triage marked it marketing.
         if (r.changes && fresh) { const mid = r.lastInsertRowid, readIt = !!(tri && tri.triage !== 'marketing') && !!(app.locals.aiOn && app.locals.aiOn());
           emailMatchChain = emailMatchChain.then(() => require('./email-match').processMessage({ db, messageId: mid, graphId: m.id, person: readIt, graphGet: graph, aiCall: readIt ? (...a) => app.locals.aiCall(...a) : null })).catch(e => console.error('email match failed', e.message)); }
+        // Today's work review on new mail from the last two days, with the same guards as the manual run. Background; needs AI on.
+        if (r.changes && fresh && !!(app.locals.aiOn && app.locals.aiOn())) { const mid = r.lastInsertRowid;
+          reviewChain = reviewChain.then(() => require('./email-review').reviewMessage({ db, messageId: mid, aiCall: (...a) => app.locals.aiCall(...a), readContext: require('./contact-context').readContext, draftFor: app.locals.draftFor ? (args) => app.locals.draftFor(args) : null, applyEmailAction: require('./work-engine').applyEmailAction })).catch(e => console.error('review failed', e.message)); }
         if (r.changes && person && fresh && mm.customer_id && from.address) { const mailer = ctx.getMailer && ctx.getMailer(); const msg = { from_addr: from.address, from_name: from.name, subject: m.subject, preview: m.bodyPreview, customer_id: mm.customer_id };
           replyChain = replyChain.then(() => require('./customer-autoreply').handle({ db, mailer, aiCall: (...a) => app.locals.aiCall && app.locals.aiCall(...a), msg })).catch(e => console.error('customer auto-reply failed', e.message)); }
         // Owner-approval drafts: a known customer or lead gets a drafted reply waiting in the Email Center. Nothing is sent from here.

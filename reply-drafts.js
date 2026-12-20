@@ -41,6 +41,8 @@ module.exports = function mountReplyDrafts(app, ctx) {
     return { drafted: true, id: r.lastInsertRowid };
   }
 
+  // Today's work review asks for a draft through this same path (the guards and the earlier-record check still apply).
+  (app.locals || (app.locals = {})).draftFor = draftFor;
   // Lead follow-up: an introduction email with no reply after 5 days gets ONE follow-up draft, for the owner to approve.
   // Leads that replied, were won, lost or archived, or already have a follow-up draft are skipped.
   const FOLLOW_DAYS = 5;

@@ -531,6 +531,29 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
       res.json(out);
     } catch (e) { res.status(400).json({ error: e.message }); }
   });
+  // Today's work review: the AI reads open emails with their earlier record. It closes only what needs no reply (and we have
+  // answered), drafts replies for the owner to approve, and leaves money, legal, complaint and unclear mail for the owner.
+  // Needs AI on. Background, one email at a time, each email reviewed once, newest first, at most 40.
+  app.post('/api/admin/inbox/review-today', auth, (req, res) => {
+    const ai = !!(app.locals.aiOn && app.locals.aiOn());
+    if (!ai) return res.status(400).json({ error: 'AI is off, so the emails were not reviewed. Turn AI on, then run this again.' });
+    const since = new Date(Date.now() - 14 * 864e5).toISOString();
+    const hasTriage = cols('inbox_messages').includes('triage');
+    const rows = db.prepare(`SELECT m.id FROM inbox_messages m LEFT JOIN inbox_state s ON s.message_id=m.id
+      WHERE m.received_at >= ? AND COALESCE(s.status,'open') NOT IN ('completed','cancelled')${hasTriage ? " AND COALESCE(m.triage,'person') <> 'marketing'" : ''}
+      AND NOT EXISTS (SELECT 1 FROM email_reviews r WHERE r.message_id=m.id) ORDER BY m.received_at DESC LIMIT 40`).all(since);
+    const er = require('./email-review');
+    const WE = require('./work-engine');
+    const aiCall = (...a) => app.locals.aiCall(...a);
+    let chain = Promise.resolve();
+    for (const r of rows) {
+      chain = chain.then(() => er.reviewMessage({ db, messageId: r.id, aiCall, readContext: require('./contact-context').readContext, draftFor: app.locals.draftFor ? (args) => app.locals.draftFor(args) : null, applyEmailAction: WE.applyEmailAction }))
+        .catch(e => console.error('review failed', r.id, e.message));
+    }
+    logAction(req, "reviewed today's work emails", 'inbox_message', null, `${rows.length} emails`);
+    res.json({ ok: true, queued: rows.length, note: "Reviewing in the background, one email at a time. Closed emails show a note in Completed; drafts wait for your approval in Email Center." });
+  });
+
   // Backfill: reads recent mail that has not been matched yet (last 14 days, newest first, at most 30, marketing skipped).
   // Needs AI on, so nothing is written as an empty result when AI is off. Runs in the background, one email at a time.
   app.post('/api/admin/inbox/match-recent', auth, (req, res) => {

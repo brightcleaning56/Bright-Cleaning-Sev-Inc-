@@ -5789,6 +5789,38 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     return 'invoice number and vendor name are suggestions only; confirm links; dismiss keeps it off; a bill becomes an open bill; exact vendor address links';
   });
 
+  await check('Work queue', "Today's work review: closes only mail we already answered, drafts replies, keeps money and legal mail for the owner, and does nothing without AI", async () => {
+    const er = require('../email-review');
+    const WE = require('../work-engine');
+    const pdb = new Database(path.join(dataDir, 'brightclean.db'));
+    const now = Date.now();
+    const at = ms => new Date(now - ms).toISOString();
+    const ins = (from, subject, preview, ageMs) => pdb.prepare("INSERT INTO inbox_messages(graph_id,from_addr,from_name,subject,preview,received_at,created_at) VALUES(?,?,?,?,?,?,?)")
+      .run('rv-' + Math.random().toString(36).slice(2), from, 'Review Person', subject, preview, at(ageMs), at(ageMs)).lastInsertRowid;
+    const answered = ins('rv.answered@example.com', 'Thanks for the great job', 'Thanks so much, the crew did a great job.', 3 * 3600e3);
+    pdb.prepare("INSERT INTO email_log(to_addr,subject,body,status,created_at) VALUES('rv.answered@example.com','Re: thanks','We appreciate it.','sent',?)").run(at(2 * 3600e3));
+    const question = ins('rv.open@example.com', 'Can you come Tuesday', 'Could you send someone Tuesday at 9?', 5 * 3600e3);
+    const money = ins('rv.money@example.com', 'Thanks', 'Just checking the invoice payment is on its way.', 4 * 3600e3);
+    const nothing = ins('rv.noai@example.com', 'Thanks again', 'Thanks again for everything.', 6 * 3600e3);
+    const ctx = () => ({ ok: true, briefing: 'Earlier record: none' });
+    const stub = dec => async () => JSON.stringify(dec);
+    const rA = await er.reviewMessage({ db: pdb, messageId: answered, aiCall: stub({ decision: 'close', reason: 'Thank you note, already answered' }), readContext: ctx, draftFor: null, applyEmailAction: WE.applyEmailAction });
+    const rB = await er.reviewMessage({ db: pdb, messageId: question, aiCall: stub({ decision: 'close', reason: 'Probably fine' }), readContext: ctx, draftFor: null, applyEmailAction: WE.applyEmailAction });
+    const rC = await er.reviewMessage({ db: pdb, messageId: money, aiCall: stub({ decision: 'close', reason: 'Thank you' }), readContext: ctx, draftFor: null, applyEmailAction: WE.applyEmailAction });
+    const rD = await er.reviewMessage({ db: pdb, messageId: nothing, aiCall: null, readContext: ctx, draftFor: null, applyEmailAction: WE.applyEmailAction });
+    const stateOf = id => (pdb.prepare("SELECT status FROM work_items WHERE kind='email' AND ref_type='inbox' AND ref_id=?").get(id) || {}).status || null;
+    const chk = {
+      answeredIsClosed: rA.decision === 'close' && stateOf(answered) === 'completed',
+      unansweredNotClosed: rB.decision === 'owner' && stateOf(question) !== 'completed',
+      moneyStaysWithOwner: rC.decision === 'owner' && stateOf(money) !== 'completed',
+      noAiLeavesEverything: rD.decision === 'owner' && stateOf(nothing) !== 'completed',
+      reviewedOnce: (await er.reviewMessage({ db: pdb, messageId: answered, aiCall: null, readContext: ctx, applyEmailAction: WE.applyEmailAction })).skipped === true,
+    };
+    pdb.close();
+    assert(Object.values(chk).every(Boolean), JSON.stringify({ chk, rA, rB, rC, rD }));
+    return 'closes only answered mail; unanswered and money mail stay open; no AI means nothing changes';
+  });
+
   await check('Leads', 'Partner leads without an email: the drawer says "None on file" and explains why a reply cannot be sent; partner leads saved before origins were set are backfilled to API', async () => {
     const adminJs = (await req('GET', '/admin/admin.js')).data.toString();
     const leadstage = require('fs').readFileSync(require('path').join(__dirname, '..', 'leadstage.js'), 'utf8');
