@@ -936,6 +936,29 @@
   @media (max-width: 1100px) { .rptiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .rpgrid { grid-template-columns: minmax(0, 1fr); } }
   @media (max-width: 700px) { .rptiles { grid-template-columns: minmax(0, 1fr); } .rpgrid.two { grid-template-columns: minmax(0, 1fr); } .rpkpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .rpper select, .rpper input { min-width: 0; width: 100%; } .rpbar { width: 100%; } }
   @media print { .side, .topbar, .rpacthead, .rpbar, .rpsubs, .acctabs, .headact, .rpfilt { display: none !important; } .rpgrid { grid-template-columns: 1fr; } }
+
+  /* Fit pass: the admin must show full tables at normal laptop widths (about 1280-1600 CSS px) without zooming out. */
+  .shell { grid-template-columns: 204px minmax(0, 1fr); }
+  .side { padding: 18px 12px; }
+  main.content { padding: 22px 22px 84px; }
+  .topbar { margin: 0 -22px 18px; padding: 10px 22px; gap: 14px; flex-wrap: wrap; }
+  .topbar .gsearch { min-width: 220px; }
+  .crew-alert { top: 74px; }
+  #v-workqueue .stats, #v-workqueue .kpis { gap: 10px; }
+  #v-workqueue .tablewrap { max-height: none; overflow-x: visible; }
+  #v-workqueue table.t { table-layout: auto; font-size: 13px; }
+  #v-workqueue table.t th, #v-workqueue table.t td { padding: 8px 8px; vertical-align: top; }
+  #v-workqueue table.t td:nth-child(4), #v-workqueue table.t th:nth-child(4) { max-width: 170px; overflow-wrap: anywhere; }
+  #v-workqueue table.t td:nth-last-child(2), #v-workqueue table.t th:nth-last-child(2) { min-width: 130px; }
+  #v-workqueue table.t td:last-child, #v-workqueue table.t th:last-child { min-width: 250px; }
+  #v-workqueue .wqrow-act { gap: 5px; }
+  #v-workqueue .wqrow-act input { max-width: 124px; min-width: 0; padding: 5px 6px; }
+  #v-workqueue .wqrow-act .btn { padding: 5px 9px; font-size: 12px; white-space: nowrap; }
+  #v-workqueue .wqrow-act input[type=datetime-local] { max-width: 170px; }
+  @media (max-width: 980px) {
+    main.content { padding: 16px 14px 84px; }
+    .topbar { margin: 0 -14px 16px; padding: 10px 14px; }
+  }
 </style>
 </head>
 <body class="adminbody">
