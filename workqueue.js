@@ -102,6 +102,7 @@ function taskBucket(row, today) {
 }
 
 module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
+  require('./email-match').ensureSchema(db);
   const cols = t => db.prepare(`PRAGMA table_info(${t})`).all().map(c => c.name);
   db.exec(`CREATE TABLE IF NOT EXISTS inbox_state(message_id INTEGER PRIMARY KEY, status TEXT NOT NULL DEFAULT 'open', follow_up_date TEXT,
     snooze_until TEXT, assigned_to TEXT, note TEXT, updated_by TEXT, updated_at TEXT NOT NULL)`);
@@ -487,7 +488,11 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
       .map(r => ({ kind: 'received', id: r.id, who: r.from_name || r.from_addr, subject: r.subject, text: r.preview, at: r.at }));
     const sent = db.prepare('SELECT id, to_addr, subject, body, status, created_at AS at FROM email_log WHERE LOWER(to_addr)=? ORDER BY created_at').all(addr)
       .map(r => ({ kind: 'sent', id: r.id, who: r.to_addr, subject: r.subject, text: r.body, status: r.status, at: r.at }));
-    res.json({ address: addr, messages: [...received, ...sent].sort((a, b) => String(a.at).localeCompare(String(b.at))) });
+    // The email that was opened always shows, even when triage filed it as automated (an invoice from a vendor system, for example).
+    const self = db.prepare('SELECT id, from_name, from_addr, subject, preview, received_at AS at, vendor_id FROM inbox_messages WHERE id=?').get(m.id);
+    const shown = self && !received.some(x => x.id === self.id) ? [...received, { kind: 'received', id: self.id, who: self.from_name || self.from_addr, subject: self.subject, text: self.preview, at: self.at }] : received;
+    const em = require('./email-match');
+    res.json({ address: addr, messages: [...shown, ...sent].sort((a, b) => String(a.at).localeCompare(String(b.at))), vendor_id: self ? self.vendor_id : null, suggestions: em.listSuggestions(db, m.id) });
   });
 
   // Reply to an email from Today's work. Same guards as a lead reply: a real address, a subject and a message,
@@ -513,6 +518,34 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
     if (r && r.suppressed) return res.status(409).json({ error: 'Not sent: ' + (r.reason || 'this address is blocked') });
     logAction(req, 'replied to email', 'inbox_message', m.id, subject.slice(0, 200));
     res.json({ ok: true });
+  });
+
+  // Matching for one email, on demand: the rules, plus the AI reading when AI is on. Suggestions only; a person confirms each one.
+  app.post('/api/admin/inbox/:id/suggest', auth, async (req, res) => {
+    const id = Number(req.params.id);
+    const m = db.prepare('SELECT id, graph_id FROM inbox_messages WHERE id=?').get(id);
+    if (!m) return res.status(404).json({ error: 'Email not found.' });
+    try {
+      const aiOn = !!(app.locals.aiOn && app.locals.aiOn());
+      const out = await require('./email-match').processMessage({ db, messageId: id, graphId: m.graph_id, person: aiOn, graphGet: app.locals.m365Graph, aiCall: aiOn ? (...a) => app.locals.aiCall(...a) : null });
+      res.json(out);
+    } catch (e) { res.status(400).json({ error: e.message }); }
+  });
+  // A person confirms a suggestion. Confirming a bill creates an OPEN bill for approval; nothing is approved or paid here.
+  app.post('/api/admin/inbox/:id/suggestions/:sid/confirm', auth, (req, res) => {
+    try {
+      const expenses = require('./expenses');
+      const out = require('./email-match').confirm({ db, createBill: expenses.createBill, findDuplicates: expenses.findDuplicates, messageId: Number(req.params.id), suggestionId: Number(req.params.sid), who: (req.user && req.user.email) || 'admin' });
+      logAction(req, 'confirmed email match', 'inbox_message', Number(req.params.id), `${out.kind} #${out.target_id || ''}`);
+      res.json(out);
+    } catch (e) { res.status(400).json({ error: e.message }); }
+  });
+  app.post('/api/admin/inbox/:id/suggestions/:sid/dismiss', auth, (req, res) => {
+    try {
+      const out = require('./email-match').dismiss({ db, messageId: Number(req.params.id), suggestionId: Number(req.params.sid), who: (req.user && req.user.email) || 'admin' });
+      logAction(req, 'dismissed email match', 'inbox_message', Number(req.params.id), '');
+      res.json(out);
+    } catch (e) { res.status(400).json({ error: e.message }); }
   });
 
   // Create a task from an email. Pressing it again returns the same open task (no duplicates).

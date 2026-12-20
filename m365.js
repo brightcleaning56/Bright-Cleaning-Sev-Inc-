@@ -49,6 +49,7 @@ module.exports = function mountM365(app, ctx) {
     if (!cu) { try { cu = db.prepare('SELECT customer_id id FROM customer_contacts WHERE lower(email)=? LIMIT 1').get(a); } catch { /* table may not exist */ } }
     return { lead_id: lead ? lead.id : null, customer_id: cu ? cu.id : null };
   }
+  (app.locals || (app.locals = {})).m365Graph = graph; // the manual "Suggest matches" button reads the email body through the same connection
   // The owner's sent mail, read-only (Mail.Read). Copied so the system can see how the owner writes first emails and follow-ups, and how long they wait.
   // Only the first 180 days on the first run; each later run starts where the last one ended. Preview text only, not full bodies.
   async function syncSent() {
@@ -87,6 +88,7 @@ module.exports = function mountM365(app, ctx) {
   let syncing = false;
   let replyChain = Promise.resolve(); // automatic customer replies run one after another
   let draftChain = Promise.resolve(); // reply drafts for the owner also run one at a time
+  let emailMatchChain = Promise.resolve(); // bill and vendor matching runs one email at a time
   async function sync() {
     if (syncing || !configured() || !tok()) return { skipped: true }; syncing = true;
     try {
@@ -108,6 +110,10 @@ module.exports = function mountM365(app, ctx) {
         // Existing customers may get an automatic acknowledgement (owner switch, off by default). Runs in the background; never blocks the sync.
         // Only mail from the last two days, and replies run one at a time, so the daily cap and the 24-hour check see each earlier reply (a first sync looks back 14 days).
         const fresh = Date.parse(m.receivedDateTime) > Date.now() - 2 * 864e5;
+        // Bills and vendors: a new email from the last two days is matched in the background. An exact address links;
+        // anything else is a suggestion a person confirms. The AI reads the email unless triage marked it marketing.
+        if (r.changes && fresh) { const mid = r.lastInsertRowid, readIt = !!(tri && tri.triage !== 'marketing') && !!(app.locals.aiOn && app.locals.aiOn());
+          emailMatchChain = emailMatchChain.then(() => require('./email-match').processMessage({ db, messageId: mid, graphId: m.id, person: readIt, graphGet: graph, aiCall: readIt ? (...a) => app.locals.aiCall(...a) : null })).catch(e => console.error('email match failed', e.message)); }
         if (r.changes && person && fresh && mm.customer_id && from.address) { const mailer = ctx.getMailer && ctx.getMailer(); const msg = { from_addr: from.address, from_name: from.name, subject: m.subject, preview: m.bodyPreview, customer_id: mm.customer_id };
           replyChain = replyChain.then(() => require('./customer-autoreply').handle({ db, mailer, aiCall: (...a) => app.locals.aiCall && app.locals.aiCall(...a), msg })).catch(e => console.error('customer auto-reply failed', e.message)); }
         // Owner-approval drafts: a known customer or lead gets a drafted reply waiting in the Email Center. Nothing is sent from here.

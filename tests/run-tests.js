@@ -5736,6 +5736,59 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     return 'replies are guarded (no price, body needed, unknown email 404)';
   });
 
+  await check('Work queue', 'Email matching: an invoice number or vendor name only suggests; nothing attaches until a person confirms; a bill confirms to an open bill; dismiss keeps the link off; an exact vendor address links', async () => {
+    const em = require('../email-match');
+    const expenses = require('../expenses');
+    const pdb = new Database(path.join(dataDir, 'brightclean.db'));
+    const now = new Date().toISOString();
+    const cust = pdb.prepare("INSERT INTO customers(match_key,name,company,email,created_at,updated_at) VALUES('match-test-cust','Match Test Customer','Match Test Co','match.cust@example.com',?,?)").run(now, now).lastInsertRowid;
+    pdb.prepare("INSERT INTO invoices(customer_name,company,invoice_number,amount,status,customer_id,created_at) VALUES('Match Test Customer','Match Test Co','BC-2026-9901',500,'Sent',?,?)").run(cust, now);
+    pdb.prepare("INSERT OR IGNORE INTO vendors(name,email,created_at) VALUES('Sparkle Supply Co','ap.sparkle@example.com',?)").run(now);
+    const vend = pdb.prepare("SELECT id FROM vendors WHERE name='Sparkle Supply Co'").get();
+    const msg = (from, subject) => pdb.prepare("INSERT INTO inbox_messages(graph_id,from_addr,from_name,subject,preview,received_at,created_at) VALUES(?,?,?,?,?,?,?)")
+      .run('em-' + Math.random().toString(36).slice(2), from, 'Billing Person', subject, 'Please see the attached statement.', now, now).lastInsertRowid;
+    const mid = msg('billing.person@example.org', 'Sparkle Supply Co statement re BC-2026-9901');
+    const before = pdb.prepare('SELECT customer_id, vendor_id FROM inbox_messages WHERE id=?').get(mid);
+    const out = await em.run({ db: pdb, messageId: mid, bodyText: '', aiCall: null });
+    const kinds = out.suggestions.map(s => s.kind + ':' + s.label);
+    const cSug = out.suggestions.find(s => s.kind === 'customer' && s.target_id === cust);
+    const vSug = out.suggestions.find(s => s.kind === 'vendor' && s.target_id === vend.id);
+    const notYet = pdb.prepare('SELECT customer_id, vendor_id FROM inbox_messages WHERE id=?').get(mid);
+    const confirmCust = em.confirm({ db: pdb, createBill: expenses.createBill, findDuplicates: expenses.findDuplicates, messageId: mid, suggestionId: cSug.id, who: 'test@x' });
+    const linkedCust = pdb.prepare('SELECT customer_id FROM inbox_messages WHERE id=?').get(mid).customer_id === cust;
+    const confirmVend = em.confirm({ db: pdb, createBill: expenses.createBill, findDuplicates: expenses.findDuplicates, messageId: mid, suggestionId: vSug.id, who: 'test@x' });
+    const linkedVend = pdb.prepare('SELECT vendor_id FROM inbox_messages WHERE id=?').get(mid).vendor_id === vend.id;
+    let twice = false; try { em.confirm({ db: pdb, createBill: expenses.createBill, findDuplicates: expenses.findDuplicates, messageId: mid, suggestionId: cSug.id, who: 'test@x' }); } catch { twice = true; }
+    // Dismiss: a second email with the same invoice number is only suggested, and dismissing keeps it off the customer.
+    const mid2 = msg('other.person@example.org', 'Question about BC-2026-9901');
+    const out2 = await em.run({ db: pdb, messageId: mid2, bodyText: '', aiCall: null });
+    const c2 = out2.suggestions.find(s => s.kind === 'customer' && s.target_id === cust);
+    em.dismiss({ db: pdb, messageId: mid2, suggestionId: c2.id, who: 'test@x' });
+    const dismissedOff = pdb.prepare('SELECT customer_id FROM inbox_messages WHERE id=?').get(mid2).customer_id === null;
+    // Bill: a bill suggestion creates an OPEN bill for approval, and confirms once.
+    const billsBefore = pdb.prepare("SELECT COUNT(*) n FROM expense_bills WHERE vendor='Sparkle Supply Co'").get().n;
+    const mid3 = msg('billing.person@example.org', 'Invoice to pay');
+    pdb.prepare("INSERT INTO email_suggestions(message_id,kind,target_id,label,reason,source,payload,status,created_at) VALUES(?,?,?,?,?,?,?,?,?)")
+      .run(mid3, 'bill', null, 'Bill from Sparkle Supply Co: $125.00', 'test', 'ai', JSON.stringify({ vendor: 'Sparkle Supply Co', amount: 125, bill_date: '2026-12-01', due_date: null, description: 'Test bill' }), 'proposed', now);
+    const billSug = pdb.prepare('SELECT id FROM email_suggestions WHERE message_id=? AND kind=?').get(mid3, 'bill');
+    const billRes = em.confirm({ db: pdb, createBill: expenses.createBill, findDuplicates: expenses.findDuplicates, messageId: mid3, suggestionId: billSug.id, who: 'test@x' });
+    const billRow = pdb.prepare('SELECT status, amount FROM expense_bills WHERE id=?').get(billRes.target_id);
+    const billsAfter = pdb.prepare("SELECT COUNT(*) n FROM expense_bills WHERE vendor='Sparkle Supply Co'").get().n;
+    // Exact vendor address links without a suggestion.
+    const mid4 = msg('ap.sparkle@example.com', 'Monthly invoice');
+    await em.run({ db: pdb, messageId: mid4, bodyText: '', aiCall: null });
+    const exactVendor = pdb.prepare('SELECT vendor_id FROM inbox_messages WHERE id=?').get(mid4).vendor_id === vend.id;
+    pdb.close();
+    const chk = {
+      suggestsCustomerFromInvoice: !!cSug, suggestsVendorFromName: !!vSug, notAttachedBeforeConfirm: notYet.customer_id === null && notYet.vendor_id === null && before.customer_id === null,
+      confirmCustomerLinks: confirmCust.ok && linkedCust, confirmVendorLinks: confirmVend.ok && linkedVend, confirmOnlyOnce: twice,
+      dismissKeepsLinkOff: dismissedOff, billBecomesOpenBill: billRes.kind === 'bill' && billRow && billRow.status === 'Open' && Math.abs(billRow.amount - 125) < 0.01 && billsAfter === billsBefore + 1,
+      exactVendorLinks: exactVendor,
+    };
+    assert(Object.values(chk).every(Boolean), JSON.stringify({ chk, kinds }));
+    return 'invoice number and vendor name are suggestions only; confirm links; dismiss keeps it off; a bill becomes an open bill; exact vendor address links';
+  });
+
   await check('Leads', 'Partner leads without an email: the drawer says "None on file" and explains why a reply cannot be sent; partner leads saved before origins were set are backfilled to API', async () => {
     const adminJs = (await req('GET', '/admin/admin.js')).data.toString();
     const leadstage = require('fs').readFileSync(require('path').join(__dirname, '..', 'leadstage.js'), 'utf8');

@@ -6855,7 +6855,18 @@
       : '<p class="muted">No messages with this address yet.</p>';
     const lastIn = [...j.messages].reverse().find(x => x.kind === 'received');
     const replyForm = `<h3>Reply</h3><div id="wqReplyBox" style="display:grid;gap:8px"><label>Subject<input id="wqReplySubj" value="${esc('Re: ' + ((lastIn && lastIn.subject) || 'your email'))}"></label><label>Message<textarea id="wqReplyBody" rows="6" placeholder="Write the reply. Prices go through a proposal, not here."></textarea></label><div><button class="btn" id="wqReplySend" type="button">Send reply to ${esc(j.address)}</button></div></div>`;
-    openDrawer({ title: 'Conversation', sub: j.address, body: body + replyForm + '<h3>Attachments on this email</h3><div id="wqAtt"><p class="muted">Loading…</p></div>', footer: '' });
+    // Matches: a person confirms every suggestion. A confirmed bill becomes an open bill for approval.
+    const KIND = { customer: 'Customer', vendor: 'Vendor', bill: 'Bill' };
+    const proposed = (j.suggestions || []).filter(s => s.status === 'proposed');
+    const matchHtml = '<h3>Matches</h3>'
+      + (j.vendor_id ? '<p class="muted">Linked to a vendor record.</p>' : '')
+      + (proposed.length ? proposed.map(s => `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0"><span class="badge ${s.source === 'ai' ? 'blue' : 'amber'}">${s.source === 'ai' ? 'AI suggests' : 'Found'}</span><span><b>${esc(KIND[s.kind] || s.kind)}:</b> ${esc(s.label)} <small class="muted">${esc(s.reason || '')}</small></span><button class="btn small" type="button" data-sg-ok="${s.id}">Confirm</button><button class="btn small ghost" type="button" data-sg-no="${s.id}">Dismiss</button></div>`).join('') : '<p class="muted">No suggested matches for this email.</p>')
+      + '<p><button class="btn small ghost" id="wqSuggest" type="button">Suggest matches</button></p>';
+    openDrawer({ title: 'Conversation', sub: j.address, body: body + matchHtml + replyForm + '<h3>Attachments on this email</h3><div id="wqAtt"><p class="muted">Loading…</p></div>', footer: '' });
+    const matchAct = async (url, done) => { try { await api(url, { method: 'POST', json: {} }); toast(done); wqThread(id); } catch (e) { toast(e.message, true); } };
+    $$('#drawerRoot [data-sg-ok]').forEach(b => b.onclick = () => { const s = proposed.find(x => String(x.id) === b.dataset.sgOk); if (!s || !confirm(`Confirm this match?\n\n${KIND[s.kind] || s.kind}: ${s.label}${s.kind === 'bill' ? '\n\nThis creates an OPEN bill for approval. Nothing is paid.' : ''}`)) return; matchAct(`/api/admin/inbox/${id}/suggestions/${b.dataset.sgOk}/confirm`, 'Match confirmed'); });
+    $$('#drawerRoot [data-sg-no]').forEach(b => b.onclick = () => matchAct(`/api/admin/inbox/${id}/suggestions/${b.dataset.sgNo}/dismiss`, 'Suggestion dismissed'));
+    $('#wqSuggest').onclick = async () => { try { const r = await api(`/api/admin/inbox/${id}/suggest`, { method: 'POST', json: {} }); toast(r.suggestions && r.suggestions.some(s => s.status === 'proposed') ? 'Matches updated' : 'No matches found'); wqThread(id); } catch (e) { toast(e.message, true); } };
     $('#wqReplySend').onclick = async () => {
       const text = $('#wqReplyBody').value.trim();
       if (text.length < 10) return toast('Write the reply first.', true);
