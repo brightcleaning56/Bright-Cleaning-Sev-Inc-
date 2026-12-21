@@ -5481,6 +5481,8 @@
       case 'With you': case 'With a person': return { side: 'Both sides', text: 'You are on the call with the caller.' };
       case 'Joining': return { side: 'Joining', text: 'Connecting you to the caller.' };
       case 'Ringing': return { side: 'Ringing', text: 'Audio starts when the call connects.' };
+      // Connected with no AI conversation on it yet (for example a call a person placed): do not call it AI-handled.
+      case 'In call': return { side: 'Connected', text: 'The call is connected. No AI conversation has started on it.' };
       default: return { side: 'AI handling', text: 'The AI is on the call. Listen to hear it, or take over.' };
     }
   };
