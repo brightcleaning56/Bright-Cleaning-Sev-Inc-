@@ -525,6 +525,7 @@ module.exports = function mountCalls(app, ctx) {
     if (!a || a.transferred || a.finalized) return res.status(409).json({ error: 'You can hear the AI only while it is handling this call. Once a person has taken over, use Listen.' });
     if (!token() || !acctSid()) return res.status(503).json({ error: 'Phone calling is not set up (needs the Twilio token and account SID).' });
     const audio = require('./call-audio');
+    if (!audio.available()) return res.status(503).json({ error: 'Live call audio is not running on the server yet. Use Listen, or follow the live transcript.' });
     const s = audio.open(sid, me);
     if (!s) return res.status(409).json({ error: 'Someone is already hearing this call.' });
     try {

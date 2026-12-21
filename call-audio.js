@@ -5,7 +5,8 @@
 // listen is started, see calls2.js).
 
 const crypto = require('crypto');
-const { WebSocketServer } = require('ws');
+let WebSocketServer = null;
+try { ({ WebSocketServer } = require('ws')); } catch (e) { console.error('live call audio is off: ' + e.message.split('\n')[0]); }
 
 const TICKET_MS = 60 * 1000;        // the browser must connect within a minute of starting
 const STREAM_MS = 20 * 60 * 1000;   // a call is at most about this long
@@ -81,6 +82,7 @@ function reject(socket) { try { socket.write('HTTP/1.1 404 Not Found\r\nConnecti
 // /api/admin/call-audio. Both need a one-time token that the server issued, so nobody else can connect.
 function attach(httpServer, opts = {}) {
   if (opts.stopStream) stopStream = opts.stopStream;
+  if (!WebSocketServer) return;
   const wss = new WebSocketServer({ noServer: true });
   httpServer.on('upgrade', (req, socket, head) => {
     let u; try { u = new URL(req.url, 'http://local'); } catch { return reject(socket); }
@@ -107,4 +109,4 @@ function attach(httpServer, opts = {}) {
   if (timer.unref) timer.unref();
 }
 
-module.exports = { open, setRestSid, close, attach, mulawToPcm16, _sessions: sessions };
+module.exports = { open, setRestSid, close, attach, mulawToPcm16, available: () => !!WebSocketServer, _sessions: sessions };
