@@ -457,6 +457,8 @@
       $('#whoEmail').textContent = me.email || ''; loadTopbar();
       { const lbl = document.querySelector('#whoRole') || (() => { const x = document.createElement('small'); x.id = 'whoRole'; x.style.cssText = 'display:block;opacity:.75'; $('#whoEmail').after(x); return x; })(); lbl.textContent = [me.name, me.label].filter(Boolean).join(' · '); }
       if (Array.isArray(me.views)) { $$('#nav [data-view]').forEach(b => { b.hidden = !me.views.includes(b.dataset.view); }); if (!me.views.includes((location.hash || '').slice(1) || 'overview')) location.hash = '#' + (me.home || me.views[0]); }
+      // Inspectors see the schedule read-only (the server refuses visits, crew messages and time sheets), so hide those controls rather than let them fail.
+      if (me.role === 'inspector') { ['#scheduleAdd', '#crewMsgBtn', '#schTabs [data-sp="time"]'].forEach(s => { const x = document.querySelector(s); if (x) x.hidden = true; }); }
     } catch { return; }
     $('#login').hidden = true;
     $('#app').hidden = false;
