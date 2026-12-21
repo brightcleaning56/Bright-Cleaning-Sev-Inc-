@@ -388,6 +388,7 @@ module.exports = function mountCalls(app, ctx) {
       WHERE c.provider_sid IS NOT NULL AND (c.source IN ('Automatic callback','Vendor outreach','Click-to-call','Browser','Test call') OR (c.direction = 'Inbound' AND c.source = 'Twilio')) AND c.created_at >= ?
         AND (c.live_status IS NULL OR c.live_status IN ('queued','initiated','ringing','in-progress'))
         AND NOT (c.live_status IN ('queued','initiated','ringing') AND c.created_at < ?)
+        AND c.provider_sid NOT IN (SELECT staff_call_sid FROM call_monitor WHERE staff_call_sid IS NOT NULL)
       ORDER BY c.id DESC LIMIT 20`).all(new Date(Date.now() - 60 * 60 * 1000).toISOString(), new Date(Date.now() - 5 * 60 * 1000).toISOString());
     // Callbacks from Twilio can be missed, so the panel also asks Twilio directly for each open call's status.
     await Promise.all(rows.map(async r => {

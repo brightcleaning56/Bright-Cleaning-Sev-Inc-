@@ -5540,6 +5540,22 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     return 'hang up marks the monitored call ended; an unknown leg does nothing';
   });
 
+  await check('Calls', 'Live calls: a monitored call shows once (the customer leg); the browser phone leg is not listed as a second call', async () => {
+    const pdb = new Database(path.join(dataDir, 'brightclean.db'));
+    const tag = Math.random().toString(36).slice(2, 8);
+    const cust = 'CAdupcust' + tag, staff = 'CAdupstaff' + tag;
+    const now = new Date().toISOString();
+    pdb.prepare("INSERT INTO calls(direction,phone,company,outcome,source,provider_sid,live_status,created_by,created_at) VALUES('Outbound',?,?,?,?,?,?,?,?)").run('+15155550123', 'Dup Test Co', 'Answered', 'Vendor outreach', cust, 'in-progress', 'system', now);
+    pdb.prepare("INSERT INTO calls(direction,phone,company,outcome,source,provider_sid,live_status,created_by,created_at) VALUES('Outbound',?,?,?,?,?,?,?,?)").run('+15155550123', 'Dup Test Co', 'Answered', 'Browser', staff, 'in-progress', 'system', now);
+    pdb.prepare("INSERT INTO call_monitor(provider_sid, room, staff_call_sid, state, by_user, updated_at) VALUES(?,?,?,'live','owner@test',?)").run(cust, 'bc-dup' + tag, staff, now);
+    pdb.close();
+    const j = (await req('GET', '/api/admin/calls/live', { token: T })).data;
+    const sids = (j.calls || []).map(c => c.provider_sid);
+    const chk = { customerListed: sids.includes(cust), staffNotListed: !sids.includes(staff) };
+    assert(Object.values(chk).every(Boolean), JSON.stringify({ chk, sids }));
+    return 'a monitored call is listed once, as the customer leg';
+  });
+
   await check('Work queue', 'Outbound calls we placed create no to-do: answered and automatic misses are Completed; a callback a person scheduled still shows', async () => {
     const pdb = new Database(path.join(dataDir, 'brightclean.db'));
     const today = require('../bizdate').today();
