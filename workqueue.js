@@ -171,7 +171,9 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
           if (st) {
             due = st.due; owner = st.assigned_to;
             const finished = st.item_status === 'completed' || st.item_status === 'cancelled';
-            bucket = finished ? 'completed' : st.item_status === 'waiting' ? 'waiting' : validDate(due) ? dateBucket(due, t) : (MISSED.includes(r.outcome) ? 'missed' : 'new');
+            // An outbound call's follow-up that the system seeded from the dialer (created_by migration) is not a person's to-do.
+            const dialerSeeded = r.direction === 'Outbound' && st.created_by === 'migration' && st.item_status !== 'waiting';
+            bucket = finished || dialerSeeded ? 'completed' : st.item_status === 'waiting' ? 'waiting' : validDate(due) ? dateBucket(due, t) : (MISSED.includes(r.outcome) ? 'missed' : 'new');
           } else bucket = callBucket(r, t);
           return {
             dept, id: r.id, title: `${r.direction || 'Call'} · ${r.outcome || ''}`.trim(), who: r.contact_name || r.company || r.phone || 'Unknown caller',

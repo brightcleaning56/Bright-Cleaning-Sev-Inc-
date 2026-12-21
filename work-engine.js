@@ -283,7 +283,7 @@ function callState(db, callId) {
   const it = callItemOf(db, callId);
   if (!it) return null;
   return {
-    item_id: it.id, item_status: it.status, assigned_to: it.assigned_to, note: it.completion_note || it.cancel_reason || null,
+    item_id: it.id, item_status: it.status, created_by: it.created_by, assigned_to: it.assigned_to, note: it.completion_note || it.cancel_reason || null,
     due: it.status === 'waiting' ? (it.next_follow_up || it.due_date || null) : (it.due_date || null)
   };
 }
