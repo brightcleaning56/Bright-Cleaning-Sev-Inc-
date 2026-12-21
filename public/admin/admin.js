@@ -61,8 +61,12 @@
   let phoneCfg = null, device = null, activeCall = null, callTimer = null;
   const SDK = { src: 'https://cdn.jsdelivr.net/npm/@twilio/voice-sdk@2.18.5/dist/twilio.min.js', sri: 'sha384-LUG7DmzDPWNKRYoqyGpV4d/IByMLiya/oUhMSc/4/6hi0wbzO/8PffM4lzeFEYS8' };
   const phonePanel = () => { let el = document.getElementById('phonePanel'); if (!el) { el = document.createElement('div'); el.id = 'phonePanel'; el.setAttribute('role', 'region'); el.setAttribute('aria-label', 'Phone');
-    el.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:9999;background:#fff;border:1px solid #d6dee8;border-radius:14px;box-shadow:0 10px 30px rgba(15,38,66,.18);padding:12px 14px;min-width:230px;font:14px/1.4 inherit;display:none'; document.body.appendChild(el); } return el; };
-  function showPanel(html) { const el = phonePanel(); el.innerHTML = html; el.style.display = html ? 'block' : 'none'; }
+    el.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:9999;background:#fff;border:1px solid #d6dee8;border-radius:14px;box-shadow:0 10px 30px rgba(15,38,66,.18);padding:12px 14px;min-width:230px;font:14px/1.4 inherit;display:none'; el.innerHTML = '<div id="dockLive"></div><div id="dockCall"></div>'; document.body.appendChild(el); } return el; };
+  const dockLiveEl = () => { phonePanel(); return document.getElementById('dockLive'); };
+  const dockCallEl = () => { phonePanel(); return document.getElementById('dockCall'); };
+  // One panel for every call control: live calls on top, the call keypad below. Shown when either has something to show.
+  function refreshDock() { const el = phonePanel(); const any = dockLiveEl().innerHTML.trim() || dockCallEl().innerHTML.trim(); el.style.display = any ? 'block' : 'none'; }
+  function showPanel(html) { dockCallEl().innerHTML = html; refreshDock(); }
   const fmtNum = n => { const d = String(n || '').replace(/\D/g, '').slice(-10); return d.length === 10 ? `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}` : (n || 'Unknown'); };
   function inCallUI(label) {
     const t0 = Date.now(); clearInterval(callTimer);
@@ -5387,10 +5391,9 @@
       (waiting && device ? `<button type="button" class="btn small" data-lcard="accept" data-sid="${sid}">Accept takeover</button>` : '');
   }
   function paintLiveCard() {
-    let el = document.getElementById('liveCallCard');
-    if (!el) {
-      el = document.createElement('div'); el.id = 'liveCallCard'; el.setAttribute('role', 'region'); el.setAttribute('aria-label', 'Live calls');
-      el.style.cssText = 'position:fixed;right:18px;top:64px;z-index:9990;width:320px;max-height:70vh;overflow:auto;background:#fff;border:1px solid #d6dee8;border-radius:14px;box-shadow:0 10px 30px rgba(15,38,66,.18);padding:10px 12px;font:14px/1.4 inherit;display:none';
+    const el = dockLiveEl();
+    if (!el.dataset.wired) {
+      el.dataset.wired = '1';
       el.onclick = async e => {
         const b = e.target.closest('[data-lcard]'); if (!b) return;
         const act = b.dataset.lcard, sid = b.dataset.sid;
@@ -5400,7 +5403,6 @@
         catch (err) { toast(err.message || 'Could not do that'); }
         refreshLiveCard();
       };
-      document.body.appendChild(el);
     }
     const now = Date.now();
     liveCardEnded.forEach((v, k) => { if (now - v.at > LIVE_CARD_ENDED_MS) liveCardEnded.delete(k); });
@@ -5412,7 +5414,8 @@
     const ended = [...liveCardEnded.values()].map(v => `<div class="muted" style="font-size:12px;border-top:1px solid #eef2f6;padding:6px 0">Call ended: ${esc(v.label)}</div>`).join('');
     el.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center"><b>${shown.length ? 'Live calls (' + shown.length + ')' : 'Calls'}</b><button type="button" class="btn small ghost" data-lcard-hide aria-label="Hide">×</button></div>${live}${ended}`;
     el.querySelector('[data-lcard-hide]').onclick = () => { liveCardRows.forEach(c => liveCardDismissed.add(c.provider_sid)); liveCardEnded.clear(); paintLiveCard(); };
-    el.style.display = (shown.length || liveCardEnded.size) && state.view !== 'calls' && !signedOut ? 'block' : 'none';
+    if (!((shown.length || liveCardEnded.size) && state.view !== 'calls' && !signedOut)) el.innerHTML = '';
+    refreshDock();
   }
   async function refreshLiveCard() {
     if (liveCardOff || signedOut || !token || document.hidden || state.view === 'calls') { paintLiveCard(); return; }
