@@ -472,6 +472,10 @@ module.exports = function mountCalls(app, ctx) {
     // A caller on hold waits for Accept. Moving them into the listen room would drop the hold and its 45-second timeout.
     const hold = db.prepare('SELECT status FROM call_handoffs WHERE call_sid=?').get(sid);
     if (hold && ['waiting', 'accepting'].includes(hold.status)) return res.status(409).json({ error: 'This caller is on hold for a takeover. Accept the takeover to join the call.' });
+    // Listening moves the caller into a room, which ends the AI's conversation with them. While the AI is on the call, refuse.
+    let aiOn = null;
+    try { aiOn = db.prepare('SELECT transferred, finalized FROM ai_call_sessions WHERE call_sid=?').get(sid) || null; } catch { /* no AI session table: no AI on this call */ }
+    if (aiOn && !aiOn.transferred && !aiOn.finalized) return res.status(409).json({ error: 'The AI is talking to this caller. Listening would move the caller off the AI and it would stop talking. Follow the live AI conversation on this screen instead. Listening to the AI is not available yet.' });
     if (!phoneConnected((req.user && req.user.email) || '')) return res.status(409).json({ error: 'The browser phone is not connected, so the call would have nowhere to ring. Keep the Calls page open in the foreground, wait until the phone shows on, then try again.' });
     if (!softphone()) return res.status(400).json({ error: 'The browser phone is not set up, so there is nowhere to listen. Check the phone setup.' });
     // One supervisor at a time: if someone else already has this call open, refuse.

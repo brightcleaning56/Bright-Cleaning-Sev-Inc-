@@ -6560,7 +6560,10 @@ await check('Proposals', 'Customer view carries every line item (description, qu
       const routes = {}, app = { locals: {}, use() {}, patch: (p, ...f) => { routes['PATCH ' + p] = f[f.length - 1]; }, delete: (p, ...f) => { routes['DELETE ' + p] = f[f.length - 1]; }, get: (p, ...f) => { routes['GET ' + p] = f[f.length - 1]; }, post: (p, ...f) => { routes['POST ' + p] = f[f.length - 1]; }, put: (p, ...f) => { routes['PUT ' + p] = f[f.length - 1]; } };
       require('../calls2')(app, { db: udb, auth: (q, s, n) => n(), logAction: () => {}, clean: (v, n) => String(v == null ? '' : v).slice(0, n || 10000) });
       udb.prepare("INSERT INTO supervisor_presence(email, available, phone_seen_ms) VALUES('owner@t.test',1,?) ON CONFLICT(email) DO UPDATE SET phone_seen_ms=excluded.phone_seen_ms").run(Date.now());
-      udb.prepare("INSERT INTO ai_call_sessions(call_sid, caller, reason, started_at, status) VALUES('CAmon1','+15155550161','outbound callback',?,'active')").run(new Date().toISOString());
+      udb.prepare("INSERT INTO ai_call_sessions(call_sid, caller, reason, started_at, status, transferred) VALUES('CAmon1','+15155550161','outbound callback',?,'active',1)").run(new Date().toISOString());
+      // An AI-handled call (the AI still talking) must refuse Listen: listening would move the caller off the AI.
+      udb.prepare("INSERT INTO calls(provider_sid, direction, phone, source, purpose, created_at, live_status) VALUES('CAai1','Inbound','+15155550162','Twilio','Other',?,'in-progress')").run(new Date().toISOString());
+      udb.prepare("INSERT INTO ai_call_sessions(call_sid, caller, reason, started_at, status, transferred, finalized) VALUES('CAai1','+15155550162','inquiry',?,'active',0,0)").run(new Date().toISOString());
       global.fetch = async (url, opts) => {
         const u = String(url), method = (opts && opts.method) || 'GET';
         if (/Conferences\.json\?/.test(u)) return { ok: true, status: 200, json: async () => ({ conferences: [{ sid: 'CFconf1' }] }) };
@@ -6573,6 +6576,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
       const sign = (p, params) => require('crypto').createHmac('sha1', 'tw-unit-token').update('https://brightclean.net' + p + Object.keys(params).sort().map(k => k + params[k]).join('')).digest('base64');
       // Staff cannot listen; the owner can.
       const staffListen = await adminCall('POST /api/admin/calls/live/:sid/listen', 'staff@t.test', { sid: 'CAmon1' });
+      const aiListen = await adminCall('POST /api/admin/calls/live/:sid/listen', 'owner@t.test', { sid: 'CAai1' });
       const listen = await adminCall('POST /api/admin/calls/live/:sid/listen', 'owner@t.test', { sid: 'CAmon1' });
       const monitor = udb.prepare("SELECT * FROM call_monitor WHERE provider_sid='CAmon1'").get();
       const custMove = twCalls.find(c => /Calls\/CAmon1\.json$/.test(c.url) && /monitor%2Fcustomer|monitor\/customer/.test(decodeURIComponent(c.body)));
@@ -6589,6 +6593,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
       const resumeTwiml = await hitTw('POST /api/webhooks/twilio/monitor/resume', '/api/webhooks/twilio/monitor/resume?sid=CAmon1', { sid: 'CAmon1' }, { CallSid: 'CAmon1' });
       const chk = {
         staffCannotListen: staffListen.status === 403,
+        aiTalkingListenRefused: aiListen.status === 409 && !udb.prepare("SELECT 1 FROM call_monitor WHERE provider_sid='CAai1'").get(),
         ownerListens: listen.status === 200 && monitor && monitor.state === 'listening' && monitor.staff_call_sid === 'CAstaff1',
         customerMovedToRoom: !!custMove,
         browserPhoneCalledMuted: !!staffDial,
