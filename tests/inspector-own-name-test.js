@@ -15,4 +15,12 @@ const { VIEWS } = require('../roles');
 assert.ok(VIEWS.sales.includes('estimator'), 'sales can open the estimator (Build Estimate, New estimate)');
 assert.ok(VIEWS.sales.includes('proposals'), 'sales keep the proposals page');
 console.log('PASS  sales can open the estimator');
+
+// Inspectors cannot upload documents (server refuses it), so the Upload controls must be hidden for them.
+const fs = require('fs');
+const adminJs = fs.readFileSync(require('path').join(__dirname, '..', 'public', 'admin', 'admin.js'), 'utf8');
+assert.ok(check('inspector', 'POST', '/api/admin/documents'), 'inspectors are refused uploads server-side');
+assert.ok(adminJs.includes("'#documentsAdd'"), 'Documents Upload button is hidden for inspectors');
+assert.ok(adminJs.includes("role === 'inspector' ? '' : '<button class=\"btn\" id=\"cpUp\">"), 'customer Documents Upload button is hidden for inspectors');
+console.log('PASS  inspector Upload controls are hidden');
 console.log('\nall inspector own-name checks passed');
