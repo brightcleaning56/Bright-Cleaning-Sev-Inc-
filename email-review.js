@@ -36,6 +36,8 @@ async function decide({ db, msg, aiCall, readContext }) {
   let ctx = { ok: false, reason: 'no record' };
   try { ctx = readContext ? readContext(db, { email: msg.from_addr, customerId: msg.customer_id, leadId: msg.lead_id }) : ctx; } catch (e) { ctx = { ok: false, reason: e.message }; }
   if (!ctx.ok || ctx.stop) return { decision: 'owner', reason: 'Held: ' + (ctx.reason || ctx.stop || 'the earlier record could not be read'), answered };
+  // If the AI call or its reply fails, the email goes to the owner and is recorded, so one bad email cannot block the rest of the batch.
+  try {
   const reply = await aiCall([{ role: 'user', content:
     `Email to Bright Cleaning Sev Inc.\nFrom: ${msg.from_name || ''} <${msg.from_addr || ''}>\nReceived: ${msg.received_at || ''}\nSubject: ${msg.subject || ''}\n` +
     `Message:\n"""${String(msg.preview || '').slice(0, 1000)}"""\n\n` +
@@ -54,6 +56,9 @@ async function decide({ db, msg, aiCall, readContext }) {
   const notice = String(r.kind || '').toLowerCase() === 'notice';
   if (d === 'close' && !(answered || automated || notice)) return { decision: 'owner', reason: 'Not closed: we have not answered this yet. ' + why, answered };
   return { decision: d, reason: why, answered };
+  } catch (e) {
+    return { decision: 'owner', reason: 'Held: the AI review failed (' + String(e.message || e).slice(0, 120) + '). The owner decides.', answered };
+  }
 }
 
 // Applies a decision. Close goes through the work engine (a note is required and reopen stays available).
