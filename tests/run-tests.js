@@ -5605,7 +5605,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     return `summary matches lists (${JSON.stringify(lists)}); closeout: handled ${r.emails_handled} email(s), ${r.activities_rescheduled} rescheduled`;
   });
 
-  await check('Work queue', 'Sent: an email with no reply is Awaiting reply; a reply from that address moves it to Replied; a failed send is Not delivered', async () => {
+  await check('Work queue', 'Sent: a sent email is history (Completed) even with no reply; a reply still marks it Replied; a failed send needs attention', async () => {
     const pdb = new Database(path.join(dataDir, 'brightclean.db'));
     const before = new Date(Date.now() - 60000).toISOString();
     const ok1 = pdb.prepare("INSERT INTO email_log(to_addr,subject,body,status,created_at) VALUES('quote.wait@example.com','Your quote','Hi','sent',?)").run(before).lastInsertRowid;
@@ -5614,9 +5614,9 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     pdb.prepare("INSERT INTO inbox_messages(graph_id,from_addr,from_name,subject,preview,received_at,created_at) VALUES('wq-sent-reply','Quote.Replied@example.com','Replier','Re: Your quote 2','Yes please',?,?)").run(new Date().toISOString(), new Date().toISOString());
     pdb.close();
     const bucketOf = async (id, b) => ((await req('GET', `/api/admin/work-queue?dept=sent&bucket=${b}`, { token: T })).data.items || []).some(i => i.id === id);
-    const chk = { waiting: await bucketOf(ok1, 'waiting'), replied: await bucketOf(ok2, 'completed') && !(await bucketOf(ok2, 'waiting')), failed: await bucketOf(bad, 'new') };
+    const chk = { sentIsHistory: await bucketOf(ok1, 'completed') && !(await bucketOf(ok1, 'new')), replied: await bucketOf(ok2, 'completed') && !(await bucketOf(ok2, 'waiting')), failed: await bucketOf(bad, 'new') };
     assert(Object.values(chk).every(Boolean), JSON.stringify(chk));
-    return 'sent: awaiting reply until a reply arrives (case-insensitive match); failed sends need attention';
+    return 'sent: history, not a to-do; failed sends need attention';
   });
 
   await check('Work queue', 'Email → task: creates one task linked to the email; pressing it again returns the same task; the task is in Tasks; the email keeps its state', async () => {

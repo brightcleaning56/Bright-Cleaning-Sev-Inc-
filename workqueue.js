@@ -156,8 +156,9 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
           return {
             dept, id: r.id, title: r.subject || '(no subject)', who: r.to_addr || '', when: r.created_at,
             assigned_to: null, lead_id: null, customer_id: null, due: null,
-            bucket: r.status === 'failed' && !r.handled_at ? 'new' : done ? 'completed' : 'waiting',
-            note: r.handled_at ? 'Handled' + (r.handled_by ? ' by ' + r.handled_by : '') : r.replied_at ? 'Replied' : r.status === 'failed' ? (r.error || 'Not delivered') : 'Awaiting reply'
+            // Only a failed send needs us. A sent email is history: it is Completed (Replied, Handled, or Sent with no to-do).
+            bucket: r.status === 'failed' && !r.handled_at ? 'new' : 'completed',
+            note: r.handled_at ? 'Handled' + (r.handled_by ? ' by ' + r.handled_by : '') : r.replied_at ? 'Replied' : r.status === 'failed' ? (r.error || 'Not delivered') : 'Sent, no to-do'
           };
         });
     }
