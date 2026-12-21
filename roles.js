@@ -14,7 +14,8 @@ const VIEWS = {
   owner: ALL_VIEWS, manager: ALL_VIEWS, staff: ALL_VIEWS,
   supervisor: ['overview', 'workqueue', 'issues', 'calls', 'customers', 'schedule', 'units', 'quality', 'projects', 'documents', 'scopes', 'settings'],
   inspector: ['quality', 'schedule', 'customers', 'documents', 'settings'],
-  sales: ['overview', 'workqueue', 'leads', 'customers', 'proposals', 'contracts', 'projects', 'calls', 'emails', 'issues', 'documents', 'scopes', 'takeoffs']
+  // 'estimator' is the estimate builder that Build Estimate and New estimate open; without it sales were sent back to Leads.
+  sales: ['overview', 'workqueue', 'leads', 'customers', 'proposals', 'estimator', 'contracts', 'projects', 'calls', 'emails', 'issues', 'documents', 'scopes', 'takeoffs']
 };
 const HOME = { inspector: 'quality', sales: 'leads' };
 // Supervisor: everything a staff member may do EXCEPT money, sales and system administration.
