@@ -202,6 +202,8 @@ module.exports = (app, { db, auth, logAction, clean, isAdmin = () => false }) =>
     if (!opts.length) return next();
     const pick = opts.find(o => o.id === Number(b.option_id));
     if (!pick) return res.status(400).json({ error: 'Choose one of the options before you approve.' });
+    // Same signer check as the approval route. If it fails, nothing is written here; the approval route refuses it.
+    if (!(String(b.signer_name || '').trim().length >= 2 && b.agree)) return next();
     const at = now();
     db.prepare('UPDATE estimates SET selected_option_id=?, proposal_total=?, updated_at=? WHERE id=?').run(pick.id, totalWithTax(e, pick.total), at, e.id);
     db.prepare("INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES('customer','chose option','estimate',?,?,?)").run(e.id, pick.label, at);
