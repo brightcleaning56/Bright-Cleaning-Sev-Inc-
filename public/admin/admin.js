@@ -5368,10 +5368,11 @@
   const mulawPcm = b => { const u = ~b & 0xff, sign = u & 0x80, exp = (u >> 4) & 0x07, man = u & 0x0f; const v = (((man << 3) + 0x84) << exp) - 0x84; return sign ? -v : v; };
   async function toggleHear(sid) {
     if (hearSession) { stopHear(); return; }
-    let r; try { r = await api('/api/admin/calls/live/' + encodeURIComponent(sid) + '/hear', { method: 'POST', json: {} }); } catch (e) { toast(e.message); return; }
+    // Make the sound player now, inside this click: browsers only let audio start from a direct click.
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) { toast('This browser cannot play call audio.'); return; }
     const ctx = new AC(); try { ctx.resume(); } catch { /* */ }
+    let r; try { r = await api('/api/admin/calls/live/' + encodeURIComponent(sid) + '/hear', { method: 'POST', json: {} }); } catch (e) { try { ctx.close(); } catch { /* */ } toast(e.message); return; }
     const cursor = { inbound: 0, outbound: 0 };
     const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + r.path);
     hearSession = { sid, ws, ctx };
@@ -5382,7 +5383,7 @@
       const key = track === 'outbound' ? 'outbound' : 'inbound';
       const t0 = Math.max(ctx.currentTime + 0.05, cursor[key]); src.start(t0); cursor[key] = t0 + buf.duration;
     };
-    ws.onmessage = ev => { let m; try { m = JSON.parse(ev.data); } catch { return; } if (m.p) play(m.t, m.p); };
+    ws.onmessage = ev => { let m; try { m = JSON.parse(ev.data); } catch { return; } if (m.p) { if (ctx.state !== 'running') ctx.resume().catch(() => {}); play(m.t, m.p); } };
     ws.onclose = () => { if (hearSession && hearSession.ws === ws) { stopHear(); toast('Stopped hearing the call.'); } };
     toast('Connecting to the call audio…');
   }
