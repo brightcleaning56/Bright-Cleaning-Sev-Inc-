@@ -611,13 +611,29 @@ module.exports = function mountCalls(app, ctx) {
     if (!monitorAllowed(req)) return res.status(403).json({ error: 'Only the owner or a manager can end a call.' });
     const sid = clean(req.params.sid, 64), m = db.prepare('SELECT staff_call_sid FROM call_monitor WHERE provider_sid=?').get(sid);
     // Both legs are ended even if the customer's call has already finished on its own, so the browser phone never stays open.
-    let custErr = null;
-    try { await twPost(`Calls/${sid}.json`, { Status: 'completed' }); } catch (e) { custErr = e; }
-    if (m && m.staff_call_sid) await twPost(`Calls/${m.staff_call_sid}.json`, { Status: 'completed' }).catch(() => {});
+    const [custRes] = await Promise.allSettled([
+      twPost(`Calls/${sid}.json`, { Status: 'completed' }),
+      m && m.staff_call_sid ? twPost(`Calls/${m.staff_call_sid}.json`, { Status: 'completed' }).catch(() => {}) : Promise.resolve(null)
+    ]);
+    const custErr = custRes.status === 'rejected' ? custRes.reason : null;
     db.prepare("UPDATE call_monitor SET state='ended', by_user=?, updated_at=? WHERE provider_sid=?").run((req.user && req.user.email) || '', now(), sid);
     logAction(req, 'ended a live call', 'call', 0, sid);
     if (custErr) return res.status(502).json({ error: 'The browser phone was disconnected, but the customer\'s call could not be ended: ' + custErr.message });
     res.json({ ok: true, state: 'ended' });
+  });
+  // The browser phone hung up. Its leg is the monitored call's staff leg, so end the customer's call as well: everything hangs up together.
+  app.post('/api/admin/calls/phone/hangup', auth, async (req, res) => {
+    const staffSid = clean((req.body || {}).staff_call_sid, 64);
+    const m = staffSid ? db.prepare("SELECT provider_sid, staff_call_sid FROM call_monitor WHERE staff_call_sid=? AND state<>'ended'").get(staffSid) : null;
+    // A plain browser call has no customer leg to end: the phone already dropped it.
+    if (!m || !monitorAllowed(req)) return res.json({ ok: true, customer_ended: false });
+    const [custRes] = await Promise.allSettled([
+      twPost(`Calls/${m.provider_sid}.json`, { Status: 'completed' }),
+      twPost(`Calls/${m.staff_call_sid}.json`, { Status: 'completed' }).catch(() => {})
+    ]);
+    db.prepare("UPDATE call_monitor SET state='ended', by_user=?, updated_at=? WHERE provider_sid=?").run((req.user && req.user.email) || '', now(), m.provider_sid);
+    if (custRes.status === 'rejected') return res.status(502).json({ error: 'The phone was hung up, but the customer\'s call could not be ended: ' + custRes.reason.message });
+    res.json({ ok: true, customer_ended: true });
   });
   // Twilio-facing (signed): what each leg of a monitored call runs.
   app.post('/api/webhooks/twilio/monitor/customer', hook((req, res) => {

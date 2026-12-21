@@ -5525,6 +5525,21 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     return 'a call with no lesson is Skipped or Failed, with the reason';
   });
 
+  await check('Calls', 'Hang up on the browser phone ends the monitored call: the monitor is marked ended; an unknown phone leg changes nothing', async () => {
+    const pdb = new Database(path.join(dataDir, 'brightclean.db'));
+    const cust = 'CAhangtest' + Math.random().toString(36).slice(2, 8), staff = 'CAstaffleg' + Math.random().toString(36).slice(2, 8);
+    pdb.prepare("INSERT INTO call_monitor(provider_sid, room, staff_call_sid, state, by_user, updated_at) VALUES(?,?,?,'live','owner@test',?)").run(cust, 'bc-hang', staff, new Date().toISOString());
+    pdb.close();
+    const hit = await req('POST', '/api/admin/calls/phone/hangup', { token: T, json: { staff_call_sid: staff } });
+    const none = await req('POST', '/api/admin/calls/phone/hangup', { token: T, json: { staff_call_sid: 'CAnothere' } });
+    const pdb2 = new Database(path.join(dataDir, 'brightclean.db'));
+    const state = (pdb2.prepare('SELECT state FROM call_monitor WHERE provider_sid=?').get(cust) || {}).state;
+    pdb2.close();
+    const chk = { monitorEnded: state === 'ended', responded: hit.status === 200 || hit.status === 502, unknownLegOk: none.status === 200 && none.data.customer_ended === false };
+    assert(Object.values(chk).every(Boolean), JSON.stringify({ chk, hit: hit.status, none: none.status }));
+    return 'hang up marks the monitored call ended; an unknown leg does nothing';
+  });
+
   await check('Work queue', 'Outbound calls we placed create no to-do: answered and automatic misses are Completed; a callback a person scheduled still shows', async () => {
     const pdb = new Database(path.join(dataDir, 'brightclean.db'));
     const today = require('../bizdate').today();
