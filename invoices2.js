@@ -173,6 +173,9 @@ module.exports = function mountInvoices(app, ctx) {
     const waived = !!(inv.project_id && (db.prepare('SELECT contract_waiver FROM projects WHERE id=?').get(inv.project_id) || {}).contract_waiver);
     if (k0 && !waived && !['Signed', 'Executed', 'Fully signed'].includes(k0.signature_status)) return res.status(409).json({ error: `Contract "${k0.title || '#' + k0.id}" is not signed yet, so this invoice cannot be sent. Get the signed agreement first.` });
     const to = clean(b.to, 254) || inv.email || (inv.customer_id && (db.prepare('SELECT email FROM customers WHERE id=?').get(inv.customer_id) || {}).email) || '';
+    // Sending to any other address (not the customer's billing email) is for an owner or manager.
+    const billingTo = String(inv.email || (inv.customer_id && (db.prepare('SELECT email FROM customers WHERE id=?').get(inv.customer_id) || {}).email) || '').toLowerCase();
+    if (clean(b.to, 254) && clean(b.to, 254).toLowerCase() !== billingTo && !['owner', 'manager'].includes(req.bcRole)) return res.status(403).json({ error: 'Only an owner or manager can send an invoice to an address other than the customer\'s billing email.' });
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)) return res.status(400).json({ error: 'Add the customer’s billing email before sending.' });
     // Every extra address on the invoice gets a copy of the same email.
     const extraTo = [...new Set(recipientsOf(inv).filter(x => EMAIL_RE.test(x) && x.toLowerCase() !== to.toLowerCase()))];

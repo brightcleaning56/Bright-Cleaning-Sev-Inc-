@@ -370,10 +370,13 @@ function recordPayRun(db, { gross, net, withholding, date, memo, by, sourceRef }
   if (Math.abs(g - n - w) >= 0.005) throw new Error(`Gross ${g.toFixed(2)} must equal net pay ${n.toFixed(2)} plus withholdings ${w.toFixed(2)}.`);
   if (!isDate(date)) throw new Error('A pay run needs a real pay date (YYYY-MM-DD).');
   if (!String(memo || '').trim()) throw new Error('Describe the pay run (for example the pay period).');
+  // A pay run has a key from its pay date, amounts and period, so the same run cannot be posted twice (a double click or a retry).
+  const key = sourceRef || 'payroll-run:' + require('crypto').createHash('sha256').update([date, g, n, w, String(memo).trim()].join('|')).digest('hex').slice(0, 24);
+  if (db.prepare("SELECT e.id FROM ledger_entries e WHERE e.source='payroll-payment' AND e.source_ref=? AND e.reverses_id IS NULL AND NOT EXISTS (SELECT 1 FROM ledger_entries r WHERE r.reverses_id=e.id)").get(key)) throw new Error('This pay run is already recorded (same pay date, amounts and period).');
   const lines = [{ account: '2300', debit: g }];
   if (n > 0) lines.push({ account: '1000', credit: n });
   if (w > 0) lines.push({ account: '2400', credit: w });
-  return L.postEntry(db, { date, memo: 'Pay run: ' + String(memo).trim().slice(0, 200), source: 'payroll-payment', sourceRef: sourceRef || ('payroll-run:' + Date.now() + ':' + Math.random().toString(36).slice(2, 8)), by: by || 'payroll', lines });
+  return L.postEntry(db, { date, memo: 'Pay run: ' + String(memo).trim().slice(0, 200), source: 'payroll-payment', sourceRef: key, by: by || 'payroll', lines });
 }
 
 // Recorded costs that changed or disappeared after they posted. Shown for review, never silently re-posted.
@@ -446,6 +449,8 @@ function createCrewReceipt(db, { employee, project_id, vendor, amount, descripti
   const pid = project_id ? Number(project_id) : null;
   return db.transaction(() => {
     require('./aging').ensureVendor(db, v); // the vendor goes on the vendor list, as for a bill entered in the office
+    // The same receipt sent twice (a retry or a double tap) is one bill: same vendor, amount, date, job and crew member.
+    if (db.prepare("SELECT id FROM expense_bills WHERE source='crew' AND status<>'Void' AND lower(vendor)=lower(?) AND amount=? AND bill_date=? AND COALESCE(project_id,-1)=COALESCE(?,-1) AND created_by=?").get(v, amt, date, pid, 'crew: ' + name)) throw new Error('This receipt is already in the list: same vendor, amount, date and job from this crew member.');
     const id = db.prepare('INSERT INTO expense_bills(vendor,description,category,amount,bill_date,project_id,status,created_by,created_at,receipt_ref,receipt_file,source) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
       .run(v, String(description || '').trim().slice(0, 300) || null, cat, amt, date, pid, 'Open', 'crew: ' + name, new Date().toISOString(),
         String(file.originalname || file.filename).slice(0, 300), file.filename, 'crew').lastInsertRowid;
