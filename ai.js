@@ -6,6 +6,7 @@ const fs = require('fs');
 
 module.exports = function mountAI(app, ctx) {
   const { db, auth, logAction, clean, path, uploadDir, getMailer, isEmail, upload } = ctx;
+  const learning = require('./call-learning'), ownerOrManager = req => ['owner', 'manager'].includes(ctx.roleOf ? ctx.roleOf(req.user && req.user.email) : '');
   const key = () => process.env.ANTHROPIC_API_KEY || '';
   const model = () => process.env.ANTHROPIC_MODEL || 'claude-sonnet-5-5';
   const apiUrl = () => (process.env.ANTHROPIC_API_URL || 'https://api.anthropic.com').replace(/\/$/, '') + '/v1/messages';
@@ -380,6 +381,25 @@ Only use facts stated in the call. Leave anything not mentioned empty or null.` 
       logAction(req, 'ran AI call analysis', 'call', c.id, `${ai.intent}, ${ai.sentiment}${ai.lead_score != null ? ', score ' + ai.lead_score : ''}`);
       res.json({ ai });
     } catch (e) { if (e.code !== 'AI_OFF') logRun('ai_call_analysis', c.id, 'failed', e.message); fail(res, e); }
+  });
+  // Call learning: the AI proposes one rule from each finished AI call. Nothing is used until an owner or manager approves it.
+  app.locals.callAI = call; // shared with calls2.js, which learns from each finished AI call
+  app.get('/api/admin/call-learning', auth, (req, res) => {
+    if (!ownerOrManager(req)) return res.status(403).json({ error: 'Only an owner or manager can review AI call lessons.' });
+    res.json({ lessons: learning.list(db, String(req.query.status || '') || null) });
+  });
+  app.post('/api/admin/call-learning/:id/:action(approve|reject)', auth, (req, res) => {
+    if (!ownerOrManager(req)) return res.status(403).json({ error: 'Only an owner or manager can review AI call lessons.' });
+    const status = req.params.action === 'approve' ? 'approved' : 'rejected';
+    const r = learning.decide(db, req.params.id, status, req.user && req.user.email);
+    if (!r.ok) return res.status(r.code).json({ error: r.error });
+    logAction(req, status + ' an AI call lesson', 'call learning', Number(req.params.id), status);
+    res.json({ ok: true, status });
+  });
+  app.post('/api/admin/calls/:id/learn', auth, async (req, res) => {
+    if (!ownerOrManager(req)) return res.status(403).json({ error: 'Only an owner or manager can run call learning.' });
+    try { const r = await learning.proposeLesson(db, call, Number(req.params.id)); if (!r.ok) return res.status(400).json({ error: r.reason }); res.status(201).json({ ok: true }); }
+    catch (e) { fail(res, e); }
   });
   app.post('/api/admin/ai/calls/extract', auth, async (req, res) => {
     try { res.json({ fields: await extractCall(String((req.body || {}).notes || '')) }); } catch (e) { fail(res, e); }

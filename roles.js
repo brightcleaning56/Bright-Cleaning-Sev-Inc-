@@ -20,6 +20,8 @@ const VIEWS = {
 const HOME = { inspector: 'quality', sales: 'leads' };
 // Supervisor: everything a staff member may do EXCEPT money, sales and system administration.
 const SUPERVISOR_DENY = [
+  // AI call lessons: owner and manager only.
+  /^\/api\/admin\/call-learning(\/|$)/, [/^POST$/, /^\/api\/admin\/calls\/\d+\/learn$/],
   /^\/api\/admin\/(invoices|next-invoice-number|financial-summary|estimates|bids|leads|approvals|approval-rules|templates|contracts|contracts2|takeoffs|emails|inbox|email-undeliverable|reports|ai|ai-receptionist|automation|backups|users|system-health|audit-log|m365)(\/|$)/,
   /^\/api\/admin\/settings(\/|$)/, // company settings and the reminder log (customer contact details); own password and name stay available
   // The pricebook (scopes): supervisors can read it for field work, but cannot change prices or add or remove items.
@@ -30,6 +32,8 @@ const SUPERVISOR_DENY = [
 ];
 // Sales: sales work (leads, estimates, proposals, contracts, calls, email). Refused: money, finance, settings and people admin.
 const SALES_DENY = [
+  // AI call lessons: owner and manager only.
+  /^\/api\/admin\/call-learning(\/|$)/, [/^POST$/, /^\/api\/admin\/calls\/\d+\/learn$/],
   // The company profile (name, phone, email, hours) appears on customer emails: owner and manager only.
   [/^(PUT|PATCH|POST|DELETE)$/, /^\/api\/admin\/business-profile(\/|$)/],
   // The pricebook: sales cannot change prices or items (proposals are priced from it).
@@ -41,6 +45,8 @@ const SALES_DENY = [
 ];
 // Office staff: settings, people, backups, approval rules and automation stay with managers. Their own password and name stay available.
 const STAFF_DENY = [
+  // AI call lessons: owner and manager only.
+  /^\/api\/admin\/call-learning(\/|$)/, [/^POST$/, /^\/api\/admin\/calls\/\d+\/learn$/],
   // The pricebook: pricing stays with managers, so office staff can read it but not change it.
   [/^(POST|PATCH|DELETE)$/, /^\/api\/admin\/scopes(\/|$)/],
   // Invoice tax and credit notes change what a customer owes: owner or manager only (refunds already are).

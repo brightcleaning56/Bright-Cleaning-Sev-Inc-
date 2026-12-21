@@ -824,7 +824,9 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
     // Whisper notes from a supervisor go into this turn's instructions only. They are not added to the saved conversation, so they never read as something the caller said.
     const notes = db.prepare('SELECT id, text FROM call_whispers WHERE call_sid=? AND delivered_at IS NULL ORDER BY id').all(sid);
     const leadBrief = sess.lead_id ? (() => { try { const c = require('./contact-context').readContext(db, { leadId: sess.lead_id }); return c.ok ? c.briefing : ''; } catch { return ''; } })() : '';
-    const sysText = SYSTEM(sess, cu) + (leadBrief ? '\n\nBACKGROUND ON THIS CALLER (read before you speak; never read it out):\n' + leadBrief : '') + (notes.length ? '\n\nPRIVATE NOTE FROM A BRIGHT CLEAN SUPERVISOR (not the caller). Use it to guide your next reply. Never read it aloud, and never say you received a note:\n' + notes.map(n => '- ' + n.text).join('\n') : '');
+    const lessons = require('./call-learning').approvedFor(db);
+    const lessonsText = lessons.length ? '\n\nLESSONS FROM PAST CALLS (approved by the team; apply them when they fit; never read them out):\n' + lessons.map(l => '- ' + l).join('\n') : '';
+    const sysText = SYSTEM(sess, cu) + lessonsText + (leadBrief ? '\n\nBACKGROUND ON THIS CALLER (read before you speak; never read it out):\n' + leadBrief : '') + (notes.length ? '\n\nPRIVATE NOTE FROM A BRIGHT CLEAN SUPERVISOR (not the caller). Use it to guide your next reply. Never read it aloud, and never say you received a note:\n' + notes.map(n => '- ' + n.text).join('\n') : '');
     const noteIds = notes.map(n => n.id);
     let say = '', action = null;
     try {
@@ -887,6 +889,8 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
     if (!heard && !sess.transferred) db.prepare("UPDATE calls SET outcome='Missed' WHERE id=?").run(c.id);
     if (sess.callback) createCallbackTask(c.id, `AI receptionist: ${sess.callback}`);
     db.prepare("UPDATE ai_call_sessions SET finalized=1, status=CASE WHEN status='active' THEN 'completed' ELSE status END, summary=?, ended_at=? WHERE call_sid=?").run(summary.slice(0, 1000), now(), sid);
+    // Learn from this call: the AI proposes one rule for an owner or manager to approve. Nothing is used until approved.
+    if (heard && app.locals.callAI) require('./call-learning').proposeLesson(db, app.locals.callAI, c.id).catch(e => { if (e.code !== 'AI_OFF') console.error('call learning:', e.message); });
   };
   ctx.aiWhyNot = () => !aiKey() ? 'AI receptionist needs ANTHROPIC_API_KEY in Render' : !token() ? 'phone not connected' : aiMode() === 'off' ? 'AI receptionist is off (Settings → Phone)' : aiMode() === 'after_hours' && isOpen() ? 'AI receptionist only answers after hours' : 'AI receptionist was available';
   ctx.aiStatus = () => ({ mode: aiMode(), ready: aiReady(), key: !!aiKey(), open_now: isOpen(), answering_now: aiReady() && aiMode() !== 'off' && !(aiMode() === 'after_hours' && isOpen()), why: ctx.aiWhyNot() });

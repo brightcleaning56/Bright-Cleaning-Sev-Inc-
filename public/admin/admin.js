@@ -5325,12 +5325,29 @@
     $('#ccTabHist').onclick = () => { setTab('ccTabHist'); callState.queue = 'All'; $('#callFollow').checked = false; $('#callVm').checked = false; renderCalls(); };
     $('#navCalls').hidden = !r.follow_ups_due; $('#navCalls').textContent = r.follow_ups_due;
     renderCalls();
+    loadCallLessons();
     refreshLiveCalls();
     if (!callsPanelTimer) callsPanelTimer = setInterval(() => { const v = document.getElementById('v-calls'); if (v && v.offsetParent !== null) refreshLiveCalls(); }, 4000);
     api('/api/admin/calls-intel').then(x => { const el = $('#callsIntel'); if (!el) return;
       el.innerHTML = `<div class="st"><span>Phone capture</span><b style="font-size:15px;color:${x.connected ? '#17904c' : '#a06a00'}">${x.connected ? 'Connected (Twilio)' : 'Not connected'}</b><small>${x.connected ? (x.forwarding ? 'calls ring your phone, log automatically' : 'calls go to voicemail, log automatically') : 'calls are logged by hand'}</small>${x.connected ? '' : `<small style="word-break:break-all">Twilio voice URL: ${esc(x.voice_url || '')}</small>`}</div>
         ${x.receptionist ? `<div class="st" style="cursor:pointer" data-go-settings title="Change in Settings → Phone"><span>AI receptionist</span><b style="font-size:15px;color:${x.receptionist.answering_now ? '#17904c' : '#a06a00'}">${x.receptionist.mode === 'off' ? 'Off' : !x.receptionist.key ? 'Needs AI key' : x.receptionist.answering_now ? 'On' : 'Waiting (business hours)'}</b><small>${esc({ off: 'people and voicemail only', no_answer: 'answers when no one picks up', after_hours: 'answers after hours', always: 'answers every call first' }[x.receptionist.mode] || '')}</small></div>` : ''}        <div class="st"><span>Last 30 days</span><b>${x.total_30}</b><small>${x.missed_30} missed</small></div>${x.by_intent.slice(0, 3).map(i => `<div class="st"><span>${esc(i.k)}</span><b>${i.n}</b><small>calls (AI)</small></div>`).join('')}
         <div class="st"><span>Hot leads (score 70+)</span><b>${x.hot_leads.length}</b><small>${x.hot_leads.slice(0, 2).map(h => esc(h.company || h.contact_name || '')).join(', ')}</small></div>`; el.querySelectorAll('[data-go-settings]').forEach(b => b.onclick = () => { location.hash = '#settings'; }); }).catch(() => {});
+  }
+  // AI call lessons waiting for approval. Owner and manager only; the AI uses a lesson only after it is approved.
+  function loadCallLessons() {
+    const el = $('#callLessons'); if (!el) return;
+    if (!['owner', 'manager'].includes(state.me && state.me.role)) { el.hidden = true; return; }
+    api('/api/admin/call-learning?status=pending').then(x => {
+      const rows = (x && x.lessons) || [];
+      el.hidden = !rows.length;
+      el.innerHTML = '<h2>AI call lessons waiting for approval (' + rows.length + ')</h2><p class="muted">After each AI call the AI proposes one rule. Nothing is used on later calls until you approve it.</p>' + rows.map(l => '<div class="st" style="display:block;margin:8px 0"><div>' + esc(l.lesson) + '</div><small>' + esc(l.what_went_wrong ? 'Went wrong: ' + l.what_went_wrong : (l.what_went_well || '')) + '</small><div style="margin-top:6px"><button class="btn" data-lesson-ok="' + l.id + '">Approve</button> <button class="btn ghost" data-lesson-no="' + l.id + '">Reject</button></div></div>').join('');
+      el.querySelectorAll('[data-lesson-ok]').forEach(b => b.onclick = () => decideLesson(b.dataset.lessonOk, 'approve'));
+      el.querySelectorAll('[data-lesson-no]').forEach(b => b.onclick = () => decideLesson(b.dataset.lessonNo, 'reject'));
+    }).catch(() => { el.hidden = true; });
+  }
+  async function decideLesson(id, action) {
+    try { await api('/api/admin/call-learning/' + id + '/' + action, { method: 'POST', json: {} }); toast(action === 'approve' ? 'Lesson approved' : 'Lesson rejected'); loadCallLessons(); }
+    catch (e) { toast(e.message); }
   }
   // Live calls the system is placing: see them, listen in, take over, hand back to the AI, or end. Owner and manager only.
   let callsPanelTimer = null, callsPanelBusy = false;
