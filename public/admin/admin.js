@@ -5356,6 +5356,36 @@
     try { await api('/api/admin/call-learning/' + id + '/' + action, { method: 'POST', json: {} }); toast(action === 'approve' ? 'Lesson approved' : 'Lesson rejected'); loadCallLessons(); }
     catch (e) { toast(e.message); }
   }
+  // Hear the AI on a live AI call. The call audio is streamed read-only to this browser (the caller is not moved). Owner and manager only.
+  let hearSession = null;
+  const mulawPcm = b => { const u = ~b & 0xff, sign = u & 0x80, exp = (u >> 4) & 0x07, man = u & 0x0f; const v = (((man << 3) + 0x84) << exp) - 0x84; return sign ? -v : v; };
+  async function toggleHear(sid) {
+    if (hearSession) { stopHear(); return; }
+    let r; try { r = await api('/api/admin/calls/live/' + encodeURIComponent(sid) + '/hear', { method: 'POST', json: {} }); } catch (e) { toast(e.message); return; }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) { toast('This browser cannot play call audio.'); return; }
+    const ctx = new AC(); try { ctx.resume(); } catch { /* */ }
+    const cursor = { inbound: 0, outbound: 0 };
+    const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + r.path);
+    hearSession = { sid, ws, ctx };
+    const play = (track, b64) => {
+      const bin = atob(b64), buf = ctx.createBuffer(1, bin.length, 8000), d = buf.getChannelData(0);
+      for (let i = 0; i < bin.length; i++) d[i] = mulawPcm(bin.charCodeAt(i)) / 32768;
+      const src = ctx.createBufferSource(); src.buffer = buf; src.connect(ctx.destination);
+      const key = track === 'outbound' ? 'outbound' : 'inbound';
+      const t0 = Math.max(ctx.currentTime + 0.05, cursor[key]); src.start(t0); cursor[key] = t0 + buf.duration;
+    };
+    ws.onmessage = ev => { let m; try { m = JSON.parse(ev.data); } catch { return; } if (m.p) play(m.t, m.p); };
+    ws.onclose = () => { if (hearSession && hearSession.ws === ws) { stopHear(); toast('Stopped hearing the call.'); } };
+    toast('Connecting to the call audio…');
+  }
+  function stopHear() {
+    const h = hearSession; if (!h) return; hearSession = null;
+    try { h.ws.close(); } catch { /* */ }
+    try { h.ctx.close(); } catch { /* */ }
+    api('/api/admin/calls/live/' + encodeURIComponent(h.sid) + '/hear/stop', { method: 'POST', json: {} }).catch(() => {});
+  }
+
   // Live calls the system is placing: see them, listen in, take over, hand back to the AI, or end. Owner and manager only.
   let callsPanelTimer = null, callsPanelBusy = false;
   const LIVE_ACTIONS = { listen: 'Listen', 'take-over': 'Take over', accept: 'Accept takeover', 'hand-back': 'Hand back to AI', end: 'End call' };
@@ -5364,6 +5394,7 @@
     let el = document.getElementById('liveCalls');
     if (!el) { el = document.createElement('div'); el.id = 'liveCalls'; el.className = 'card'; el.style.margin = '6px 0 10px'; el.hidden = true; host.parentNode.insertBefore(el, host); el.onclick = async e => { const pick = e.target.closest('[data-pick]'); if (pick) { liveSelected = pick.dataset.pick; liveDraft = ''; liveWhisperOpen = false; renderLive(); return; } const tab = e.target.closest('[data-ltab]'); if (tab) { liveTab = tab.dataset.ltab; renderLive(); return; } const f = e.target.closest('[data-lfilter]'); if (f) { liveFilter = f.dataset.lfilter; renderLive(); return; } if (e.target.closest('[data-lsearch]')) { liveSearchOpen = !liveSearchOpen; if (!liveSearchOpen) liveSearch = ''; renderLive(); return; } if (e.target.closest('[data-whisper-open]')) { liveWhisperOpen = !liveWhisperOpen; renderLive(); return; }
     const ws = e.target.closest('[data-whisper-send]'); if (ws) { const text = liveDraft.trim(); if (!text) { toast('Type a note for the AI first.'); return; } ws.disabled = true; try { await api('/api/admin/calls/live/' + encodeURIComponent(ws.dataset.sid) + '/whisper', { method: 'POST', json: { text } }); liveDraft = ''; toast('Note sent. The AI will use it on its next reply.'); } catch (err) { toast(err.message || 'Could not send the note'); } renderLive(); return; }
+    const hb = e.target.closest('[data-hear]'); if (hb) { toggleHear(hb.dataset.hear); return; }
     const btn = e.target.closest('[data-live]'); if (!btn) return; const act = btn.dataset.live; if (act === 'end' && !confirm('End this call for both the customer and your phone?')) return; btn.disabled = true; try { await api('/api/admin/calls/live/' + encodeURIComponent(btn.dataset.sid) + '/' + act, { method: 'POST', json: {} }); toast(LIVE_ACTIONS[act] + ': done'); } catch (err) { toast(err.message || 'Could not do that'); } refreshLiveCalls(); }; }
     if (callsPanelBusy) return;
     callsPanelBusy = true;
@@ -5590,7 +5621,7 @@
             <button type="button" class="lc-ctrl takeover" data-live="take-over" data-sid="${esc(sel.provider_sid)}" ${listening ? '' : 'disabled title="Listen first, then take over"'}>${liveIco('user', 22)}<b>Take Over</b><small>Transfer to Human</small></button>
           </div>
           ${liveWhisperOpen && whisperOk ? `<div class="lc-whisper"><div class="lc-wlabel">Private note for the AI. The caller cannot hear this. The AI reads it on its next reply.</div><textarea id="lcWhisper" rows="2" maxlength="500" placeholder="For example: ask how many properties they manage before quoting">${esc(liveDraft)}</textarea><div style="margin-top:6px"><button type="button" class="btn small" data-whisper-send data-sid="${esc(sel.provider_sid)}">Send to AI</button></div></div>` : ''}
-          <div class="lc-acts">${onLine ? `<button type="button" class="btn small" data-live="hand-back" data-sid="${esc(sel.provider_sid)}">Hand back to AI</button>` : ''}<button type="button" class="btn small ghost" data-live="end" data-sid="${esc(sel.provider_sid)}">End call</button></div>
+          <div class="lc-acts">${audio.side === 'AI handling' ? `<button type="button" class="btn small" data-hear="${esc(sel.provider_sid)}">${hearSession && hearSession.sid === sel.provider_sid ? 'Stop hearing' : 'Hear the AI'}</button>` : ''}${onLine ? `<button type="button" class="btn small" data-live="hand-back" data-sid="${esc(sel.provider_sid)}">Hand back to AI</button>` : ''}<button type="button" class="btn small ghost" data-live="end" data-sid="${esc(sel.provider_sid)}">End call</button></div>
           <div class="lc-tabs">${tabs}</div>${body}</div>`;
       side = `<h4 style="margin:0 0 4px">AI-to-Human Handoff Context</h4>
           <div class="lc-fact">${liveIco('user', 18)}<div><small>Caller</small>${esc(liveName(sel))}</div></div>

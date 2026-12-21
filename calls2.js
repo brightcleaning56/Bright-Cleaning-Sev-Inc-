@@ -511,6 +511,37 @@ module.exports = function mountCalls(app, ctx) {
       res.status(502).json({ error: 'Could not start listening: ' + e.message });
     }
   });
+  // Hear the AI on a call it is handling now. Twilio streams the call's audio to us, read-only: the caller is not moved and
+  // the AI keeps talking. The owner's browser gets the audio over its own websocket (see call-audio.js).
+  app.locals.stopCallStream = (sid, restSid) => twPost(`Calls/${sid}/Streams/${restSid}.json`, { Status: 'stopped' });
+  app.post('/api/admin/calls/live/:sid/hear', auth, async (req, res) => {
+    if (!monitorAllowed(req)) return res.status(403).json({ error: 'Only the owner or a manager can listen in.' });
+    const sid = clean(req.params.sid, 64), me = (req.user && req.user.email) || '';
+    const c = db.prepare('SELECT id FROM calls WHERE provider_sid=?').get(sid);
+    if (!c) return res.status(404).json({ error: 'Call not found.' });
+    let a = null;
+    try { a = db.prepare('SELECT transferred, finalized FROM ai_call_sessions WHERE call_sid=?').get(sid) || null; } catch { /* no AI session table */ }
+    if (!a || a.transferred || a.finalized) return res.status(409).json({ error: 'You can hear the AI only while it is handling this call. Once a person has taken over, use Listen.' });
+    if (!token() || !acctSid()) return res.status(503).json({ error: 'Phone calling is not set up (needs the Twilio token and account SID).' });
+    const audio = require('./call-audio');
+    const s = audio.open(sid, me);
+    if (!s) return res.status(409).json({ error: 'Someone is already hearing this call.' });
+    try {
+      const wsBase = base().replace(/^https:/, 'wss:').replace(/^http:/, 'ws:');
+      const r = await twPost(`Calls/${sid}/Streams.json`, { Name: 'hear-' + sid.slice(-10), Url: `${wsBase}/api/webhooks/twilio/call-audio?token=${s.streamToken}`, Track: 'both_tracks' });
+      audio.setRestSid(sid, r.sid || null);
+      logAction(req, 'listened to the AI on a live call', 'call', c.id, sid);
+      res.json({ ok: true, path: '/api/admin/call-audio?ticket=' + s.ticket });
+    } catch (e) {
+      audio.close(sid);
+      res.status(502).json({ error: 'Could not start hearing the call: ' + e.message });
+    }
+  });
+  app.post('/api/admin/calls/live/:sid/hear/stop', auth, (req, res) => {
+    if (!monitorAllowed(req)) return res.status(403).json({ error: 'Only the owner or a manager can listen in.' });
+    require('./call-audio').close(clean(req.params.sid, 64));
+    res.json({ ok: true });
+  });
   // Accept a caller who is on hold: call the browser phone into the caller's room (unmuted), then move the caller there.
   // The caller's call is not dropped: only its Twilio instructions change. The first supervisor to accept wins.
   app.post('/api/admin/calls/live/:sid/accept', auth, async (req, res) => {
