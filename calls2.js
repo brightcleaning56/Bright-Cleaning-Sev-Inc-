@@ -532,12 +532,17 @@ module.exports = function mountCalls(app, ctx) {
       const wsBase = base().replace(/^https:/, 'wss:').replace(/^http:/, 'ws:');
       const r = await twPost(`Calls/${sid}/Streams.json`, { Name: 'hear-' + sid.slice(-10), Url: `${wsBase}/api/webhooks/twilio/call-audio?token=${s.streamToken}`, Track: 'both_tracks' });
       audio.setRestSid(sid, r.sid || null);
+      console.log('call-audio: Twilio stream requested for the call, stream ' + (r.sid || 'no id') + ', status ' + (r.status || 'unknown'));
       logAction(req, 'listened to the AI on a live call', 'call', c.id, sid);
       res.json({ ok: true, path: '/api/admin/call-audio?ticket=' + s.ticket });
     } catch (e) {
       audio.close(sid);
       res.status(502).json({ error: 'Could not start hearing the call: ' + e.message });
     }
+  });
+  app.get('/api/admin/calls/live/:sid/hear/status', auth, (req, res) => {
+    if (!monitorAllowed(req)) return res.status(403).json({ error: 'Only the owner or a manager can listen in.' });
+    res.json(require('./call-audio').status(clean(req.params.sid, 64)));
   });
   app.post('/api/admin/calls/live/:sid/hear/stop', auth, (req, res) => {
     if (!monitorAllowed(req)) return res.status(403).json({ error: 'Only the owner or a manager can listen in.' });

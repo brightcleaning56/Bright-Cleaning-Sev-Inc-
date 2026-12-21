@@ -26,7 +26,7 @@ function mulawToPcm16(b) {
 function open(sid, email, now = Date.now()) {
   const cur = sessions.get(sid);
   if (cur && cur.expires > now) return null;
-  const s = { sid, email, streamToken: token(), ticket: token(), restSid: null, twilio: null, browser: null,
+  const s = { sid, email, streamToken: token(), ticket: token(), restSid: null, twilio: null, browser: null, frames: 0, streamSid: null,
     twilioUsed: false, ticketUsed: false, everHeard: false, expires: now + STREAM_MS, ticketExpires: now + TICKET_MS, closed: false };
   sessions.set(sid, s);
   return { streamToken: s.streamToken, ticket: s.ticket };
@@ -46,6 +46,13 @@ function close(sid) {
   if (s.restSid) Promise.resolve().then(() => stopStream(sid, s.restSid)).catch(e => console.error('call audio: could not stop the stream:', e.message));
 }
 
+// What the listen is doing right now (no tokens), for the Calls page and for diagnosis.
+function status(sid, now = Date.now()) {
+  const s = sessions.get(sid);
+  if (!s || s.closed) return { active: false };
+  return { active: true, twilioConnected: !!(s.twilio && s.twilio.readyState === 1), browserConnected: !!(s.browser && s.browser.readyState === 1), frames: s.frames, streamSid: s.streamSid, restSid: s.restSid, heard: s.everHeard, secondsLeft: Math.max(0, Math.round((s.expires - now) / 1000)) };
+}
+
 function findByStream(t, now) {
   for (const s of sessions.values()) if (s.streamToken === t && !s.twilioUsed && !s.closed && s.expires > now) return s;
   return null;
@@ -59,8 +66,10 @@ function twilioSide(s, ws) {
   s.twilio = ws;
   ws.on('message', raw => {
     let m; try { m = JSON.parse(String(raw)); } catch { return; }
+    if (m.event === 'start') { s.streamSid = m.start && m.start.streamSid; console.log('call-audio: stream started ' + (s.streamSid || '')); }
     if (m.event === 'media' && m.media && s.browser && s.browser.readyState === 1) {
-      s.everHeard = true;
+      s.everHeard = true; s.frames++;
+      if (s.frames === 1 || s.frames % 500 === 0) console.log('call-audio: frames sent to the browser: ' + s.frames);
       s.browser.send(JSON.stringify({ t: m.media.track, p: m.media.payload }));
     } else if (m.event === 'stop') close(s.sid);
   });
@@ -89,11 +98,13 @@ function attach(httpServer, opts = {}) {
     const now = Date.now();
     if (u.pathname === '/api/webhooks/twilio/call-audio') {
       const s = findByStream(u.searchParams.get('token') || '', now);
+      console.log('call-audio: Twilio connected to the stream URL, ' + (s ? 'accepted' : 'REFUSED (no matching listen)'));
       if (!s) return reject(socket);
       s.twilioUsed = true;
       wss.handleUpgrade(req, socket, head, ws => twilioSide(s, ws));
     } else if (u.pathname === '/api/admin/call-audio') {
       const s = findByTicket(u.searchParams.get('ticket') || '', now);
+      console.log('call-audio: browser connected, ' + (s ? 'accepted' : 'REFUSED (ticket not valid)'));
       if (!s) return reject(socket);
       s.ticketUsed = true;
       wss.handleUpgrade(req, socket, head, ws => browserSide(s, ws));
@@ -109,4 +120,4 @@ function attach(httpServer, opts = {}) {
   if (timer.unref) timer.unref();
 }
 
-module.exports = { open, setRestSid, close, attach, mulawToPcm16, available: () => !!WebSocketServer, _sessions: sessions };
+module.exports = { open, setRestSid, close, attach, status, mulawToPcm16, available: () => !!WebSocketServer, _sessions: sessions };

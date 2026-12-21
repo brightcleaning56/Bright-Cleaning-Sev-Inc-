@@ -23,7 +23,9 @@ const opened = ws => new Promise((resolve, reject) => { ws.once('open', resolve)
   const first = audio.open('CAhear0', 'owner@t.test');
   assert.ok(first && first.streamToken && first.ticket, 'first listener starts');
   assert.strictEqual(audio.open('CAhear0', 'manager@t.test'), null, 'a second listener is refused');
+  assert.strictEqual(audio.status('CAhear0').active, true, 'status reports the listen');
   audio.close('CAhear0');
+  assert.strictEqual(audio.status('CAhear0').active, false, 'status reports the end');
 
   // Relay: Twilio's stream feeds the browser, and both one-time tokens are refused after use.
   const stops = [];
