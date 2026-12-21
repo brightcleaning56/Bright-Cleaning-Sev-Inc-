@@ -477,7 +477,9 @@ module.exports = function mountAdminExt(app, ctx) {
     if (password.length < 14) return res.status(400).json({ error: 'Temporary password must be at least 14 characters.' });
     if (email === adminEmail || db.prepare('SELECT id FROM admin_users WHERE email=?').get(email)) return res.status(409).json({ error: 'That email already has access.' });
     const newRole = String((req.body || {}).role || 'staff'); if (!require('./roles').isRole(newRole) || newRole === 'owner') return res.status(400).json({ error: 'Choose a role: manager, supervisor, inspector, sales or staff (owners are set by changing a role).' });
-    const r = db.prepare('INSERT INTO admin_users(email,name,password_hash,created_at,role) VALUES(?,?,?,?,?)').run(email, name, await bcrypt.hash(password, 12), new Date().toISOString(), newRole);
+    // An account re-added after removal starts with a fresh token version, so a token from the removed account cannot match it.
+    const wasRemoved = db.prepare('SELECT 1 FROM settings WHERE key=?').get('removed_account:' + String(email).toLowerCase());
+    const r = db.prepare('INSERT INTO admin_users(email,name,password_hash,created_at,role,token_ver) VALUES(?,?,?,?,?,?)').run(email, name, await bcrypt.hash(password, 12), new Date().toISOString(), newRole, wasRemoved ? Date.now() : 0);
     logAction(req, 'added user', 'account', r.lastInsertRowid, email);
     res.status(201).json({ id: r.lastInsertRowid });
   });
@@ -488,6 +490,9 @@ module.exports = function mountAdminExt(app, ctx) {
     if (row.email === adminEmail) return res.status(409).json({ error: 'The owner account can’t be removed.' });
     if (req.user && row.email === req.user.email) return res.status(409).json({ error: 'You can’t remove your own access.' });
     db.prepare('DELETE FROM admin_users WHERE id=?').run(row.id);
+    // The sign-in factor goes with the account, so a later account with this email does not inherit it.
+    db.prepare('DELETE FROM mfa_factors WHERE email=?').run(row.email);
+    db.prepare('INSERT OR REPLACE INTO settings(key,value,updated_at) VALUES(?,?,?)').run('removed_account:' + String(row.email).toLowerCase(), '1', new Date().toISOString());
     logAction(req, 'removed user', 'account', row.id, row.email);
     res.json({ ok: true });
   });
