@@ -57,7 +57,10 @@ async function decide({ db, msg, aiCall, readContext }) {
   if (d === 'close' && !(answered || automated || notice)) return { decision: 'owner', reason: 'Not closed: we have not answered this yet. ' + why, answered };
   return { decision: d, reason: why, answered };
   } catch (e) {
-    return { decision: 'owner', reason: 'Held: the AI review failed (' + String(e.message || e).slice(0, 120) + '). The owner decides.', answered };
+    // A bad AI reply is recorded as owner-held. Any other failure (AI paused, no credit, network) is not recorded,
+    // so the email is reviewed again when the AI is back.
+    if (/was not in the expected format/.test(String(e.message || ''))) return { decision: 'owner', reason: 'Held: the AI reply could not be read. The owner decides.', answered };
+    throw e;
   }
 }
 
