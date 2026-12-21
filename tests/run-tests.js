@@ -5535,7 +5535,15 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     const pdb2 = new Database(path.join(dataDir, 'brightclean.db'));
     const state = (pdb2.prepare('SELECT state FROM call_monitor WHERE provider_sid=?').get(cust) || {}).state;
     pdb2.close();
-    const chk = { monitorEnded: state === 'ended', responded: hit.status === 200 || hit.status === 502, unknownLegOk: none.status === 200 && none.data.customer_ended === false };
+    const listenCust = 'CAhanglisten' + Math.random().toString(36).slice(2, 8), listenStaff = 'CAlistenleg' + Math.random().toString(36).slice(2, 8);
+    const pdb3 = new Database(path.join(dataDir, 'brightclean.db'));
+    pdb3.prepare("INSERT INTO call_monitor(provider_sid, room, staff_call_sid, state, by_user, updated_at) VALUES(?,?,?,'listening','owner@test',?)").run(listenCust, 'bc-listen', listenStaff, new Date().toISOString());
+    pdb3.close();
+    const quiet = await req('POST', '/api/admin/calls/phone/hangup', { token: T, json: { staff_call_sid: listenStaff } });
+    const pdb4 = new Database(path.join(dataDir, 'brightclean.db'));
+    const listenState = (pdb4.prepare('SELECT state FROM call_monitor WHERE provider_sid=?').get(listenCust) || {}).state;
+    pdb4.close();
+    const chk = { monitorEnded: state === 'ended', responded: hit.status === 200 || hit.status === 502, unknownLegOk: none.status === 200 && none.data.customer_ended === false, listenLeavesCallerAlone: quiet.status === 200 && quiet.data.customer_ended === false && listenState === 'ended' };
     assert(Object.values(chk).every(Boolean), JSON.stringify({ chk, hit: hit.status, none: none.status }));
     return 'hang up marks the monitored call ended; an unknown leg does nothing';
   });

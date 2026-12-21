@@ -76,6 +76,15 @@ module.exports = function mountCalls(app, ctx) {
   // Call status callback: completed / no-answer / busy / failed / canceled.
   app.post('/api/webhooks/twilio/status', hook((req, res) => {
     const b = req.body || {}, sid = clean(b.CallSid, 64); if (!sid) return res.status(400).send('CallSid required');
+    // The browser phone's own leg of a monitored call is not a customer call: it is never logged as one. If it ended while someone was talking to the caller, the caller's call ends too.
+    const leg = db.prepare("SELECT provider_sid, state FROM call_monitor WHERE staff_call_sid=?").get(sid);
+    if (leg) {
+      if (String(b.CallStatus || '') === 'completed' && leg.state !== 'ended') {
+        db.prepare("UPDATE call_monitor SET state='ended', updated_at=? WHERE provider_sid=? AND state<>'ended'").run(now(), leg.provider_sid);
+        if (endsCaller(leg.state)) twPost(`Calls/${leg.provider_sid}.json`, { Status: 'completed' }).catch(e => console.error('monitor: could not end the caller\'s call:', e.message));
+      }
+      return res.type('text/xml').send('<Response/>');
+    }
     // Live status for the Calls screen; when the customer's call ends, the browser phone's leg in a monitored call ends too.
     try {
       db.prepare('UPDATE calls SET live_status=? WHERE provider_sid=?').run(clean(b.CallStatus, 30), sid);
@@ -373,6 +382,7 @@ module.exports = function mountCalls(app, ctx) {
     return r.json();
   }
   const monitorRoom = sid => 'bc-' + String(sid).replace(/[^A-Za-z0-9]/g, '');
+  const endsCaller = state => state === 'starting' || state === 'live';
   // Ends the browser phone's leg when the customer's call has ended.
   function endMonitorStaff(sid) {
     const m = db.prepare("SELECT staff_call_sid FROM call_monitor WHERE provider_sid=? AND state<>'ended'").get(sid);
@@ -500,7 +510,7 @@ module.exports = function mountCalls(app, ctx) {
     if (!claim.changes) return res.status(409).json({ error: 'Another supervisor is already on this call.' });
     try {
       // Place the browser leg first: if it fails, the customer's call is not touched.
-      const staff = await twPost('Calls.json', { To: 'client:office', From: twNumber(), Url: `${base()}/api/webhooks/twilio/monitor/staff?room=${room}&muted=1`, Method: 'POST' });
+      const staff = await twPost('Calls.json', { To: 'client:office', From: twNumber(), StatusCallback: `${base()}/api/webhooks/twilio/status`, StatusCallbackEvent: 'completed', Url: `${base()}/api/webhooks/twilio/monitor/staff?room=${room}&muted=1`, Method: 'POST' });
       db.prepare("UPDATE call_monitor SET staff_call_sid=?, updated_at=? WHERE provider_sid=? AND state='starting'").run(staff.sid || null, now(), sid);
       try { await twPost(`Calls/${sid}.json`, { Url: `${base()}/api/webhooks/twilio/monitor/customer?room=${room}`, Method: 'POST' }); }
       catch (e) { await twPost(`Calls/${staff.sid}.json`, { Status: 'completed' }).catch(() => {}); throw e; }
@@ -561,7 +571,7 @@ module.exports = function mountCalls(app, ctx) {
     if (!claim.changes) return res.status(409).json({ error: 'This caller is no longer waiting: someone else took it, or the hold timed out.' });
     const room = monitorRoom(sid);
     try {
-      const staff = await twPost('Calls.json', { To: 'client:office', From: twNumber(), Url: `${base()}/api/webhooks/twilio/monitor/staff?room=${room}&muted=0`, Method: 'POST' });
+      const staff = await twPost('Calls.json', { To: 'client:office', From: twNumber(), StatusCallback: `${base()}/api/webhooks/twilio/status`, StatusCallbackEvent: 'completed', Url: `${base()}/api/webhooks/twilio/monitor/staff?room=${room}&muted=0`, Method: 'POST' });
       // Record the browser leg now, so the phone can recognise it when it rings (it is answered without a click).
       db.prepare("INSERT INTO call_monitor(provider_sid, room, staff_call_sid, state, by_user, updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(provider_sid) DO UPDATE SET room=excluded.room, staff_call_sid=excluded.staff_call_sid, state=excluded.state, by_user=excluded.by_user, updated_at=excluded.updated_at").run(sid, room, staff.sid || null, 'starting', me, now());
       try { await twPost(`Calls/${sid}.json`, { Url: `${base()}/api/webhooks/twilio/monitor/customer?room=${room}`, Method: 'POST' }); }
@@ -631,16 +641,16 @@ module.exports = function mountCalls(app, ctx) {
   // The browser phone hung up. Its leg is the monitored call's staff leg, so end the customer's call as well: everything hangs up together.
   app.post('/api/admin/calls/phone/hangup', auth, async (req, res) => {
     const staffSid = clean((req.body || {}).staff_call_sid, 64);
-    const m = staffSid ? db.prepare("SELECT provider_sid, staff_call_sid FROM call_monitor WHERE staff_call_sid=? AND state<>'ended'").get(staffSid) : null;
-    // A plain browser call has no customer leg to end: the phone already dropped it.
+    const m = staffSid ? db.prepare("SELECT provider_sid, staff_call_sid, state FROM call_monitor WHERE staff_call_sid=? AND state<>'ended'").get(staffSid) : null;
+    // A plain browser call has no monitored leg: the phone already dropped it.
     if (!m || !monitorAllowed(req)) return res.json({ ok: true, customer_ended: false });
-    const [custRes] = await Promise.allSettled([
-      twPost(`Calls/${m.provider_sid}.json`, { Status: 'completed' }),
-      twPost(`Calls/${m.staff_call_sid}.json`, { Status: 'completed' }).catch(() => {})
-    ]);
+    const endCaller = endsCaller(m.state);
+    const legs = [twPost(`Calls/${m.staff_call_sid}.json`, { Status: 'completed' }).catch(() => {})];
+    if (endCaller) legs.unshift(twPost(`Calls/${m.provider_sid}.json`, { Status: 'completed' }));
+    const [custRes] = await Promise.allSettled(legs);
     db.prepare("UPDATE call_monitor SET state='ended', by_user=?, updated_at=? WHERE provider_sid=?").run((req.user && req.user.email) || '', now(), m.provider_sid);
-    if (custRes.status === 'rejected') return res.status(502).json({ error: 'The phone was hung up, but the customer\'s call could not be ended: ' + custRes.reason.message });
-    res.json({ ok: true, customer_ended: true });
+    if (endCaller && custRes.status === 'rejected') return res.status(502).json({ error: 'The phone was hung up, but the customer\'s call could not be ended: ' + custRes.reason.message });
+    res.json({ ok: true, customer_ended: endCaller });
   });
   // Twilio-facing (signed): what each leg of a monitored call runs.
   app.post('/api/webhooks/twilio/monitor/customer', hook((req, res) => {
