@@ -5507,6 +5507,22 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     return 'email: new → scheduled (out of Today) → due today → completed; snooze works; duplicates impossible; bad input refused';
   });
 
+  await check('Work queue', 'Outbound calls we placed create no to-do: answered and automatic misses are Completed; a callback a person scheduled still shows', async () => {
+    const pdb = new Database(path.join(dataDir, 'brightclean.db'));
+    const today = require('../bizdate').today();
+    const ins = (outcome, fu, handling) => pdb.prepare("INSERT INTO calls(direction,phone,contact_name,outcome,summary,created_by,created_at,follow_up_date,handling) VALUES('Outbound',?,?,?,?,?,?,?,?)")
+      .run('+15155550177', 'Outbound Rule Test', outcome, '', 'system', new Date().toISOString(), fu, handling).lastInsertRowid;
+    const answered = ins('Answered', null, null);
+    const autoMiss = ins('Missed', today, null);
+    const scheduled = ins('Missed', today, 'Callback');
+    pdb.close();
+    const items = ((await req('GET', '/api/admin/work-queue?dept=calls&bucket=all', { token: T })).data.items) || [];
+    const bucketOf = id => (items.find(i => i.id === id) || {}).bucket;
+    const ok = bucketOf(answered) === 'completed' && bucketOf(autoMiss) === 'completed' && !!bucketOf(scheduled) && bucketOf(scheduled) !== 'completed';
+    assert(ok, JSON.stringify({ answered: bucketOf(answered), autoMiss: bucketOf(autoMiss), scheduled: bucketOf(scheduled) }));
+    return 'outbound answered and automatic misses are Completed; a scheduled callback stays open';
+  });
+
   await check('Work queue', 'Calls: a callback for tomorrow leaves Today and shows in Scheduled; a handled call is Completed; the call is listed once; assignment works', async () => {
     const pdb = new Database(path.join(dataDir, 'brightclean.db'));
     const cid = pdb.prepare("INSERT INTO calls(direction,phone,contact_name,company,outcome,purpose,summary,created_by,created_at) VALUES('Inbound',?,?,?,?,?,?,?,?)")
