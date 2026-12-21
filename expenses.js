@@ -560,9 +560,9 @@ function mount(app, ctx) {
 function burdenAdjust(db, { account, delta, date, ref, memo, by, originalRef }) {
   const pct = burdenPct(db);
   if (!pct || !(Math.abs(Number(delta)) > 0)) return 0;
-  if (!originalRef || !postedEntry(db, burden, originalRef)) return 0;
+  if (!originalRef || !postedEntry(db, 'burden', originalRef)) return 0;
   const amt = r2(Math.abs(Number(delta)) * pct / 100);
-  if (!(amt > 0) || postedEntry(db, burden, ref)) return 0;
+  if (!(amt > 0) || postedEntry(db, 'burden', ref)) return 0;
   const lines = Number(delta) > 0 ? [{ account, debit: amt }, { account: '2400', credit: amt }] : [{ account: '2400', debit: amt }, { account, credit: amt }];
   L.postEntry(db, { date, memo, source: 'burden', sourceRef: ref, by, lines });
   return amt;
