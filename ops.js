@@ -144,6 +144,7 @@ module.exports = function mountOps(app, ctx) {
   });
   app.patch('/api/admin/customers/:id', auth, (req, res) => {
     const b = req.body || {}, id = Number(req.params.id);
+    if ('billing_emails' in b && !['owner', 'manager'].includes(req.bcRole)) return res.status(403).json({ error: 'Only an owner or manager can change billing emails.' });
     const c = db.prepare('SELECT * FROM customers WHERE id=?').get(id);
     if (!c) return res.status(404).json({ error: 'Not found' });
     const fields = ['name', 'company', 'phone', 'address', 'notes', 'billing_emails'].filter(k => k in b);

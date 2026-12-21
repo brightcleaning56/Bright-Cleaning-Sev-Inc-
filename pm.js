@@ -180,6 +180,8 @@ module.exports = function mountPM(app, ctx) {
   app.patch('/api/admin/pm/projects/:id', auth, (req, res) => {
     const p = get(req.params.id); if (!p) return res.status(404).json({ error: 'Project not found.' });
     const b = req.body || {}, set = {};
+    if ('contract_id' in b && roleOf(req) !== 'owner') return res.status(403).json({ error: 'Only the owner can change which contract a project uses.' });
+    if ('budget' in b && !['owner', 'manager'].includes(roleOf(req))) return res.status(403).json({ error: 'Only an owner or manager can change a project budget.' });
     // Link the project to an existing customer record (a link only; it does not create a customer).
     if ('customer_id' in b) { const cid = Number(b.customer_id) || null; if (cid && !db.prepare('SELECT 1 FROM customers WHERE id=?').get(cid)) return res.status(400).json({ error: 'That customer was not found.' }); set.customer_id = cid; }
     // Link the project to its signed contract (only a signed, unarchived contract that no other project uses).

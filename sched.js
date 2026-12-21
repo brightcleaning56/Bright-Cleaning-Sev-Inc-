@@ -105,6 +105,11 @@ module.exports = function mountSched(app, ctx) {
   // Pay and payroll fields: a change to one of them is refused unless the signed-in role may make it.
   const PAY_DEFAULTS = { hourly_rate: 0, max_week_hours: 40, payroll_id: null };
   const PAY_LABEL = { hourly_rate: 'hourly pay rate', max_week_hours: 'weekly hour limit', payroll_id: 'payroll file number' };
+  // Name, phone, email and role of a crew member: owner, manager and office staff (supervisors keep dispatch fields).
+  function identityRefusal(req, body) {
+    if (!body || !['name', 'phone', 'email', 'role'].some(k => k in body)) return null;
+    return ['owner', 'manager', 'staff'].includes(req.bcRole) ? null : 'Only an owner, manager or office staff can change a crew member\'s name, phone, email or role.';
+  }
   function payRefusal(req, out, cur) {
     const R = require('./roles'), role = roleOf(req);
     for (const k of Object.keys(PAY_DEFAULTS)) {
@@ -118,6 +123,7 @@ module.exports = function mountSched(app, ctx) {
   }
   app.post('/api/admin/employees', auth, (req, res) => {
     const { out, errs } = empValidate(req.body || {}, null); if (errs.length) return res.status(400).json({ error: errs.join(' ') });
+    const idRefused = identityRefusal(req, req.body); if (idRefused) return res.status(403).json({ error: idRefused });
     const refused = payRefusal(req, out, null); if (refused) return res.status(403).json({ error: refused });
     if (out.email && db.prepare('SELECT 1 FROM employees WHERE lower(email)=?').get(out.email)) return res.status(409).json({ error: 'An employee with that email already exists.' });
     const c = Object.keys(out), t = now();
@@ -128,6 +134,7 @@ module.exports = function mountSched(app, ctx) {
   app.patch('/api/admin/employees/:id', auth, (req, res) => {
     const e = getEmp(req.params.id); if (!e) return res.status(404).json({ error: 'Employee not found.' });
     const { out, errs } = empValidate(req.body || {}, e); if (errs.length) return res.status(400).json({ error: errs.join(' ') });
+    const idRefused = identityRefusal(req, req.body); if (idRefused) return res.status(403).json({ error: idRefused });
     // Crew access (a new link, or taking someone off the crew) is for operations managers only.
     // A new crew link signs the person out on every phone, so only the owner or manager can make one (supervisors can still change active status).
     if ((req.body || {}).new_link && !['owner', 'manager'].includes(roleOf(req))) return res.status(403).json({ error: 'Only an owner or manager can make a new crew link.' });

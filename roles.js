@@ -18,6 +18,13 @@ const VIEWS = {
   sales: ['overview', 'workqueue', 'leads', 'customers', 'proposals', 'estimator', 'contracts', 'projects', 'calls', 'emails', 'issues', 'documents', 'scopes', 'takeoffs']
 };
 const HOME = { inspector: 'quality', sales: 'leads' };
+// Field and people writes that sales and office staff must not make (supervisors, managers and owners keep them).
+const OFFICE_FIELD_DENY = [
+  [/^POST$/, /^\/api\/admin\/(employees\/\d+\/timeoff|holidays|time)$/],
+  [/^POST$/, /^\/api\/admin\/pm\/projects\/\d+\/(readiness|status|milestones)$/],
+  [/^POST$/, /^\/api\/admin\/pm\/milestones\/\d+\/(done|bill)$/],
+  [/^POST$/, /^\/api\/admin\/(qc\/inspections\/\d+\/(sign|reinspect)|quality\/complaints\/\d+\/reinspection)$/]
+];
 // Supervisor: everything a staff member may do EXCEPT money, sales and system administration.
 const SUPERVISOR_DENY = [
   // AI call lessons: owner and manager only.
@@ -32,6 +39,9 @@ const SUPERVISOR_DENY = [
 ];
 // Sales: sales work (leads, estimates, proposals, contracts, calls, email). Refused: money, finance, settings and people admin.
 const SALES_DENY = [
+  ...OFFICE_FIELD_DENY,
+  // Crew records: office staff may edit them (pay fields stay owner-only); sales may not.
+  [/^(POST|PATCH)$/, /^\/api\/admin\/employees(\/\d+)?$/],
   // AI call lessons: owner and manager only.
   /^\/api\/admin\/call-learning(\/|$)/, [/^POST$/, /^\/api\/admin\/calls\/\d+\/learn$/],
   // The company profile (name, phone, email, hours) appears on customer emails: owner and manager only.
@@ -45,6 +55,7 @@ const SALES_DENY = [
 ];
 // Office staff: settings, people, backups, approval rules and automation stay with managers. Their own password and name stay available.
 const STAFF_DENY = [
+  ...OFFICE_FIELD_DENY,
   // AI call lessons: owner and manager only.
   /^\/api\/admin\/call-learning(\/|$)/, [/^POST$/, /^\/api\/admin\/calls\/\d+\/learn$/],
   // The pricebook: pricing stays with managers, so office staff can read it but not change it.

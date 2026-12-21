@@ -224,6 +224,7 @@ module.exports = function mountComplaints(app, ctx) {
     const c = getC(Number(req.params.id)); if (!c) return res.status(404).json({ error: 'Complaint not found.' });
     const b = req.body || {}, msg = clean(b.message, 2000); if (!msg) return res.status(400).json({ error: 'Write what was communicated.' });
     const accepted = b.accepted === true ? 1 : b.accepted === false ? 0 : null, t = now();
+    if (accepted === 1 && req.bcRole !== 'owner') return res.status(403).json({ error: 'Only the owner can record that the customer accepted the resolution.' });
     db.prepare('INSERT INTO quality_complaint_comms(complaint_id,channel,direction,message,accepted,actor,created_at) VALUES(?,?,?,?,?,?,?)').run(c.id, ['phone', 'email', 'in person', 'text'].includes(b.channel) ? b.channel : 'phone', 'outbound', msg, accepted, who(req), t);
     hist(c.id, who(req), 'customer contact', null, accepted === 1 ? 'accepted resolution' : accepted === 0 ? 'REJECTED resolution' : 'update');
     if (accepted === 1) db.prepare('UPDATE quality_complaints SET customer_accepted=1, updated_at=? WHERE id=?').run(t, c.id);
