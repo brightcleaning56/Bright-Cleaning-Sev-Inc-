@@ -5808,16 +5808,19 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     const rB = await er.reviewMessage({ db: pdb, messageId: question, aiCall: stub({ decision: 'close', reason: 'Probably fine' }), readContext: ctx, draftFor: null, applyEmailAction: WE.applyEmailAction });
     const rC = await er.reviewMessage({ db: pdb, messageId: money, aiCall: stub({ decision: 'close', reason: 'Thank you' }), readContext: ctx, draftFor: null, applyEmailAction: WE.applyEmailAction });
     const rD = await er.reviewMessage({ db: pdb, messageId: nothing, aiCall: null, readContext: ctx, draftFor: null, applyEmailAction: WE.applyEmailAction });
+    const notice = ins('rv.notice@example.com', 'Your weekly activity summary', 'Here is your weekly activity summary. No action needed.', 7 * 3600e3);
+    const rE = await er.reviewMessage({ db: pdb, messageId: notice, aiCall: stub({ decision: 'close', kind: 'notice', reason: 'Automated summary, no action' }), readContext: ctx, draftFor: null, applyEmailAction: WE.applyEmailAction });
     const stateOf = id => (pdb.prepare("SELECT status FROM work_items WHERE kind='email' AND ref_type='inbox' AND ref_id=?").get(id) || {}).status || null;
     const chk = {
       answeredIsClosed: rA.decision === 'close' && stateOf(answered) === 'completed',
       unansweredNotClosed: rB.decision === 'owner' && stateOf(question) !== 'completed',
       moneyStaysWithOwner: rC.decision === 'owner' && stateOf(money) !== 'completed',
       noAiLeavesEverything: rD.decision === 'owner' && stateOf(nothing) !== 'completed',
+      noticeIsClosed: rE.decision === 'close' && stateOf(notice) === 'completed',
       reviewedOnce: (await er.reviewMessage({ db: pdb, messageId: answered, aiCall: null, readContext: ctx, applyEmailAction: WE.applyEmailAction })).skipped === true,
     };
     pdb.close();
-    assert(Object.values(chk).every(Boolean), JSON.stringify({ chk, rA, rB, rC, rD }));
+    assert(Object.values(chk).every(Boolean), JSON.stringify({ chk, rA, rB, rC, rD, rE }));
     return 'closes only answered mail; unanswered and money mail stay open; no AI means nothing changes';
   });
 
