@@ -5507,6 +5507,24 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     return 'email: new → scheduled (out of Today) → due today → completed; snooze works; duplicates impossible; bad input refused';
   });
 
+  await check('Calls', 'AI call lessons: a call with no lesson is recorded as Skipped or Failed with the reason, so it is never silent', async () => {
+    const pdb = new Database(path.join(dataDir, 'brightclean.db'));
+    const cl = require('../call-learning');
+    cl.ensureTable(pdb);
+    const short = pdb.prepare("INSERT INTO calls(direction,phone,outcome,summary,transcript,created_by,created_at) VALUES('Inbound','+15155550166','Answered','','hello',?,?)").run('system', new Date().toISOString()).lastInsertRowid;
+    const quiet = pdb.prepare("INSERT INTO calls(direction,phone,outcome,summary,transcript,created_by,created_at) VALUES('Inbound','+15155550167','Answered','',?,?,?)").run('Caller asked about carpet cleaning prices for a two story office and said thanks for the call, goodbye now.', 'system', new Date().toISOString()).lastInsertRowid;
+    const broken = pdb.prepare("INSERT INTO calls(direction,phone,outcome,summary,transcript,created_by,created_at) VALUES('Inbound','+15155550168','Answered','',?,?,?)").run('Caller asked about carpet cleaning prices for a two story office and said thanks for the call, goodbye now.', 'system', new Date().toISOString()).lastInsertRowid;
+    await cl.proposeLesson(pdb, async () => '{"lesson":""}', quiet);
+    await cl.proposeLesson(pdb, async () => { throw new Error('AI is off: test'); }, broken).catch(() => {});
+    await cl.proposeLesson(pdb, async () => '{}', short);
+    const rows = pdb.prepare('SELECT call_id, status, note FROM call_learning WHERE call_id IN (?,?,?)').all(short, quiet, broken);
+    pdb.close();
+    const by = id => rows.find(r => r.call_id === id) || {};
+    const chk = { shortSkipped: by(short).status === 'skipped' && !!by(short).note, quietSkipped: by(quiet).status === 'skipped', brokenFailed: by(broken).status === 'failed' && /AI is off/.test(by(broken).note || '') };
+    assert(Object.values(chk).every(Boolean), JSON.stringify({ chk, rows }));
+    return 'a call with no lesson is Skipped or Failed, with the reason';
+  });
+
   await check('Work queue', 'Outbound calls we placed create no to-do: answered and automatic misses are Completed; a callback a person scheduled still shows', async () => {
     const pdb = new Database(path.join(dataDir, 'brightclean.db'));
     const today = require('../bizdate').today();

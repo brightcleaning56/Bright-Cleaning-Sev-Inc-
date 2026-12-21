@@ -890,7 +890,7 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
     if (sess.callback) createCallbackTask(c.id, `AI receptionist: ${sess.callback}`);
     db.prepare("UPDATE ai_call_sessions SET finalized=1, status=CASE WHEN status='active' THEN 'completed' ELSE status END, summary=?, ended_at=? WHERE call_sid=?").run(summary.slice(0, 1000), now(), sid);
     // Learn from this call: the AI proposes one rule for an owner or manager to approve. Nothing is used until approved.
-    if (heard && app.locals.callAI) require('./call-learning').proposeLesson(db, app.locals.callAI, c.id).catch(e => { if (e.code !== 'AI_OFF') console.error('call learning:', e.message); });
+    if (app.locals.callAI) require('./call-learning').proposeLesson(db, app.locals.callAI, c.id).catch(e => console.error('call learning:', e.message));
   };
   ctx.aiWhyNot = () => !aiKey() ? 'AI receptionist needs ANTHROPIC_API_KEY in Render' : !token() ? 'phone not connected' : aiMode() === 'off' ? 'AI receptionist is off (Settings → Phone)' : aiMode() === 'after_hours' && isOpen() ? 'AI receptionist only answers after hours' : 'AI receptionist was available';
   ctx.aiStatus = () => ({ mode: aiMode(), ready: aiReady(), key: !!aiKey(), open_now: isOpen(), answering_now: aiReady() && aiMode() !== 'off' && !(aiMode() === 'after_hours' && isOpen()), why: ctx.aiWhyNot() });

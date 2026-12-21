@@ -5337,10 +5337,13 @@
   function loadCallLessons() {
     const el = $('#callLessons'); if (!el) return;
     if (!['owner', 'manager'].includes(state.me && state.me.role)) { el.hidden = true; return; }
-    api('/api/admin/call-learning?status=pending').then(x => {
-      const rows = (x && x.lessons) || [];
-      el.hidden = !rows.length;
+    api('/api/admin/call-learning').then(x => {
+      const all = (x && x.lessons) || [];
+      const rows = all.filter(l => l.status === 'pending');
+      const noLesson = all.filter(l => l.status === 'skipped' || l.status === 'failed').slice(0, 10);
+      el.hidden = !rows.length && !noLesson.length;
       el.innerHTML = '<h2>AI call lessons waiting for approval (' + rows.length + ')</h2><p class="muted">After each AI call the AI proposes one rule. Nothing is used on later calls until you approve it.</p>' + rows.map(l => '<div class="st" style="display:block;margin:8px 0"><div>' + esc(l.lesson) + '</div><small>' + esc(l.what_went_wrong ? 'Went wrong: ' + l.what_went_wrong : (l.what_went_well || '')) + '</small><div style="margin-top:6px"><button class="btn" data-lesson-ok="' + l.id + '">Approve</button> <button class="btn ghost" data-lesson-no="' + l.id + '">Reject</button></div></div>').join('');
+      if (noLesson.length) el.innerHTML += '<p class="muted">Recent calls with no lesson</p>' + noLesson.map(l => '<div class="st" style="display:block;margin:4px 0"><small>Call #' + l.call_id + ' · ' + (l.status === 'failed' ? 'Failed' : 'Nothing to learn') + ': ' + esc(l.note || '') + '</small></div>').join('');
       el.querySelectorAll('[data-lesson-ok]').forEach(b => b.onclick = () => decideLesson(b.dataset.lessonOk, 'approve'));
       el.querySelectorAll('[data-lesson-no]').forEach(b => b.onclick = () => decideLesson(b.dataset.lessonNo, 'reject'));
     }).catch(() => { el.hidden = true; });

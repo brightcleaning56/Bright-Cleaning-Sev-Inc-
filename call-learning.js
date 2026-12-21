@@ -20,6 +20,8 @@ function ensureTable(db) {
     decided_by TEXT,
     decided_at TEXT,
     UNIQUE(call_id))`);
+  // Why a call produced no lesson (skipped) or failed. Added after the table existed, so it is added only when missing.
+  try { db.exec('ALTER TABLE call_learning ADD COLUMN note TEXT'); } catch { /* already there */ }
 }
 
 const LESSON_PROMPT = (transcript, purpose) => `You review one phone call handled by the AI receptionist for Bright Cleaning Sev Inc. (commercial and construction cleaning, Iowa).
@@ -36,6 +38,12 @@ function parse(text) {
   try { return JSON.parse(m[0]); } catch { return null; }
 }
 
+// Records why a call produced no lesson, so the Calls page shows it instead of failing silently. Status: skipped or failed.
+function recordOutcome(db, c, status, note) {
+  db.prepare('INSERT OR IGNORE INTO call_learning(call_id, provider_sid, phone, lesson, status, note, created_at) VALUES(?,?,?,?,?,?,?)')
+    .run(c.id, c.provider_sid, '', '', status, String(note).slice(0, 300), new Date().toISOString());
+}
+
 // Ask the AI for a lesson from one finished AI call and store it as pending. Safe to call more than once per call.
 async function proposeLesson(db, callAI, callId) {
   ensureTable(db);
@@ -43,11 +51,13 @@ async function proposeLesson(db, callAI, callId) {
   if (!c) return { ok: false, reason: 'call not found' };
   if (db.prepare('SELECT id FROM call_learning WHERE call_id=?').get(c.id)) return { ok: false, reason: 'already reviewed' };
   const transcript = String(c.transcript || '').trim();
-  if (transcript.length < MIN_TRANSCRIPT) return { ok: false, reason: 'transcript too short' };
-  const text = await callAI([{ role: 'user', content: LESSON_PROMPT(transcript, c.purpose) }], 'You review phone calls for a cleaning contractor. You never invent facts.', 500);
+  if (transcript.length < MIN_TRANSCRIPT) { recordOutcome(db, c, 'skipped', 'Too short to learn from (the caller said little or the line dropped)'); return { ok: false, reason: 'transcript too short' }; }
+  let text;
+  try { text = await callAI([{ role: 'user', content: LESSON_PROMPT(transcript, c.purpose) }], 'You review phone calls for a cleaning contractor. You never invent facts.', 500); }
+  catch (e) { recordOutcome(db, c, 'failed', 'AI error: ' + String(e.message || e).slice(0, 200)); throw e; }
   const r = parse(text) || {};
   const lesson = String(r.lesson || '').replace(/\s+/g, ' ').trim().slice(0, MAX_LESSON);
-  if (!lesson) return { ok: false, reason: 'nothing to learn' };
+  if (!lesson) { recordOutcome(db, c, 'skipped', 'AI found nothing to learn from this call'); return { ok: false, reason: 'nothing to learn' }; }
   db.prepare('INSERT INTO call_learning(call_id, provider_sid, phone, lesson, what_went_well, what_went_wrong, status, created_at) VALUES(?,?,?,?,?,?,?,?)')
     .run(c.id, c.provider_sid, '', lesson, String(r.what_went_well || '').slice(0, 300), String(r.what_went_wrong || '').slice(0, 300), 'pending', new Date().toISOString());
   return { ok: true };
@@ -64,7 +74,7 @@ function approvedFor(db) {
 function list(db, status) {
   ensureTable(db);
   const where = status ? 'WHERE status=?' : '';
-  return db.prepare(`SELECT id, call_id, lesson, what_went_well, what_went_wrong, status, created_at, decided_by, decided_at FROM call_learning ${where} ORDER BY id DESC LIMIT 100`).all(...(status ? [status] : []));
+  return db.prepare(`SELECT id, call_id, lesson, what_went_well, what_went_wrong, status, note, created_at, decided_by, decided_at FROM call_learning ${where} ORDER BY id DESC LIMIT 100`).all(...(status ? [status] : []));
 }
 
 function decide(db, id, status, by) {
