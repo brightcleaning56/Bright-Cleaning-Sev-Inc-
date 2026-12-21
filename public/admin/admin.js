@@ -6486,6 +6486,8 @@
   // ---------- Email Center ----------
   // ---------- Today's work: one daily queue across emails, calls, leads and tasks ----------
   const WQ_DEPTS = [['emails', 'Emails'], ['messages', 'Client messages'], ['sent', 'Sent'], ['calls', 'Calls'], ['leads', 'Leads'], ['tasks', 'Tasks'], ['inspections', 'Inspections'], ['invoices', 'Invoices'], ['estimates', 'Proposals'], ['maintenance', 'Maintenance']];
+  // The server shows invoices on the queue only to owners and managers (workqueue.js), so other roles don't get that tile or tab.
+  const wqDepts = () => WQ_DEPTS.filter(([k]) => k !== 'invoices' || ['owner', 'manager'].includes(state.me && state.me.role));
   const WQ_BUCKETS = {
     emails: [['new', 'Needs attention'], ['today', 'Today'], ['overdue', 'Overdue'], ['waiting', 'Waiting for reply'], ['scheduled', 'Scheduled'], ['completed', 'Completed'], ['all', 'All mail']],
     messages: [['new', 'Needs reply'], ['today', 'Today'], ['overdue', 'Overdue'], ['waiting', 'Waiting on customer'], ['scheduled', 'Scheduled'], ['completed', 'Done'], ['closed', 'Closed'], ['all', 'All conversations']],
@@ -6514,13 +6516,13 @@
 
   function wqTabs() {
     const c = wq.counts || {};
-    $('#wqDepts').innerHTML = WQ_DEPTS.map(([k, l]) => `<button type="button" role="tab" aria-selected="${wq.dept === k}" class="wqtab ${wq.dept === k ? 'on' : ''}" data-wq-dept="${k}">${l}${c[k] ? ` <span>${c[k].open || 0}</span>` : ''}</button>`).join('');
+    $('#wqDepts').innerHTML = wqDepts().map(([k, l]) => `<button type="button" role="tab" aria-selected="${wq.dept === k}" class="wqtab ${wq.dept === k ? 'on' : ''}" data-wq-dept="${k}">${l}${c[k] ? ` <span>${c[k].open || 0}</span>` : ''}</button>`).join('');
     $('#wqBuckets').innerHTML = WQ_BUCKETS[wq.dept].map(([k, l]) => `<button type="button" class="wqchip ${wq.bucket === k ? 'on' : ''}" data-wq-bucket="${k}">${l}${c[wq.dept] && c[wq.dept][k] !== undefined ? ` · ${c[wq.dept][k]}` : ''}</button>`).join('');
     if (wq.dept === 'maintenance') { const ab = document.createElement('button'); ab.type = 'button'; ab.className = 'btn small'; ab.id = 'mtAdd'; ab.textContent = '+ Add equipment'; ab.onclick = addMaintenance; $('#wqBuckets').appendChild(ab); }
   }
 
   function wqKpis(counts) {
-    $('#wqKpis').innerHTML = WQ_DEPTS.map(([k, l]) => {
+    $('#wqKpis').innerHTML = wqDepts().map(([k, l]) => {
       const c = counts[k] || {};
       return `<button type="button" data-wq-tile="${k}" class="st pt-${['blue', 'red', 'purple', 'green', 'teal', 'amber'][WQ_DEPTS.findIndex(d => d[0] === k)] || 'blue'}"><span>${l}</span><b>${(c.new || 0) + (c.missed || 0) + (c.contact_today || 0)}</b><small>need attention · ${c.today || 0} due today · ${c.overdue || 0} overdue</small></button>`;
     }).join('');
@@ -6895,7 +6897,7 @@
   async function loadCcWork() {
     const box = $('#ccWorkKpis'); if (!box) return;
     const s = await api('/api/admin/work-queue/summary');
-    box.innerHTML = WQ_DEPTS.map(([k, l]) => {
+    box.innerHTML = wqDepts().map(([k, l]) => {
       const c = s.counts[k] || {};
       return `<div class="st"><span>${l}</span><b>${(c.new || 0) + (c.missed || 0) + (c.contact_today || 0)}</b><small>need attention · ${(c.today || 0) + (c.overdue || 0)} due or overdue</small></div>`;
     }).join('');
