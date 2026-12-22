@@ -6609,13 +6609,15 @@
       submit: f => api('/api/admin/maintenance', { method: 'POST', json: f }),
       after: () => { toast('Added'); loadWorkQueue(); } });
   }
+  // The owner box shows a name; this turns the name back into the stored email before saving.
+  const ownerFromName = v => { if (!v) return ''; const dl = document.getElementById('wqOwners'); const o = dl ? [...dl.options].find(x => x.text === v || x.value === v) : null; return o ? o.value : v; };
   function wqRow(it) {
     const id = it.id, d = it.dept;
     const dueText = it.due ? `<small>${wqIsDue(it.bucket) || it.bucket === 'scheduled' ? 'Due' : 'Date'} ${esc(it.due)}</small>` : '';
     const when = `<td>${esc(fmtWhen(it.when))}${dueText ? '<br>' + dueText : ''}<br><small class="muted">${esc(WQ_LABEL_TEXT[it.bucket] || it.bucket)}</small>${it.escalated ? '<br><b style="color:#b42318">Escalated: not returned in time</b>' : ''}</td>`;
     // Owners show as names; a person's email with no owner yet shows the person it routes to.
     const ownerName = it.assigned_name ? `<small class="muted">${esc(it.assigned_name)}</small><br>` : (it.suggested ? `<small class="muted">Suggested: ${esc(it.suggested.name)}</small><br>` : '');
-    const owner = `<td>${ownerName}<div class="wqrow-act"><input list="wqOwners" data-owner-for="${id}" data-dept="${d}" value="${esc(it.assigned_to || '')}" placeholder="Unassigned" aria-label="Owner"><button class="btn ghost" type="button" data-wq-act="assign" data-wq-dept="${d}" data-id="${id}">Save</button></div></td>`;
+    const owner = `<td>${ownerName}<div class="wqrow-act"><input list="wqOwners" data-owner-for="${id}" data-dept="${d}" value="${esc(it.assigned_name || '')}" placeholder="Unassigned" aria-label="Owner"><button class="btn ghost" type="button" data-wq-act="assign" data-wq-dept="${d}" data-id="${id}">Save</button></div></td>`;
     // An email's subject opens the email's conversation; the Outlook link opens it in Outlook when Outlook gave one.
     const titleHtml = d === 'emails'
       ? `<button type="button" data-wq-act="thread" data-wq-dept="emails" data-id="${id}" style="background:none;border:0;padding:0;font:inherit;color:inherit;text-align:left;cursor:pointer;text-decoration:underline">${esc(it.title || '')}</button>${it.web_link ? ` <a href="${esc(it.web_link)}" target="_blank" rel="noopener" class="muted">Open in Outlook</a>` : ''}`
@@ -6816,7 +6818,7 @@
     }
     const date = (document.querySelector(`[data-date-for="${id}"]`) || {}).value || '';
     const ownerEl = document.querySelector(`[data-owner-for="${id}"]`);
-    const owner = ownerEl ? ownerEl.value.trim() : '';
+    const owner = ownerEl ? ownerFromName(ownerEl.value.trim()) : '';
     const untilRaw = (document.querySelector(`[data-until-for="${id}"]`) || {}).value || '';
     if (act === 'schedule' && !date) return toast('Choose a date first.', true);
     if (act === 'snooze' && !untilRaw) return toast('Choose when to bring it back.', true);
