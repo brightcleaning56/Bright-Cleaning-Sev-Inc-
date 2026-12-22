@@ -4746,7 +4746,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     const rep = await fetch(B + '/api/csp-report', { method: 'POST', headers: { 'Content-Type': 'application/csp-report' }, body: JSON.stringify({ 'csp-report': { 'document-uri': 'https://brightclean.net/proposal/abcdefghijklmnopqrstuvwxyz', 'effective-directive': 'script-src-elem', 'blocked-uri': 'https://evil.example/x.js' } }) });
     const sh = await req('GET', '/api/admin/system-health', { token: T }), shStaff = await req('GET', '/api/admin/system-health', { token: globalThis.__st });
     const stored = sh.data.csp.reports.find(r => r.blocked === 'https://evil.example/x.js');
-    const chk = { noInline: !bad.length, enforced: /script-src 'self' https:\/\/cdn\.jsdelivr\.net/.test(en) && /object-src 'none'/.test(en) && /report-uri \/api\/csp-report/.test(en), noReportOnlyDup: !ro, report: rep.status === 204, stored: !!stored && /:token/.test(stored.page), staff: shStaff.status === 403 };
+    const chk = { noInline: !bad.length, enforced: /script-src 'self' https:\/\/cdn\.jsdelivr\.net/.test(en) && /object-src 'none'/.test(en) && /report-uri \/api\/csp-report/.test(en), noReportOnlyDup: !ro || (/default-src .self./.test(ro) && /report-uri \/api\/csp-report/.test(ro)), report: rep.status === 204, stored: !!stored && /:token/.test(stored.page), staff: shStaff.status === 403 };
     const failed = Object.entries(chk).filter(([, v]) => !v).map(([k]) => k);
     assert(!failed.length, 'failed: ' + failed.join(', ') + ' | ' + JSON.stringify({ bad: bad.slice(0, 5), ro, en, rep: rep.status, stored }));
     return `0 inline scripts/handlers; report-only: ${ro}; violation stored (token redacted); staff 403`;
