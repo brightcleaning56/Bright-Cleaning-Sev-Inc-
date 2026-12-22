@@ -5197,7 +5197,7 @@
       else if (k === 'customer') { go('customers'); setTimeout(() => { const c = $('#custAdd'); if (c) c.click(); }, 350); }
       else if (k === 'estimate') openEstimator(null);
       else if (k === 'task') openForm({ title: 'New task', sub: 'Shows in Today’s work and Issues & tasks until it is done.', defs: [{ name: 'title', label: 'What needs doing' }, { name: 'detail', label: 'Details', type: 'textarea', wide: true }, { name: 'due_date', label: 'Due date', type: 'date' }, { name: 'priority', label: 'Priority', type: 'select', options: ['normal', 'high', 'urgent', 'low'] }],
-        submit: f => api('/api/admin/work-items', { method: 'POST', json: { ...f, kind: 'other' } }), after: () => { toast('Task added'); go('workqueue'); } });
+        submit: f => api('/api/admin/issues', { method: 'POST', json: { type: 'task', title: f.title, description: f.detail || '', due_date: f.due_date || '', priority: ({ normal: 'Normal', high: 'High', urgent: 'Urgent', low: 'Low' })[f.priority] || 'Normal' } }), after: () => { toast('Task added'); go('workqueue'); } });
     });
   })();
   $$('.tbicons [data-go]').forEach(b => b.onclick = () => go(b.dataset.go));
