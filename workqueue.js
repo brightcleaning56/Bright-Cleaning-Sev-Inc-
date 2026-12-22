@@ -225,12 +225,13 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
         const e = db.prepare('SELECT status FROM estimates WHERE id=?').get(a.ref_id);
         if (!e || !WE.ESTIMATE_OPEN.includes(e.status)) WE.closeEstimateWork(db, a.ref_id, 'No longer open', 'system');
       }
+      const byName = require('./mail-triage').nameMap(db);
       return open.filter(r => viewerFinance || r.created_by === viewerEmail || (WE.estState(db, r.id) || {}).assigned_to === viewerEmail).map(r => {
         const st = WE.estState(db, r.id);
         const due = (st && st.due) || null;
         const bucket = st && st.item_status === 'waiting' ? 'waiting' : validDate(due) ? dateBucket(due, t) : (r.status === 'Draft' || r.status === 'Ready') ? 'new' : 'waiting';
         return { dept, id: r.id, title: `Proposal #${r.id} · ${r.project_name || r.customer_name || r.company || ''}`, who: r.customer_name || r.company || '',
-          when: r.created_at, assigned_to: st ? st.assigned_to : null, lead_id: null, customer_id: null, due, bucket, note: (r.created_by ? r.status + ' · by ' + r.created_by : r.status) + (WE.estStaleDays(r) != null ? ' · Stale: ' + WE.estStaleDays(r) + ' days since it was created' : ''), status: r.status };
+          when: r.created_at, assigned_to: st ? st.assigned_to : null, lead_id: null, customer_id: null, due, bucket, note: (r.created_by ? r.status + ' · by ' + (byName[String(r.created_by).toLowerCase()] || r.created_by) : r.status) + (WE.estStaleDays(r) != null ? ' · Stale: ' + WE.estStaleDays(r) + ' days since it was created' : ''), status: r.status };
       });
     }
     if (dept === 'invoices') {
