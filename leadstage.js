@@ -345,6 +345,6 @@ module.exports = function (app, { db, auth, logAction, clean, roleOf, ops }) {
   app.post('/api/admin/leads/follow-ups/run', auth, (req, res) => {
     if (!FOLLOW_ROLES.includes(roleOf(req.user && req.user.email))) return res.status(403).json({ error: 'Your role cannot change follow-ups.' });
     try { const n = runFollowUps(); logAction(req, 'scheduled follow-ups', 'lead', 0, `${n} leads`); res.json({ scheduled: n }); }
-    catch (e) { res.status(500).json({ error: e.message }); }
+    catch (e) { console.error('follow-up run failed:', e.message); res.status(500).json({ error: 'Could not schedule follow-ups. Try again.' }); }
   });
 };

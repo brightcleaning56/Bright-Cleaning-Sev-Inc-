@@ -194,7 +194,7 @@ module.exports = function mountCommand(app, ctx) {
     if (!require('./roles').seesMoney(roleOfReq(req))) return res.status(403).json({ error: 'Only owners, managers and office staff see collections by service.' });
     const d = daysOf(req.query);
     try { res.json({ days: d, rows: db.prepare(`SELECT COALESCE(NULLIF(pr.service,''),'Unassigned') service, COUNT(*) n, ROUND(SUM(p.amount),2) collected FROM payments p JOIN invoices i ON i.id=p.invoice_id LEFT JOIN projects pr ON pr.id=i.project_id WHERE p.received_at>=? GROUP BY 1 ORDER BY 3 DESC`).all(since(d).slice(0, 10)) }); }
-    catch (e) { res.status(500).json({ error: e.message }); }
+    catch (e) { console.error("payments-by-service report failed:", e.message); res.status(500).json({ error: "Could not load this report. Try again." }); }
   });
 
   // ---- Personal preferences (per signed-in user; never business data) ----
