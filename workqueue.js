@@ -375,8 +375,9 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
       else if (assignee) list = list.filter(x => x.assigned_to === assignee);
       const c = { all: list.length };
       // open: what still needs doing (not completed or closed). The tab count shows this.
-      // Converted leads are customers now, so they are not open work either.
-      c.open = list.filter(x => !['completed', 'closed', 'converted'].includes(x.bucket)).length;
+      // Open = what needs doing now. Scheduled items (future dates) and finished, closed or converted items are not counted.
+      const NEEDS_ACTION = ['new', 'missed', 'contact_today', 'today', 'overdue', 'waiting', 'qualified'];
+      c.open = list.filter(x => NEEDS_ACTION.includes(x.bucket)).length;
       for (const x of list) c[x.bucket] = (c[x.bucket] || 0) + 1;
       c.unassigned = list.filter(x => !x.assigned_to && !['completed', 'closed'].includes(x.bucket)).length;
       out[d] = c;
