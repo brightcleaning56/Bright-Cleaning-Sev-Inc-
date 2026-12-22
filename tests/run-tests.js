@@ -1320,6 +1320,16 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     assert(r.status === 201 && r.data.issue.overdue && list.issues.some(i => i.id === complaintId) && list.counts.open_complaints >= 1 && after.value === before.value + 1 && after.parts.open_complaints >= 1 && log, JSON.stringify({ before, after }));
     return `#${complaintId} created, overdue flag on; listed on the customer; attention ${before.value} -> ${after.value} (the complaint counted once); logged`;
   });
+  await check('Issues', 'Quick-add task (no customer) is saved as an issues task and appears in Issues & tasks and Today\u2019s work', async () => {
+    const title = 'Quick task ' + Date.now();
+    const r = await req('POST', '/api/admin/issues', { token: T, json: { type: 'task', title, description: '', due_date: '', priority: 'Normal' } });
+    assert(r.status === 201 && r.data.issue.type === 'task', JSON.stringify(r.data));
+    const open = (await req('GET', '/api/admin/issues?status=open', { token: T })).data.issues || [];
+    const wq = JSON.stringify((await req('GET', '/api/admin/work-queue', { token: T })).data);
+    assert(open.some(i => i.title === title), 'missing from Issues & tasks');
+    assert(wq.includes(title), 'missing from Today\u2019s work');
+    return `#${r.data.issue.id} listed in Issues & tasks and Today's work`;
+  });
   await check('Issues', 'Validation: title, type, real assignee, real customer, valid date', async () => {
     const bad = async j => (await req('POST', '/api/admin/issues', { token: T, json: j })).data.error;
     const errs = [await bad({ type: 'task' }), await bad({ type: 'nope', title: 'x' }), await bad({ type: 'task', title: 'x', assigned_to: 'stranger@x.test' }), await bad({ type: 'task', title: 'x', customer_id: 999999 }), await bad({ type: 'task', title: 'x', due_date: 'tomorrow' })];
