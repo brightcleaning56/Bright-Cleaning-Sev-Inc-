@@ -1,3 +1,4 @@
+const { schedInterval } = require('./sched-guard');
 // Reports: profit & loss from real records (invoices issued vs recorded actual costs), project profitability,
 // A/R aging, labor (hours, cost, overtime, approval), custom date ranges, PDF export and scheduled email summaries.
 // Every figure states its basis; nothing is estimated or filled in.
@@ -261,6 +262,6 @@ module.exports = function mountReports2(app, ctx) {
       try { await send(s, periodFor(s.frequency, d)); } catch (e) { console.error('scheduled report failed:', e.message); }
     }
   };
-  if (process.env.NODE_ENV !== 'test') setInterval(() => sweep().catch(() => {}), Number(process.env.REPORT_SWEEP_MS) || 3600000).unref();
+  if (process.env.NODE_ENV !== 'test') schedInterval(() => sweep().catch(() => {}), Number(process.env.REPORT_SWEEP_MS) || 3600000).unref();
   app.locals.reportSweep = sweep;
 };

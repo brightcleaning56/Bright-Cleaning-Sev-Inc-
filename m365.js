@@ -1,3 +1,4 @@
+const { schedInterval } = require('./sched-guard');
 // Microsoft 365 (Outlook) inbox, read-only. Owner connects once with Microsoft sign-in (OAuth 2.0 authorization code);
 // the refresh token is stored encrypted. Every few minutes new inbox messages are copied (sender, subject, preview, link)
 // and matched to the lead / customer with that email address. Permissions: Mail.Read, User.Read, offline_access only.
@@ -135,7 +136,7 @@ module.exports = function mountM365(app, ctx) {
     } catch (e) { setS('m365_last_error', String(e.message).slice(0, 300)); if (ctx.monitoring && ctx.monitoring.recordError) ctx.monitoring.recordError('m365', { message: e.message }); return { error: e.message }; }
     finally { syncing = false; }
   }
-  const t = setInterval(sync, Number(process.env.MS365_SYNC_MS || 180000)); t.unref && t.unref();
+  const t = schedInterval(sync, Number(process.env.MS365_SYNC_MS || 180000)); t.unref && t.unref();
 
   app.get('/api/admin/m365/status', auth, (req, res) => {
     const tk = tok();

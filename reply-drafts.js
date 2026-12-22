@@ -1,3 +1,4 @@
+const { schedInterval } = require('./sched-guard');
 // Reply drafts for the owner to approve. When a known customer or lead writes in, the AI writes a short reply and it waits here.
 // Nothing is sent until the owner clicks Send in the Email Center. Dismissed drafts are never sent.
 // Uses the same safety rules as customer-autoreply.js: no prices, no scheduling, no complaints or money questions.
@@ -71,7 +72,7 @@ module.exports = function mountReplyDrafts(app, ctx) {
   }
   // A draft left Sending by a restart goes back to Waiting: it needs a person to send it again, so nothing is sent twice.
   try { db.prepare("UPDATE reply_drafts SET status='Waiting' WHERE status='Sending'").run(); } catch { /* table may not exist yet */ }
-  const scanTimer = setInterval(() => { try { scanLeadFollowups(); } catch (e) { console.error('lead follow-up scan failed', e.message); } }, 6 * 3600e3);
+  const scanTimer = schedInterval(() => { try { scanLeadFollowups(); } catch (e) { console.error('lead follow-up scan failed', e.message); } }, 6 * 3600e3);
   scanTimer.unref && scanTimer.unref();
   // Also run once ten minutes after start, so a restart does not wait six hours before the owner sees the drafts.
   const firstScan = setTimeout(() => { try { scanLeadFollowups(); } catch (e) { console.error('lead follow-up scan failed', e.message); } }, 10 * 60e3);

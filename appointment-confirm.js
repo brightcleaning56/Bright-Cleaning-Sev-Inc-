@@ -1,3 +1,4 @@
+const { schedInterval } = require('./sched-guard');
 // Appointment confirmations: a customer with a Scheduled visit in the next two days gets ONE confirmation email with the
 // date, time and address. Plain template, no AI. OFF until the owner turns on "Send appointment confirmations automatically"
 // (ai_settings key auto_appointment_confirm). Tentative, cancelled or done visits are never confirmed.
@@ -46,7 +47,7 @@ async function runOnce({ db, mailer, today, from = process.env.FROM_EMAIL || 'in
 
 // Background sweep every 30 minutes (never blocks the server).
 function start(db, getMailer) {
-  const t = setInterval(() => {
+  const t = schedInterval(() => {
     runOnce({ db, mailer: getMailer && getMailer(), today: require('./bizdate').today() }).catch(e => console.error('appointment confirmations failed', e.message));
   }, Number(process.env.APPOINTMENT_CONFIRM_MS) || 1800000);
   t.unref && t.unref();

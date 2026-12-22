@@ -1,3 +1,4 @@
+const { schedInterval } = require('./sched-guard');
 const { COMPANY_NAME } = require('./company');
 // Lead classification: what kind of work the lead is (segment), what they are asking for (intent),
 // whose address it is (a person, a company inbox, or a job inbox), and what the system may do about it.
@@ -221,7 +222,7 @@ function startIntroSweep(db, getMailer, isOn, afterSend) {
     } catch (e) { console.error('intro sweep failed:', e.message); }
     finally { busy = false; }
   };
-  const t = setInterval(sweep, Number(process.env.INTRO_SWEEP_MS) || 600000);
+  const t = schedInterval(sweep, Number(process.env.INTRO_SWEEP_MS) || 600000);
   t.unref();
   return sweep;
 }
@@ -298,7 +299,7 @@ function startFollowUpSweep(db, getMailer, isOn, touch) {
     } catch (e) { console.error('follow-up sweep failed:', e.message); }
     finally { busy = false; }
   };
-  const t = setInterval(sweep, Number(process.env.INTRO_SWEEP_MS) || 600000);
+  const t = schedInterval(sweep, Number(process.env.INTRO_SWEEP_MS) || 600000);
   t.unref();
   return sweep;
 }

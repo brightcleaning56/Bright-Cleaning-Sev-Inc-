@@ -1,3 +1,4 @@
+const { schedInterval } = require('./sched-guard');
 // Posts invoices and payments to Bright Clean's own ledger (Phase 4 of the accounting plan), and ties receivables out.
 // Rules:
 //  - An issued invoice: Dr Accounts receivable / Cr Cleaning service revenue, for the invoice amount.
@@ -166,7 +167,7 @@ function mount(app, ctx) {
   let busy = false;
   if (interval) {
     const tick = () => { if (busy) return; busy = true; try { runSync(db, 'automatic'); } catch (e) { console.error('automatic ledger sync failed:', e.message); } finally { busy = false; } };
-    const t = setInterval(tick, interval); t.unref();
+    const t = schedInterval(tick, interval); t.unref();
   }
   app.post('/api/admin/invoices/:id/tax', auth, (req, res) => {
     ensureTaxColumn(db);

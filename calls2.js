@@ -1,3 +1,4 @@
+const { schedInterval } = require('./sched-guard');
 const { COMPANY_NAME } = require('./company');
 // Phone-provider capture (Twilio). Off until TWILIO_AUTH_TOKEN is set. Every webhook is verified with Twilio's
 // X-Twilio-Signature (HMAC-SHA1 of the full URL + sorted POST params) so nobody can inject fake calls.
@@ -1095,7 +1096,7 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
     return { placed: placed.length };
   }
   app.locals.runVendorSweep = runVendorSweep;
-  if (!process.env.DISABLE_SCHEDULER) setInterval(() => { runOutboundSweep().then(r => { if (r && r.skipped !== 'off') console.log('Automatic callbacks:', JSON.stringify(r)); }).catch(e => console.error('Automatic callbacks failed:', e.message)); runVendorSweep().then(r => { if (r && r.placed) console.log('Vendor calls:', JSON.stringify(r)); }).catch(e => console.error('Vendor calls failed:', e.message)); }, 5 * 60 * 1000).unref?.();
+  if (!process.env.DISABLE_SCHEDULER) schedInterval(() => { runOutboundSweep().then(r => { if (r && r.skipped !== 'off') console.log('Automatic callbacks:', JSON.stringify(r)); }).catch(e => console.error('Automatic callbacks failed:', e.message)); runVendorSweep().then(r => { if (r && r.placed) console.log('Vendor calls:', JSON.stringify(r)); }).catch(e => console.error('Vendor calls failed:', e.message)); }, 5 * 60 * 1000).unref?.();
 
   // What the caller hears when the call is answered (signed like every Twilio webhook).
   // AI conversation on an automatic callback: only when the owner has turned it on AND the AI is ready (key + phone).

@@ -1,4 +1,5 @@
 'use strict';
+const { schedInterval } = require('./sched-guard');
 // Bright Clean Marketing & Growth module.
 // Leads stay in the existing leads table (leads.id is canonical). Marketing keeps attribution
 // (first touch, latest touch, touchpoints) and campaign/spend records, and receives lifecycle
@@ -313,7 +314,7 @@ function mount(app, ctx) {
   if (!process.env.DISABLE_SCHEDULER) {
     const run = () => { try { purgeVisitRecords(db); } catch (e) { console.error('marketing retention skipped:', e.message); } };
     setTimeout(run, 5000).unref();
-    setInterval(run, 24 * 3600 * 1000).unref();
+    schedInterval(run, 24 * 3600 * 1000).unref();
   }
   const now = () => new Date().toISOString();
   // Role limits (owner-only actions and the owner/manager group) are enforced once, in server.js ROLE_RULES.
@@ -1040,7 +1041,7 @@ function mount(app, ctx) {
     try { runAnalysis({ user: { email: 'system (daily review)' } }); db.prepare('INSERT INTO marketing_audit(actor,action,entity_type,entity_id,details_json,created_at) VALUES(?,?,?,?,?,?)').run('system', 'daily review', 'autopilot', null, JSON.stringify({ day: today }), now()); }
     catch (e) { console.error('marketing daily review failed:', e.message); }
   };
-  const dailyTimer = setInterval(dailyAnalysis, 30 * 60e3); dailyTimer.unref();
+  const dailyTimer = schedInterval(dailyAnalysis, 30 * 60e3); dailyTimer.unref();
 
   app.post('/api/admin/marketing/autopilot/tasks/:id/complete', auth, (req, res) => handle(res, () => {
     const id=positiveId(req.params.id);

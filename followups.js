@@ -1,3 +1,4 @@
+const { schedInterval } = require('./sched-guard');
 const { COMPANY_NAME } = require('./company');
 // Proposal follow-ups and customer texts.
 // - Every proposal that is sent gets a default follow-up two business days later (email), so nobody has to remember it.
@@ -193,7 +194,7 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
     const rows = db.prepare("SELECT * FROM proposal_followups WHERE status='Scheduled' AND due_date<=? ORDER BY id LIMIT 50").all(bizdate.today());
     for (const f of rows) await sendFollowup(f, 'system');
   }
-  if (process.env.NODE_ENV !== 'test') setInterval(() => runDue().catch(err => console.error('follow-up run failed', err.message)), 15 * 60 * 1000).unref();
+  if (process.env.NODE_ENV !== 'test') schedInterval(() => runDue().catch(err => console.error('follow-up run failed', err.message)), 15 * 60 * 1000).unref();
 
   app.locals.sendSms = (to, body) => sendSms(to, body);
   app.locals.runFollowupsDue = () => runDue();

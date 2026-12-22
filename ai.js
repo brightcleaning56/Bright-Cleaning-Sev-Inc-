@@ -1,3 +1,4 @@
+const { schedInterval } = require('./sched-guard');
 const { COMPANY_NAME } = require('./company');
 // Bright Clean AI layer (Anthropic Messages API). Dormant until ANTHROPIC_API_KEY is set in Render.
 // Rules: the AI drafts and extracts; it never sends email, prices work or commits to anything by itself.
@@ -713,7 +714,7 @@ Only report what you can read on a sheet, and always give the sheet. Read the pr
       for (const r of rows) { try { const ai = await triageLead(r.id); if (r.created_at >= since) await maybeRequestInfo(r.id, ai); } catch (e) { logRun('ai_lead_triage', r.id, 'failed', e.message); const kept = (() => { try { return (JSON.parse((db.prepare('SELECT ai FROM leads WHERE id=?').get(r.id) || {}).ai || 'null') || {}).company_profile || null; } catch { return null; } })(); db.prepare('UPDATE leads SET ai=? WHERE id=?').run(JSON.stringify({ error: e.message, at: now(), company_profile: kept }), r.id); } }
     } finally { busy = false; }
   }
-  const timer = setInterval(sweep, Number(process.env.AI_SWEEP_MS) || 60000); timer.unref();
+  const timer = schedInterval(sweep, Number(process.env.AI_SWEEP_MS) || 60000); timer.unref();
   setTimeout(sweep, 3000).unref();
   return { triageLead, sweep, maybeRequestInfo };
 };

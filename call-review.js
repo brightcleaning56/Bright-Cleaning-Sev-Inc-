@@ -1,3 +1,4 @@
+const { schedInterval } = require('./sched-guard');
 // Nightly review of AI-handled calls. It READS the day's AI call sessions and writes SUGGESTIONS to an owner review list.
 // It never changes the live AI instructions, the callback schedule, or any customer record. Owner only. Off by default.
 //   - Flags: AI fell back, pricing questions, questions the AI kept deferring, silent calls, callbacks, complaints.
@@ -135,7 +136,7 @@ function startScheduler(db, { aiKey }) {
     if (db.prepare('SELECT 1 FROM call_review_runs WHERE review_date=?').get(day)) return { skipped: 'already ran' };
     return runCallReview(db, { date: day, aiKey });
   };
-  return setInterval(() => { tick().catch(e => console.error('call review failed:', e.message)); }, 60 * 60 * 1000).unref?.();
+  return schedInterval(() => { tick().catch(e => console.error('call review failed:', e.message)); }, 60 * 60 * 1000).unref?.();
 }
 
 module.exports = { mount, runCallReview, flagSession, purgeOld, getSettings, startScheduler, DEFAULT_RETENTION };

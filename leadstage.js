@@ -1,3 +1,4 @@
+const { schedInterval } = require('./sched-guard');
 // Lead stages and follow-ups. A lead is in exactly one stage:
 //   new        nobody has touched it yet
 //   worked     someone added a note, changed the status, called it, or sent a reply
@@ -289,7 +290,7 @@ module.exports = function (app, { db, auth, logAction, clean, roleOf, ops }) {
     return n;
   };
   try { dailyFollowUps(); } catch (e) { console.error('daily follow-ups failed:', e.message); }
-  const followUpTimer = setInterval(() => { try { dailyFollowUps(); } catch (e) { console.error('daily follow-ups failed:', e.message); } }, 60 * 60e3);
+  const followUpTimer = schedInterval(() => { try { dailyFollowUps(); } catch (e) { console.error('daily follow-ups failed:', e.message); } }, 60 * 60e3);
   followUpTimer.unref();
 
   // Once: the two bunched days (Dec 11 and Dec 14, 2026: 89 leads each) are spread over the next 3 to 7 business days.

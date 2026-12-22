@@ -1,3 +1,4 @@
+const { schedInterval } = require('./sched-guard');
 // Project Management Center: work plans per cleaning service, weighted tasks with verification, readiness and
 // dispatch approval, actual costs vs budget, work orders, customer sign-off, completion certificate and billing handoff.
 const { Doc } = require('./pdf');
@@ -114,7 +115,7 @@ module.exports = function mountPM(app, ctx) {
     return { status, next: nextSteps({ ...f, status }) };
   }
   // Keep stored statuses in step with the work, even for projects nobody opens.
-  setInterval(() => { try { for (const p of db.prepare("SELECT * FROM projects WHERE status NOT IN ('Archived','On Hold')").all()) syncStatus(p); } catch (e) { console.error('Project status sweep failed:', e.message); } }, 60000).unref();
+  schedInterval(() => { try { for (const p of db.prepare("SELECT * FROM projects WHERE status NOT IN ('Archived','On Hold')").all()) syncStatus(p); } catch (e) { console.error('Project status sweep failed:', e.message); } }, 60000).unref();
   function summary(p0) {
     const sync = syncStatus(p0), p = { ...get(p0.id), status: sync.status };
     const k = contractOf(p), c = costs(p.id), r = readinessOf(p);

@@ -1,3 +1,4 @@
+const { schedInterval, schedulerDisabled } = require('./sched-guard');
 // Quality complaint cases (Quality & Inspections → Customer Complaints) + Autopilot foundation (event/action log with
 // owners, evidence and policy). A complaint from any source (AI call, call→issue, manual issue, website) becomes ONE case,
 // keyed by its source so retries never duplicate. The AI/system coordinates; people own corrective work, approvals and closure.
@@ -107,7 +108,7 @@ module.exports = function mountComplaints(app, ctx) {
   }
   app.locals.onVisitDone = (vid, by) => reconcileCorrective(by);
   const sync0 = sync; sync = function () { sync0(); try { reconcileCorrective(); } catch (e) { console.error('corrective reconcile:', e.message); } };
-  const timer = setInterval(sync, Number(process.env.COMPLAINT_SYNC_MS || 20000)); timer.unref && timer.unref(); setTimeout(sync, 1500).unref?.();
+  const timer = schedInterval(sync, Number(process.env.COMPLAINT_SYNC_MS || 20000)); timer.unref && timer.unref(); if (!schedulerDisabled()) setTimeout(sync, 1500).unref?.();
   ctx.syncComplaints = sync;
 
   // ---------------- read ----------------

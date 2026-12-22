@@ -1,3 +1,4 @@
+const { schedInterval } = require('./sched-guard');
 // Issues & Tasks: complaints, service requests, incidents, employee tasks, follow-ups and internal notes.
 // Internal only: no public route reads these tables.
 const TYPES = { complaint: 'Complaint', service_request: 'Service request', incident: 'Incident', task: 'Task', follow_up: 'Follow-up', note: 'Note' };
@@ -306,7 +307,7 @@ module.exports = function mountIssues(app, ctx) {
     } catch (e) { console.error('issue reminder sweep', e.message); }
     finally { sweeping = false; }
   };
-  setInterval(sweep, Number(process.env.ISSUE_SWEEP_MS) || 60000).unref();
+  schedInterval(sweep, Number(process.env.ISSUE_SWEEP_MS) || 60000).unref();
   app.locals.issueSweep = sweep;
   // Shared with the work queue, so a task is assigned by the same rule as an issue (a real user) and the assignee is told the same way.
   app.locals.issueUsers = users;

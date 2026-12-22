@@ -1,4 +1,5 @@
 'use strict';
+const { schedInterval } = require('./sched-guard');
 // Google Ads and Meta connections for Marketing, read-only.
 // The owner connects each provider once with its sign-in (OAuth 2.0). The token is stored encrypted with
 // MARKETING_TOKEN_KEY (AES-256-GCM). Sync copies daily campaign spend into marketing_spend, only for local campaigns
@@ -1088,7 +1089,7 @@ function mountProviders(app, ctx) {
         }
       } finally { syncing = false; }
     };
-    const timer = setInterval(scheduledSync, 6 * 3600e3); timer.unref();
+    const timer = schedInterval(scheduledSync, 6 * 3600e3); timer.unref();
     setTimeout(scheduledSync, 60e3).unref();
   }
 

@@ -1,3 +1,4 @@
+const { schedInterval } = require('./sched-guard');
 // Expenses and payroll costs posted to Bright Clean's ledger (Phase 5 of the accounting plan).
 // - Vendor bills: on the books once approved, dated the bill date (Dr expense / Cr accounts payable). Unapproved bills are not posted. Paying a bill: Dr payable / Cr cash.
 // - Recorded project costs (materials, equipment, subcontractors, travel, other): Dr expense / Cr accounts payable.
@@ -495,7 +496,7 @@ function mount(app, ctx) {
   });
   // Monthly bills: a daily check (and each list load) makes any due bill. A failure is retried on the next check.
   const runMonthly = () => { try { createDueRecurring(db, bizdate.today()); } catch (e) { console.error('monthly bills:', e.message); } };
-  setInterval(runMonthly, 60 * 60 * 1000).unref();
+  schedInterval(runMonthly, 60 * 60 * 1000).unref();
   app.get('/api/admin/recurring-bills', auth, (req, res) => { ensureRecurring(db); res.json({ bills: db.prepare('SELECT * FROM recurring_bills ORDER BY id').all() }); });
   app.post('/api/admin/recurring-bills', auth, (req, res) => {
     ensureRecurring(db);

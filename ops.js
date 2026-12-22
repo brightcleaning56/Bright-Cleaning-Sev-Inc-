@@ -1,3 +1,4 @@
+const { schedInterval } = require('./sched-guard');
 const { COMPANY_NAME } = require('./company');
 // Bright Clean V5 operations: customer directory, automation settings and scheduler,
 // database backups, health checks and quote templates.
@@ -407,7 +408,7 @@ module.exports = function mountOps(app, ctx) {
 
   if (!process.env.DISABLE_SCHEDULER) {
     setTimeout(() => runAutomations().catch(e => console.error('Automation error:', e.message)), 60 * 1000).unref();
-    setInterval(() => runAutomations().catch(e => console.error('Automation error:', e.message)), 60 * 60 * 1000).unref();
+    schedInterval(() => runAutomations().catch(e => console.error('Automation error:', e.message)), 60 * 60 * 1000).unref();
   }
 
   return { upsertCustomer, isOn, isEmail, baseUrl };

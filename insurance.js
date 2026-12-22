@@ -1,3 +1,4 @@
+const { schedInterval } = require('./sched-guard');
 // Certificate directory: the company's own insurance (general liability, workers' comp, auto, umbrella, bond)
 // and subcontractor certificates, with expiry status so an expired policy is caught before a bid or a job.
 // Owners and managers only (see the access rules in server.js).
@@ -57,7 +58,7 @@ module.exports = (app, { db, auth, logAction, clean, adminEmail, getMailer }) =>
   });
 
   if (!process.env.DISABLE_SCHEDULER) {
-    const timer = setInterval(() => { checkExpiry().catch(e => console.error('insurance check:', e.message)); }, Number(process.env.INSURANCE_SWEEP_MS || 6 * 60 * 60 * 1000));
+    const timer = schedInterval(() => { checkExpiry().catch(e => console.error('insurance check:', e.message)); }, Number(process.env.INSURANCE_SWEEP_MS || 6 * 60 * 60 * 1000));
     timer.unref && timer.unref();
     setTimeout(() => { checkExpiry().catch(() => {}); }, 120000).unref?.();
   }

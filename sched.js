@@ -1,3 +1,4 @@
+const { schedInterval } = require('./sched-guard');
 const { COMPANY_NAME } = require('./company');
 // Scheduling & Dispatch: employees, skills, time off, crew assignment with conflict and overtime checks,
 // dispatch confirmation and notifications, holidays/skips for recurring work, time tracking with labor cost,
@@ -1016,7 +1017,7 @@ module.exports = function mountSched(app, ctx) {
     }
   };
   app.locals.lateSweep = lateSweep;
-  if (!process.env.DISABLE_SCHEDULER) { const lt = setInterval(() => lateSweep().catch(err => console.error('late sweep:', err.message)), 5 * 60 * 1000); lt.unref(); }
-  if (!process.env.DISABLE_SCHEDULER) { const ce = setInterval(() => { try { require('./conversations').crewEscalationSweep(db); } catch (err) { console.error('crew escalation:', err.message); } }, 5 * 60 * 1000); ce.unref(); }
+  if (!process.env.DISABLE_SCHEDULER) { const lt = schedInterval(() => lateSweep().catch(err => console.error('late sweep:', err.message)), 5 * 60 * 1000); lt.unref(); }
+  if (!process.env.DISABLE_SCHEDULER) { const ce = schedInterval(() => { try { require('./conversations').crewEscalationSweep(db); } catch (err) { console.error('crew escalation:', err.message); } }, 5 * 60 * 1000); ce.unref(); }
   app.locals.schedCheck = (empId, visitId) => check(getEmp(empId), getVisit(visitId));
 };
