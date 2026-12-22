@@ -5331,7 +5331,6 @@
     const setTab = id => ['ccTabQueue', 'ccTabAll', 'ccTabVm', 'ccTabHist'].forEach(k => { const b = $('#' + k); if (b) b.classList.toggle('on', k === id); });
     $('#ccTabQueue').onclick = () => { setTab('ccTabQueue'); callState.tab = 'queue'; callState.queue = 'All';$('#callFollow').checked = true; $('#callVm').checked = false; renderCalls(); };
     $('#ccTabAll').onclick = () => { setTab('ccTabAll'); callState.tab = 'all'; callState.queue = 'All';$('#callFollow').checked = false; $('#callVm').checked = false; renderCalls(); };
-    $('#ccTabSms').onclick = () => go('clientmsgs');
     $('#ccTabVm').onclick = () => { setTab('ccTabVm'); callState.queue = 'All'; $('#callFollow').checked = false; $('#callVm').checked = true; renderCalls(); };
     $('#ccTabHist').onclick = () => { setTab('ccTabHist'); callState.queue = 'All'; $('#callFollow').checked = false; $('#callVm').checked = false; renderCalls(); };
     $('#navCalls').hidden = !r.follow_ups_due; $('#navCalls').textContent = r.follow_ups_due;
