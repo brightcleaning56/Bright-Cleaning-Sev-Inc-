@@ -820,6 +820,34 @@ function closeEstimateWork(db, id, reason, by = null) {
   return act(db, cur.id, 'complete', { note: reason || 'No longer open' }, by);
 }
 
+// Defaults for proposal follow-up. The first follow-up is due this many business days after the proposal was sent.
+const EST_FOLLOW_UP_DAYS = 3;
+// A draft or ready proposal this old (days since it was created) is flagged as stale: it needs a send or a decision.
+const EST_STALE_DAYS = 14;
+const estDayOfIso = iso => new Intl.DateTimeFormat('en-CA', { timeZone: require('./bizdate').TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));
+const addDaysIso = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+
+// Whole days a draft or ready proposal has waited since it was created, or null when it is not stale.
+function estStaleDays(e, nowMs = Date.now()) {
+  if (!e || !['Draft', 'Ready'].includes(e.status)) return null;
+  const t = Date.parse(e.created_at);
+  if (Number.isNaN(t)) return null;
+  const days = Math.floor((nowMs - t) / 864e5);
+  return days >= EST_STALE_DAYS ? days : null;
+}
+
+// Gives an open proposal its follow-up item when it has none. The owner is given (its creator, when a staff user).
+// A sent or viewed proposal is due EST_FOLLOW_UP_DAYS after it was sent (or created, when no send date is recorded).
+// Drafts and ready proposals get the owner with no date. Returns the new item, or null when one already exists.
+function ensureEstimateWork(db, e, owner = null) {
+  if (estActive(db, e.id)) return null;
+  const base = e.sent_at || e.created_at;
+  let due = null;
+  if (['Sent', 'Viewed'].includes(e.status) && base && !Number.isNaN(Date.parse(base))) due = addDaysIso(estDayOfIso(base), EST_FOLLOW_UP_DAYS);
+  const id = create(db, { kind: 'estimate', ref_type: 'estimate', ref_id: e.id, title: `Proposal #${e.id} · ${e.project_name || e.customer_name || e.company || 'estimate'}`.slice(0, 300), assigned_to: owner ? String(owner).toLowerCase() : null, due_date: due, by: 'system' }).id;
+  return get(db, id);
+}
+
 // One queue action on an estimate: assign, set the follow-up date, or record that we are waiting on the customer until a date.
 function applyEstimateAction(db, estimateId, body = {}, by = null) {
   ensureSchema(db);
@@ -858,4 +886,4 @@ function isDoNotCall(db, phone) {
   catch { return false; } // table not created yet: nothing is blocked, and nothing crashes the call path
 }
 
-module.exports = { isDoNotCall, KINDS, ACTIVE, TERMINAL, ACTIONS, ensureSchema, create, act, get, queue, mount, callbackToIssue, issueCallSync, emailItemOf, ensureEmailItem, emailState, applyEmailAction, migrateEmailState, callItemOf, ensureCallItem, callState, applyCallAction, migrateCallState, seedCallItem, activeLeadItem, leadNextStep, leadSchedule, leadComplete, leadWait, leadCancel, leadReassign, leadState, migrateLeadState, issueState, applyIssueAction, syncIssueFromScreen, syncInspection, inspState, applyInspectionAction, migrateInspectionState, INSPECTION_OPEN, invoiceState, closeInvoiceWork, applyInvoiceAction, INVOICE_OPEN_STATUSES, convState, applyConversationAction, syncConversation, conversationNeedsAttention, CONV_STATES, estState, applyEstimateAction, closeEstimateWork, ESTIMATE_OPEN };
+module.exports = { EST_FOLLOW_UP_DAYS, EST_STALE_DAYS, estStaleDays, ensureEstimateWork, isDoNotCall, KINDS, ACTIVE, TERMINAL, ACTIONS, ensureSchema, create, act, get, queue, mount, callbackToIssue, issueCallSync, emailItemOf, ensureEmailItem, emailState, applyEmailAction, migrateEmailState, callItemOf, ensureCallItem, callState, applyCallAction, migrateCallState, seedCallItem, activeLeadItem, leadNextStep, leadSchedule, leadComplete, leadWait, leadCancel, leadReassign, leadState, migrateLeadState, issueState, applyIssueAction, syncIssueFromScreen, syncInspection, inspState, applyInspectionAction, migrateInspectionState, INSPECTION_OPEN, invoiceState, closeInvoiceWork, applyInvoiceAction, INVOICE_OPEN_STATUSES, convState, applyConversationAction, syncConversation, conversationNeedsAttention, CONV_STATES, estState, applyEstimateAction, closeEstimateWork, ESTIMATE_OPEN };

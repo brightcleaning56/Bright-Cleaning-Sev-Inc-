@@ -124,6 +124,14 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
   let viewerFinance = false; // set by the queue routes before they build a list
   let viewerSales = false, viewerEmail = ''; // sales see only the proposals they created or were assigned
 
+  // The creator as an owner, only when that address is a staff user (a shared inbox is never an owner).
+  function staffEmailOf(email) {
+    const em = String(email || '').trim().toLowerCase();
+    if (!em) return null;
+    const row = db.prepare('SELECT email FROM admin_users WHERE lower(email)=?').get(em);
+    return row ? row.email.toLowerCase() : null;
+  }
+
   function items(dept) {
     const t = today(), now = nowIso();
     if (dept === 'emails') {
@@ -207,7 +215,9 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
       if (!viewerFinance && !viewerSales) return [];
       // Open proposals: drafts to send, and sent ones waiting on the customer. Nothing here prices, sends or approves.
       const WE = require('./work-engine');
-      const open = db.prepare("SELECT id, customer_name, company, project_name, status, created_at, created_by FROM estimates WHERE status IN ('Draft','Ready','Sent','Viewed') ORDER BY id DESC LIMIT 500").all();
+      const open = db.prepare("SELECT id, customer_name, company, project_name, status, created_at, sent_at, created_by FROM estimates WHERE status IN ('Draft','Ready','Sent','Viewed') ORDER BY id DESC LIMIT 500").all();
+      // Every open proposal gets its follow-up item once: owned by its creator when that is a staff user, and due after it is sent.
+      for (const r of open) WE.ensureEstimateWork(db, r, staffEmailOf(r.created_by));
       // An item left on an estimate that is no longer open is finished (the estimate's own status is the source of truth).
       const openIds = new Set(open.map(x => x.id));
       for (const a of db.prepare("SELECT DISTINCT ref_id FROM work_items WHERE kind='estimate' AND ref_type='estimate' AND status IN ('open','in_progress','waiting')").all()) {
@@ -220,7 +230,7 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
         const due = (st && st.due) || null;
         const bucket = st && st.item_status === 'waiting' ? 'waiting' : validDate(due) ? dateBucket(due, t) : (r.status === 'Draft' || r.status === 'Ready') ? 'new' : 'waiting';
         return { dept, id: r.id, title: `Proposal #${r.id} · ${r.project_name || r.customer_name || r.company || ''}`, who: r.customer_name || r.company || '',
-          when: r.created_at, assigned_to: st ? st.assigned_to : null, lead_id: null, customer_id: null, due, bucket, note: r.created_by ? r.status + ' · by ' + r.created_by : r.status, status: r.status };
+          when: r.created_at, assigned_to: st ? st.assigned_to : null, lead_id: null, customer_id: null, due, bucket, note: (r.created_by ? r.status + ' · by ' + r.created_by : r.status) + (WE.estStaleDays(r) != null ? ' · Stale: ' + WE.estStaleDays(r) + ' days since it was created' : ''), status: r.status };
       });
     }
     if (dept === 'invoices') {
