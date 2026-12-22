@@ -134,7 +134,8 @@ async function startServer(env, dataDir) {
   await check('Health', '/health and /api/health report app and database status', async () => {
     const a = await req('GET', '/health'), b = await req('GET', '/api/health');
     assert(a.data.ok && a.data.db === 'ok' && b.data.ok, 'bad health');
-    assert('backup_age_h' in b.data && (b.data.backup_age_h === null || typeof b.data.backup_age_h === 'number'), 'backup_age_h missing or wrong type: ' + JSON.stringify(b.data));
+    // Backup age is not public: a person who can reach /health must not learn when the last backup ran.
+    assert(!('backup_age_h' in b.data), 'backup age is shown publicly: ' + JSON.stringify(b.data));
     return JSON.stringify(a.data);
   });
 
@@ -3897,15 +3898,14 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     const pBad = await req('PUT', '/api/admin/prefs/evil', { token: T, json: { x: 1 } });
     const mine = (await req('GET', '/api/admin/prefs', { token: T })).data, theirs = (await req('GET', '/api/admin/prefs', { token: globalThis.__st })).data;
     const noTicket = await fetch(B + '/api/admin/events?ticket=nope');
-    const tk = (await req('POST', '/api/admin/events/ticket', { token: T, json: {} })).data.ticket;
-    const ctl = new AbortController(); const sr = await fetch(B + '/api/admin/events?ticket=' + tk, { signal: ctl.signal }); const rd = sr.body.getReader(); let buf = '';
+    const ctl = new AbortController(); const sr = await fetch(B + '/api/admin/events', { signal: ctl.signal, headers: { Authorization: 'Bearer ' + T } }); const rd = sr.body.getReader(); let buf = '';
     let pend = null; const readFor = async ms => { const end = Date.now() + ms; while (Date.now() < end) { pend = pend || rd.read(); const r = await Promise.race([pend, sleep(Math.max(1, end - Date.now())).then(() => null)]); if (!r) break; pend = null; if (r.done) break; buf += Buffer.from(r.value).toString(); } };
     await readFor(600);
     const hello = /event: hello/.test(buf);
     const fd = new URLSearchParams({ name: 'Live Lead', email: 'live@lead.test', phone: '5155550999', company: 'Live Co', message: 'Need a quote for office cleaning please' });
     await fetch(B + '/api/inquiries', { method: 'POST', body: fd });
     await readFor(3500); ctl.abort();
-    const reused = await fetch(B + '/api/admin/events?ticket=' + tk);
+    const reused = await fetch(B + '/api/admin/events?ticket=anything');
     const pushed = /event: change/.test(buf) && /"entity":"lead"/.test(buf);
     assert(mg.length >= 4 && !errs.length && svcOk && p1.status === 200 && pBad.status === 400 && mine.command_center && mine.command_center.days === 90 && !(theirs.command_center) && noTicket.status === 401 && hello && pushed && reused.status === 401,
       JSON.stringify({ mg: mg.map(x => x.key), errs, svcOk, p1: p1.status, pBad: pBad.status, mine, theirs, noTicket: noTicket.status, hello, pushed, buf: buf.slice(0, 300), reused: reused.status }));

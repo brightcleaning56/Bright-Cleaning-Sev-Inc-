@@ -837,7 +837,7 @@
   function setLiveBadge(on) { liveOn = on; const b = document.querySelector('#todayLine .live'); if (b) { b.textContent = on ? 'Live' : 'Offline — retrying'; b.style.opacity = on ? '1' : '.6'; b.title = on ? 'Updates appear within seconds' : 'Live updates paused; data still refreshes every minute'; } }
   async function connectLive() {
     if (!token || signedOut || es) return;
-    try { const { ticket } = await api('/api/admin/events/ticket', { method: 'POST', json: {} }); es = new EventSource('/api/admin/events?ticket=' + ticket); }
+    try { es = new EventSource('/api/admin/events'); }
     catch { return setTimeout(connectLive, esBackoff = Math.min(esBackoff * 2, 60000)); }
     es.addEventListener('hello', () => { esBackoff = 2000; setLiveBadge(true); });
     es.addEventListener('change', ev => { try { JSON.parse(ev.data).forEach(e => pending.add(e.entity)); } catch { /* */ } clearTimeout(esTimer); esTimer = setTimeout(applyLive, 1200); });

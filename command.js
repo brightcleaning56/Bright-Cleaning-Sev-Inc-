@@ -211,15 +211,13 @@ module.exports = function mountCommand(app, ctx) {
 
   // ---- Live updates: a server-sent event stream fed by the activity log (written on every business change). ----
   // Clients receive only "what kind of record changed" (no details), then reload from the authoritative API.
-  const crypto = require('crypto'), tickets = new Map(), clients = new Set();
+  const clients = new Set();
   let lastId = (db.prepare('SELECT MAX(id) m FROM audit_log').get() || {}).m || 0;
   // Also watch key tables directly so changes made outside the admin (website forms, customer decisions, webhooks) are pushed too.
   const WATCH = [['lead', 'SELECT MAX(id) m FROM leads'], ['call', 'SELECT MAX(id) m FROM calls'], ['estimate', 'SELECT MAX(updated_at) m FROM estimates'], ['issue', 'SELECT MAX(updated_at) m FROM customer_issues'], ['payment', 'SELECT MAX(id) m FROM payments'], ['visit', 'SELECT MAX(updated_at) m FROM visits']];
   const marks = {}; for (const [k, q] of WATCH) { try { marks[k] = (db.prepare(q).get() || {}).m; } catch { marks[k] = undefined; } }
-  app.post('/api/admin/events/ticket', auth, (req, res) => { const why = require('./roles').check(roleOfReq(req), 'GET', '/api/admin/events'); if (why) return res.status(403).json({ error: why }); const t = crypto.randomBytes(24).toString('hex'); tickets.set(t, { email: me(req), exp: Date.now() + 60000 }); res.json({ ticket: t }); });
-  app.get('/api/admin/events', (req, res) => {
-    const tk = tickets.get(String(req.query.ticket || '')); if (!tk || tk.exp < Date.now()) return res.status(401).end();
-    tickets.delete(String(req.query.ticket));
+  // Signed in by the admin cookie (the browser sends it with EventSource) or a Bearer header. No token in the URL.
+  app.get('/api/admin/events', auth, (req, res) => {
     res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' }); res.flushHeaders && res.flushHeaders();
     res.write(`event: hello\ndata: ${JSON.stringify({ last: lastId })}\n\n`);
     const c = { res }; clients.add(c); req.on('close', () => clients.delete(c));
@@ -231,7 +229,6 @@ module.exports = function mountCommand(app, ctx) {
       if (rows.length) lastId = rows[rows.length - 1].id;
       for (const [k, q] of WATCH) { let v; try { v = (db.prepare(q).get() || {}).m; } catch { continue; } if (v != null && v !== marks[k]) { if (marks[k] !== undefined) evs.push({ entity: k, action: 'changed' }); marks[k] = v; } }
       if (evs.length) { const msg = `event: change\ndata: ${JSON.stringify(evs)}\n\n`; for (const c of clients) { try { c.res.write(msg); } catch { clients.delete(c); } } }
-      for (const [k, v] of tickets) if (v.exp < Date.now()) tickets.delete(k);
     } catch { /* table may be busy; next tick */ }
   };
   const t1 = setInterval(tick, Number(process.env.EVENTS_POLL_MS || 1500)), t2 = setInterval(() => { for (const c of clients) { try { c.res.write(': keep-alive\n\n'); } catch { clients.delete(c); } } }, 25000);
