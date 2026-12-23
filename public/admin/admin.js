@@ -6881,7 +6881,16 @@
       wqRender().catch(err => toast(err.message, true));
     });
     bindOpeners($('#wqRows')); // "Review and send" and similar buttons open their record
-    $('#wqRows').querySelectorAll('[data-wq-open]').forEach(b => b.onclick = () => (b.dataset.wqOpen === 'calls' ? openCallFromQueue(b.dataset.id) : (b.dataset.wqOpen === 'leads' || b.dataset.wqOpen === 'tasks') ? openCommForQueueItem(b.dataset.wqOpen, b.dataset.id) : openWorkDetail(b.dataset.wqOpen, b.dataset.id)).catch(err => toast(err.message, true)));
+    // Each kind of item opens its own popup. Emails open the email popup (one email view everywhere).
+    $('#wqRows').querySelectorAll('[data-wq-open]').forEach(b => b.onclick = () => {
+      const d = b.dataset.wqOpen, id = b.dataset.id;
+      const run = d === 'calls' ? openCallFromQueue(id)
+        : (d === 'leads' || d === 'tasks') ? openCommForQueueItem(d, id)
+        : d === 'emails' ? Promise.resolve(openEmailPopup('in-' + id))
+        : d === 'sent' ? Promise.resolve(openEmailPopup('out-' + id))
+        : openWorkDetail(d, id);
+      return run.catch(err => toast(err.message, true));
+    });
     $$('#wqRows .wqpick').forEach(x => x.onchange = wqBulkSync); wqBulkSync();
     $('#wqCount').textContent = `${shown.length} item${shown.length === 1 ? '' : 's'}${j.items.length === 500 ? ' (first 500 shown)' : ''}`;
   }
