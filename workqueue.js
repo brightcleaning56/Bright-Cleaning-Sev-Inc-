@@ -58,6 +58,8 @@ function callBucket(row, today) {
   if (row.follow_up_done === 1 || row.handled_at) return 'completed';
   // Our own outbound calls create no to-do: a call we placed is history. Only a follow-up a person scheduled (handling Callback or Waiting) shows.
   // The follow-up date that the dialer sets after a missed or unanswered call is not a scheduled follow-up.
+  // A callback the person asked for is a to-do with its date, even on a call we placed. It closes when handled.
+  if (row.direction === 'Outbound' && row.outcome === 'Callback Requested' && validDate(row.follow_up_date)) return dateBucket(row.follow_up_date, today);
   if (row.direction === 'Outbound') {
     if (row.handling === 'Waiting') return 'waiting';
     if (row.handling === 'Callback' && validDate(row.follow_up_date)) return dateBucket(row.follow_up_date, today);
