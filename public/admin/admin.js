@@ -6596,7 +6596,8 @@
       ['Waiting', sum('waiting'), 'waiting', 'amber', 'On a customer or third party'],
       ['Completed', sum('completed'), 'completed', 'green', 'Finished in the queue']
     ];
-    $('#wqKpis').innerHTML = tiles.map(([l, v, b, c, t]) => `<button type="button" data-wq-tile="${b}" class="st pt-${c}" title="${esc(t)}"><span>${l}</span><b>${v}</b><small>${esc(t)}</small></button>`).join('');
+    const WQ_ICON = {"today":"<svg viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><rect x=\"3\" y=\"4\" width=\"18\" height=\"17\" rx=\"2\"/><path d=\"M3 9h18M8 2v4M16 2v4\"/></svg>","overdue":"<svg viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><path d=\"M12 3l10 18H2z\"/><path d=\"M12 10v5M12 18v.5\"/></svg>","scheduled":"<svg viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><rect x=\"3\" y=\"4\" width=\"18\" height=\"17\" rx=\"2\"/><path d=\"M3 9h18M16 14h-4v-3\"/></svg>","waiting":"<svg viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 7v5l3 2\"/></svg>","completed":"<svg viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M8 12l3 3 5-6\"/></svg>"};
+    $('#wqKpis').innerHTML = tiles.map(([l, v, b, c, t]) => `<button type="button" data-wq-tile="${b}" class="st pt-${c}" title="${esc(t)}"><span class="wq-kt"><i class="wq-ico">${WQ_ICON[b] || ''}</i>${l}</span><b>${v}</b><small>${esc(t)}</small></button>`).join('');
   }
   // Pipeline: lead counts by their real status, live from the leads list. Nothing is typed in.
   async function loadWqPipeline() {
@@ -6607,9 +6608,9 @@
     const by = {};
     leads.forEach(l => { const k = l.status || 'New'; by[k] = (by[k] || 0) + 1; });
     const order = ['New', 'In Review', 'Walkthrough', 'Proposal', 'Won'];
-    const keys = [...order.filter(k => by[k] !== undefined), ...Object.keys(by).filter(k => !order.includes(k))];
+    const keys = [...order, ...Object.keys(by).filter(k => !order.includes(k))];
     box.innerHTML = '<div class="cardhead"><h3 class="secth" style="margin:0">Pipeline at a glance</h3><button class="linklike" type="button" data-view-link="leads">View pipeline</button></div>'
-      + (keys.length ? '<div class="wqpipe">' + keys.map(k => '<div class="wqstage"><span>' + esc(k) + '</span><b>' + by[k] + '</b></div>').join('') + '</div>' : '<p class="muted">No leads yet.</p>');
+      + '<div class="wqpipe">' + keys.map(k => '<div class="wqstage"><span>' + esc(k) + '</span><b>' + (by[k] || 0) + '</b></div>').join('') + '</div>';
   }
   // Equipment and facility records. The first due date comes from the last service plus the service interval.
   function addMaintenance() {
