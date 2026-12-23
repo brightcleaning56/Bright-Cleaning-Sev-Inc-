@@ -5735,7 +5735,7 @@
         <section class="cp-right" aria-label="Text messages">
           <div class="formsection">Text messages</div>
           <div id="ccSmsThread" class="cp-thread"><p class="muted">Loading…</p></div>
-          ${phone && (leadId || custId) ? `<label for="ccSms">Message to ${esc(phone)}</label><textarea id="ccSms" rows="3" maxlength="320" placeholder="Short, clear message"></textarea><div class="cp-count"><span id="ccSmsCount">0</span> / 320</div><button type="button" class="btn small" id="ccSend" style="margin:6px 0">Send text</button>` : '<p class="muted">Texts can be sent once this is linked to a customer or lead with a phone number.</p>'}
+          ${phone && (leadId || custId) ? smsTemplateBar() : ''}${phone && (leadId || custId) ? `<label for="ccSms">Message to ${esc(phone)}</label><textarea id="ccSms" rows="3" maxlength="320" placeholder="Short, clear message"></textarea><div class="cp-count"><span id="ccSmsCount">0</span> / 320</div><button type="button" class="btn small" id="ccSend" style="margin:6px 0">Send text</button>` : '<p class="muted">Texts can be sent once this is linked to a customer or lead with a phone number.</p>'}
         </section>
       </div>`;
     // Actions and notes.
@@ -5763,6 +5763,52 @@
     [...holder.querySelectorAll('li')].forEach(li => { if (!li.textContent.includes('Text')) li.remove(); });
     if (!holder.querySelector('li')) thread.innerHTML = '<p class="muted">No texts yet.</p>';
   }
+  // Text templates: starting points for a text. The person can change the words before pressing Send.
+  const SMS_TEMPLATES = [
+    ['Missed your call', 'Hi {first}, we missed your call at Bright Cleaning Sev Inc. When is a good time for us to call you back?'],
+    ['Got your request', 'Hi {first}, thanks for reaching out to Bright Cleaning Sev Inc. We have your details and will confirm the next steps shortly.'],
+    ['Visit confirmation', 'Hi {first}, this is Bright Cleaning Sev Inc. We are confirming your cleaning visit and will text you the date and time once it is set.'],
+    ['Estimate follow-up', 'Hi {first}, this is Bright Cleaning Sev Inc. Checking in on the estimate we sent. Do you have any questions we can answer?']
+  ];
+  function smsTemplateBar() {
+    return '<label for="ccTpl">Text template</label><select id="ccTpl" aria-label="Text template"><option value="">Choose a template…</option>' + SMS_TEMPLATES.map((t, i) => '<option value="' + i + '">' + esc(t[0]) + '</option>').join('') + '</select>';
+  }
+  document.addEventListener('change', e => {
+    if (!e.target || e.target.id !== 'ccTpl') return;
+    const t = SMS_TEMPLATES[Number(e.target.value)]; if (!t) return;
+    const heading = ($('#callPanel h3') || {}).textContent || '';
+    const first = heading.trim().split(' ')[0] || 'there';
+    const box = $('#ccSms'); if (!box) return;
+    box.value = t[1].replace('{first}', first).slice(0, 320);
+    if ($('#ccSmsCount')) $('#ccSmsCount').textContent = box.value.length;
+    box.focus();
+    e.target.value = '';
+  });
+  // Projects and proposals for the customer on this call, so the person sees the work without leaving the popup.
+  async function loadCcRelated(m) {
+    const box = $('#ccRelated'); if (!box) return;
+    if (!m || m.type !== 'customer') { box.innerHTML = '<p class="muted">Projects and proposals show here once this caller is a customer.</p>'; return; }
+    let p; try { p = await api('/api/admin/customers/' + m.id + '/profile'); } catch (err) { box.innerHTML = '<p class="muted">Could not load the customer’s work.</p>'; return; }
+    if (!$('#ccRelated')) return;
+    const projects = (p.projects || []).filter(x => !['Completed', 'Closed', 'Archived'].includes(x.status));
+    const props = (p.proposals || []).filter(x => !['Won', 'Lost', 'Archived'].includes(x.status));
+    if (!projects.length && !props.length) { box.innerHTML = '<p class="muted">No open projects or proposals.</p>'; return; }
+    box.innerHTML = '<ul class="plain cp-related">'
+      + projects.map(x => '<li><b>' + esc(x.name || x.project_name || 'Project #' + x.id) + '</b> <small class="muted">Project · ' + esc(x.status || '') + '</small></li>').join('')
+      + props.map(x => '<li>' + esc(x.name || x.title || 'Proposal #' + x.id) + ' <small class="muted">Proposal · ' + esc(x.status || '') + '</small></li>').join('')
+      + '</ul>';
+  }
+  // Help: a short guide to the call and text popup, opened from the top bar.
+  function openHelp() {
+    openDrawer({ title: 'Using the call and text popup', sub: 'One popup for calls, leads, tasks and emails.', body:
+      '<p><b>Left column.</b> The contact, their record, projects and proposals, and the next action.</p>' +
+      '<p><b>Middle column.</b> The call, lead, task or email, with its outcome, notes and work buttons. Complete, Wait, Schedule and Cancel keep a note in the history.</p>' +
+      '<p><b>Right column.</b> The text thread. Pick a template to start a text, change the words if needed, then press Send text. Nothing is sent until you confirm.</p>' +
+      '<p><b>Keys.</b> Esc closes the popup.</p>' +
+      '<p class="muted">Hold, transfer and add call are shown but not available yet. They need call control on the phone line.</p>',
+      footer: '<button class="btn" data-close>Close</button>' });
+  }
+  document.addEventListener('click', e => { if (e.target && e.target.closest && e.target.closest('#tbHelp')) openHelp(); });
   function openCallPopup() {
     let p = document.getElementById('callPopup');
     if (!p) {
@@ -5795,6 +5841,7 @@
           ${cu ? `<dl class="facts"><dt>Active projects</dt><dd>${cu.active_projects}${cu.last_project ? ' · latest: ' + esc(cu.last_project) : ''}</dd><dt>Open invoices</dt><dd>${cu.open_invoices} · $${Number(cu.open_balance).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} owed</dd><dt>Open tasks</dt><dd>${cu.open_tasks} <small class="muted">(${cu.open_issues} issues, ${cu.open_callbacks} callbacks)</small></dd></dl><p>${custBtn(cu, 'Open customer profile', 'btn ghost')}</p>` : ''}
           ${ld ? `<dl class="facts"><dt>Lead status</dt><dd>${esc(ld.status || '—')}</dd><dt>Next follow-up</dt><dd>${ld.follow_up_date ? esc(fmtDate(ld.follow_up_date)) : 'Not set'}</dd><dt>Assigned to</dt><dd>${esc(ld.assigned_to || 'Nobody yet')}</dd></dl><p><button type="button" class="btn ghost" data-open-lead="${ld.id}">Open lead record</button></p>` : ''}
           ${!m ? `<p class="muted">No customer or lead has this number yet.</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn small" id="ccNewLead">Create lead</button><button type="button" class="btn small ghost" id="ccNewCust">Create customer</button></div>` : ''}
+          <div class="formsection">Work and deals</div><div id="ccRelated"><p class="muted">Loading…</p></div>
           <div class="formsection">Next action</div>
           <label for="ccTask">Follow-up date</label>
           <div style="display:flex;gap:8px;flex-wrap:wrap"><input type="date" id="ccTask" value="${esc(c.follow_up_date || tomorrow)}"><button type="button" class="btn small ghost" id="ccTaskSave">Set follow-up</button></div>
@@ -5827,6 +5874,7 @@
         <section class="cp-right" aria-label="Text messages">
           <div class="formsection">Text messages</div>
           <div id="ccSmsThread" class="cp-thread"><p class="muted">Loading…</p></div>
+          ${c.phone ? smsTemplateBar() : ''}
           ${c.phone ? `<label for="ccSms">Message to ${esc(c.phone)}</label><textarea id="ccSms" rows="3" maxlength="320" placeholder="Short, clear message"></textarea><div class="cp-count"><span id="ccSmsCount">0</span> / 320</div><button type="button" class="btn small" id="ccSend" style="margin:6px 0">Send text</button>` : '<p class="muted">No phone number on this call, so there is nothing to text.</p>'}
         </section>
       </div>`;
@@ -5882,6 +5930,7 @@
     loadCcSms();
     if ($('#ccSmsCount')) $('#ccSms').oninput = () => { $('#ccSmsCount').textContent = $('#ccSms').value.length; };
     if ($('#ccMute')) $('#ccMute').onclick = () => { if (!activeCall) return; const on = !activeCall.isMuted(); activeCall.mute(on); $('#ccMute').textContent = on ? 'Unmute' : 'Mute'; };
+    loadCcRelated(m);
     loadCcTab();
     $('#ccOutcome').onchange = async () => { try { await api('/api/admin/calls/' + c.id, { method: 'PATCH', json: { outcome: $('#ccOutcome').value } }); toast('Outcome saved'); await loadCalls(); } catch (err) { toast(err.message, true); } };
     if ($('#ccSend')) $('#ccSend').onclick = async () => {
