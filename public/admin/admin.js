@@ -5217,7 +5217,7 @@
   }
   async function loadTopbar() {
     // Identity comes from /me for the signed-in account, so it can never show someone else's name or role.
-    try { const me = await api('/api/admin/me'); $('#tbName').textContent = me.name && me.name !== 'Owner' ? me.name : me.email || ''; $('#tbRole').textContent = me.role === 'owner' ? 'Owner / Admin' : (me.label || me.role || ''); } catch { /* identity is optional here */ }
+    try { const me = await api('/api/admin/me'); $('#tbName').textContent = me.name && me.name !== 'Owner' ? me.name : me.email || ''; { const nm = (me.name && me.name !== 'Owner' ? me.name : me.email || '').trim(); const ini = nm.split(/[\s@.]+/).filter(Boolean).slice(0, 2).map(x => x[0].toUpperCase()).join(''); $('#tbAv').textContent = ini || 'BC'; } $('#tbRole').textContent = me.role === 'owner' ? 'Owner / Admin' : (me.label || me.role || ''); } catch { /* identity is optional here */ }
     // Badges load separately: a role that cannot see one of these (e.g. inspectors have no issues or email) just shows no badge.
     const get = p => api(p).catch(() => null);
     const setDot = (id, n) => { $(id).hidden = !n; $(id).textContent = n > 99 ? '99+' : n; };

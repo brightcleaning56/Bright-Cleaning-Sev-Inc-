@@ -200,7 +200,7 @@
   .tbicons { display: flex; gap: 6px; margin-left: auto; } .tbicons button { position: relative; border: 0; background: none; color: #fff; padding: 8px; border-radius: 10px; cursor: pointer; } .tbicons button:hover { background: rgba(255,255,255,.12); }
   .tbicons .dot { position: absolute; top: 2px; right: 0; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9px; background: #e5484d; color: #fff; font-size: 11px; font-weight: 800; line-height: 18px; text-align: center; }
   .tbuser { display: flex; align-items: center; gap: 10px; padding-left: 14px; border-left: 1px solid rgba(255,255,255,.18); } .tbuser b { display: block; font-size: 14px; } .tbuser small { color: #c6d6e6; font-size: 12px; }
-  .tbuser .av { width: 36px; height: 36px; border-radius: 50%; background: #fff; color: #0f2741; display: grid; place-items: center; }
+  .tbuser .av { width: 38px; height: 38px; border-radius: 50%; background: linear-gradient(135deg,#2f7bf5,#1d4f9a); color: #fff; font-size: 13px; font-weight: 800; letter-spacing: .02em; display: grid; place-items: center; box-shadow: 0 0 0 2px rgba(255,255,255,.2); }
   .chip { width: 46px; height: 46px; border-radius: 12px; display: grid; place-items: center; flex: none; } .chip .ic { width: 23px; height: 23px; }
   .chip.blue { background: #e6f0fd; color: #1f6fd1; } .chip.green { background: #e3f6ea; color: #17904c; } .chip.purple { background: #f0e9fd; color: #7a4bd8; } .chip.teal { background: #e0f5f4; color: #128a85; } .chip.amber { background: #fff3dc; color: #b9770e; } .chip.red { background: #fde8e8; color: #d1382f; } .chip.navy { background: #e7edf5; color: #1d3b5c; }
   .ktile { display: flex; gap: 12px; align-items: center; background: var(--card); border: 1px solid var(--line2); border-radius: 14px; padding: 14px; min-width: 0; transition: transform .16s ease, box-shadow .16s ease; }
@@ -1084,7 +1084,7 @@
           <button type="button" role="menuitem" data-qa="task">New task</button>
         </div>
       </div>
-      <div class="tbuser"><span class="av" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></span><span><b id="tbName">—</b><small id="tbRole"></small></span></div>
+      <div class="tbuser"><span class="av" id="tbAv" aria-hidden="true">BC</span><span><b id="tbName">—</b><small id="tbRole"></small></span></div>
     </header>
     <section class="view" id="v-overview">
       <div class="pagehead"><div class="pagetitle"><span class="pagicon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M3 20v-1a6 6 0 0 1 12 0v1M16 4.5a3.5 3.5 0 0 1 0 6.5M18 14.5a6 6 0 0 1 3 5.5v1"/></svg></span><div><h1>Command Center</h1><p class="pagesub">Real-time operations, sales, projects and team performance.</p><p id="todayLine" class="todayline"></p></div></div>
