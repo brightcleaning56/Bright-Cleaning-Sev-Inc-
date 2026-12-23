@@ -1110,17 +1110,15 @@
     </section>
 
     <section class="view" id="v-workqueue">
-      <div class="pagehead"><div><h1>Today’s work</h1><p>What needs attention now. Future items wait in Scheduled, handled items move to Completed, and nothing is deleted.</p><p class="muted" id="wqDate"></p><label class="wqdue">View due on <input type="date" id="wqDueOn" aria-label="View work due on a date"></label></div>
-        <div class="headact"><button class="btn" id="wqAddTask" type="button">+ Add work item</button><button class="btn ghost" id="wqCloseoutBtn" type="button">End-of-day report</button></div></div>
+      <div class="pagehead wqhead"><div><h1>Today’s Work</h1><p>Your daily priorities, follow-ups, and scheduled actions.</p></div>
+        <div class="headact"><label class="wqdatepick" title="View work due on a date"><span id="wqDate">Today</span><input type="date" id="wqDueOn" aria-label="View work due on a date"></label><button class="btn" id="wqAddTask" type="button">+ Add Work Item</button><button class="btn ghost" id="wqCloseoutBtn" type="button">End-of-day report</button></div></div>
       <div class="kpis small k5" id="wqKpis"></div>
       <div class="wqlayout" style="display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap"><div class="wqmain" style="flex:1 1 640px;min-width:0">
-      <div class="segtabs" role="group" aria-label="Whose work" style="margin:6px 0"><button type="button" id="wqScopeMine">My work</button><button type="button" id="wqScopeAll" class="on">All work</button></div>
-      <div class="wqtabs" id="wqDepts" role="group" aria-label="Type"></div>
-      <div class="wqchips" id="wqBuckets" aria-label="View"></div>
-      <div class="toolbar"><input type="search" id="wqSearch" placeholder="Search name, company or subject" aria-label="Search today’s work"><select id="wqPriority" aria-label="Priority" hidden><option value="">Any priority</option><option value="Urgent">Urgent</option><option value="High">High</option><option value="Normal">Normal</option><option value="Low">Low</option></select><select id="wqOwnerFilter" aria-label="Owner"><option value="">Everyone</option><option value="unassigned">Unassigned</option></select><span class="muted" id="wqCount"></span></div>
+      <div class="wqrow1"><div class="segtabs" role="group" aria-label="Whose work"><button type="button" id="wqScopeMine">My work</button><button type="button" id="wqScopeAll" class="on">All work</button></div><div class="wqchips" id="wqBuckets" aria-label="View"></div></div>
+      <div class="wqrow2"><div class="wqtabs" id="wqDepts" role="group" aria-label="Type"></div><select id="wqPriority" aria-label="Priority"><option value="">All Priority</option><option value="Urgent">Urgent</option><option value="High">High</option><option value="Normal">Normal</option><option value="Low">Low</option></select><select id="wqOwnerFilter" aria-label="Owner"><option value="">Everyone</option><option value="unassigned">Unassigned</option></select><input type="search" id="wqSearch" placeholder="Search work items..." aria-label="Search work items"><span class="muted" id="wqCount"></span></div>
       <datalist id="wqOwners"></datalist><div id="wqDayBar" class="wqdaybar" hidden><span id="wqDayText"></span> <button class="btn ghost small" type="button" id="wqDueClear">Show today</button></div>
       <div id="wqBulk" class="card" hidden style="padding:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0"><span id="wqBulkCount"></span><input list="wqOwners" id="wqBulkOwner" placeholder="Assign to" aria-label="Assign selected tasks to"><input type="date" id="wqBulkDate" aria-label="Due date for selected tasks"><button class="btn small" type="button" id="wqBulkApply">Apply to selected tasks</button></div>
-      <div class="tablewrap"><table class="t"><thead><tr><th style="width:32px"><span class="muted">Pick</span></th><th>Item</th><th>Type</th><th>Related to</th><th>Priority</th><th>Due</th><th>Owner</th><th>Actions</th></tr></thead><tbody id="wqRows"></tbody></table></div></div><aside class="wqside" style="flex:0 0 320px;min-width:0"><div class="card" id="wqAssist" aria-label="AI work assistant"></div><div class="card" id="wqSchedule" aria-label="Today’s schedule"></div><div class="card" id="wqPipeline" aria-label="Pipeline at a glance"></div></aside></div>
+      <div class="tablewrap"><table class="t"><thead><tr><th style="width:32px"><span class="sr-only">Select</span></th><th>Work Item</th><th>Type</th><th>Related To</th><th>Priority</th><th>Due</th><th>Owner</th><th>Actions</th></tr></thead><tbody id="wqRows"></tbody></table></div><div class="wqpager" id="wqPager"></div></div><aside class="wqside" style="flex:0 0 320px;min-width:0"><div class="card" id="wqAssist" aria-label="AI work assistant"></div><div class="card" id="wqSchedule" aria-label="Today’s schedule"></div><div class="card" id="wqPipeline" aria-label="Pipeline at a glance"></div></aside></div>
     </section>
     <section class="view leadsView" id="v-leads">
       <div class="pagehead"><div><h1>CRM Dashboard</h1><p>Manage leads, follow-ups, and conversions.</p></div>
@@ -1807,6 +1805,88 @@
   .wqdaybar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; background: #fff7e6; border: 1px solid #f3d9a4; border-radius: 8px; padding: 8px 12px; margin: 8px 0; font-size: 13px; }
   .wq-pick { display: flex; gap: 10px; flex-wrap: wrap; }
   @media (max-width: 980px) { .shell { grid-template-columns: 1fr !important; } }
+</style>
+<style>
+  #v-workqueue .sr-only, .wqtype .sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
+  #v-workqueue .wqhead h1 { font-size: 30px; }
+  .wqdatepick { position: relative; display: inline-flex; align-items: center; gap: 8px; border: 1px solid #cad7e1; border-radius: 10px; padding: 9px 14px; background: #fff; font-weight: 600; color: #1d2b3a; cursor: pointer; }
+  .wqdatepick input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; }
+  #v-workqueue #wqKpis { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
+  #v-workqueue #wqKpis .st { display: flex; align-items: center; gap: 14px; text-align: left; border-radius: 14px; padding: 16px 18px; border: 1px solid #e3e8ef; background: #fff; box-shadow: none; }
+  #v-workqueue #wqKpis .st small { display: none; }
+  #v-workqueue #wqKpis .st .wq-ico { width: 46px; height: 46px; border-radius: 12px; display: grid; place-items: center; flex: 0 0 auto; background: rgba(255,255,255,.7); }
+  #v-workqueue #wqKpis .st .wq-ico svg { width: 24px; height: 24px; }
+  #v-workqueue #wqKpis .st .wq-kt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  #v-workqueue #wqKpis .st b { font-size: 30px; line-height: 1; }
+  #v-workqueue #wqKpis .st .wq-lbl { font-weight: 700; font-size: 14px; color: #34485b; line-height: 1.2; }
+  #v-workqueue #wqKpis .pt-blue { background: #eef5ff; border-color: #d4e4ff; } #v-workqueue #wqKpis .pt-blue .wq-ico { color: #1565d8; }
+  #v-workqueue #wqKpis .pt-red { background: #fff0f0; border-color: #f7c9c9; } #v-workqueue #wqKpis .pt-red .wq-ico { color: #d92d20; }
+  #v-workqueue #wqKpis .pt-purple { background: #f4f0ff; border-color: #ddd3ff; } #v-workqueue #wqKpis .pt-purple .wq-ico { color: #6d4ce0; }
+  #v-workqueue #wqKpis .pt-amber { background: #fff8e8; border-color: #f5dfa6; } #v-workqueue #wqKpis .pt-amber .wq-ico { color: #b7791f; }
+  #v-workqueue #wqKpis .pt-green { background: #eefbf3; border-color: #bfe8cf; } #v-workqueue #wqKpis .pt-green .wq-ico { color: #15803d; }
+  .wqrow1 { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin: 14px 0 10px; }
+  .wqrow2 { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 0 0 12px; }
+  .wqrow2 select, .wqrow2 input[type=search] { border: 1px solid #cad7e1; border-radius: 10px; padding: 9px 12px; background: #fff; font: inherit; min-width: 0; }
+  .wqrow2 #wqSearch { flex: 1 1 260px; }
+  .wqrow2 #wqCount { white-space: nowrap; font-size: 13px; }
+  .wqrow2 .wqtype { display: inline-flex; position: relative; }
+  .wqrow2 .wqtype select { font-weight: 600; }
+  #v-workqueue .wqchip { border-radius: 999px; padding: 8px 14px; font-weight: 600; }
+  #v-workqueue .segtabs button { border-radius: 10px; font-weight: 700; }
+  .wqtype-badge { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 4px 10px; font-size: 12px; font-weight: 700; background: #eef2f7; color: #34485b; white-space: nowrap; }
+  .wqtype-badge.t-emails, .wqtype-badge.t-messages, .wqtype-badge.t-sent { background: #e7f0ff; color: #1f4f9a; }
+  .wqtype-badge.t-calls { background: #e6f7ef; color: #15803d; }
+  .wqtype-badge.t-tasks { background: #f1edff; color: #5b3fc4; }
+  .wqtype-badge.t-leads, .wqtype-badge.t-estimates, .wqtype-badge.t-invoices { background: #fff4e5; color: #b45309; }
+  .wqprio { display: inline-block; border-radius: 999px; padding: 4px 10px; font-size: 12px; font-weight: 700; white-space: nowrap; }
+  .wqprio.p-overdue, .wqprio.p-urgent { background: #fde8e8; color: #b42318; }
+  .wqprio.p-high { background: #fff1e0; color: #b45309; }
+  .wqprio.p-normal { background: #e7f0ff; color: #1565d8; }
+  .wqprio.p-low { background: #eef2f7; color: #4a5b6e; }
+  .wqdue-cell { white-space: nowrap; }
+  .wqdue-cell.is-over { color: #d92d20; font-weight: 700; }
+  .wqdue-cell small { display: block; font-size: 12px; font-weight: 600; color: inherit; opacity: .85; }
+  .wqav { width: 34px; height: 34px; border-radius: 50%; display: inline-grid; place-items: center; background: linear-gradient(135deg,#1f3b63,#3f6fb5); color: #fff; font-size: 12px; font-weight: 700; }
+  .wqav.none { background: #e5ebf2; color: #64748b; }
+  .wqrow-act > .wqmore-btn { min-width: 40px; font-size: 18px; line-height: 1; padding: 6px 10px; }
+  .wqrow-more { margin-top: 8px; padding: 10px; border-radius: 10px; background: #f6f8fb; border: 1px solid #e3e8ef; display: flex; flex-direction: column; gap: 8px; min-width: 260px; }
+  .wqrow-more[hidden] { display: none; }
+  .wqrow-more .wqrow-act { margin-top: 0; }
+  .wqpager { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; padding: 12px 4px; font-size: 13px; }
+  .wqpager .pgnum { min-width: 34px; height: 34px; border: 1px solid #cad7e1; border-radius: 8px; background: #fff; font: inherit; cursor: pointer; }
+  .wqpager .pgnum[disabled] { opacity: .4; cursor: default; }
+  .wqpager .pgnum[aria-current="page"] { background: #1565d8; color: #fff; border-color: #1565d8; }
+  .wqpg { display: flex; gap: 6px; align-items: center; }
+  .wqpager select { border: 1px solid #cad7e1; border-radius: 8px; padding: 6px 8px; font: inherit; margin-left: 6px; }
+  .wqai-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .wqai-head h3 { margin: 0; }
+  .wqai-on { background: #dcfce7; color: #15803d; border-radius: 999px; padding: 3px 10px; font-size: 12px; font-weight: 700; }
+  .wqai-intro { margin: 10px 0 4px; font-size: 14px; color: #34485b; }
+  .wqai-list { list-style: none; padding: 0; margin: 0; }
+  .wqai-list li { display: flex; gap: 10px; align-items: center; padding: 10px; border-radius: 10px; background: #f6f8fb; margin: 8px 0; }
+  .wqai-ico { width: 30px; height: 30px; border-radius: 8px; background: #e7f0ff; color: #1565d8; display: grid; place-items: center; flex: 0 0 auto; }
+  .wqai-ico.warn { background: #fde8e8; color: #d92d20; }
+  .wqai-ico svg { width: 17px; height: 17px; }
+  .wqai-text { flex: 1; font-size: 14px; min-width: 0; }
+  .wqai-note { font-size: 12px; margin: 6px 0 0; }
+  .wqai-review { width: 100%; border: 0; border-radius: 12px; padding: 13px; background: linear-gradient(90deg,#6b4fe0,#1f6fd1); color: #fff; font: inherit; font-weight: 700; margin-top: 10px; cursor: pointer; }
+  #wqSchedule ul.plain li, #wqSchedule li { border-left: 3px solid #1565d8; padding: 8px 10px; margin: 8px 0; background: #f6f9ff; border-radius: 8px; list-style: none; }
+  #wqSchedule li > b:first-child { display: block; color: #1565d8; font-size: 12px; }
+  #wqPipeline .wqpipe { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+  #wqPipeline .wqstage { flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px; border: 0; }
+  #wqPipeline .wqstage span { font-size: 11px; font-weight: 700; color: #34485b; }
+  #wqPipeline .wqstage b { font-size: 20px; }
+  #wqPipeline .wqstage:nth-child(1) { background: #e7f0ff; } #wqPipeline .wqstage:nth-child(2) { background: #fff8e0; }
+  #wqPipeline .wqstage:nth-child(3) { background: #fdeef7; } #wqPipeline .wqstage:nth-child(4) { background: #f1edff; }
+  #wqPipeline .wqstage:nth-child(5) { background: #e9f9ef; }
+  @media (max-width: 1400px) { #v-workqueue #wqKpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  @media (max-width: 760px) { #v-workqueue #wqKpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } #wqPipeline .wqpipe { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  #v-workqueue .tablewrap { overflow-x: auto; }
+  #v-workqueue .tablewrap table.t { min-width: 1040px; }
+  #v-workqueue .tablewrap table.t th:nth-child(2) { min-width: 240px; }
+  #v-workqueue .tablewrap table.t th:nth-child(4) { min-width: 130px; white-space: nowrap; }
+  #v-workqueue .tablewrap table.t td:last-child { position: relative; }
+  #v-workqueue .wqrow-more { position: absolute; right: calc(100% + 6px); top: 0; z-index: 40; width: 320px; margin: 0; box-shadow: 0 12px 32px rgba(15,30,50,.18); }
 </style>
 <div id="wqDetailRoot"></div>
 <div id="drawerRoot"></div>

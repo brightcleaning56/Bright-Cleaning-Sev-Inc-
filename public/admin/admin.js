@@ -646,7 +646,8 @@
     const el = view && document.getElementById('v-' + view); if (!el) return;
     // .pipeblock is the lead Sales Pipeline: its heading and the pipeline card open and close together.
     el.querySelectorAll('.card, .pipeblock').forEach(card => {
-      if (card.closest('#leadWorkspace, .lppane, .tablewrap, dialog, [role="dialog"], .drawer, #drawer, .lpcard')) return;
+      // The Today’s work side cards are rebuilt from live data, so they are not collapsible (a closed rebuilt card would hide its own content).
+      if (card.closest('#leadWorkspace, .lppane, .tablewrap, dialog, [role="dialog"], .drawer, #drawer, .lpcard, .wqside')) return;
       const head = card.firstElementChild;
       if (!head || card.children.length < 2) return;
       if (!(head.tagName === 'H2' || head.tagName === 'H3' || head.classList.contains('secth') || head.classList.contains('cardhead'))) return;
@@ -6581,8 +6582,8 @@
 
   function wqTabs() {
     const c = wq.counts || {};
-    $('#wqDepts').innerHTML = '<label class="wqtype"><span class="muted">Type</span><select id="wqTypeSel">' + wqDepts().map(([k, l]) => '<option value="' + k + '"' + (wq.dept === k ? ' selected' : '') + '>' + l + (c[k] ? ' · ' + (c[k].open || 0) : '') + '</option>').join('') + '</select></label>';
-    $('#wqBuckets').innerHTML = WQ_BUCKETS[wq.dept].map(([k, l]) => `<button type="button" class="wqchip ${wq.bucket === k ? 'on' : ''}" data-wq-bucket="${k}">${l}${c[wq.dept] && c[wq.dept][k] !== undefined ? ` · ${c[wq.dept][k]}` : ''}</button>`).join('');
+    $('#wqDepts').innerHTML = '<label class="wqtype"><span class="sr-only">Type</span><select id="wqTypeSel" aria-label="Type">' + wqDepts().map(([k, l]) => '<option value="' + k + '"' + (wq.dept === k ? ' selected' : '') + '>' + l + (c[k] ? ' (' + (c[k].open || 0) + ')' : '') + '</option>').join('') + '</select></label>';
+    $('#wqBuckets').innerHTML = WQ_BUCKETS[wq.dept].map(([k, l]) => `<button type="button" class="wqchip ${wq.bucket === k ? 'on' : ''}" data-wq-bucket="${k}">${l}${c[wq.dept] && c[wq.dept][k] !== undefined ? ` (${c[wq.dept][k]})` : ''}</button>`).join('');
     if (wq.dept === 'maintenance') { const ab = document.createElement('button'); ab.type = 'button'; ab.className = 'btn small'; ab.id = 'mtAdd'; ab.textContent = '+ Add equipment'; ab.onclick = addMaintenance; $('#wqBuckets').appendChild(ab); }
   }
 
@@ -6590,14 +6591,14 @@
   function wqKpis(counts) {
     const sum = b => WQ_DEPTS.reduce((n, [k]) => n + (k === 'leads' && b === 'overdue' ? 0 : (((counts[k] || {})[b]) || 0)), 0);
     const tiles = [
-      ['Due today', sum('today'), 'today', 'blue', 'Follow-ups and tasks for today'],
+      ['Due Today', sum('today'), 'today', 'blue', 'Follow-ups and tasks for today'],
       ['Overdue', sum('overdue'), 'overdue', 'red', 'Past due and not finished'],
       ['Scheduled', sum('scheduled'), 'scheduled', 'purple', 'Dated after today'],
-      ['Waiting', sum('waiting'), 'waiting', 'amber', 'On a customer or third party'],
+      ['Waiting for Response', sum('waiting'), 'waiting', 'amber', 'On a customer or third party'],
       ['Completed', sum('completed'), 'completed', 'green', 'Finished in the queue']
     ];
     const WQ_ICON = {"today":"<svg viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><rect x=\"3\" y=\"4\" width=\"18\" height=\"17\" rx=\"2\"/><path d=\"M3 9h18M8 2v4M16 2v4\"/></svg>","overdue":"<svg viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><path d=\"M12 3l10 18H2z\"/><path d=\"M12 10v5M12 18v.5\"/></svg>","scheduled":"<svg viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><rect x=\"3\" y=\"4\" width=\"18\" height=\"17\" rx=\"2\"/><path d=\"M3 9h18M16 14h-4v-3\"/></svg>","waiting":"<svg viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 7v5l3 2\"/></svg>","completed":"<svg viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M8 12l3 3 5-6\"/></svg>"};
-    $('#wqKpis').innerHTML = tiles.map(([l, v, b, c, t]) => `<button type="button" data-wq-tile="${b}" class="st pt-${c}" title="${esc(t)}"><span class="wq-kt"><i class="wq-ico">${WQ_ICON[b] || ''}</i>${l}</span><b>${v}</b><small>${esc(t)}</small></button>`).join('');
+    $('#wqKpis').innerHTML = tiles.map(([l, v, b, c, t]) => `<button type="button" data-wq-tile="${b}" class="st pt-${c}" title="${esc(t)}"><i class="wq-ico">${WQ_ICON[b] || ''}</i><span class="wq-kt"><b>${v}</b><span class="wq-lbl">${l}</span></span><small>${esc(t)}</small></button>`).join('');
   }
   // Pipeline: lead counts by their real status, live from the leads list. Nothing is typed in.
   async function loadWqPipeline() {
@@ -6609,7 +6610,7 @@
     leads.forEach(l => { const k = l.status || 'New'; by[k] = (by[k] || 0) + 1; });
     const order = ['New', 'In Review', 'Walkthrough', 'Proposal', 'Won'];
     const keys = [...order, ...Object.keys(by).filter(k => !order.includes(k))];
-    box.innerHTML = '<div class="cardhead"><h3 class="secth" style="margin:0">Pipeline at a glance</h3><button class="linklike" type="button" data-view-link="leads">View pipeline</button></div>'
+    box.innerHTML = '<div class="cardhead"><h3 class="secth" style="margin:0">Pipeline at a Glance</h3><button class="linklike" type="button" data-view-link="leads">View Pipeline</button></div>'
       + '<div class="wqpipe">' + keys.map(k => '<div class="wqstage"><span>' + esc(k) + '</span><b>' + (by[k] || 0) + '</b></div>').join('') + '</div>';
   }
   // Equipment and facility records. The first due date comes from the last service plus the service interval.
@@ -6624,18 +6625,22 @@
   function wqRow(it) {
     const id = it.id, d = it.dept;
     const dueText = it.due ? `<small>${wqIsDue(it.bucket) || it.bucket === 'scheduled' ? 'Due' : 'Date'} ${esc(it.due)}</small>` : '';
-    const when = `<td>${esc(fmtWhen(it.when))}${dueText ? '<br>' + dueText : ''}<br><small class="muted">${esc(WQ_LABEL_TEXT[it.bucket] || it.bucket)}</small>${it.escalated ? '<br><b style="color:#b42318">Escalated: not returned in time</b>' : ''}</td>`;
+    const dueCell = `<td class="wqdue-cell${it.bucket === 'overdue' ? ' is-over' : ''}">${it.due ? esc(fmtDate(it.due)) : '—'}${it.bucket === 'overdue' ? '<small>Overdue</small>' : it.bucket === 'today' ? '<small>Today</small>' : ''}${it.escalated ? '<small style="color:#b42318">Escalated: not returned in time</small>' : ''}</td>`;
     // Owners show as names; a person's email with no owner yet shows the person it routes to.
     const ownerName = it.assigned_name ? `<small class="muted">${esc(it.assigned_name)}</small><br>` : (it.suggested ? `<small class="muted">Suggested: ${esc(it.suggested.name)}</small><br>` : '');
-    const owner = `<td>${ownerName}<div class="wqrow-act"><input list="wqOwners" data-owner-for="${id}" data-dept="${d}" value="${esc(it.assigned_name || '')}" placeholder="Unassigned" aria-label="Owner"><button class="btn ghost" type="button" data-wq-act="assign" data-wq-dept="${d}" data-id="${id}">Save</button></div></td>`;
+    const ownerCtl = `${ownerName}<div class="wqrow-act"><input list="wqOwners" data-owner-for="${id}" data-dept="${d}" value="${esc(it.assigned_name || '')}" placeholder="Unassigned" aria-label="Owner"><button class="btn ghost" type="button" data-wq-act="assign" data-wq-dept="${d}" data-id="${id}">Save</button></div>`;
+    const initials = String(it.assigned_name || '').trim().split(/\s+/).filter(Boolean).slice(0, 2).map(x => x[0].toUpperCase()).join('');
+    const ownerCell = `<td>${initials ? `<span class="wqav" title="${esc(it.assigned_name)}">${esc(initials)}</span>` : '<span class="wqav none" title="Unassigned">—</span>'}</td>`;
     // An email's subject opens the email's conversation; the Outlook link opens it in Outlook when Outlook gave one.
     const titleHtml = d === 'emails'
       ? `<button type="button" data-wq-act="thread" data-wq-dept="emails" data-id="${id}" style="background:none;border:0;padding:0;font:inherit;color:inherit;text-align:left;cursor:pointer;text-decoration:underline">${esc(it.title || '')}</button>${it.web_link ? ` <a href="${esc(it.web_link)}" target="_blank" rel="noopener" class="muted">Open in Outlook</a>` : ''}`
       : esc(it.title || '');
     const itemCell = `<td>${titleHtml}${it.note ? `<br><small class="muted">${esc(String(it.note).slice(0, 160))}</small>` : ''}</td>`;
-    const typeCell = `<td><span class="pill" style="font-size:11px">${esc((WQ_DEPTS.find(x => x[0] === d) || [d, d])[1])}</span></td>`;
+    const typeCell = `<td><span class="wqtype-badge t-${d}">${esc(WQ_TYPE_TEXT[d] || d)}</span></td>`;
     const relatedCell = `<td>${esc(it.who || '—')}</td>`;
-    const prioCell = `<td>${it.priority ? esc(it.priority) : '—'}</td>`;
+    const prioKey = it.bucket === 'overdue' ? 'overdue' : String(it.priority || '').toLowerCase();
+    const prioText = it.bucket === 'overdue' ? 'Overdue' : (it.priority || '');
+    const prioCell = `<td>${prioText ? `<span class="wqprio p-${esc(prioKey)}">${esc(prioText)}</span>` : '—'}</td>`;
     const dateIn = `<input type="date" data-date-for="${id}" aria-label="Date">`;
     const btn = (act, label, cls = 'ghost') => `<button class="btn ${cls}" type="button" data-wq-act="${act}" data-wq-dept="${d}" data-id="${id}">${label}</button>`;
     let next = '';
@@ -6677,8 +6682,10 @@
         : `${btn('complete', 'Complete', '')}${btn('waiting', 'Waiting')}${btn('cancel', 'Cancel')}<div class="wqrow-act">${dateIn}${btn('schedule', 'Set due date', '')}</div>`;
     }
     const pickCell = d === 'tasks' ? `<td><input type="checkbox" class="wqpick" value="${id}" aria-label="Select this task"></td>` : '<td></td>';
-    return `<tr>${pickCell}${itemCell}${typeCell}${relatedCell}${prioCell}${when}${d === 'sent' ? '<td>—</td>' : owner}<td><div class="wqrow-act"><button class="btn" type="button" data-wq-open="${d}" data-id="${id}">Open</button>${next}</div></td></tr>`;
+    const more = `<div class="wqrow-more" hidden>${d === 'sent' ? '' : ownerCtl}${next ? `<div class="wqrow-act">${next}</div>` : ''}</div>`;
+    return `<tr>${pickCell}${itemCell}${typeCell}${relatedCell}${prioCell}${dueCell}${d === 'sent' ? '<td>—</td>' : ownerCell}<td><div class="wqrow-act"><button class="btn" type="button" data-wq-open="${d}" data-id="${id}">Open</button><button class="btn ghost wqmore-btn" type="button" data-wq-more aria-expanded="false" aria-label="More actions">⋯</button></div>${more}</td></tr>`;
   }
+  const WQ_TYPE_TEXT = { emails: 'Email', calls: 'Call', messages: 'Message', sent: 'Sent', leads: 'Lead', tasks: 'Task', inspections: 'Inspection', invoices: 'Invoice', estimates: 'Proposal', maintenance: 'Equipment' };
   const WQ_LABEL_TEXT = { ready: 'Ready to bill', new: 'Needs attention', missed: 'Missed', contact_today: 'Contact today', today: 'Today', overdue: 'Overdue', waiting: 'Waiting', scheduled: 'Scheduled', qualified: 'Qualified', converted: 'Converted', completed: 'Completed', closed: 'Closed' };
 
   // Bulk actions for tasks: assign an owner and/or set a due date on every selected task.
@@ -6697,6 +6704,26 @@
     toast(done + ' of ' + ids.length + ' tasks updated');
     wqRender().catch(err => toast(err.message, true));
   };
+  // Date pill: the day the queue is showing. Empty means today.
+  function wqSetDateLabel() {
+    const el = $('#wqDate'); if (!el) return;
+    const ymd = wq.dueOn || wq.today || '';
+    el.textContent = ymd ? new Date(ymd + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }) : 'Today';
+  }
+  // Pager: 10 rows a page by default, with page numbers and a choice of 10, 25 or 50.
+  function wqPagerRender(total, from, pages) {
+    const el = $('#wqPager'); if (!el) return;
+    if (!total) { el.innerHTML = ''; return; }
+    const size = wq.pageSize || 10, page = wq.page || 1, to = Math.min(total, from + size);
+    let nums = '';
+    for (let p = 1; p <= pages; p++) {
+      if (pages > 7 && p !== 1 && p !== pages && Math.abs(p - page) > 1) { if (p === 2 || p === pages - 1) nums += '<span class="muted">…</span>'; continue; }
+      nums += `<button type="button" class="pgnum" data-wq-page="${p}"${p === page ? ' aria-current="page"' : ''}>${p}</button>`;
+    }
+    el.innerHTML = `<span class="muted">Showing ${from + 1}–${to} of ${total} items</span><span class="wqpg"><button type="button" class="pgnum" data-wq-page="${page - 1}"${page <= 1 ? ' disabled' : ''} aria-label="Previous page">‹</button>${nums}<button type="button" class="pgnum" data-wq-page="${page + 1}"${page >= pages ? ' disabled' : ''} aria-label="Next page">›</button></span><label class="muted">Items per page<select id="wqPageSize" aria-label="Items per page">${[10, 25, 50].map(n => `<option value="${n}"${n === size ? ' selected' : ''}>${n}</option>`).join('')}</select></label>`;
+    el.querySelectorAll('[data-wq-page]').forEach(b => b.onclick = () => { wq.page = Number(b.dataset.wqPage); wqRender().catch(err => toast(err.message, true)); });
+    $('#wqPageSize').onchange = e => { wq.pageSize = Number(e.target.value); wq.page = 1; wqRender().catch(err => toast(err.message, true)); };
+  }
   async function wqRender() {
     // Counts follow the owner filter, so the tabs, the KPIs and the "other departments" links match the list shown.
     const scoped = await api('/api/admin/work-queue/summary?assigned_to=' + encodeURIComponent(wq.owner || ''));
@@ -6707,10 +6734,17 @@
     const dueOnQs = wq.dueOn ? `&due_on=${encodeURIComponent(wq.dueOn)}` : '';
     const dayBar = $('#wqDayBar'); if (dayBar) dayBar.hidden = !wq.dueOn;
     if (dayBar && wq.dueOn) $('#wqDayText').textContent = 'Showing work due on ' + wq.dueOn + '. Counts still show today.';
-    $('#wqPriority').hidden = wq.dept !== 'tasks';
     const qs = `dept=${wq.dept}&bucket=${wq.bucket}` + (wq.owner ? `&assigned_to=${encodeURIComponent(wq.owner)}` : '') + (priority ? `&priority=${encodeURIComponent(priority)}` : '') + dueOnQs;
     const j = await api('/api/admin/work-queue?' + qs);
-    const shown = wqFilterText(j.items);
+    const pf = $('#wqPriority').value;
+    const shown = wqFilterText(j.items).filter(x => !pf || x.priority === pf);
+    wqSetDateLabel();
+    const pageKey = [wq.dept, wq.bucket, wq.owner, wq.dueOn, pf, ($('#wqSearch').value || '').trim()].join('|');
+    if (pageKey !== wq.pageKey) { wq.pageKey = pageKey; wq.page = 1; }
+    const size = wq.pageSize || 10;
+    const pages = Math.max(1, Math.ceil(shown.length / size));
+    if ((wq.page || 1) > pages) wq.page = pages;
+    const from = ((wq.page || 1) - 1) * size;
     // Empty list: say which filter is showing, and point to other departments that have overdue work (the side card counts them).
     const wqEmpty = () => {
       const c = wq.counts || {};
@@ -6721,7 +6755,9 @@
       const next = !elsewhere ? `<p class="muted" style="margin:10px 0 6px">Nothing needs attention right now. To get started: <button type="button" class="btn small ghost" data-wq-go="leads">Add or review leads</button> <button type="button" class="btn small ghost" data-wq-go="calls">Check calls and the phone line</button> <button type="button" class="btn small ghost" data-wq-go="customers">Add a customer</button></p>` : '';
       return `<tr><td colspan="8"><p class="muted" style="margin:6px 0">Nothing in ${esc(deptLabel)} · ${esc(bucketLabel)} right now.</p>${elsewhere ? `<p class="muted" style="margin:6px 0">Other departments have overdue work:</p>${elsewhere}` : ''}${next}</td></tr>`;
     };
-    $('#wqRows').innerHTML = shown.length ? shown.map(wqRow).join('') : wqEmpty();
+    $('#wqRows').innerHTML = shown.length ? shown.slice(from, from + size).map(wqRow).join('') : wqEmpty();
+    wqPagerRender(shown.length, from, pages);
+    $('#wqRows').querySelectorAll('[data-wq-more]').forEach(b => b.onclick = () => { const p = b.closest('td').querySelector('.wqrow-more'); const open = p.hidden; p.hidden = !open; b.setAttribute('aria-expanded', String(open)); });
     $('#wqRows').querySelectorAll('[data-wq-go]').forEach(b => b.onclick = () => go(b.dataset.wqGo));
     $('#wqRows').querySelectorAll('[data-wq-jump]').forEach(b => b.onclick = () => {
       const k = b.dataset.wqJump, opts = WQ_BUCKETS[k] || [];
@@ -6744,12 +6780,13 @@
   async function loadWqAssist() {
     const box = $('#wqAssist'); if (!box) return;
     let r; try { r = await api('/api/admin/work-queue/assistant'); } catch (err) { box.innerHTML = '<p class="muted">The assistant could not load: ' + esc(err.message) + '</p>'; return; }
-    box.innerHTML = '<h3 class="secth" style="margin-top:0">AI work assistant</h3>'
-      + (r.suggestions.length ? '<ul class="plain">' + r.suggestions.map((s, i) => '<li style="margin:6px 0">' + esc(s.text) + ' <button type="button" class="btn small ghost" data-wq-go="' + i + '">Open</button></li>').join('') + '</ul>' : '<p class="muted">Nothing needs attention right now.</p>')
-      + '<p class="muted" style="margin:6px 0 0;font-size:12px">' + esc(r.note) + '</p>';
+    const ico = { warn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18v.5"/></svg>', mail: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>' };
+    box.innerHTML = '<div class="wqai-head"><h3 class="secth">AI Work Assistant</h3><span class="wqai-on">Active</span></div>'
+      + (r.suggestions.length ? '<p class="wqai-intro">Here’s what needs your attention today:</p><ul class="wqai-list">' + r.suggestions.map((s, i) => '<li><span class="wqai-ico' + (s.bucket === 'overdue' ? ' warn' : '') + '">' + (s.bucket === 'overdue' ? ico.warn : ico.mail) + '</span><span class="wqai-text">' + esc(s.text) + '</span><button type="button" class="btn small ghost" data-wq-go="' + i + '">Open</button></li>').join('') + '</ul>' : '<p class="muted">Nothing needs attention right now.</p>')
+      + '<p class="muted wqai-note">' + esc(r.note) + '</p>';
     box.querySelectorAll('[data-wq-go]').forEach(b => b.onclick = () => { const s = r.suggestions[Number(b.dataset.wqGo)]; wq.dept = s.dept; wq.bucket = s.bucket; wqRender().catch(err => toast(err.message, true)); });
     if (r.suggestions.length) {
-      const rb = document.createElement('button'); rb.type = 'button'; rb.className = 'wqai-review'; rb.textContent = 'Review AI recommendations →';
+      const rb = document.createElement('button'); rb.type = 'button'; rb.className = 'wqai-review'; rb.textContent = 'Review AI Recommendations →';
       rb.onclick = () => { const first = r.suggestions[0]; wq.dept = first.dept; wq.bucket = first.bucket; wqRender().catch(err => toast(err.message, true)); };
       box.appendChild(rb);
     }
@@ -6757,7 +6794,7 @@
   async function loadWqSchedule() {
     const box = $('#wqSchedule'); if (!box) return;
     let r; try { r = await api('/api/admin/work-queue/schedule'); } catch (err) { box.innerHTML = '<p class="muted">The schedule could not load: ' + esc(err.message) + '</p>'; return; }
-    box.innerHTML = '<h3 class="secth" style="margin-top:0">Today’s schedule · ' + esc(fmtDate(r.date)) + '</h3>'
+    box.innerHTML = '<div class="cardhead"><h3 class="secth" style="margin:0">Today’s Schedule · ' + esc(fmtDate(r.date)) + '</h3><button class="linklike" type="button" data-view-link="schedule">View Calendar</button></div>'
       + (r.appointments.length ? '<ul class="plain">' + r.appointments.map(v => '<li style="margin:4px 0"><b>' + esc(v.start_time || 'Any time') + '</b> ' + esc(v.title) + ' <small class="muted">' + esc(v.type) + (v.address ? ' · ' + esc(v.address) : '') + ' · ' + esc(v.status) + '</small></li>').join('') + '</ul>' : '<p class="muted">No appointments today.</p>')
       + '<h4 style="margin:10px 0 4px">Follow-ups due</h4>'
       + (r.follow_ups.length ? '<ul class="plain">' + r.follow_ups.map(f => '<li style="margin:4px 0">' + (f.overdue ? '<span class="badge red">Overdue</span> ' : '') + esc(fmtDate(f.date)) + ' · ' + esc(f.who) + ' <small class="muted">' + esc(f.what) + '</small></li>').join('') + '</ul>' : '<p class="muted">No follow-ups due.</p>');
@@ -6778,7 +6815,7 @@
     // A department the role cannot see (for example invoices for office staff) has no counts, so it adds nothing.
     const dueNow = WQ_DEPTS.reduce((n, [k]) => n + ((s.counts[k] || {}).today || 0) + ((s.counts[k] || {}).overdue || 0), 0);
     const nav = $('#navToday'); if (nav) { nav.hidden = !dueNow; nav.textContent = String(dueNow); }
-    $('#wqDate').textContent = `Business day ${s.today} · ${s.timezone}`;
+    wq.today = s.today; wqSetDateLabel();
     $('#wqDueOn').onchange = e => { wq.dueOn = e.target.value || ''; wqRender().catch(err => toast(err.message, true)); };
   $('#wqDueClear').onclick = () => { wq.dueOn = ''; $('#wqDueOn').value = ''; wqRender().catch(err => toast(err.message, true)); };
   $('#wqScopeMine').onclick = () => setWqScope(true);
