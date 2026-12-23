@@ -7480,10 +7480,22 @@
     const cu = prof && prof.customer;
     const open = prof ? (prof.projects || []).filter(x => !['Completed', 'Closed', 'Customer accepted', 'Archived'].includes(x.status)).length : 0;
     const invs = prof ? (prof.invoices || []).filter(x => !['Paid', 'Void'].includes(x.status)).length : 0;
-    p.innerHTML = '<div style="display:flex;gap:10px;align-items:center;margin-bottom:8px"><span style="width:44px;height:44px;border-radius:10px;background:#e8f1fd;display:flex;align-items:center;justify-content:center;font-weight:700;color:#1f6fd1">' + esc(String(L.name || '?').split(' ').map(w => w[0] || '').join('').slice(0, 2).toUpperCase()) + '</span><div style="min-width:0"><b style="overflow-wrap:anywhere">' + esc(L.name || L.company || 'Contact') + '</b><div><span class="badge ' + (L.type === 'customer' ? 'green' : 'blue') + '">' + (L.type === 'customer' ? 'Existing Customer' : 'New Lead') + '</span></div></div></div>'
-      + '<p style="margin:4px 0">' + esc(addr || '') + '</p>'
-      + (cu ? '<dl class="facts"><dt>Account owner</dt><dd>' + esc(cu.account_owner || '—') + '</dd><dt>Customer since</dt><dd>' + esc(fmtDate(cu.created_at)) + '</dd><dt>Active projects</dt><dd>' + open + '</dd><dt>Open invoices</dt><dd>' + invs + '</dd></dl>' : (L.status ? '<p class="muted">Lead status: ' + esc(L.status) + '</p>' : ''))
+    // Right column, as in the markup: contact and lead details, the related CRM record, next action, and the AI assistant.
+    const isCust = L.type === 'customer';
+    const stage = isCust ? '' : (L.status || '');
+    p.innerHTML = '<div class="formsection" style="margin-top:0">Contact &amp; Lead Details</div>'
+      + '<div style="display:flex;gap:10px;align-items:center;margin-bottom:8px"><span style="width:44px;height:44px;border-radius:10px;background:#e8f1fd;display:flex;align-items:center;justify-content:center;font-weight:700;color:#1f6fd1">' + esc(String(L.name || '?').split(' ').map(w => w[0] || '').join('').slice(0, 2).toUpperCase()) + '</span><div style="min-width:0"><b style="overflow-wrap:anywhere">' + esc(L.name || L.company || 'Contact') + '</b>' + (L.company && L.name ? '<div class="muted" style="overflow-wrap:anywhere">' + esc(L.company) + '</div>' : '') + '<div><span class="badge ' + (isCust ? 'green' : 'blue') + '">' + (isCust ? 'Existing Customer' : 'New Lead') + '</span></div></div></div>'
+      + '<p style="margin:4px 0;overflow-wrap:anywhere">' + esc(addr || '') + '</p>'
+      + (cu ? '<dl class="facts"><dt>Account owner</dt><dd>' + esc(cu.account_owner || '—') + '</dd><dt>Customer since</dt><dd>' + esc(fmtDate(cu.created_at)) + '</dd><dt>Active projects</dt><dd>' + open + '</dd><dt>Open invoices</dt><dd>' + invs + '</dd></dl>' : '')
+      + '<div class="formsection">Related CRM Record</div>'
+      + '<div class="card" style="padding:8px;margin:0 0 8px;display:flex;justify-content:space-between;align-items:center;gap:8px"><div style="min-width:0"><b>' + (isCust ? 'Customer #' : 'Lead #') + esc(L.id) + '</b>' + (stage ? '<div class="muted" style="font-size:12px">Stage: ' + esc(stage) + '</div>' : '') + '</div><button type="button" class="btn small ghost" id="emPanelView">View</button></div>'
+      + '<div class="formsection">Next Action</div><p class="muted" style="margin:0 0 8px">' + (L.follow_up_date ? 'Follow up on ' + esc(fmtDate(L.follow_up_date)) : 'No next action set. Set a follow-up date in the reply section.') + '</p>'
+      + '<div class="formsection">AI Assistant</div><div class="card" style="padding:8px;margin:0 0 8px;background:#f7f9fc"><p class="muted" style="margin:0 0 6px;font-size:12px">Suggestions only. Nothing is sent until you press Send.</p><button type="button" class="btn small" id="emPanelDraft">Generate Reply Draft</button></div>'
       + '<div class="formsection">History</div><div id="emPanelHist"></div>';
+    const viewBtn = p.querySelector('#emPanelView');
+    if (viewBtn) viewBtn.onclick = () => { closeEmailPopup(); if (isCust) { go('customers'); setTimeout(() => openCustomerPage(L.id), 350); } else { go('leads'); setTimeout(() => openLead(L.id), 350); } };
+    const draftBtn = p.querySelector('#emPanelDraft');
+    if (draftBtn) draftBtn.onclick = () => { const f = document.getElementById('emDraft'); if (f) { f.scrollIntoView({ block: 'center' }); f.focus(); } else toast('Replies to leads are sent from the lead record.', true); };
     loadComms(L.type === 'customer' ? { customer_id: L.id } : { lead_id: L.id }, 'emPanelHist');
   }
 
