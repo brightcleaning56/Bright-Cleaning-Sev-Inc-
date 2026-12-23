@@ -1621,6 +1621,30 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     assert(WE.get(db, n.id).history.filter(h => h.action === 'repeated').length === 1, 'a repeat was not recorded once on the original');
   });
 
+  await check('Callback to-do on the call queue', 'A callback the person asked for with a date is an open to-do on that date; a call with no callback and a handled call are history', () => {
+    const wq = require('../workqueue');
+    const T = '2026-12-23';
+    const base = { direction: 'Outbound', follow_up_done: 0, handled_at: null, handling: null };
+    assert(wq.callBucket({ ...base, outcome: 'Callback Requested', follow_up_date: T }, T) === 'today', 'a callback due today is not in today');
+    assert(wq.callBucket({ ...base, outcome: 'Callback Requested', follow_up_date: '2026-12-30' }, T) === 'scheduled', 'a later callback is not scheduled');
+    assert(wq.callBucket({ ...base, outcome: 'Connected', follow_up_date: null }, T) === 'completed', 'a call we placed with no callback became a to-do');
+    assert(wq.callBucket({ ...base, outcome: 'Callback Requested', follow_up_date: T, handled_at: '2026-12-23T15:00:00Z' }, T) === 'completed', 'a handled callback stayed open');
+  });
+
+  await check('Schedule on a call on hold moves its review date', 'Schedule on a waiting call sets the date it comes back, and the call stays on hold until then', () => {
+    const D = require('better-sqlite3');
+    const WE = require('../work-engine');
+    const db = new D(':memory:');
+    WE.ensureSchema(db);
+    db.exec("CREATE TABLE calls(id INTEGER PRIMARY KEY AUTOINCREMENT, direction TEXT, phone TEXT, contact_name TEXT, company TEXT, customer_id INTEGER, lead_id INTEGER, outcome TEXT, purpose TEXT, summary TEXT, follow_up_date TEXT, follow_up_done INTEGER DEFAULT 0, handled_at TEXT, handled_by TEXT, handling TEXT, assigned_to TEXT, created_by TEXT, created_at TEXT)");
+    db.exec("INSERT INTO calls(id, direction, phone, outcome, created_at) VALUES (1, 'Outbound', '5155550100', 'Callback Requested', '2026-12-23T00:00:00Z')");
+    WE.applyCallAction(db, 1, { action: 'wait', waiting_on: 'Quote', date: '2027-01-05' }, 'a@x.test');
+    WE.applyCallAction(db, 1, { action: 'schedule', date: '2026-12-30' }, 'a@x.test');
+    const it = WE.get(db, WE.callItemOf(db, 1).id);
+    assert(it.status === 'waiting', 'scheduling a call on hold ended the hold');
+    assert(it.next_follow_up === '2026-12-30', 'scheduling a call on hold did not move its review date');
+  });
+
   await check('Lead keeps its owner', 'Completing, scheduling or waiting on a lead task never clears the lead owner; a lead with no owner takes the task owner; reassigning a lead task moves the lead, with history', () => {
     const D = require('better-sqlite3');
     const WE = require('../work-engine');

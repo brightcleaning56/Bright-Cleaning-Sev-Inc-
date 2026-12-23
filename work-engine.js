@@ -358,7 +358,15 @@ function applyCallAction(db, callId, body = {}, by = null) {
     out = act(db, id, 'reassign', { assigned_to: body.assigned_to }, by);
   } else if (action === 'schedule') {
     if (!isDate(body.date)) throw new Error('Choose a valid callback date.');
-    out = act(db, id, 'edit', { due_date: body.date }, by);
+    // On hold, the date is when it comes back (its review date); otherwise it is the due date.
+    const cur = get(db, id);
+    if (cur && cur.status === 'waiting') {
+      db.transaction(() => {
+        db.prepare('UPDATE work_items SET next_follow_up=?, due_date=?, updated_by=?, updated_at=? WHERE id=?').run(body.date, body.date, by, nowIso(), id);
+        history(db, id, { action: 'edited', from: 'waiting', to: 'waiting', by, detail: 'review date ' + body.date });
+      })();
+      out = get(db, id);
+    } else out = act(db, id, 'edit', { due_date: body.date }, by);
     // A callback can also name its owner in the same step.
     if (r(body.assigned_to) && r(body.assigned_to) !== out.assigned_to) out = act(db, id, 'reassign', { assigned_to: body.assigned_to }, by);
   } else throw new Error('Unknown call action.');

@@ -733,10 +733,13 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
     const who = clean((req.body || {}).assigned_to, 120) || null;
     const by = (req.user && req.user.email) || 'admin';
     // The lead's next step moves with it. Checked first, so a refused change leaves the lead as it was.
+    const before = db.prepare('SELECT assigned_to FROM leads WHERE id=?').get(id).assigned_to || null;
     try { require('./work-engine').leadReassign(db, id, who, by); }
     catch (e) { return res.status(400).json({ error: 'This lead has an open next step, so it needs an owner. ' + e.message }); }
+    // The next step's move already wrote its own history line; only record here when it did not.
+    const after = db.prepare('SELECT assigned_to FROM leads WHERE id=?').get(id).assigned_to || null;
+    if (before !== (who || null) && after !== (who || null)) require('./leadlog').record(db, id, 'assigned', 'Assigned to ' + (who || 'nobody'), by);
     db.prepare('UPDATE leads SET assigned_to=?, updated_at=? WHERE id=?').run(who, nowIso(), id);
-    require('./leadlog').record(db, id, 'assigned', 'Assigned to ' + (who || 'nobody'), by);
     logAction(req, 'assigned lead', 'lead', id, who || 'unassigned');
     res.json({ ok: true });
   });
