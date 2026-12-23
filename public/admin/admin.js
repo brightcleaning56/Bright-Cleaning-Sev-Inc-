@@ -6586,22 +6586,31 @@
     if (wq.dept === 'maintenance') { const ab = document.createElement('button'); ab.type = 'button'; ab.className = 'btn small'; ab.id = 'mtAdd'; ab.textContent = '+ Add equipment'; ab.onclick = addMaintenance; $('#wqBuckets').appendChild(ab); }
   }
 
+  // Summary tiles: the five totals across every department the role can see. Each tile opens that bucket in the current department.
   function wqKpis(counts) {
-    $('#wqKpis').innerHTML = wqDepts().map(([k, l]) => {
-      const c = counts[k] || {};
-      return `<button type="button" data-wq-tile="${k}" class="st pt-${['blue', 'red', 'purple', 'green', 'teal', 'amber'][WQ_DEPTS.findIndex(d => d[0] === k)] || 'blue'}"><span>${l}</span><b>${(c.new || 0) + (c.missed || 0) + (c.contact_today || 0)}</b><small>need attention · ${c.today || 0} due today · ${c.overdue || 0} overdue</small></button>`;
-    }).join('');
-    // Untouched leads sit in the overdue bucket by rule, but they are not overdue follow-ups: keep them out of these totals.
     const sum = b => WQ_DEPTS.reduce((n, [k]) => n + (k === 'leads' && b === 'overdue' ? 0 : (((counts[k] || {})[b]) || 0)), 0);
-    const g = $('#wqGlance');
-    if (g) g.innerHTML = '<h3 class="secth" style="margin-top:0">Today at a glance</h3>' + [
-      ['Follow-ups due', sum('today') + sum('overdue'), ''],
-      ['Overdue items', sum('overdue'), sum('overdue') > 0 ? 'red' : ''],
-      ['Scheduled later', sum('scheduled'), ''],
-      ['Open items', ['new', 'missed', 'contact_today', 'today', 'overdue', 'waiting', 'scheduled'].reduce((n, b) => n + sum(b), 0), '']
-    ].map(([l, v, t]) => '<div class="st" style="margin:4px 0"><span>' + esc(l) + '</span><b' + (t === 'red' ? ' style="color:#b42318"' : '') + '>' + v + '</b></div>').join('');
+    const tiles = [
+      ['Due today', sum('today'), 'today', 'blue', 'Follow-ups and tasks for today'],
+      ['Overdue', sum('overdue'), 'overdue', 'red', 'Past due and not finished'],
+      ['Scheduled', sum('scheduled'), 'scheduled', 'purple', 'Dated after today'],
+      ['Waiting', sum('waiting'), 'waiting', 'amber', 'On a customer or third party'],
+      ['Completed', sum('completed'), 'completed', 'green', 'Finished in the queue']
+    ];
+    $('#wqKpis').innerHTML = tiles.map(([l, v, b, c, t]) => `<button type="button" data-wq-tile="${b}" class="st pt-${c}" title="${esc(t)}"><span>${l}</span><b>${v}</b><small>${esc(t)}</small></button>`).join('');
   }
-
+  // Pipeline: lead counts by their real status, live from the leads list. Nothing is typed in.
+  async function loadWqPipeline() {
+    const box = $('#wqPipeline'); if (!box) return;
+    let leads = [];
+    try { leads = (await api('/api/admin/leads')).leads || []; }
+    catch (err) { box.innerHTML = '<h3 class="secth" style="margin-top:0">Pipeline at a glance</h3><p class="muted">The pipeline could not load: ' + esc(err.message) + '</p>'; return; }
+    const by = {};
+    leads.forEach(l => { const k = l.status || 'New'; by[k] = (by[k] || 0) + 1; });
+    const order = ['New', 'In Review', 'Walkthrough', 'Proposal', 'Won'];
+    const keys = [...order.filter(k => by[k] !== undefined), ...Object.keys(by).filter(k => !order.includes(k))];
+    box.innerHTML = '<div class="cardhead"><h3 class="secth" style="margin:0">Pipeline at a glance</h3><button class="linklike" type="button" data-view-link="leads">View pipeline</button></div>'
+      + (keys.length ? '<div class="wqpipe">' + keys.map(k => '<div class="wqstage"><span>' + esc(k) + '</span><b>' + by[k] + '</b></div>').join('') + '</div>' : '<p class="muted">No leads yet.</p>');
+  }
   // Equipment and facility records. The first due date comes from the last service plus the service interval.
   function addMaintenance() {
     return openForm({ title: 'Add equipment or facility item', sub: 'It joins the Maintenance queue. Due dates are worked there.',
@@ -6756,7 +6765,7 @@
     $('#wqDate').textContent = `Business day ${s.today} · ${s.timezone}`;
     $('#wqScopeMine').onclick = () => setWqScope(true);
     $('#wqScopeAll').onclick = () => setWqScope(false);
-    loadWqAssist(); loadWqSchedule();
+    loadWqAssist(); loadWqSchedule(); loadWqPipeline();
     await wqRender();
   }
 
@@ -7095,7 +7104,8 @@
   });
   $('#wqKpis').addEventListener('click', e => {
     const b = e.target.closest('[data-wq-tile]'); if (!b) return;
-    wq.dept = b.dataset.wqTile; wq.bucket = WQ_BUCKETS[wq.dept][0][0];
+    const want = b.dataset.wqTile;
+    wq.bucket = (WQ_BUCKETS[wq.dept] || []).some(([k]) => k === want) ? want : 'all';
     wqRender().catch(err => toast(err.message, true));
   });
   $('#wqBuckets').addEventListener('click', e => {

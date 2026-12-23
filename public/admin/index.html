@@ -1120,7 +1120,7 @@
       <div class="toolbar"><input type="search" id="wqSearch" placeholder="Search name, company or subject" aria-label="Search today’s work"><select id="wqPriority" aria-label="Priority" hidden><option value="">Any priority</option><option value="Urgent">Urgent</option><option value="High">High</option><option value="Normal">Normal</option><option value="Low">Low</option></select><select id="wqOwnerFilter" aria-label="Owner"><option value="">Everyone</option><option value="unassigned">Unassigned</option></select><span class="muted" id="wqCount"></span></div>
       <datalist id="wqOwners"></datalist>
       <div id="wqBulk" class="card" hidden style="padding:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0"><span id="wqBulkCount"></span><input list="wqOwners" id="wqBulkOwner" placeholder="Assign to" aria-label="Assign selected tasks to"><input type="date" id="wqBulkDate" aria-label="Due date for selected tasks"><button class="btn small" type="button" id="wqBulkApply">Apply to selected tasks</button></div>
-      <div class="tablewrap"><table class="t"><thead><tr><th style="width:32px"><span class="muted">Pick</span></th><th>Item</th><th>Type</th><th>Related to</th><th>Priority</th><th>Due</th><th>Owner</th><th>Actions</th></tr></thead><tbody id="wqRows"></tbody></table></div></div><aside class="wqside" style="flex:0 0 320px;min-width:0"><div class="card" id="wqGlance" aria-label="Today at a glance"></div><div class="card" id="wqSchedule" aria-label="My schedule"></div><div class="card" id="wqAssist" aria-label="AI work assistant"></div></aside></div>
+      <div class="tablewrap"><table class="t"><thead><tr><th style="width:32px"><span class="muted">Pick</span></th><th>Item</th><th>Type</th><th>Related to</th><th>Priority</th><th>Due</th><th>Owner</th><th>Actions</th></tr></thead><tbody id="wqRows"></tbody></table></div></div><aside class="wqside" style="flex:0 0 320px;min-width:0"><div class="card" id="wqAssist" aria-label="AI work assistant"></div><div class="card" id="wqSchedule" aria-label="Today’s schedule"></div><div class="card" id="wqPipeline" aria-label="Pipeline at a glance"></div></aside></div>
     </section>
     <section class="view leadsView" id="v-leads">
       <div class="pagehead"><div><h1>CRM Dashboard</h1><p>Manage leads, follow-ups, and conversions.</p></div>
@@ -1724,6 +1724,10 @@
 </div>
 
 <style>
+  .wqside .card { margin-bottom: 14px; }
+  .wqpipe { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+  .wqstage { border: 1px solid #e3eaf1; border-radius: 8px; padding: 8px 10px; display: flex; justify-content: space-between; font-size: 13px; }
+  .wqstage b { color: #102b48; }
 .wd-scrim{position:fixed;inset:0;background:rgba(9,24,39,.45);z-index:1000}
 .wqd{position:fixed;z-index:1001;left:50%;top:50%;transform:translate(-50%,-50%);width:min(860px,94vw);max-height:88vh;display:flex;flex-direction:column;background:#fff;border-radius:14px;box-shadow:0 24px 60px rgba(9,24,39,.35);overflow:hidden}
 .wd-head{display:flex;justify-content:space-between;gap:16px;padding:20px 24px 12px;border-bottom:1px solid #e3eaf1}
