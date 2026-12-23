@@ -6667,7 +6667,7 @@
         : `${btn('complete', 'Complete', '')}${btn('waiting', 'Waiting')}${btn('cancel', 'Cancel')}<div class="wqrow-act">${dateIn}${btn('schedule', 'Set due date', '')}</div>`;
     }
     const pickCell = d === 'tasks' ? `<td><input type="checkbox" class="wqpick" value="${id}" aria-label="Select this task"></td>` : '<td></td>';
-    return `<tr>${pickCell}${itemCell}${typeCell}${relatedCell}${prioCell}${when}${d === 'sent' ? '<td>—</td>' : owner}<td><div class="wqrow-act">${next}</div></td></tr>`;
+    return `<tr>${pickCell}${itemCell}${typeCell}${relatedCell}${prioCell}${when}${d === 'sent' ? '<td>—</td>' : owner}<td><div class="wqrow-act"><button class="btn" type="button" data-wq-open="${d}" data-id="${id}">Open</button>${next}</div></td></tr>`;
   }
   const WQ_LABEL_TEXT = { ready: 'Ready to bill', new: 'Needs attention', missed: 'Missed', contact_today: 'Contact today', today: 'Today', overdue: 'Overdue', waiting: 'Waiting', scheduled: 'Scheduled', qualified: 'Qualified', converted: 'Converted', completed: 'Completed', closed: 'Closed' };
 
@@ -6716,6 +6716,7 @@
       wqRender().catch(err => toast(err.message, true));
     });
     bindOpeners($('#wqRows')); // "Review and send" and similar buttons open their record
+    $('#wqRows').querySelectorAll('[data-wq-open]').forEach(b => b.onclick = () => openWorkDetail(b.dataset.wqOpen, b.dataset.id).catch(err => toast(err.message, true)));
     $$('#wqRows .wqpick').forEach(x => x.onchange = wqBulkSync); wqBulkSync();
     $('#wqCount').textContent = `${shown.length} item${shown.length === 1 ? '' : 's'}${j.items.length === 500 ? ' (first 500 shown)' : ''}`;
   }
@@ -6759,7 +6760,121 @@
     await wqRender();
   }
 
-  async function wqAct(btn) {
+  // ---------- Work detail popup: opens from Open on any Today's work row ----------
+  // Buttons use the same queue actions as the row (wqAct), so every change goes through the existing record endpoints.
+  const WQ_COMPLETE = { emails: 'handle', calls: 'handle', leads: 'complete', tasks: 'complete', messages: 'close', sent: 'handle', maintenance: 'serviced' };
+  const WQ_WAIT = { emails: 'waiting', calls: 'waiting', leads: 'waiting', tasks: 'waiting', messages: 'waiting', estimates: 'waiting', invoices: 'waiting' };
+  const WQ_CANCEL = { emails: 'cancel', calls: 'cancel', tasks: 'cancel' };
+  const WQ_REOPEN = ['emails', 'calls', 'tasks', 'sent', 'messages'];
+  const WQ_RECORD = { emails: ['emails', 'Open in Emails'], calls: ['calls', 'Open in Calls'], leads: ['leads', 'Open lead'], tasks: ['issues', 'Open in Issues'], messages: ['clientmsgs', 'Open in Client messages'], estimates: ['proposals', 'Open proposal'], invoices: ['invoices', 'Open invoice'], inspections: ['quality', 'Open in Quality'] };
+  let wqDetailKey = null;
+  const wqDetailKeydown = e => { if (e.key === 'Escape') closeWorkDetail(); };
+  function closeWorkDetail() {
+    const root = document.getElementById('wqDetailRoot'); if (root) root.innerHTML = '';
+    document.removeEventListener('keydown', wqDetailKeydown);
+    wqDetailKey = null;
+  }
+  async function openWorkDetail(d, id) {
+    let j;
+    try { j = await api(`/api/admin/work-queue/detail?dept=${encodeURIComponent(d)}&id=${encodeURIComponent(id)}`); }
+    catch (err) { return toast(err.message, true); }
+    const it = j.item, c = j.contact || {};
+    const dl = (WQ_DEPTS.find(x => x[0] === d) || [d, d])[1];
+    const isDone = ['completed', 'closed'].includes(it.bucket);
+    const status = WQ_LABEL_TEXT[it.bucket] || it.bucket;
+    const phone = c.phone ? String(c.phone) : '';
+    const email = c.email ? String(c.email) : '';
+    const step = it.overdue || it.bucket === 'overdue' ? 'This is overdue. Contact now, then set the next date.'
+      : it.bucket === 'waiting' ? 'Waiting on someone else. Follow up on the date below.'
+      : isDone ? 'Finished. Reopen it if more work is needed.'
+      : 'Complete it, or set the next date.';
+    const btn = (act, label, cls = '') => `<button class="btn ${cls}" type="button" data-wd-act="${act}">${label}</button>`;
+    const actions = [
+      !isDone && WQ_COMPLETE[d] ? btn(WQ_COMPLETE[d], 'Complete', 'primary') : '',
+      !isDone && WQ_WAIT[d] ? btn(WQ_WAIT[d], 'Waiting', 'ghost') : '',
+      !isDone && WQ_CANCEL[d] ? btn(WQ_CANCEL[d], 'Cancel', 'ghost') : '',
+      isDone && WQ_REOPEN.includes(d) ? btn('reopen', 'Reopen', 'ghost') : ''
+    ].join('');
+    const rec = WQ_RECORD[d];
+    const notesHtml = j.notes.length
+      ? j.notes.map(n => `<div class="wd-note"><small class="muted">${esc(fmtWhen(n.created_at))} · ${esc(n.by_user || '')}</small><p>${esc(n.body)}</p></div>`).join('')
+      : '<p class="muted">No notes yet.</p>';
+    const panels = {
+      overview: `<div class="wd-grid">
+          <div class="wd-card"><h4>Task details</h4><p>${esc(it.title || '')}</p>${it.note ? `<p class="muted">${esc(it.note)}</p>` : ''}
+            <div class="wd-fields">
+              <label>Assigned to<input list="wqOwners" data-owner-for="${esc(id)}" value="${esc(it.assigned_name || '')}" placeholder="Unassigned"></label>
+              <label>Due date<input type="date" data-date-for="${esc(id)}" value="${esc(it.due || '')}"></label>
+              <div><span class="muted">Status</span><br><b>${esc(status)}</b></div>
+              <div><span class="muted">Priority</span><br><b>${esc(it.priority || '—')}</b></div>
+              <div><span class="muted">Related to</span><br><b>${esc(it.who || '—')}</b></div>
+            </div></div>
+          <div class="wd-card"><h4>Customer and contact</h4>
+            <p><b>${esc(c.company || c.name || it.who || 'No contact on file')}</b>${c.name && c.company ? `<br><span class="muted">${esc(c.name)}</span>` : ''}</p>
+            ${phone ? `<p>${esc(phone)}</p>` : ''}${email ? `<p>${esc(email)}</p>` : ''}
+            <div class="wd-quick">${phone ? `<a class="btn ghost" href="tel:${esc(phone.replace(/[^\d+]/g, ''))}">Call</a>` : ''}${email ? `<a class="btn ghost" href="mailto:${esc(email)}">Email</a>` : ''}${rec ? `<button class="btn ghost" type="button" data-wd-go="${rec[0]}">${esc(rec[1])}</button>` : ''}</div>
+          </div>
+          <div class="wd-card wd-wide"><h4>Next step</h4><p>${esc(step)}</p>
+            <label>Add a note<textarea id="wdNote" rows="3" placeholder="What happened, what the customer said, what comes next"></textarea></label></div>
+        </div>`,
+      comms: `<div class="wd-card">${it.note ? `<p>${esc(it.note)}</p>` : '<p class="muted">No message preview on this item.</p>'}
+          ${d === 'emails' ? '<button class="btn ghost" type="button" data-wd-thread>Open full thread</button>' : '<p class="muted">Calls, emails and messages for this contact are in their own records. Use Call or Email above.</p>'}</div>`,
+      record: `<div class="wd-card"><p>${rec ? 'The full record, with its history, is in its own screen.' : 'This item is handled from Today’s work.'}</p>${rec ? `<button class="btn ghost" type="button" data-wd-go="${rec[0]}">${esc(rec[1])}</button>` : ''}</div>`,
+      docs: `<div class="wd-card"><p>Documents for this customer or project are kept in Documents.</p><button class="btn ghost" type="button" data-wd-go="documents">Open Documents</button></div>`,
+      activity: `<div class="wd-card"><h4>Notes and activity</h4>${notesHtml}</div>`
+    };
+    const tabs = [['overview', 'Overview'], ['comms', 'Communications'], ['record', 'Related record'], ['docs', 'Documents'], ['activity', 'Activity']];
+    let root = document.getElementById('wqDetailRoot');
+    if (!root) { root = document.createElement('div'); root.id = 'wqDetailRoot'; document.body.appendChild(root); }
+    wqDetailKey = { d, id };
+    root.innerHTML = `<div class="wd-scrim" data-wd-close></div>
+      <div class="wqd" role="dialog" aria-modal="true" aria-labelledby="wdTitle">
+        <header class="wd-head">
+          <div><span class="pill" style="font-size:11px">${esc(dl)}</span> <span class="muted">${esc(it.priority ? it.priority + ' priority' : '')}</span>
+            <h2 id="wdTitle">${esc(it.title || 'Work item')}</h2>
+            <p class="muted">${esc(it.who || '')}${it.due ? ' · Due ' + esc(it.due) : ''} · ${esc(status)}</p></div>
+          <button class="x" type="button" data-wd-close aria-label="Close">×</button>
+        </header>
+        <nav class="wd-tabs" role="tablist">${tabs.map(([k, l], i) => `<button type="button" role="tab" data-wd-tab="${k}" class="${i ? '' : 'on'}">${l}</button>`).join('')}</nav>
+        <div class="wd-body">${tabs.map(([k], i) => `<section data-wd-panel="${k}" ${i ? 'hidden' : ''}>${panels[k]}</section>`).join('')}</div>
+        <footer class="wd-foot">
+          <div class="wd-actions">${actions}</div>
+          <div class="wd-save">${!isDone ? '<button class="btn" type="button" data-wd-save>Save and update</button>' : ''}</div>
+        </footer>
+      </div>`;
+    document.removeEventListener('keydown', wqDetailKeydown);
+    document.addEventListener('keydown', wqDetailKeydown);
+    const modal = root.querySelector('.wqd');
+    root.querySelectorAll('[data-wd-close]').forEach(b => b.onclick = closeWorkDetail);
+    root.querySelectorAll('[data-wd-tab]').forEach(b => b.onclick = () => {
+      root.querySelectorAll('[data-wd-tab]').forEach(x => x.classList.toggle('on', x === b));
+      root.querySelectorAll('[data-wd-panel]').forEach(p => p.hidden = p.dataset.wdPanel !== b.dataset.wdTab);
+    });
+    root.querySelectorAll('[data-wd-go]').forEach(b => b.onclick = () => { closeWorkDetail(); go(b.dataset.wdGo); });
+    const th = root.querySelector('[data-wd-thread]'); if (th) th.onclick = () => wqThread(id).catch(err => toast(err.message, true));
+    root.querySelectorAll('[data-wd-act]').forEach(b => b.onclick = async () => {
+      const act = b.dataset.wdAct;
+      closeWorkDetail();
+      try { await wqAct({ dataset: { wqAct: act, wqDept: d, id } }, document); } catch (err) { toast(err.message, true); }
+    });
+    const save = root.querySelector('[data-wd-save]');
+    if (save) save.onclick = async () => {
+      const newOwner = ownerFromName((modal.querySelector(`[data-owner-for="${CSS.escape(id)}"]`).value || '').trim());
+      const date = modal.querySelector(`[data-date-for="${CSS.escape(id)}"]`).value;
+      const note = (modal.querySelector('#wdNote').value || '').trim();
+      try {
+        if (d !== 'sent' && newOwner !== (it.assigned_to || '')) await wqAct({ dataset: { wqAct: 'assign', wqDept: d, id } }, modal);
+        if (date && date !== (it.due || '')) await wqAct({ dataset: { wqAct: 'schedule', wqDept: d, id } }, modal);
+        if (note) await api(`/api/admin/work-queue/${d}/${encodeURIComponent(id)}/note`, { method: 'POST', json: { body: note } });
+        toast('Saved');
+        closeWorkDetail();
+        await loadWorkQueue();
+      } catch (err) { toast(err.message, true); }
+    };
+    modal.querySelector('[data-wd-tab]').focus();
+  }
+
+  async function wqAct(btn, root = document) {
     const act = btn.dataset.wqAct, d = btn.dataset.wqDept, id = btn.dataset.id;
     if (act === 'link') return wqLink(id);
     if (act === 'thread') return wqThread(id);
@@ -6816,10 +6931,10 @@
         submit: f => api(url, { method: 'POST', json: { action: act, ...f } }),
         after: () => { toast(act === 'handle' ? 'Completed' : act === 'cancel' ? 'Cancelled' : act === 'reopen' ? 'Reopened' : 'Waiting'); loadWorkQueue(); } });
     }
-    const date = (document.querySelector(`[data-date-for="${id}"]`) || {}).value || '';
-    const ownerEl = document.querySelector(`[data-owner-for="${id}"]`);
+    const date = (root.querySelector(`[data-date-for="${id}"]`) || {}).value || '';
+    const ownerEl = root.querySelector(`[data-owner-for="${id}"]`);
     const owner = ownerEl ? ownerFromName(ownerEl.value.trim()) : '';
-    const untilRaw = (document.querySelector(`[data-until-for="${id}"]`) || {}).value || '';
+    const untilRaw = (root.querySelector(`[data-until-for="${id}"]`) || {}).value || '';
     if (act === 'schedule' && !date) return toast('Choose a date first.', true);
     if (act === 'snooze' && !untilRaw) return toast('Choose when to bring it back.', true);
     let method = 'POST', url, json;

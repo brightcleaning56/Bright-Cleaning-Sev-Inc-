@@ -1723,6 +1723,34 @@
   </main>
 </div>
 
+<style>
+.wd-scrim{position:fixed;inset:0;background:rgba(9,24,39,.45);z-index:1000}
+.wqd{position:fixed;z-index:1001;left:50%;top:50%;transform:translate(-50%,-50%);width:min(860px,94vw);max-height:88vh;display:flex;flex-direction:column;background:#fff;border-radius:14px;box-shadow:0 24px 60px rgba(9,24,39,.35);overflow:hidden}
+.wd-head{display:flex;justify-content:space-between;gap:16px;padding:20px 24px 12px;border-bottom:1px solid #e3eaf1}
+.wd-head h2{margin:6px 0 4px;color:#102b48;font-size:22px}
+.wd-head p{margin:0;font-size:13px}
+.wd-head .x{background:none;border:0;font-size:26px;line-height:1;cursor:pointer;color:#34495d}
+.wd-tabs{display:flex;gap:4px;padding:0 18px;border-bottom:1px solid #e3eaf1;overflow-x:auto}
+.wd-tabs button{background:none;border:0;border-bottom:2px solid transparent;padding:12px 10px;font:inherit;font-weight:700;font-size:13px;color:#526579;cursor:pointer;white-space:nowrap}
+.wd-tabs button.on{color:#0a5cff;border-bottom-color:#0a5cff}
+.wd-body{padding:18px 24px;overflow:auto;flex:1}
+.wd-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.wd-wide{grid-column:1/-1}
+.wd-card{border:1px solid #e3eaf1;border-radius:10px;padding:16px;background:#fff}
+.wd-card h4{margin:0 0 8px;color:#102b48;font-size:14px}
+.wd-card p{margin:4px 0;font-size:14px}
+.wd-fields{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
+.wd-fields label,.wd-card label{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700;color:#34485b}
+.wd-fields input,.wd-card input,.wd-card textarea{padding:9px;border:1px solid #cad7e1;border-radius:6px;font:inherit;font-size:14px;font-weight:400}
+.wd-card textarea{width:100%;resize:vertical}
+.wd-quick{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.wd-note{border-bottom:1px solid #eef2f6;padding:8px 0}
+.wd-note p{margin:4px 0 0;font-size:14px}
+.wd-foot{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:14px 24px;border-top:1px solid #e3eaf1;background:#f7fafc}
+.wd-actions,.wd-save{display:flex;gap:8px;flex-wrap:wrap}
+@media(max-width:640px){.wd-grid,.wd-fields{grid-template-columns:1fr}}
+</style>
+<div id="wqDetailRoot"></div>
 <div id="drawerRoot"></div>
 <script src="/assets/scan-pdf.js"></script>
 <script src="/admin/admin.js"></script>

@@ -364,6 +364,46 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
     res.json({ dept, bucket: bucket || 'all', today: today(), timezone: TZ, items: sortItems(list).slice(0, 500).map(x => x.assigned_to ? { ...x, assigned_name: names[String(x.assigned_to).toLowerCase()] || x.assigned_to } : x) });
   });
 
+  // Work detail for the Today's work popup: one queue item as the list shows it, its contact, and its saved notes.
+  // Same visibility rules as the list route. Notes are kept here, on the work queue, and never change the record itself.
+  db.exec(`CREATE TABLE IF NOT EXISTS work_queue_notes(id INTEGER PRIMARY KEY AUTOINCREMENT, dept TEXT NOT NULL, ref_id TEXT NOT NULL, body TEXT NOT NULL, by_user TEXT, created_at TEXT NOT NULL)`);
+  const contactOf = (dept, row) => {
+    let c = null;
+    if (row.lead_id) c = db.prepare('SELECT contact_name AS name, company, email, phone FROM leads WHERE id=?').get(row.lead_id);
+    if (!c && dept === 'leads') c = db.prepare('SELECT contact_name AS name, company, email, phone FROM leads WHERE id=?').get(row.id);
+    if (!c && row.customer_id) c = db.prepare('SELECT name, company, email, phone FROM customers WHERE id=?').get(row.customer_id);
+    if (!c && dept === 'emails' && row.from_addr) c = { name: row.from_name || '', company: '', email: row.from_addr, phone: '' };
+    return c ? { name: c.name || '', company: c.company || '', email: c.email || '', phone: c.phone || '' } : null;
+  };
+  app.get('/api/admin/work-queue/detail', auth, (req, res) => {
+    const dept = String(req.query.dept || '');
+    const id = String(req.query.id || '');
+    setViewer(req);
+    if (!DEPTS.includes(dept)) return res.status(400).json({ error: 'Unknown department.' });
+    if (dept === 'invoices' && !viewerFinance) return res.status(403).json({ error: 'Only an owner or manager can see invoices on the work queue.' });
+    if (dept === 'estimates' && !viewerFinance && !viewerSales) return res.status(403).json({ error: 'Only owners, managers and sales can see proposals on the work queue.' });
+    const row = items(dept).find(x => String(x.id) === id);
+    if (!row) return res.status(404).json({ error: 'That item is no longer on the work queue.' });
+    const names = require('./mail-triage').nameMap(db);
+    const item = { ...row, dept, assigned_name: row.assigned_to ? (names[String(row.assigned_to).toLowerCase()] || row.assigned_to) : null };
+    const notes = db.prepare('SELECT id, body, by_user, created_at FROM work_queue_notes WHERE dept=? AND ref_id=? ORDER BY id DESC LIMIT 200').all(dept, id);
+    res.json({ item, contact: contactOf(dept, { ...row, id: row.id }), notes });
+  });
+  app.post('/api/admin/work-queue/:dept/:id/note', auth, (req, res) => {
+    const dept = String(req.params.dept || '');
+    const id = String(req.params.id || '');
+    const body = String((req.body || {}).body || '').trim();
+    const who = (req.user && req.user.email) || 'admin';
+    if (!DEPTS.includes(dept)) return res.status(400).json({ error: 'Unknown department.' });
+    if (!body) return res.status(400).json({ error: 'Write a note first.' });
+    if (body.length > 2000) return res.status(400).json({ error: 'Notes are limited to 2000 characters.' });
+    setViewer(req);
+    if (!items(dept).some(x => String(x.id) === id)) return res.status(404).json({ error: 'That item is no longer on the work queue.' });
+    db.prepare('INSERT INTO work_queue_notes(dept, ref_id, body, by_user, created_at) VALUES(?,?,?,?,?)').run(dept, id, body.slice(0, 2000), who, new Date().toISOString());
+    logAction(req, 'added a note', 'work queue ' + dept, id, '');
+    res.json({ ok: true });
+  });
+
   // Counts for the command center: one number per department and bucket. Counts come from the same rules as the lists.
   // assignee: same rule as the list route ('unassigned' or an email). Counts follow the owner filter the page is showing.
   function summary(assignee) {
