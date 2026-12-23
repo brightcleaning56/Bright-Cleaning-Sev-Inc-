@@ -6564,9 +6564,10 @@
     sent: [['waiting', 'Awaiting reply'], ['new', 'Not delivered'], ['completed', 'Replied'], ['all', 'All sent']],
     calls: [['new', 'New calls'], ['missed', 'Missed calls'], ['today', 'Callbacks today'], ['overdue', 'Overdue'], ['waiting', 'Waiting'], ['scheduled', 'Scheduled'], ['completed', 'Completed'], ['all', 'All calls']],
     leads: [['contact_today', 'Contact today'], ['overdue', 'Overdue'], ['today', 'Follow-ups today'], ['new', 'Needs next step'], ['waiting', 'Waiting on customer'], ['scheduled', 'Scheduled'], ['qualified', 'Qualified'], ['converted', 'Converted'], ['closed', 'Lost / closed'], ['all', 'All leads']],
-    tasks: [['new', 'No due date'], ['today', 'Due today'], ['overdue', 'Overdue'], ['scheduled', 'Scheduled'], ['completed', 'Completed'], ['all', 'All tasks']]
+    tasks: [['new', 'No due date'], ['today', 'Due today'], ['overdue', 'Overdue'], ['scheduled', 'Scheduled'], ['completed', 'Completed'], ['all', 'All tasks']],
+    all: [['new', 'Needs attention'], ['today', 'Due today'], ['overdue', 'Overdue'], ['waiting', 'Waiting'], ['scheduled', 'Scheduled'], ['completed', 'Completed'], ['all', 'All work']]
   };
-  const wq = { dept: 'emails', bucket: 'new', owner: '', counts: null, users: null };
+  const wq = { dept: 'all', bucket: 'new', owner: '', counts: null, users: null };
   const wqIsDue = b => b === 'today' || b === 'overdue';
 
   async function wqLoadUsers() {
@@ -6582,7 +6583,7 @@
 
   function wqTabs() {
     const c = wq.counts || {};
-    $('#wqDepts').innerHTML = '<label class="wqtype"><span class="sr-only">Type</span><select id="wqTypeSel" aria-label="Type">' + wqDepts().map(([k, l]) => '<option value="' + k + '"' + (wq.dept === k ? ' selected' : '') + '>' + l + (c[k] ? ' (' + (c[k].open || 0) + ')' : '') + '</option>').join('') + '</select></label>';
+    $('#wqDepts').innerHTML = '<label class="wqtype"><span class="sr-only">Type</span><select id="wqTypeSel" aria-label="Type">' + [['all', 'All types']].concat(wqDepts()).map(([k, l]) => '<option value="' + k + '"' + (wq.dept === k ? ' selected' : '') + '>' + l + (c[k] ? ' (' + (c[k].open || 0) + ')' : '') + '</option>').join('') + '</select></label>';
     $('#wqBuckets').innerHTML = WQ_BUCKETS[wq.dept].map(([k, l]) => `<button type="button" class="wqchip ${wq.bucket === k ? 'on' : ''}" data-wq-bucket="${k}">${l}${c[wq.dept] && c[wq.dept][k] !== undefined ? ` (${c[wq.dept][k]})` : ''}</button>`).join('');
     if (wq.dept === 'maintenance') { const ab = document.createElement('button'); ab.type = 'button'; ab.className = 'btn small'; ab.id = 'mtAdd'; ab.textContent = '+ Add equipment'; ab.onclick = addMaintenance; $('#wqBuckets').appendChild(ab); }
   }
@@ -6748,7 +6749,7 @@
     // Empty list: say which filter is showing, and point to other departments that have overdue work (the side card counts them).
     const wqEmpty = () => {
       const c = wq.counts || {};
-      const deptLabel = (WQ_DEPTS.find(([k]) => k === wq.dept) || [])[1] || wq.dept;
+      const deptLabel = wq.dept === 'all' ? 'All types' : ((WQ_DEPTS.find(([k]) => k === wq.dept) || [])[1] || wq.dept);
       const bucketLabel = (WQ_BUCKETS[wq.dept].find(([k]) => k === wq.bucket) || [])[1] || wq.bucket;
       const elsewhere = WQ_DEPTS.filter(([k]) => k !== wq.dept && c[k] && Number(c[k].overdue) > 0)
         .map(([k, l]) => `<button type="button" class="btn small ghost" data-wq-jump="${k}">${esc(l)}: ${c[k].overdue} overdue</button>`).join(' ');

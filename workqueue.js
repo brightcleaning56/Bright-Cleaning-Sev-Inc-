@@ -348,16 +348,18 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
 
   app.get('/api/admin/work-queue', auth, (req, res) => {
     const dept = String(req.query.dept || 'tasks');
+    // 'all' is the mixed list: every department the viewer may see, in one queue.
     setViewer(req);
     if (dept === 'invoices' && !viewerFinance) return res.status(403).json({ error: 'Only an owner or manager can see invoices on the work queue.' });
     if (dept === 'estimates' && !viewerFinance && !viewerSales) return res.status(403).json({ error: 'Only owners, managers and sales can see proposals on the work queue.' });
-    if (!DEPTS.includes(dept)) return res.status(400).json({ error: 'Unknown department.' });
+    if (dept !== 'all' && !DEPTS.includes(dept)) return res.status(400).json({ error: 'Unknown department.' });
     const bucket = req.query.bucket ? String(req.query.bucket) : null;
     const assignee = req.query.assigned_to ? String(req.query.assigned_to) : null;
-    let list = items(dept);
+    const viewable = DEPTS.filter(k => (k !== 'invoices' || viewerFinance) && (k !== 'estimates' || viewerFinance || viewerSales));
+    let list = dept === 'all' ? viewable.flatMap(k => items(k).map(x => ({ ...x, dept: x.dept || k }))) : items(dept);
     if (bucket && bucket !== 'all') list = list.filter(x => x.bucket === bucket);
     const priority = req.query.priority ? String(req.query.priority) : null;
-    if (priority && dept === 'tasks') list = list.filter(x => String(x.priority || '').toLowerCase() === priority.toLowerCase());
+    if (priority && (dept === 'tasks' || dept === 'all')) list = list.filter(x => x.dept !== 'tasks' || String(x.priority || '').toLowerCase() === priority.toLowerCase());
     if (assignee === 'unassigned') list = list.filter(x => !x.assigned_to);
     else if (assignee) list = list.filter(x => x.assigned_to === assignee);
     // View only: show the items due on one day. The buckets and counts still follow today.
