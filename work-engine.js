@@ -886,4 +886,29 @@ function isDoNotCall(db, phone) {
   catch { return false; } // table not created yet: nothing is blocked, and nothing crashes the call path
 }
 
-module.exports = { EST_FOLLOW_UP_DAYS, EST_STALE_DAYS, estStaleDays, ensureEstimateWork, isDoNotCall, KINDS, ACTIVE, TERMINAL, ACTIONS, ensureSchema, create, act, get, queue, mount, callbackToIssue, issueCallSync, emailItemOf, ensureEmailItem, emailState, applyEmailAction, migrateEmailState, callItemOf, ensureCallItem, callState, applyCallAction, migrateCallState, seedCallItem, activeLeadItem, leadNextStep, leadSchedule, leadComplete, leadWait, leadCancel, leadReassign, leadState, migrateLeadState, issueState, applyIssueAction, syncIssueFromScreen, syncInspection, inspState, applyInspectionAction, migrateInspectionState, INSPECTION_OPEN, invoiceState, closeInvoiceWork, applyInvoiceAction, INVOICE_OPEN_STATUSES, convState, applyConversationAction, syncConversation, conversationNeedsAttention, CONV_STATES, estState, applyEstimateAction, closeEstimateWork, ESTIMATE_OPEN };
+// Kinds that already have their own queue department. Every other kind is listed in the unified "work" department,
+// so a new kind is shown automatically. Items of these kinds are shown where they already live, so none is counted twice.
+const DEPARTMENT_KINDS = ['email', 'call', 'lead', 'issue', 'inspection', 'estimate', 'invoice', 'maintenance', 'message'];
+// Bucket for an engine item: completed and cancelled leave the active queue; waiting stays until its follow-up date.
+function queueBucket(r, t) {
+  if (r.status === 'completed') return 'completed';
+  if (r.status === 'cancelled') return 'closed';
+  const due = r.due_date || null;
+  if (r.status === 'waiting') return 'waiting';
+  if (due && due < t) return 'overdue';
+  if (r.status === 'in_progress') return 'in_progress';
+  if (!due) return 'new';
+  if (due > t) return 'scheduled';
+  return 'today';
+}
+// Rows for the unified "work" department: every engine item whose kind has no department of its own.
+function queueRowsOutside(db, t) {
+  const marks = DEPARTMENT_KINDS.map(() => '?').join(',');
+  return db.prepare(`SELECT * FROM work_items WHERE kind NOT IN (${marks}) ORDER BY id DESC LIMIT 1000`).all(...DEPARTMENT_KINDS).map(r => ({
+    dept: 'work', id: r.id, kind: r.kind, title: r.title, who: r.kind, when: r.created_at,
+    assigned_to: r.assigned_to || null, lead_id: null, customer_id: null, due: r.due_date || null,
+    bucket: queueBucket(r, t), note: r.detail || '', status: r.status, priority: r.priority || 'normal',
+  }));
+}
+
+module.exports = { DEPARTMENT_KINDS, queueRowsOutside, queueBucket, EST_FOLLOW_UP_DAYS, EST_STALE_DAYS, estStaleDays, ensureEstimateWork, isDoNotCall, KINDS, ACTIVE, TERMINAL, ACTIONS, ensureSchema, create, act, get, queue, mount, callbackToIssue, issueCallSync, emailItemOf, ensureEmailItem, emailState, applyEmailAction, migrateEmailState, callItemOf, ensureCallItem, callState, applyCallAction, migrateCallState, seedCallItem, activeLeadItem, leadNextStep, leadSchedule, leadComplete, leadWait, leadCancel, leadReassign, leadState, migrateLeadState, issueState, applyIssueAction, syncIssueFromScreen, syncInspection, inspState, applyInspectionAction, migrateInspectionState, INSPECTION_OPEN, invoiceState, closeInvoiceWork, applyInvoiceAction, INVOICE_OPEN_STATUSES, convState, applyConversationAction, syncConversation, conversationNeedsAttention, CONV_STATES, estState, applyEstimateAction, closeEstimateWork, ESTIMATE_OPEN };

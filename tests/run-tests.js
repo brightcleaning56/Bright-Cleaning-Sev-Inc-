@@ -1560,6 +1560,30 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     assert(s2.cached === true && scriptCalls === 1, 'same context gives the cached script');
     return 'drafts fill every field and mark gaps Not stated; a second request is cached; costs are recorded; short transcripts and bad replies are refused; kinds are classified; scripts are cached';
   });
+  await check('Unified work queue', 'Engine work items of kinds with no department of their own are listed in the work department with the same buckets; completed and cancelled items leave the active list; a repeated create does not duplicate the item', async () => {
+    const D = require('better-sqlite3');
+    const WE = require('../work-engine');
+    const db = new D(':memory:');
+    WE.ensureSchema(db);
+    const t = '2026-12-23';
+    const due = WE.create(db, { kind: 'project_task', ref_type: 'project', ref_id: 1, title: 'Due', assigned_to: 'a@x.test', due_date: t, by: 'x' }).id;
+    const late = WE.create(db, { kind: 'other', title: 'Late', assigned_to: 'a@x.test', due_date: '2026-12-20', by: 'x' }).id;
+    const later = WE.create(db, { kind: 'other', title: 'Later', assigned_to: 'a@x.test', due_date: '2026-12-30', by: 'x' }).id;
+    const done = WE.create(db, { kind: 'other', title: 'Done', assigned_to: 'a@x.test', due_date: t, by: 'x' }).id;
+    WE.act(db, done, 'complete', { note: 'finished' }, 'x');
+    const again = WE.create(db, { kind: 'other', ref_type: 'manual', ref_id: 5, title: 'Once', due_date: t, by: 'x' });
+    const dup = WE.create(db, { kind: 'other', ref_type: 'manual', ref_id: 5, title: 'Once', due_date: t, by: 'x' });
+    assert(again.id === dup.id && dup.created === false, 'a repeated create made a second item');
+    const rows = WE.queueRowsOutside(db, t);
+    const by = id => (rows.find(r => r.id === id) || {}).bucket;
+    assert(by(due) === 'today', 'project task due today is not in the unified queue');
+    assert(by(late) === 'overdue', 'past due item is not overdue');
+    assert(by(later) === 'scheduled', 'future item is not scheduled');
+    assert(by(done) === 'completed', 'completed item is still active');
+    assert(rows.every(r => r.dept === 'work'), 'a row has the wrong department');
+    assert(!rows.some(r => r.kind === 'email' || r.kind === 'call'), 'a department kind is counted twice');
+  });
+
   await check('Call reminders', 'Call next steps that are due or past due are counted in business time: a time that has passed counts, a later time does not, a done step does not, and a call with no time counts for the whole day', async () => {
     const D = require('better-sqlite3');
     const cna = require('../call-next-action');

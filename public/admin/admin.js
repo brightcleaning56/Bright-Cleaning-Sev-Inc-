@@ -6891,7 +6891,7 @@
 
   // ---------- Email Center ----------
   // ---------- Today's work: one daily queue across emails, calls, leads and tasks ----------
-  const WQ_DEPTS = [['emails', 'Emails'], ['messages', 'Client messages'], ['sent', 'Sent'], ['calls', 'Calls'], ['leads', 'Leads'], ['tasks', 'Tasks'], ['inspections', 'Inspections'], ['invoices', 'Invoices'], ['estimates', 'Proposals'], ['maintenance', 'Maintenance']];
+  const WQ_DEPTS = [['emails', 'Emails'], ['messages', 'Client messages'], ['sent', 'Sent'], ['calls', 'Calls'], ['leads', 'Leads'], ['tasks', 'Tasks'], ['inspections', 'Inspections'], ['invoices', 'Invoices'], ['estimates', 'Proposals'], ['maintenance', 'Maintenance'], ['work', 'Work items']];
   // The server shows invoices on the queue only to owners and managers (workqueue.js), so other roles don't get that tile or tab.
   const wqDepts = () => WQ_DEPTS.filter(([k]) => k !== 'invoices' || ['owner', 'manager'].includes(state.me && state.me.role));
   const WQ_BUCKETS = {
@@ -6899,6 +6899,7 @@
     messages: [['new', 'Needs reply'], ['today', 'Today'], ['overdue', 'Overdue'], ['waiting', 'Waiting on customer'], ['scheduled', 'Scheduled'], ['completed', 'Done'], ['closed', 'Closed'], ['all', 'All conversations']],
     estimates: [['new', 'Send or finish'], ['waiting', 'Awaiting customer'], ['today', 'Follow up today'], ['overdue', 'Overdue'], ['scheduled', 'Scheduled'], ['all', 'All open proposals']],
     maintenance: [['new', 'No due date'], ['today', 'Due today'], ['overdue', 'Overdue'], ['scheduled', 'Scheduled'], ['all', 'All equipment']],
+    work: [['today', 'Due today'], ['overdue', 'Overdue'], ['in_progress', 'In progress'], ['waiting', 'Waiting'], ['scheduled', 'Scheduled'], ['new', 'No due date'], ['completed', 'Completed'], ['closed', 'Cancelled'], ['all', 'All work items']],
     invoices: [['ready', 'Ready to bill'], ['new', 'No follow-up date'], ['waiting', 'Promised to pay'], ['today', 'Due today'], ['overdue', 'Overdue'], ['scheduled', 'Scheduled'], ['all', 'All unpaid']],
     inspections: [['new', 'Needs attention'], ['waiting', 'Corrective or customer'], ['today', 'Due today'], ['overdue', 'Overdue'], ['scheduled', 'Scheduled'], ['completed', 'Finished'], ['all', 'All inspections']],
     sent: [['waiting', 'Awaiting reply'], ['new', 'Not delivered'], ['completed', 'Replied'], ['all', 'All sent']],
@@ -7027,7 +7028,7 @@
     return `<tr>${pickCell}${itemCell}${typeCell}${relatedCell}${prioCell}${dueCell}${d === 'sent' ? '<td>—</td>' : ownerCell}<td><div class="wqrow-act"><button class="btn" type="button" data-wq-open="${d}" data-id="${id}">Open</button><button class="btn ghost wqmore-btn" type="button" data-wq-more aria-expanded="false" aria-label="More actions">⋯</button></div>${more}</td></tr>`;
   }
   const WQ_TYPE_TEXT = { emails: 'Email', calls: 'Call', messages: 'Message', sent: 'Sent', leads: 'Lead', tasks: 'Task', inspections: 'Inspection', invoices: 'Invoice', estimates: 'Proposal', maintenance: 'Equipment' };
-  const WQ_LABEL_TEXT = { ready: 'Ready to bill', new: 'Needs attention', missed: 'Missed', contact_today: 'Contact today', today: 'Today', overdue: 'Overdue', waiting: 'Waiting', scheduled: 'Scheduled', qualified: 'Qualified', converted: 'Converted', completed: 'Completed', closed: 'Closed' };
+  const WQ_LABEL_TEXT = { ready: 'Ready to bill', new: 'Needs attention', missed: 'Missed', contact_today: 'Contact today', today: 'Today', overdue: 'Overdue', waiting: 'Waiting', in_progress: 'In progress', scheduled: 'Scheduled', qualified: 'Qualified', converted: 'Converted', completed: 'Completed', closed: 'Closed' };
 
   // Bulk actions for tasks: assign an owner and/or set a due date on every selected task.
   function wqBulkSync() {
@@ -7182,10 +7183,10 @@
 
   // ---------- Work detail popup: opens from Open on any Today's work row ----------
   // Buttons use the same queue actions as the row (wqAct), so every change goes through the existing record endpoints.
-  const WQ_COMPLETE = { emails: 'handle', calls: 'handle', leads: 'complete', tasks: 'complete', messages: 'close', sent: 'handle', maintenance: 'serviced' };
+  const WQ_COMPLETE = { emails: 'handle', calls: 'handle', leads: 'complete', tasks: 'complete', messages: 'close', sent: 'handle', maintenance: 'serviced', work: 'complete' };
   const WQ_WAIT = { emails: 'waiting', calls: 'waiting', leads: 'waiting', tasks: 'waiting', messages: 'waiting', estimates: 'waiting', invoices: 'waiting' };
-  const WQ_CANCEL = { emails: 'cancel', calls: 'cancel', tasks: 'cancel' };
-  const WQ_REOPEN = ['emails', 'calls', 'tasks', 'sent', 'messages'];
+  const WQ_CANCEL = { emails: 'cancel', calls: 'cancel', tasks: 'cancel', work: 'cancel' };
+  const WQ_REOPEN = ['emails', 'calls', 'tasks', 'sent', 'messages', 'work'];
   const WQ_RECORD = { emails: ['emails', 'Open in Emails'], calls: ['calls', 'Open in Calls'], leads: ['leads', 'Open lead'], tasks: ['issues', 'Open in Issues'], messages: ['clientmsgs', 'Open in Client messages'], estimates: ['proposals', 'Open proposal'], invoices: ['invoices', 'Open invoice'], inspections: ['quality', 'Open in Quality'] };
   const WQ_OUTCOMES = [['reached', 'Customer Reached'], ['noanswer', 'No Answer'], ['waiting', 'Waiting for Response'], ['callback', 'Callback Requested'], ['done', 'Follow-up Completed']];
   let wqDetailKey = null;
@@ -7355,6 +7356,15 @@
     if (act === 'link') return wqLink(id);
     if (act === 'thread') return wqThread(id);
     // Completing, waiting, cancelling and reopening need a note, a follow-up date or a reason. Collect it first, then send it.
+    // Unified work items: the engine enforces the rules (completing needs a note; cancelling and reopening need a reason).
+    if (d === 'work' && ['complete', 'cancel', 'reopen'].includes(act)) {
+      const defs = act === 'complete' ? [{ name: 'note', label: 'Completion note (what was done)', type: 'textarea', wide: true }]
+        : [{ name: 'reason', label: act === 'cancel' ? 'Reason for cancelling' : 'Reason for reopening', type: 'textarea', wide: true }];
+      const title = { complete: 'Complete this item', cancel: 'Cancel this item', reopen: 'Reopen this item' }[act];
+      return openForm({ title, sub: 'The note or reason is kept with the item and in its history.', defs,
+        submit: f => api(`/api/admin/work-items/${id}/${act}`, { method: 'POST', json: f }),
+        after: () => { toast(act === 'complete' ? 'Completed' : act === 'cancel' ? 'Cancelled' : 'Reopened'); loadWorkQueue(); } });
+    }
     if (d === 'tasks' && ['complete', 'waiting', 'cancel', 'reopen'].includes(act)) {
       const defs = act === 'complete' ? [{ name: 'note', label: 'Completion note (what was done)', type: 'textarea', wide: true }]
         : act === 'waiting' ? [{ name: 'waiting_on', label: 'Waiting on (what, or who)', wide: true }, { name: 'date', label: 'Follow up on', type: 'date' }]
@@ -7449,6 +7459,9 @@
     } else if (d === 'messages') {
       url = `/api/admin/work-queue/conversations/${encodeURIComponent(id)}/work`;
       json = act === 'schedule' ? { action: 'schedule', date } : { action: 'assign', assigned_to: owner };
+    } else if (d === 'work') {
+      url = act === 'schedule' ? `/api/admin/work-items/${id}/edit` : `/api/admin/work-items/${id}/reassign`;
+      json = act === 'schedule' ? { due_date: date } : { assigned_to: owner };
     } else if (d === 'inspections') {
       url = `/api/admin/qc/inspections/${id}/work`;
       json = act === 'schedule' ? { action: 'schedule', date } : { action: 'assign', assigned_to: owner };

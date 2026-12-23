@@ -13,7 +13,7 @@
 // Dates use the business time zone (BUSINESS_TZ), via bizdate.js.
 const { today: bizToday, TZ } = require('./bizdate');
 
-const DEPTS = ['emails', 'calls', 'leads', 'tasks', 'sent', 'messages', 'inspections', 'invoices', 'estimates', 'maintenance'];
+const DEPTS = ['emails', 'calls', 'leads', 'tasks', 'sent', 'messages', 'inspections', 'invoices', 'estimates', 'maintenance', 'work'];
 const MISSED = ['Missed', 'Voicemail', 'No answer', 'No-answer', 'No Answer', 'Left Voicemail'];
 const ISSUE_CLOSED = ['Resolved', 'Verified', 'Closed'];
 const validDate = s => /^\d{4}-\d{2}-\d{2}$/.test(String(s || '')) && !isNaN(Date.parse(s));
@@ -214,6 +214,8 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
         });
     }
     if (dept === 'maintenance') return require('./maintenance').queueRows(db, t);
+    // Every engine work item whose kind has no department of its own (project tasks, general tasks, and any future kind).
+    if (dept === 'work') return require('./work-engine').queueRowsOutside(db, t);
     if (dept === 'estimates') {
       // Proposals: owners and managers see every one; sales see the ones they created or were assigned. Set by the route before this runs.
       if (!viewerFinance && !viewerSales) return [];
@@ -429,7 +431,7 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
       const c = { all: list.length };
       // open: what still needs doing (not completed or closed). The tab count shows this.
       // Open = what needs doing now. Scheduled items (future dates) and finished, closed or converted items are not counted.
-      const NEEDS_ACTION = ['new', 'missed', 'contact_today', 'today', 'overdue', 'waiting', 'qualified'];
+      const NEEDS_ACTION = ['new', 'missed', 'contact_today', 'today', 'overdue', 'waiting', 'qualified', 'in_progress'];
       c.open = list.filter(x => NEEDS_ACTION.includes(x.bucket)).length;
       for (const x of list) c[x.bucket] = (c[x.bucket] || 0) + 1;
       c.unassigned = list.filter(x => !x.assigned_to && !['completed', 'closed'].includes(x.bucket)).length;
