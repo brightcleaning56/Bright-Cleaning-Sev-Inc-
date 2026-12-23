@@ -1618,6 +1618,41 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     assert(cna.pastDueCount(db, '2026-12-23', '08:00') === 2, 'before the time arrives, only earlier days and whole-day steps count');
     return 'due and past-due steps counted in business time; done and future steps not counted';
   });
+  await check('Recording consent', 'Recording consent and access: a declined call is never kept or played, only the owner or a manager can play a recording, every attempt is logged, and old recordings are removed on schedule', async () => {
+    const D = require('better-sqlite3');
+    const rc = require('../recording-consent');
+    const db = new D(':memory:');
+    db.exec('CREATE TABLE calls(id INTEGER PRIMARY KEY, direction TEXT, phone TEXT, created_at TEXT, recording_url TEXT)');
+    rc.migrate(db);
+    const now = new Date('2026-12-23T12:00:00Z');
+    const old = new Date(now.getTime() - 40 * 86400000).toISOString(), recent = new Date(now.getTime() - 2 * 86400000).toISOString();
+    const url = (sid) => 'https://api.twilio.com/2010-04-01/Accounts/AC1/Recordings/' + sid;
+    db.prepare("INSERT INTO calls(id,direction,phone,created_at,recording_url) VALUES(1,'Inbound','5155550001',?,?)").run(recent, url('RE' + 'a'.repeat(32)));
+    db.prepare("INSERT INTO calls(id,direction,phone,created_at,recording_url) VALUES(2,'Inbound','5155550002',?,?)").run(recent, url('RE' + 'b'.repeat(32)));
+    db.prepare("INSERT INTO calls(id,direction,phone,created_at,recording_url) VALUES(3,'Inbound','5155550003',?,?)").run(old, url('RE' + 'c'.repeat(32)));
+    assert(rc.setConsent(db, 1, 'consented', 'ann@x.test').status === 'consented' && rc.mayKeep(db, 1), 'consent recorded; in opt-in mode a consented call may be kept');
+    assert(rc.mayKeep(db, 2) === false, 'a call with no answer is not kept in opt-in mode');
+    let bad = null; try { rc.setConsent(db, 1, 'maybe', 'x'); } catch (e) { bad = e.status; }
+    assert(bad === 400, 'an unknown consent status is refused');
+    rc.setConsent(db, 2, 'declined', 'ann@x.test');
+    assert(db.prepare('SELECT recording_url u FROM calls WHERE id=2').get().u === null, 'a declined call loses its recording link at once');
+    assert(rc.checkPlay(db, { callId: 1, who: 'staff@x.test', role: 'staff' }).status === 403, 'staff cannot play a recording');
+    assert(rc.checkPlay(db, { callId: 1, who: 'boss@x.test', role: 'owner' }).ok === true, 'the owner can play a consented recording');
+    assert(rc.checkPlay(db, { callId: 2, who: 'boss@x.test', role: 'owner' }).status === 404, 'a declined call has no recording to play');
+    const log = db.prepare("SELECT allowed, role FROM call_recording_access WHERE action='play' ORDER BY id").all();
+    assert(log.length === 3 && log[0].allowed === 0 && log[1].allowed === 1, 'every play attempt is logged, allowed or refused');
+    const deleted = [];
+    const cfg = { fetch: null };
+    let failFirst = true;
+    const delRemote = async (c, sid) => { deleted.push(sid); if (failFirst) { failFirst = false; throw new Error('provider down'); } };
+    const res1 = await rc.purgeExpired(db, { now, cfg, deleteRemote: delRemote });
+    assert(res1.removed === 0, 'a recording the provider did not delete is not cleared here (removed: ' + res1.removed + ')');
+    assert(db.prepare('SELECT recording_url u FROM calls WHERE id=3').get().u !== null, 'if the provider will not delete it, the link is kept for another try');
+    const res2 = await rc.purgeExpired(db, { now, cfg, deleteRemote: delRemote });
+    assert(res2.removed === 1 && db.prepare('SELECT recording_url u FROM calls WHERE id=3').get().u === null, 'the next run removes it once the provider confirms');
+    assert(db.prepare('SELECT recording_url u FROM calls WHERE id=1').get().u !== null, 'a recent consented recording is kept');
+    return 'declined calls are cleared at once; playing is limited to owner and manager and logged; old recordings are removed after the provider confirms';
+  });
     return 'one leg per phone; first answer wins and a late one is refused; a connected call never falls back; no answer redirects once; a failed dial counts as ended; bad names refused';
   });
   await check('Call outcomes', 'Calls use the seven approved outcomes; a next step needs a date; the next-action time is stored in Central time and every change is kept in history', async () => {

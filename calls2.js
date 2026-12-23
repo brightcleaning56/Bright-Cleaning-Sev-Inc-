@@ -72,6 +72,8 @@ module.exports = function mountCalls(app, ctx) {
   require('./call-ai').migrate(db);
   const inboundRing = require('./inbound-ring');
   inboundRing.migrate(db);
+  const recordingConsent = require('./recording-consent');
+  recordingConsent.migrate(db);
   const hook = fn => (req, res) => {
     if (!token()) return res.status(503).type('text/plain').send('Phone capture is not set up (TWILIO_AUTH_TOKEN missing).');
     if (!valid(req)) { console.error('twilio webhook rejected: bad signature', req.path, String((req.body || {}).CallSid || '')); return res.status(403).type('text/plain').send('Invalid signature.'); }
@@ -765,8 +767,22 @@ module.exports = function mountCalls(app, ctx) {
     logAction(req, 'linked calls', 'customer', cu.id, `${ids.length} call(s) from ${phone}`);
     res.status(created ? 201 : 200).json({ customer: cu, created, linked_calls: ids.length });
   });
+  // Recording consent: what was announced and what the caller answered. Recording itself still needs CALL_RECORDING_ENABLED=true.
+  app.get('/api/admin/calls/:id/recording-consent', auth, (req, res) => res.json({ ...recordingConsent.getConsent(db, Number(req.params.id)), mode: recordingConsent.mode(), retention_days: recordingConsent.retentionDays() }));
+  app.post('/api/admin/calls/:id/recording-consent', auth, (req, res) => {
+    const id = Number(req.params.id), who = (req.user && req.user.email) || '';
+    if (!db.prepare('SELECT 1 FROM calls WHERE id=?').get(id)) return res.status(404).json({ error: 'Call not found.' });
+    try {
+      const c = recordingConsent.setConsent(db, id, String((req.body || {}).status || ''), who);
+      recordingConsent.logAccess(db, { callId: id, who, role: roleOf(req), action: 'consent:' + c.status, allowed: true });
+      res.json(c);
+    } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+  });
   // ---- Play a call recording / voicemail inside the admin: the server fetches it from Twilio with the account credentials. ----
   app.get('/api/admin/calls/:id/recording', auth, async (req, res) => {
+    // Only the owner or a manager may play a recording. Every attempt is logged, and a declined call's recording is refused.
+    const chk = recordingConsent.checkPlay(db, { callId: Number(req.params.id), who: (req.user && req.user.email) || '', role: roleOf(req) });
+    if (!chk.ok) return res.status(chk.status).json({ error: chk.reason });
     const c = db.prepare('SELECT id, recording_url FROM calls WHERE id=?').get(Number(req.params.id)); if (!c || !c.recording_url) return res.status(404).json({ error: 'No recording on this call.' });
     if (!token() || !acctSid()) return res.status(503).json({ error: 'Phone is not connected, so recordings cannot be played.' });
     let u; try { u = new URL(c.recording_url); } catch { return res.status(400).json({ error: 'Bad recording address.' }); }
@@ -780,6 +796,12 @@ module.exports = function mountCalls(app, ctx) {
     } catch (e) { res.status(502).json({ error: 'Could not reach Twilio: ' + e.message }); }
   });
   // =====================================================================================================
+  // Daily: remove recordings past the retention limit, and any the caller declined, from Twilio and from the call record.
+  const deleteRecording = (cfg, sid) => callControl.twilio(cfg, 'DELETE', '/Recordings/' + sid + '.json', null);
+  require('./sched-guard').schedInterval(() => {
+    recordingConsent.purgeExpired(db, { cfg: { fetch, api: twBase(), sid: acctSid(), token: token() }, deleteRemote: deleteRecording })
+      .catch(e => console.error('recording purge:', e.message));
+  }, 24 * 60 * 60 * 1000).unref?.();
   // AI RECEPTIONIST — answers calls, talks with the caller (Twilio speech recognition + Claude + neural voice),
   // and acts only through the validated tools below. Falls back to ringing the office / voicemail on any failure.
   // =====================================================================================================
