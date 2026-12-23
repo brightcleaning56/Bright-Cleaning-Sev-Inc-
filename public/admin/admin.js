@@ -5697,6 +5697,72 @@
     callState.selId = Number(id); callState.panelTab = 'activity';
     openCallPopup(); renderCallPanel(d.call);
   }
+  // Today's work: leads and tasks open in the same call and text popup. Work actions reuse wqAct, the same actions as the queue.
+  async function openCommForQueueItem(d, id) {
+    let j; try { j = await api(`/api/admin/work-queue/detail?dept=${encodeURIComponent(d)}&id=${encodeURIComponent(id)}`); } catch (e) { return toast(e.message, true); }
+    const it = j.item, c = j.contact || {};
+    const custId = it.customer_id || null, leadId = d === 'leads' ? it.id : (it.lead_id || null);
+    const phone = c.phone ? String(c.phone) : '';
+    const name = c.name || it.title || 'Contact';
+    const done = ['completed', 'closed'].includes(it.bucket);
+    const status = (WQ_LABEL_TEXT && WQ_LABEL_TEXT[it.bucket]) || it.bucket;
+    const deptLabel = (WQ_DEPTS.find(x => x[0] === d) || [d, d])[1];
+    const rec = WQ_RECORD[d];
+    const notes = j.notes || [];
+    openCallPopup();
+    const box = $('#callPanel'); if (!box) return;
+    box.innerHTML = `
+      <div class="cp3">
+        <section class="cp-left" aria-label="Contact">
+          <span class="badge blue">${esc(deptLabel)}</span>
+          <h3 style="margin:6px 0 0;overflow-wrap:anywhere">${esc(name)}</h3>
+          <p class="muted" style="margin:2px 0">${esc(c.company || '')}</p>
+          <p style="margin:8px 0"><b>${esc(phone || 'No number recorded')}</b></p>
+          ${c.email ? `<p class="muted" style="overflow-wrap:anywhere">${esc(c.email)}</p>` : ''}
+          <dl class="facts"><dt>Status</dt><dd>${esc(status)}</dd><dt>Due</dt><dd>${it.due ? esc(fmtDate(it.due)) : '—'}</dd><dt>Owner</dt><dd>${esc(it.assigned_name || it.assigned_to || 'Nobody yet')}</dd></dl>
+          ${rec ? `<p><button type="button" class="btn ghost" id="cqRecord">${esc(rec[1])}</button></p>` : ''}
+        </section>
+        <section class="cp-mid" aria-label="Work">
+          <div class="cp-status"><span class="badge ${done ? 'green' : ''}">${esc(status)}</span></div>
+          <div class="formsection">Work this item</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">${done ? '' : `<button type="button" class="btn small" data-wq-act="complete" data-wq-dept="${d}" data-id="${it.id}">Complete &amp; close</button><button type="button" class="btn small ghost" data-wq-act="waiting" data-wq-dept="${d}" data-id="${it.id}">Waiting</button>`}</div>
+          <div class="formsection">Notes</div>
+          <textarea id="cqNote" rows="3" placeholder="What was said or done, and what happens next"></textarea>
+          <button type="button" class="btn small ghost" id="cqNoteSave" style="margin:6px 0">Save note</button>
+          <div class="formsection">History</div>
+          ${notes.length ? '<ul class="plain">' + notes.map(n => `<li style="margin:4px 0">${esc(fmtWhen(n.created_at || n.at))} · ${esc(n.body || n.text || '')}<br><small class="muted">${esc(n.by_user || n.author || '')}</small></li>`).join('') + '</ul>' : '<p class="muted">No notes yet.</p>'}
+        </section>
+        <section class="cp-right" aria-label="Text messages">
+          <div class="formsection">Text messages</div>
+          <div id="ccSmsThread" class="cp-thread"><p class="muted">Loading…</p></div>
+          ${phone && (leadId || custId) ? `<label for="ccSms">Message to ${esc(phone)}</label><textarea id="ccSms" rows="3" maxlength="320" placeholder="Short, clear message"></textarea><div class="cp-count"><span id="ccSmsCount">0</span> / 320</div><button type="button" class="btn small" id="ccSend" style="margin:6px 0">Send text</button>` : '<p class="muted">Texts can be sent once this is linked to a customer or lead with a phone number.</p>'}
+        </section>
+      </div>`;
+    // Actions and notes.
+    box.querySelectorAll('[data-wq-act]').forEach(b => b.onclick = () => wqAct(b).catch(err => toast(err.message, true)));
+    if ($('#cqRecord')) $('#cqRecord').onclick = () => { closeCallPopup(); go(rec[0]); };
+    $('#cqNoteSave').onclick = async () => {
+      const body = $('#cqNote').value.trim(); if (!body) return toast('Write the note first.', true);
+      try { await api(`/api/admin/work-queue/${d}/${it.id}/note`, { method: 'POST', json: { body } }); toast('Note saved'); openCommForQueueItem(d, id); }
+      catch (err) { toast(err.message, true); }
+    };
+    if ($('#ccSmsCount')) $('#ccSms').oninput = () => { $('#ccSmsCount').textContent = $('#ccSms').value.length; };
+    if ($('#ccSend')) $('#ccSend').onclick = async () => {
+      const body = $('#ccSms').value.trim(); if (body.length < 2) return toast('Write the text first.', true);
+      if (!confirm('Send this text to ' + name + ' now?')) return;
+      try { await api('/api/admin/messages/sms', { method: 'POST', json: { lead_id: leadId || undefined, customer_id: leadId ? undefined : custId || undefined, body } }); toast('Text sent'); openCommForQueueItem(d, id); }
+      catch (err) { toast(err.message, true); }
+    };
+    // Right column: the text thread for this lead or customer.
+    const thread = $('#ccSmsThread');
+    const q = leadId ? { lead_id: leadId } : custId ? { customer_id: custId } : null;
+    if (!thread) return;
+    if (!q) { thread.innerHTML = '<p class="muted">No texts yet. Link this item to a customer or lead to see its texts.</p>'; return; }
+    const holder = document.createElement('div'); holder.id = 'ccSmsList'; thread.innerHTML = ''; thread.appendChild(holder);
+    await loadComms(q, 'ccSmsList');
+    [...holder.querySelectorAll('li')].forEach(li => { if (!li.textContent.includes('Text')) li.remove(); });
+    if (!holder.querySelector('li')) thread.innerHTML = '<p class="muted">No texts yet.</p>';
+  }
   function openCallPopup() {
     let p = document.getElementById('callPopup');
     if (!p) {
@@ -6815,7 +6881,7 @@
       wqRender().catch(err => toast(err.message, true));
     });
     bindOpeners($('#wqRows')); // "Review and send" and similar buttons open their record
-    $('#wqRows').querySelectorAll('[data-wq-open]').forEach(b => b.onclick = () => (b.dataset.wqOpen === 'calls' ? openCallFromQueue(b.dataset.id) : openWorkDetail(b.dataset.wqOpen, b.dataset.id)).catch(err => toast(err.message, true)));
+    $('#wqRows').querySelectorAll('[data-wq-open]').forEach(b => b.onclick = () => (b.dataset.wqOpen === 'calls' ? openCallFromQueue(b.dataset.id) : (b.dataset.wqOpen === 'leads' || b.dataset.wqOpen === 'tasks') ? openCommForQueueItem(b.dataset.wqOpen, b.dataset.id) : openWorkDetail(b.dataset.wqOpen, b.dataset.id)).catch(err => toast(err.message, true)));
     $$('#wqRows .wqpick').forEach(x => x.onchange = wqBulkSync); wqBulkSync();
     $('#wqCount').textContent = `${shown.length} item${shown.length === 1 ? '' : 's'}${j.items.length === 500 ? ' (first 500 shown)' : ''}`;
   }
