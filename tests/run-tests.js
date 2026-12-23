@@ -1621,6 +1621,32 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     assert(WE.get(db, n.id).history.filter(h => h.action === 'repeated').length === 1, 'a repeat was not recorded once on the original');
   });
 
+  await check('Lead keeps its owner', 'Completing, scheduling or waiting on a lead task never clears the lead owner; a lead with no owner takes the task owner; reassigning a lead task moves the lead, with history', () => {
+    const D = require('better-sqlite3');
+    const WE = require('../work-engine');
+    const db = new D(':memory:');
+    WE.ensureSchema(db);
+    db.exec("CREATE TABLE leads(id INTEGER PRIMARY KEY, assigned_to TEXT, updated_at TEXT, status TEXT DEFAULT 'New')");
+    db.exec("INSERT INTO leads(id, assigned_to) VALUES (1, 'a@x.test'), (2, NULL)");
+    const owner = id => db.prepare('SELECT assigned_to FROM leads WHERE id=?').get(id).assigned_to;
+    const t1 = WE.create(db, { kind: 'lead', ref_type: 'lead', ref_id: 1, title: 'Call lead 1', due_date: '2026-12-23', by: 'x' }).id;
+    assert(owner(1) === 'a@x.test', 'a task with no owner cleared the lead owner');
+    const t2 = WE.create(db, { kind: 'lead', ref_type: 'lead', ref_id: 2, title: 'Call lead 2', assigned_to: 'b@x.test', due_date: '2026-12-23', by: 'x' }).id;
+    assert(owner(2) === 'b@x.test', 'a lead with no owner did not take the task owner');
+    WE.act(db, t1, 'complete', { note: 'Left voicemail' }, 'a@x.test');
+    assert(owner(1) === 'a@x.test', 'completing the task cleared the lead owner');
+    WE.create(db, { kind: 'lead', ref_type: 'lead', ref_id: 1, title: 'Follow up lead 1', due_date: '2026-12-30', by: 'x' });
+    const t3 = db.prepare("SELECT id FROM work_items WHERE title='Follow up lead 1'").get().id;
+    WE.act(db, t3, 'wait', { waiting_on: 'quote', next_follow_up: '2026-12-31' }, 'a@x.test');
+    assert(owner(1) === 'a@x.test', 'waiting on the customer cleared the lead owner');
+    WE.act(db, t3, 'edit', { due_date: '2027-01-05' }, 'a@x.test');
+    assert(owner(1) === 'a@x.test', 'scheduling cleared the lead owner');
+    WE.act(db, t3, 'reassign', { assigned_to: 'c@x.test' }, 'a@x.test');
+    assert(owner(1) === 'c@x.test', 'reassigning the lead task did not move the lead owner');
+    const ev = db.prepare("SELECT summary FROM lead_activity WHERE lead_id=1 AND kind='assigned' ORDER BY id").all().map(x => x.summary);
+    assert(ev.length >= 1 && ev[ev.length - 1].includes('c@x.test'), 'the owner change was not recorded in the lead history');
+  });
+
   await check('Call reminders', 'Call next steps that are due or past due are counted in business time: a time that has passed counts, a later time does not, a done step does not, and a call with no time counts for the whole day', async () => {
     const D = require('better-sqlite3');
     const cna = require('../call-next-action');

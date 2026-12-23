@@ -89,8 +89,23 @@ function create(db, { kind, ref_type = null, ref_id = null, title, detail = null
     const id = db.prepare(`INSERT INTO work_items(kind,ref_type,ref_id,title,detail,status,priority,assigned_to,due_date,created_by,created_at,updated_by,updated_at)
       VALUES(?,?,?,?,?,'open',?,?,?,?,?,?,?)`).run(kind, ref_type, ref_id == null ? null : Number(ref_id), titleKey, r(detail), priority, owner, due, by, at, by, at).lastInsertRowid;
     history(db, id, { action: 'created', to: 'open', by, detail: t });
+    syncLeadOwner(db, { kind, ref_type, ref_id, id: Number(id) }, owner, false, by);
     return { id: Number(id), created: true };
   })();
+}
+
+// A lead keeps its owner. Completing, scheduling or waiting on its next step never clears the lead's owner.
+// A lead with no owner takes the owner of the step that is attached to it. A reassigned step moves the lead to the new owner.
+function syncLeadOwner(db, item, toOwner, reassigned, by) {
+  if (!item || item.kind !== 'lead' || item.ref_type !== 'lead' || item.ref_id == null) return;
+  const lead = db.prepare('SELECT id, assigned_to FROM leads WHERE id=?').get(Number(item.ref_id));
+  if (!lead) return;
+  const next = r(toOwner);
+  if (!next) return;
+  if (!reassigned && lead.assigned_to) return;
+  if (lead.assigned_to === next) return;
+  db.prepare('UPDATE leads SET assigned_to=?, updated_at=? WHERE id=?').run(next, nowIso(), lead.id);
+  require('./leadlog').record(db, lead.id, 'assigned', 'Owner ' + (lead.assigned_to ? lead.assigned_to + ' → ' : 'set to ') + next + ' (from next step #' + item.id + ')', by || 'system');
 }
 
 // Moves an item along the lifecycle. Returns the updated item. Throws an Error with a plain message when the move is not allowed.
@@ -152,6 +167,7 @@ function act(db, itemId, action, body = {}, by = null) {
       .run(next.title, next.detail, next.status, next.priority, next.assigned_to, next.due_date, next.waiting_on, next.next_follow_up,
         next.completion_note, next.cancel_reason, next.reopen_reason, next.completed_at, next.cancelled_at, by, at, it.id);
     for (const [a, d] of events) history(db, it.id, { action: a, from: it.status, to: next.status, by, detail: d });
+    syncLeadOwner(db, it, next.assigned_to, action === 'reassign', by);
   })();
   return get(db, it.id);
 }
