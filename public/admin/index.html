@@ -391,8 +391,9 @@
   .msg.err { color: var(--red); }
   .msg.ok { color: var(--green); }
 
-  .scrim { position: fixed; inset: 0; background: #0a1a2b66; z-index: 310; }
-  .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(620px, 100vw); background: #fff; z-index: 311; display: flex; flex-direction: column; box-shadow: -10px 0 40px #0a1a2b33; }
+  /* Drawers (forms such as "Complete this task") must open above the shared call/text popup (320) and the work detail window (1001), or they are hidden behind them. */
+  .scrim { position: fixed; inset: 0; background: #0a1a2b66; z-index: 1090; }
+  .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(620px, 100vw); background: #fff; z-index: 1100; display: flex; flex-direction: column; box-shadow: -10px 0 40px #0a1a2b33; }
   .drawer header { padding: 18px 22px; border-bottom: 1px solid var(--line2); display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
   .drawer header h2 { margin: 0; font-size: 19px; color: var(--navy); }
   .drawer header p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
