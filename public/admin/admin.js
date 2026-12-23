@@ -7355,7 +7355,7 @@
       const changed = (date && date !== (it.due || '')) || (newOwner !== (it.assigned_to || '')) || note;
       toast(mode === 'reschedule' && !changed ? 'No change to save' : mode === 'reschedule' ? 'Rescheduled' : 'Saved');
       await loadWorkQueue();
-    } catch (err) { restore(); toast(err.message, true); }
+    } catch (err) { restore(); toast(err instanceof TypeError ? 'Could not reach the server. Your text is still here. Try again.' : err.message, true); }
     finally { wdSaving = false; }
   }
 
@@ -7894,27 +7894,38 @@
     const proposal = L && L.proposal_id ? ' · <button type="button" class="linklike" data-em-est="' + L.proposal_id + '">' + esc(L.proposal_name || 'Proposal') + '</button>' : '';
     const first = String((L && L.name) || who || '').split(' ')[0] || 'there';
     const draft = m.direction === 'in' ? 'Hi ' + first + ', thanks for your message about ' + (m.subject || 'your request') + '. We have your details and are checking the next steps. We will reply with the details today.\n\nBright Cleaning Sev Inc.' : '';
+    const draftKey = 'bc-email-draft-' + key;
+    const savedDraft = m.direction === 'in' ? localStorage.getItem(draftKey) : null;
     box.innerHTML = `
       <h3 style="margin:0;overflow-wrap:anywhere">${esc(m.subject)}</h3>
-      <div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0"><button type="button" class="btn small ghost" id="emReplyAll">Reply all</button><button type="button" class="btn small ghost" id="emMarkRead">${m.read ? 'Mark unread' : 'Mark read'}</button><button type="button" class="btn small ghost" id="emStar">${m.starred ? '★ Starred' : '☆ Star'}</button></div>
-      <p style="margin:4px 0"><span class="pill" style="font-size:11px">${esc(m.category)}</span> <span class="badge ${m.status === 'failed' ? 'red' : ''}">${esc(delivery)}</span>${m.reply ? '<span class="badge' + (m.reply === 'Needs reply' ? ' amber' : '') + '">' + esc(m.reply) + '</span>' : ''}</p>
-      <p class="muted" style="margin:4px 0">${m.direction === 'in' ? 'From' : 'To'} ${esc(who)} · ${esc(fmtWhen(m.at))}${m.sent_by ? ' · ' + esc(m.sent_by) : ''}</p>
-      <p style="margin:6px 0">Linked: ${linked}${proposal}</p>
-      <p><button type="button" class="btn small ghost" id="emArch">${m.archived ? 'Unarchive' : 'Archive'}</button> <small class="muted">Archiving keeps the email; it moves to Archived.</small></p>
+      <p class="muted" style="margin:4px 0">${m.direction === 'in' ? 'From' : 'To'} ${esc(who)} · ${esc(fmtWhen(m.at))}${m.sent_by ? ' · ' + esc(m.sent_by) : ''} · <span class="badge ${m.status === 'failed' ? 'red' : ''}">${esc(delivery)}</span></p>
+      <p style="margin:4px 0">Linked: ${linked}${proposal}</p>
       ${m.error ? '<p class="err" style="display:block">' + esc(m.error) + '</p>' : ''}
-      <div class="pre" style="white-space:pre-wrap;background:#f6f9fc;border-radius:8px;padding:10px;max-height:240px;overflow:auto">${esc(m.body || '(no text saved for this email)')}</div>
-      <div class="formsection">AI Summary</div><div class="card" style="background:#f7f9fc;margin:6px 0"><ul style="margin:0 0 6px">${d.requests.map(x => '<li>Requested: ' + esc(x) + '</li>').join('')}${d.questions.map(x => '<li>Question: ' + esc(x) + '</li>').join('')}</ul><p class="muted" style="margin:0 0 6px;font-size:12px">Built from the message text. Ask AI below for a fuller summary.</p><button type="button" class="btn small ghost" id="emCopySum">Copy summary</button> <button type="button" class="btn small ghost" id="emAsk">Ask AI for a summary</button></div><div id="emAiOut"></div><div class="formsection">Quick actions</div><div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn small ghost" id="emFwdBtn">Forward</button><button type="button" class="btn small ghost" id="emNoteBtn">Add note</button>${L && L.type === 'lead' ? '<button type="button" class="btn small ghost" id="emSchedBtn">Schedule follow-up</button>' : ''}</div>
-      <p>${d.requests.length ? 'Requested: ' + esc(d.requests.join(', ')) : 'No specific request found in the message text.'}</p>
-      ${d.questions.length ? '<p><b>Questions in this email</b></p><ul>' + d.questions.map(q => '<li>' + esc(q) + '</li>').join('') + '</ul>' : ''}
-      <div class="formsection">Conversation history</div>
-      <div id="emComms"><p class="muted">Loading…</p></div>
-      ${m.direction === 'in' ? `<div class="formsection">Reply</div>
-        <p class="muted" style="margin:0 0 6px">Draft for you to edit. Nothing is sent until you press Send.</p>
-        <textarea id="emDraft" rows="6" aria-label="Reply draft">${esc(draft)}</textarea>
-        ${L && L.type === 'customer' ? '<button type="button" class="btn" id="emSend" style="margin-top:6px">Send reply</button> <button type="button" class="btn ghost" id="emSaveDraft" style="margin-top:6px">Save as draft</button>' : '<p class="muted">Replies to leads are sent from the lead record. Convert the lead to a customer to reply here.</p>'}` : ''}
-      <div class="formsection">Next step</div>
-      ${L && L.type === 'lead' ? '<label for="emFu">Follow-up date</label><div style="display:flex;gap:8px;flex-wrap:wrap"><input type="date" id="emFu" value="' + localISO(new Date(Date.now() + 864e5)) + '"><button type="button" class="btn small ghost" id="emFuSave">Create follow-up</button></div>' : '<p class="muted">Follow-ups are scheduled on the customer or lead record.</p>'}`;
-    if (L && L.type === 'customer') { const cb = box.querySelector('[data-open-cust]'); if (cb) cb.dataset.custMatch = JSON.stringify({ email: addr }); }
+      <div class="pre" style="white-space:pre-wrap;background:#f6f9fc;border-radius:8px;padding:12px;max-height:260px;overflow:auto">${esc(m.body || '(no text saved for this email)')}</div>
+      ${m.direction === 'in' ? `<label for="emDraft" style="margin-top:12px">Reply</label>
+        <textarea id="emDraft" rows="5" aria-label="Reply">${esc(savedDraft != null ? savedDraft : draft)}</textarea>
+        <p class="muted" id="emDraftState" style="margin:4px 0;font-size:12px">${savedDraft != null ? 'Unsent draft kept on this device.' : 'Nothing is sent until you press Send.'}</p>
+        ${L && L.type === 'customer' ? '<button type="button" class="btn" id="emSend">Send reply</button> <button type="button" class="btn ghost" id="emSaveDraft">Save as draft</button>' : '<p class="muted">Replies to leads are sent from the lead record. Convert the lead to a customer to reply here.</p>'}` : ''}
+      <div class="formsection">Work</div>
+      ${m.direction === 'in' ? `<div style="display:grid;gap:8px"><div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn small" id="emDone">Complete &amp; close</button><button type="button" class="btn small ghost" id="emWait">Waiting</button><button type="button" class="btn small ghost" id="emAssign">Assign</button></div><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><label for="emSchedDate" style="margin:0">Follow-up date</label><input type="date" id="emSchedDate" value="${localISO(new Date(Date.now() + 864e5))}"><button type="button" class="btn small ghost" id="emSchedule">Schedule follow-up</button></div></div>` : '<p class="muted">Sent emails have no work to complete.</p>'}
+      <details style="margin-top:12px"><summary>More</summary>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0"><button type="button" class="btn small ghost" id="emReplyAll">Reply all</button><button type="button" class="btn small ghost" id="emMarkRead">${m.read ? 'Mark unread' : 'Mark read'}</button><button type="button" class="btn small ghost" id="emStar">${m.starred ? '★ Starred' : '☆ Star'}</button><button type="button" class="btn small ghost" id="emFwdBtn">Forward</button><button type="button" class="btn small ghost" id="emNoteBtn">Add note</button><button type="button" class="btn small ghost" id="emArch">${m.archived ? 'Unarchive' : 'Archive'}</button>${L && L.type === 'lead' ? '<button type="button" class="btn small ghost" id="emSchedBtn">Lead follow-up</button>' : ''}</div>
+        <p style="margin:4px 0"><span class="pill" style="font-size:11px">${esc(m.category)}</span>${m.reply ? ' <span class="badge' + (m.reply === 'Needs reply' ? ' amber' : '') + '">' + esc(m.reply) + '</span>' : ''}</p>
+        <div class="formsection">AI summary</div><div class="card" style="background:#f7f9fc;margin:6px 0"><ul style="margin:0 0 6px">${d.requests.map(x => '<li>Requested: ' + esc(x) + '</li>').join('')}${d.questions.map(x => '<li>Question: ' + esc(x) + '</li>').join('')}</ul><p class="muted" style="margin:0 0 6px;font-size:12px">Built from the message text. Ask AI for a fuller summary.</p><button type="button" class="btn small ghost" id="emCopySum">Copy summary</button> <button type="button" class="btn small ghost" id="emAsk">Ask AI for a summary</button></div><div id="emAiOut"></div>
+        ${d.questions.length ? '<p><b>Questions in this email</b></p><ul>' + d.questions.map(q => '<li>' + esc(q) + '</li>').join('') + '</ul>' : ''}
+        <div class="formsection">Conversation history</div>
+        <div id="emComms"><p class="muted">Loading…</p></div>
+        ${L && L.type === 'lead' ? '<div class="formsection">Lead follow-up</div><label for="emFu">Follow-up date</label><div style="display:flex;gap:8px;flex-wrap:wrap"><input type="date" id="emFu" value="' + localISO(new Date(Date.now() + 864e5)) + '"><button type="button" class="btn small ghost" id="emFuSave">Create follow-up</button></div>' : ''}
+      </details>`;
+    // Work actions: each one goes through the engine (a note to complete, a reason and review date to wait).
+    const emId = Number(String(key).replace(/^in-/, ''));
+    const draftBox = $('#emDraft');
+    if (draftBox) draftBox.addEventListener('input', () => { localStorage.setItem(draftKey, draftBox.value); const s = $('#emDraftState'); if (s) s.textContent = 'Unsent draft kept on this device.'; });
+    const emWork = async (label, fn) => { try { await fn(); toast(label); mailState.center = await api('/api/admin/email-center').catch(() => null); renderEmPopList(); renderEmailView(key); } catch (err) { toast(err.message, true); } };
+    if ($('#emDone')) $('#emDone').onclick = async () => { const note = await askText('How it ended (what was done)'); if (!note || !note.trim()) return; emWork('Completed', () => api(`/api/admin/inbox/${emId}/state`, { method: 'POST', json: { action: 'handle', note: note.trim() } })); };
+    if ($('#emWait')) $('#emWait').onclick = async () => { const date = $('#emSchedDate').value; if (!date) return toast('Choose the review date first.', true); const reason = await askText('What it is waiting on'); if (!reason || !reason.trim()) return; emWork('On hold until the review date', () => api(`/api/admin/inbox/${emId}/state`, { method: 'POST', json: { action: 'waiting', waiting_on: reason.trim(), date } })); };
+    if ($('#emAssign')) $('#emAssign').onclick = async () => { const who = await askText('Assign to (staff email)'); if (!who || !who.trim()) return; emWork('Assigned', () => api(`/api/admin/inbox/${emId}/state`, { method: 'POST', json: { action: 'assign', assigned_to: who.trim() } })); };
+    if ($('#emSchedule')) $('#emSchedule').onclick = () => { const date = $('#emSchedDate').value; if (!date) return toast('Choose a date first.', true); emWork('Follow-up scheduled', () => api(`/api/admin/inbox/${emId}/state`, { method: 'POST', json: { action: 'schedule', date } })); };
     box.querySelectorAll('[data-em-lead]').forEach(b => b.onclick = () => openLead(Number(b.dataset.emLead)));
     box.querySelectorAll('[data-em-est]').forEach(b => b.onclick = () => openEstimate(Number(b.dataset.emEst)));
     loadComms(L && L.type === 'customer' ? { customer_id: L.id } : L && L.type === 'lead' ? { lead_id: L.id } : { email: addr }, 'emComms');
@@ -7922,8 +7933,9 @@
     if ($('#emSend')) $('#emSend').onclick = async () => {
       const body = $('#emDraft').value.trim(); if (body.length < 5) return toast('Write the reply first.', true);
       if (!confirm('Send this reply to ' + addr + ' now?')) return;
-      try { await api('/api/admin/customers/' + L.id + '/email', { method: 'POST', json: { to: addr, subject: 'Re: ' + (m.subject || ''), body } }); toast('Reply sent'); mailState.center = await api('/api/admin/email-center').catch(() => null); renderEmails(); renderEmailView(key); }
-      catch (err) { toast(err.message, true); }
+      const sb = $('#emSend'); sb.disabled = true; sb.textContent = 'Sending…';
+      try { await api('/api/admin/customers/' + L.id + '/email', { method: 'POST', json: { to: addr, subject: 'Re: ' + (m.subject || ''), body } }); localStorage.removeItem('bc-email-draft-' + key); toast('Reply sent'); mailState.center = await api('/api/admin/email-center').catch(() => null); renderEmails(); renderEmailView(key); }
+      catch (err) { sb.disabled = false; sb.textContent = 'Send reply'; toast(err.message, true); }
     };
     const flagAndRedraw = async body => { try { await api('/api/admin/email-center/' + encodeURIComponent(key) + '/flags', { method: 'POST', json: body }); mailState.center = await api('/api/admin/email-center').catch(() => null); renderEmails(); renderEmailView(key); } catch (err) { toast(err.message, true); } };
     if ($('#emMarkRead')) $('#emMarkRead').onclick = () => flagAndRedraw({ read: !m.read });
