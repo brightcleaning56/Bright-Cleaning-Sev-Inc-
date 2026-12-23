@@ -39,6 +39,7 @@ const check = (what, ok, detail = '') => { ok ? passed++ : failed++; console.log
     const sched = await api('POST', '/api/admin/tasks/' + tid + '/work', { due_date: '2031-03-05' }, T);
     const det3 = await api('GET', '/api/admin/work-queue/detail?dept=tasks&id=' + tid, null, T);
     check('Reschedule from the popup path changes the due date on the record', sched.s === 200 && det3.d.item.due === '2031-03-05', sched.s + ' ' + det3.d.item.due);
+    check('Related to is not the item type', (await api('GET', '/api/admin/work-queue/detail?dept=tasks&id=' + tid, null, T)).d.item.who !== 'task', '');
     const all = await api('GET', '/api/admin/work-queue?dept=tasks&bucket=all', null, T);
     const day = await api('GET', '/api/admin/work-queue?dept=tasks&bucket=all&due_on=2031-03-05', null, T);
     const other = await api('GET', '/api/admin/work-queue?dept=tasks&bucket=all&due_on=2031-04-10', null, T);

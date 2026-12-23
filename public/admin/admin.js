@@ -6923,15 +6923,19 @@
     try {
       if (mode !== 'complete' && d !== 'sent' && newOwner !== (it.assigned_to || '')) await wqAct({ dataset: { wqAct: 'assign', wqDept: d, id } }, modal);
       if (date && date !== (it.due || '')) await wqAct({ dataset: { wqAct: 'schedule', wqDept: d, id } }, modal);
-      if (note) await api(`/api/admin/work-queue/${d}/${encodeURIComponent(id)}/note`, { method: 'POST', json: { body: note } });
       // The outcome can also finish or hold the item, using the department's own action.
       let finish = null;
       if (mode === 'complete' || outcome === 'done') finish = WQ_COMPLETE[d];
       else if (outcome === 'waiting') finish = WQ_WAIT[d];
       else if (outcome === 'noanswer' && d === 'leads') finish = 'no_answer';
+      // A task completes in one request that carries the note, so the note is not saved twice.
+      const directComplete = finish === 'complete' && d === 'tasks';
+      if (note && !directComplete) await api(`/api/admin/work-queue/${d}/${encodeURIComponent(id)}/note`, { method: 'POST', json: { body: note } });
       closeWorkDetail();
+      if (directComplete) { await api(`/api/admin/tasks/${encodeURIComponent(id)}/work`, { method: 'POST', json: { action: 'complete', note: note } }); toast('Completed'); await loadWorkQueue(); return; }
       if (finish) { await wqAct({ dataset: { wqAct: finish, wqDept: d, id } }, document); return; }
-      toast(mode === 'reschedule' ? 'Rescheduled' : 'Saved');
+      const changed = (date && date !== (it.due || '')) || (newOwner !== (it.assigned_to || '')) || note;
+      toast(mode === 'reschedule' && !changed ? 'No change to save' : mode === 'reschedule' ? 'Rescheduled' : 'Saved');
       await loadWorkQueue();
     } catch (err) { toast(err.message, true); }
   }

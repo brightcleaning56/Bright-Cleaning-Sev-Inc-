@@ -292,7 +292,8 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
             if (st.item_status === 'waiting') bucket = 'waiting';
             else if (validDate(st.due)) bucket = dateBucket(st.due, t);
           }
-          return { dept, id: r.id, title: r.title, who: r.type, when: r.created_at, assigned_to: owner, lead_id: null, customer_id: r.customer_id,
+          const cust = r.customer_id ? db.prepare('SELECT name, company FROM customers WHERE id=?').get(r.customer_id) : null;
+          return { dept, id: r.id, title: r.title, who: cust ? (cust.company || cust.name || '') : '', when: r.created_at, assigned_to: owner, lead_id: null, customer_id: r.customer_id,
             due: due || null, bucket, priority: r.priority };
         });
     }
