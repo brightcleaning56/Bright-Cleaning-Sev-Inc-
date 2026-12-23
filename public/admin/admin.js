@@ -6638,7 +6638,7 @@
       : esc(it.title || '');
     const itemCell = `<td>${titleHtml}${it.note ? `<br><small class="muted">${esc(String(it.note).slice(0, 160))}</small>` : ''}</td>`;
     const typeCell = `<td><span class="wqtype-badge t-${d}">${esc(WQ_TYPE_TEXT[d] || d)}</span></td>`;
-    const relatedCell = `<td>${esc(it.who || '—')}</td>`;
+    const relatedCell = `<td>${esc(it.who || '—')}${it.stage ? ` <small class="muted">• ${esc(it.stage)}</small>` : ''}</td>`;
     const prioKey = it.bucket === 'overdue' ? 'overdue' : String(it.priority || '').toLowerCase();
     const prioText = it.bucket === 'overdue' ? 'Overdue' : (it.priority || '');
     const prioCell = `<td>${prioText ? `<span class="wqprio p-${esc(prioKey)}">${esc(prioText)}</span>` : '—'}</td>`;
@@ -6738,9 +6738,10 @@
     const qs = `dept=${wq.dept}&bucket=${wq.bucket}` + (wq.owner ? `&assigned_to=${encodeURIComponent(wq.owner)}` : '') + (priority ? `&priority=${encodeURIComponent(priority)}` : '') + dueOnQs;
     const j = await api('/api/admin/work-queue?' + qs);
     const pf = $('#wqPriority').value;
-    const shown = wqFilterText(j.items).filter(x => !pf || x.priority === pf);
+    const stg = $('#wqStage') ? $('#wqStage').value : '';
+    const shown = wqFilterText(j.items).filter(x => !pf || x.priority === pf).filter(x => !stg || x.stage === stg);
     wqSetDateLabel();
-    const pageKey = [wq.dept, wq.bucket, wq.owner, wq.dueOn, pf, ($('#wqSearch').value || '').trim()].join('|');
+    const pageKey = [wq.dept, wq.bucket, wq.owner, wq.dueOn, pf, stg, ($('#wqSearch').value || '').trim()].join('|');
     if (pageKey !== wq.pageKey) { wq.pageKey = pageKey; wq.page = 1; }
     const size = wq.pageSize || 10;
     const pages = Math.max(1, Math.ceil(shown.length / size));
@@ -7194,6 +7195,7 @@
   const wqRefresh = () => wqRender().catch(err => toast(err.message, true));
   $('#wqSearch').addEventListener('input', wqRefresh);
   $('#wqPriority').addEventListener('change', wqRefresh);
+  if ($('#wqStage')) $('#wqStage').addEventListener('change', wqRefresh);
 
   $('#wqDepts').addEventListener('change', e => {
     if (e.target.id !== 'wqTypeSel') return;

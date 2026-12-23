@@ -203,7 +203,7 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
             else if (validDate(st.due)) bucket = dateBucket(st.due, t);
           }
           return {
-            dept, id: r.id, title: r.company || r.contact_name || `Lead #${r.id}`, who: r.contact_name || r.email || r.phone || '', when: r.created_at,
+            dept, id: r.id, stage: r.status, title: r.company || r.contact_name || `Lead #${r.id}`, who: r.contact_name || r.email || r.phone || '', when: r.created_at,
             assigned_to: r.assigned_to, lead_id: r.id, customer_id: r.customer_id, due: due || null,
             bucket, note: r.follow_up_note || '', needs_next_action: leadNeedsNextStep(r, bucket, !!st || validDate(r.follow_up_date))
           };
