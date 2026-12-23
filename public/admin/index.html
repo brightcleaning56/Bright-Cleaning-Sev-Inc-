@@ -1115,7 +1115,7 @@
       <div class="kpis small k5" id="wqKpis"></div>
       <div class="wqlayout" style="display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap"><div class="wqmain" style="flex:1 1 640px;min-width:0">
       <div class="segtabs" role="group" aria-label="Whose work" style="margin:6px 0"><button type="button" id="wqScopeMine">My work</button><button type="button" id="wqScopeAll" class="on">All work</button></div>
-      <div class="wqtabs" id="wqDepts" role="tablist" aria-label="Department"></div>
+      <div class="wqtabs" id="wqDepts" role="group" aria-label="Type"></div>
       <div class="wqchips" id="wqBuckets" aria-label="View"></div>
       <div class="toolbar"><input type="search" id="wqSearch" placeholder="Search name, company or subject" aria-label="Search today’s work"><select id="wqPriority" aria-label="Priority" hidden><option value="">Any priority</option><option value="Urgent">Urgent</option><option value="High">High</option><option value="Normal">Normal</option><option value="Low">Low</option></select><select id="wqOwnerFilter" aria-label="Owner"><option value="">Everyone</option><option value="unassigned">Unassigned</option></select><span class="muted" id="wqCount"></span></div>
       <datalist id="wqOwners"></datalist>
@@ -1753,6 +1753,50 @@
 .wd-foot{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:14px 24px;border-top:1px solid #e3eaf1;background:#f7fafc}
 .wd-actions,.wd-save{display:flex;gap:8px;flex-wrap:wrap}
 @media(max-width:640px){.wd-grid,.wd-fields{grid-template-columns:1fr}}
+</style>
+<style>
+  #wqKpis { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  @media (max-width: 1100px) { #wqKpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  @media (max-width: 760px) { #wqKpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .wqd { width: min(1000px, 96vw); }
+  .wd-head, .wd-tabs, .wd-foot { flex-shrink: 0; }
+  .wd-layout { min-height: 0; }
+  .wd-tabs { overflow-x: auto; overflow-y: hidden; }
+  .wd-head { background: #0b2a4a; color: #fff; border: 0; }
+  .wd-head h2 { color: #fff; margin: 4px 0 6px; }
+  .wd-head .x { color: #fff; }
+  .wd-kicker { font-size: 11px; letter-spacing: 1.5px; text-transform: uppercase; color: #8cc9f3; font-weight: 800; }
+  .wd-sub { color: #c8d8e6; font-size: 13px; margin: 0; }
+  .wd-sub .muted { color: #c8d8e6; }
+  .wd-prio { padding: 2px 8px; border-radius: 12px; font-size: 11px; font-weight: 800; background: #fde2e0; color: #b42318; margin-left: 6px; }
+  .wd-prio-normal { background: #e7f0fb; color: #1d4f91; }
+  .wd-prio-low { background: #eef6ea; color: #2f6b1d; }
+  .wd-prio-urgent { background: #b42318; color: #fff; }
+  .wd-layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 14px; padding: 16px 20px; overflow: auto; flex: 1; background: #f5f8fb; }
+  .wd-main section > .wd-card + .wd-card { margin-top: 12px; }
+  .wd-side { display: flex; flex-direction: column; gap: 12px; }
+  .wd-qas { display: flex; flex-direction: column; gap: 8px; }
+  .wd-qa { display: block; text-align: center; padding: 10px; border: 1px solid #cad7e1; border-radius: 8px; background: #fff; font: inherit; font-weight: 700; color: #102b48; cursor: pointer; text-decoration: none; }
+  .wd-qa.green { background: #17904c; color: #fff; border-color: #17904c; }
+  .wd-other { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+  .wd-ai { background: linear-gradient(180deg, #f4efff, #fff); }
+  .wd-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .wd-chip { border: 1px solid #cad7e1; background: #fff; border-radius: 20px; padding: 6px 12px; font: inherit; font-size: 12px; font-weight: 700; color: #34485b; cursor: pointer; }
+  .wd-chip.on { background: #e8f4e9; border-color: #17904c; color: #17592e; }
+  .wd-chip-info { background: #eef4fa; border-radius: 20px; padding: 4px 10px; font-size: 12px; color: #34485b; }
+  .wd-title { font-weight: 700; font-size: 15px; }
+  .wd-foot { justify-content: space-between; }
+  .btn.green { background: #17904c; color: #fff; border-color: #17904c; }
+  .wd-card textarea { width: 100%; resize: vertical; padding: 9px; border: 1px solid #cad7e1; border-radius: 6px; font: inherit; font-size: 14px; }
+  @media (max-width: 760px) { .wd-layout { grid-template-columns: 1fr; } }
+</style>
+<style>
+  .wqtype { display: inline-flex; gap: 8px; align-items: center; margin: 6px 0; font-size: 13px; }
+  .wqtype select { padding: 9px 12px; border: 1px solid #cad7e1; border-radius: 20px; font: inherit; font-weight: 700; background: #fff; }
+  .wqai-review { margin-top: 12px; width: 100%; padding: 12px; border: 0; border-radius: 8px; background: linear-gradient(90deg, #7a4bd8, #0a5cff); color: #fff; font: inherit; font-weight: 800; cursor: pointer; }
+  #v-workqueue .tablewrap table.t { min-width: 900px; }
+  @media (max-width: 1400px) { #v-workqueue .wqside { flex: 1 1 100% !important; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; align-items: start; } #v-workqueue .wqside .card { margin-bottom: 0; } #v-workqueue .wqlayout > .wqmain { flex-basis: 100% !important; } }
+  @media (max-width: 900px) { #v-workqueue .wqside { grid-template-columns: 1fr; } }
 </style>
 <div id="wqDetailRoot"></div>
 <div id="drawerRoot"></div>
