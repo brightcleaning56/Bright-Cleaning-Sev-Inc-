@@ -39,6 +39,17 @@ const check = (what, ok, detail = '') => { ok ? passed++ : failed++; console.log
     const sched = await api('POST', '/api/admin/tasks/' + tid + '/work', { due_date: '2031-03-05' }, T);
     const det3 = await api('GET', '/api/admin/work-queue/detail?dept=tasks&id=' + tid, null, T);
     check('Reschedule from the popup path changes the due date on the record', sched.s === 200 && det3.d.item.due === '2031-03-05', sched.s + ' ' + det3.d.item.due);
+    const all = await api('GET', '/api/admin/work-queue?dept=tasks&bucket=all', null, T);
+    const day = await api('GET', '/api/admin/work-queue?dept=tasks&bucket=all&due_on=2031-03-05', null, T);
+    const other = await api('GET', '/api/admin/work-queue?dept=tasks&bucket=all&due_on=2031-04-10', null, T);
+    const bad = await api('GET', '/api/admin/work-queue?dept=tasks&bucket=all&due_on=banana', null, T);
+    check('View by due date shows the items due that day', day.s === 200 && day.d.items.some(x => x.id === tid) && day.d.items.every(x => x.due === '2031-03-05'), day.s + ' ' + JSON.stringify(day.d.items.map(x => x.due)));
+    check('View by another day leaves this item out', other.s === 200 && !other.d.items.some(x => x.id === tid), other.s);
+    check('A bad date is ignored, not an error', bad.s === 200 && bad.d.items.length === all.d.items.length, bad.s);
+    const sumBefore = JSON.stringify((await api('GET', '/api/admin/work-queue/summary', null, T)).d.counts);
+    await api('GET', '/api/admin/work-queue?dept=tasks&bucket=all&due_on=2031-03-05', null, T);
+    const sumAfter = JSON.stringify((await api('GET', '/api/admin/work-queue/summary', null, T)).d.counts);
+    check('Counts are the same before and after a date view', sumBefore === sumAfter, '');
     const noAuth = await api('GET', '/api/admin/work-queue/detail?dept=tasks&id=' + tid, null, null);
     check('Detail needs a signed-in user', noAuth.s === 401, noAuth.s);
   } finally {

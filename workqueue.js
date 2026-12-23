@@ -359,6 +359,9 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
     if (priority && dept === 'tasks') list = list.filter(x => String(x.priority || '').toLowerCase() === priority.toLowerCase());
     if (assignee === 'unassigned') list = list.filter(x => !x.assigned_to);
     else if (assignee) list = list.filter(x => x.assigned_to === assignee);
+    // View only: show the items due on one day. The buckets and counts still follow today.
+    const dueOn = req.query.due_on ? String(req.query.due_on) : null;
+    if (dueOn && validDate(dueOn)) list = list.filter(x => x.due === dueOn);
     // Owners show as names on the queue; the stored owner stays the staff email the work item uses.
     const names = require('./mail-triage').nameMap(db);
     res.json({ dept, bucket: bucket || 'all', today: today(), timezone: TZ, items: sortItems(list).slice(0, 500).map(x => x.assigned_to ? { ...x, assigned_name: names[String(x.assigned_to).toLowerCase()] || x.assigned_to } : x) });

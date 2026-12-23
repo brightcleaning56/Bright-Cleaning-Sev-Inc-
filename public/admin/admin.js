@@ -6704,8 +6704,11 @@
     wqKpis(scoped.counts);
     wqTabs();
     const priority = wq.dept === 'tasks' ? $('#wqPriority').value : '';
+    const dueOnQs = wq.dueOn ? `&due_on=${encodeURIComponent(wq.dueOn)}` : '';
+    const dayBar = $('#wqDayBar'); if (dayBar) dayBar.hidden = !wq.dueOn;
+    if (dayBar && wq.dueOn) $('#wqDayText').textContent = 'Showing work due on ' + wq.dueOn + '. Counts still show today.';
     $('#wqPriority').hidden = wq.dept !== 'tasks';
-    const qs = `dept=${wq.dept}&bucket=${wq.bucket}` + (wq.owner ? `&assigned_to=${encodeURIComponent(wq.owner)}` : '') + (priority ? `&priority=${encodeURIComponent(priority)}` : '');
+    const qs = `dept=${wq.dept}&bucket=${wq.bucket}` + (wq.owner ? `&assigned_to=${encodeURIComponent(wq.owner)}` : '') + (priority ? `&priority=${encodeURIComponent(priority)}` : '') + dueOnQs;
     const j = await api('/api/admin/work-queue?' + qs);
     const shown = wqFilterText(j.items);
     // Empty list: say which filter is showing, and point to other departments that have overdue work (the side card counts them).
@@ -6776,7 +6779,9 @@
     const dueNow = WQ_DEPTS.reduce((n, [k]) => n + ((s.counts[k] || {}).today || 0) + ((s.counts[k] || {}).overdue || 0), 0);
     const nav = $('#navToday'); if (nav) { nav.hidden = !dueNow; nav.textContent = String(dueNow); }
     $('#wqDate').textContent = `Business day ${s.today} · ${s.timezone}`;
-    $('#wqScopeMine').onclick = () => setWqScope(true);
+    $('#wqDueOn').onchange = e => { wq.dueOn = e.target.value || ''; wqRender().catch(err => toast(err.message, true)); };
+  $('#wqDueClear').onclick = () => { wq.dueOn = ''; $('#wqDueOn').value = ''; wqRender().catch(err => toast(err.message, true)); };
+  $('#wqScopeMine').onclick = () => setWqScope(true);
     $('#wqScopeAll').onclick = () => setWqScope(false);
     loadWqAssist(); loadWqSchedule(); loadWqPipeline();
     await wqRender();
