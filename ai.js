@@ -38,6 +38,8 @@ Never invent prices, rates, availability, insurance, licenses, certifications or
   // Reading a drawing set is slow (a full PDF can take minutes), so those calls get their own, longer limit.
   const DRAWING_TIMEOUT_MS = Number(process.env.AI_DRAWING_TIMEOUT_MS) || 240000;
   async function call(messages, system, maxTokens = 1500, extra = {}, timeoutMs = 0) {
+    // onUsage (optional) gets this call's tokens and cost. It is not sent to the AI service.
+    const onUsage = extra.__onUsage; extra = { ...extra }; delete extra.__onUsage;
     if (!key()) { const e = new Error('AI is off: add ANTHROPIC_API_KEY in Render to turn it on.'); e.code = 'AI_OFF'; throw e; }
     const cap = monthlyCap(), spent = spentThisMonth();
     if (spent >= cap) { const e = new Error(`AI is paused for the rest of this month: spending reached the $${cap} limit ($${spent.toFixed(2)} used). The owner can raise the limit in AI settings.`); e.code = 'AI_CAP'; throw e; }
@@ -67,6 +69,7 @@ Never invent prices, rates, availability, insurance, licenses, certifications or
     const cost = (inT * PRICE_IN() + outT * PRICE_OUT()) / 1e6;
     try { db.prepare('INSERT INTO ai_usage(created_at,model,input_tokens,output_tokens,cost_usd) VALUES(?,?,?,?,?)').run(new Date().toISOString(), String(j.model || model()), inT, outT, cost); } catch (e) { console.error('ai usage log failed', e.message); }
     const text = (j.content || []).filter(c => c.type === 'text').map(c => c.text).join('\n');
+    if (typeof onUsage === 'function') { try { onUsage({ model: String(j.model || model()), input_tokens: inT, output_tokens: outT, cost }); } catch { /* a usage callback must not fail the call */ } }
     return text;
   }
   // A credit or key refusal is kept until the next call succeeds, so the Command Center shows AI as paused rather than On.

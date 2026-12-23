@@ -69,6 +69,7 @@ module.exports = function mountCalls(app, ctx) {
   const e164 = p => { const d = String(p || '').replace(/\D/g, ''); return d.length === 10 ? '+1' + d : d.length === 11 && d[0] === '1' ? '+' + d : ''; };
   const callControl = require('./call-control');
   callControl.migrate(db);
+  require('./call-ai').migrate(db);
   const hook = fn => (req, res) => {
     if (!token()) return res.status(503).type('text/plain').send('Phone capture is not set up (TWILIO_AUTH_TOKEN missing).');
     if (!valid(req)) { console.error('twilio webhook rejected: bad signature', req.path, String((req.body || {}).CallSid || '')); return res.status(403).type('text/plain').send('Invalid signature.'); }
@@ -343,7 +344,11 @@ module.exports = function mountCalls(app, ctx) {
     if (c && b.CallSid) db.prepare('UPDATE calls SET provider_sid=COALESCE(provider_sid,?) WHERE id=?').run(clean(b.CallSid, 64), c.id);
     if (callControl.enabled() && c && b.CallSid) {
       const conf = callControl.confName(c.id);
-      startCustomerLeg(c.id, conf, to).catch(err => console.error('customer leg not started:', err.message));
+      startCustomerLeg(c.id, conf, to).catch(err => {
+        // The customer never joined, so the staff member is not left alone in the conference.
+        console.error('customer leg not started:', err.message);
+        callControl.twilio({ fetch, api: twBase(), sid: acctSid(), token: token() }, 'POST', '/Calls/' + b.CallSid + '.json', { Status: 'completed' }).catch(() => {});
+      });
       return res.type('text/xml').send(`<?xml version="1.0" encoding="UTF-8"?><Response>${liveTranscribe()}<Dial callerId="${esc(twNumber())}" timeout="30" ${recAttr()} action="${base()}/api/webhooks/twilio/bridge-result?call=${c.id}"><Conference startConferenceOnEnter="true" endConferenceOnExit="false">${conf}</Conference></Dial></Response>`);
     }
     res.type('text/xml').send(`<?xml version="1.0" encoding="UTF-8"?><Response>${liveTranscribe()}<Dial callerId="${esc(twNumber())}" timeout="30" ${recAttr()}${c ? ` action="${base()}/api/webhooks/twilio/bridge-result?call=${c.id}"` : ''}><Number url="${base()}/api/webhooks/twilio/call-notice">${esc(to)}</Number></Dial></Response>`);
@@ -1284,6 +1289,17 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
       const hold = action === 'hold' ? true : action === 'resume' ? false : lastHold(c.id);
       res.json({ ok: true, ...out, status: { ...callControl.statusFor(c, hold) } });
     } catch (err) { finish('failed', err.message); res.status(400).json({ error: err.message }); }
+  });
+  // AI call notes and call scripts. Drafts only: a person accepts them. Off until ANTHROPIC_API_KEY is set.
+  const aiFail = e => ({ status: e.status || (e.code && String(e.code).startsWith('AI') ? 503 : 500), msg: e.message });
+  app.post('/api/admin/calls/:id/ai-notes', auth, async (req, res) => {
+    try { res.json(await require('./call-ai').callNotes(db, app.locals.callAI, Number(req.params.id))); }
+    catch (e) { const x = aiFail(e); res.status(x.status).json({ error: x.msg }); }
+  });
+  app.post('/api/admin/calls/:id/ai-script', auth, async (req, res) => {
+    const b = req.body || {};
+    try { res.json(await require('./call-ai').callScript(db, app.locals.callAI, { callId: Number(req.params.id), leadId: Number(b.lead_id) || null, customerId: Number(b.customer_id) || null })); }
+    catch (e) { const x = aiFail(e); res.status(x.status).json({ error: x.msg }); }
   });
   app.post('/api/admin/calls/:id/transcribe', auth, async (req, res) => {
     const c = db.prepare('SELECT id, recording_url, transcript FROM calls WHERE id=?').get(Number(req.params.id));

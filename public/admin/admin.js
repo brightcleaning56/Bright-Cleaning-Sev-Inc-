@@ -5881,7 +5881,7 @@
           <select id="ccOutcome" aria-label="Call outcome">${outcomes.map(o => `<option value="${esc(o)}"${shownOutcome === o ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>
           <div class="formsection">Live call notes</div>
           <textarea id="ccNote" rows="3" placeholder="What was said, and what happens next"></textarea>
-          <button type="button" class="btn small ghost" id="ccNoteSave" style="margin:6px 0">Save note</button>
+          <button type="button" class="btn small ghost" id="ccNoteSave" style="margin:6px 0">Save note</button><div style="display:flex;gap:6px;flex-wrap:wrap;margin:4px 0"><button type="button" class="btn small ghost" id="ccAiNotes">Draft notes with AI</button><button type="button" class="btn small ghost" id="ccAiScript">AI call script</button></div><div id="ccAiOut"></div>
           <div class="formsection">Work this call</div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">${c.follow_up_done ? '<button type="button" class="btn small ghost" id="ccReopen">Reopen</button>' : '<button type="button" class="btn small" id="ccComplete">Complete &amp; close</button><button type="button" class="btn small ghost" id="ccWait">Wait</button><button type="button" class="btn small ghost" id="ccSchedule">Schedule</button><button type="button" class="btn small ghost" id="ccDnc">Do not call</button><button type="button" class="btn small ghost" id="ccCancel">Cancel</button>'}</div>
           <div style="display:flex;gap:4px;flex-wrap:wrap;margin:10px 0 6px" role="tablist">${[['activity', 'Call history'], ['notes', 'Activity &amp; notes'], ['files', 'Files']].map(([k, l]) => '<button type="button" class="btn small' + ((callState.panelTab || 'activity') === k ? '' : ' ghost') + '" data-cctab="' + k + '">' + l + '</button>').join('')}</div>
@@ -5947,6 +5947,27 @@
     loadCcSms();
     if ($('#ccSmsCount')) $('#ccSms').oninput = () => { $('#ccSmsCount').textContent = $('#ccSms').value.length; };
     if ($('#ccMute')) $('#ccMute').onclick = () => { if (!activeCall) return; const on = !activeCall.isMuted(); activeCall.mute(on); $('#ccMute').textContent = on ? 'Unmute' : 'Mute'; };
+    // AI notes and call script: drafts for a person to accept. Nothing is saved until Use is pressed.
+    const showAi = html => { const o = $('#ccAiOut'); if (o) o.innerHTML = html; };
+    if ($('#ccAiNotes')) $('#ccAiNotes').onclick = async () => {
+      showAi('<p class="muted">Drafting the notes from the transcript…</p>');
+      try {
+        const r = await api('/api/admin/calls/' + c.id + '/ai-notes', { method: 'POST', json: {} });
+        const labels = { person: 'Person', company: 'Company', reason: 'Reason for calling', services: 'Services discussed', customer_questions: 'Customer questions', customer_responses: 'Customer responses', project: 'Project', pricing_questions: 'Pricing questions', interest_level: 'Interest level', objections: 'Objections or concerns', next_steps: 'Agreed next steps', follow_up: 'Follow-up', recommended_action: 'Recommended action' };
+        const text = Object.keys(labels).map(k => labels[k] + ': ' + r.notes[k]).join('\n');
+        showAi('<div class="card" style="background:#f7f9fc;margin:6px 0"><p class="muted" style="margin:0 0 6px;font-size:12px">AI draft' + (r.cached ? ' (saved earlier)' : '') + '. Check it before you use it.</p><div class="pre" style="white-space:pre-wrap;font-size:13px">' + esc(text) + '</div><button type="button" class="btn small" id="ccAiUse" style="margin-top:6px">Use as the call summary</button> <button type="button" class="btn small ghost" id="ccAiDrop" style="margin-top:6px">Discard</button></div>');
+        if ($('#ccAiUse')) $('#ccAiUse').onclick = async () => { try { await api('/api/admin/calls/' + c.id, { method: 'PATCH', json: { summary: text.slice(0, 4000) } }); toast('Summary saved to the call'); loadCalls(); } catch (err) { toast(err.message, true); } };
+        if ($('#ccAiDrop')) $('#ccAiDrop').onclick = () => showAi('');
+      } catch (err) { showAi('<p class="err">' + esc(err.message) + '</p>'); }
+    };
+    if ($('#ccAiScript')) $('#ccAiScript').onclick = async () => {
+      showAi('<p class="muted">Writing the call guide…</p>');
+      try {
+        const body = m && m.type === 'lead' ? { lead_id: m.id } : m && m.type === 'customer' ? { customer_id: m.id } : {};
+        const r = await api('/api/admin/calls/' + c.id + '/ai-script', { method: 'POST', json: body });
+        showAi('<div class="card" style="background:#f7f9fc;margin:6px 0"><p class="muted" style="margin:0 0 6px;font-size:12px">' + esc(r.kind) + (r.cached ? ' · saved earlier' : '') + '. A guide to follow, not to read aloud.</p><div class="pre" style="white-space:pre-wrap;font-size:13px">' + esc(r.script) + '</div></div>');
+      } catch (err) { showAi('<p class="err">' + esc(err.message) + '</p>'); }
+    };
     loadCcRelated(m);
     // Hold, transfer and add call: on only for a live browser-phone call once the provider controls are turned on.
     const runCtl = async body => { try { return await api('/api/admin/calls/' + c.id + '/control', { method: 'POST', json: body }); } catch (err) { toast(err.message, true); return null; } };

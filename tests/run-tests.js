@@ -1516,6 +1516,50 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     assert(badAdd, 'add call refuses a bad number');
     return 'off by default (409); hold and resume set Hold on the customer leg; transfer only to approved numbers and removes the staff member; add call checks the number';
   });
+  await check('Call AI', 'AI call notes and scripts: drafts from the transcript with every field filled, cached so the same call is not paid for twice, and never invented', async () => {
+    const D = require('better-sqlite3');
+    const cai = require('../call-ai');
+    const db = new D(':memory:');
+    db.exec(`CREATE TABLE calls(id INTEGER PRIMARY KEY AUTOINCREMENT, direction TEXT, phone TEXT, contact_name TEXT, company TEXT, customer_id INTEGER, lead_id INTEGER, outcome TEXT, purpose TEXT, summary TEXT, source TEXT, transcript TEXT, created_at TEXT, follow_up_date TEXT, phone_x TEXT);
+      CREATE TABLE leads(id INTEGER PRIMARY KEY, contact_name TEXT, company TEXT, source TEXT, stage TEXT, kind TEXT, details TEXT, assigned_to TEXT, follow_up_date TEXT, phone TEXT, callback_requested INTEGER DEFAULT 0);
+      CREATE TABLE customers(id INTEGER PRIMARY KEY, name TEXT, company TEXT, status TEXT, phone TEXT);
+      CREATE TABLE sent_messages(id INTEGER PRIMARY KEY, subject TEXT, sent_at TEXT, lead_id INTEGER, customer_id INTEGER);`);
+    cai.migrate(db);
+    db.prepare("INSERT INTO leads(id,contact_name,company,source,stage,kind,phone) VALUES(9,'Ana Reyes','Westfield Apartments','Website','In Review','inquiry','5155550101')").run();
+    db.prepare("INSERT INTO calls(id,direction,phone,contact_name,lead_id,outcome,purpose,transcript,created_at) VALUES(1,'Inbound','5155550101','Ana Reyes',9,'Connected','New business',?,'2026-12-23T10:00:00Z')").run('Caller: Hi, we manage two apartment buildings and need turnover cleaning. Agent: What is your timeline? Caller: Before the first of the year. We have not decided on a price range yet. Agent: Thanks, I will note that.');
+    let aiCalls = 0;
+    const fakeAi = async (messages, system, maxTokens, extra) => {
+      aiCalls++;
+      if (extra.__onUsage) extra.__onUsage({ cost: 0.002 });
+      return '```json\n{"person":"Ana Reyes","company":"Westfield Apartments","reason":"Turnover cleaning for two buildings","services":"Turnover cleaning","interest_level":"High","next_steps":"Not stated"}\n```';
+    };
+    const first = await cai.callNotes(db, fakeAi, 1);
+    assert(first.cached === false && first.notes.person === 'Ana Reyes', 'first draft: ' + JSON.stringify(first));
+    assert(first.notes.pricing_questions === 'Not stated' && first.notes.follow_up === 'Not stated', 'fields the call does not state are filled as Not stated, not guessed');
+    assert(cai.NOTE_FIELDS.every(k => typeof first.notes[k] === 'string'), 'every field is present');
+    const again = await cai.callNotes(db, fakeAi, 1);
+    assert(again.cached === true && aiCalls === 1, 'second request uses the cached draft (AI calls: ' + aiCalls + ')');
+    const row = db.prepare('SELECT ai_cost_usd FROM calls WHERE id=1').get();
+    assert(Math.abs(row.ai_cost_usd - 0.002) < 1e-9, 'cost is recorded on the call: ' + row.ai_cost_usd);
+    db.prepare("INSERT INTO calls(id,direction,phone,contact_name,transcript,created_at) VALUES(2,'Inbound','5155550199','Short',?,'2026-12-23T11:00:00Z')").run('Hi');
+    let short = null; try { await cai.callNotes(db, fakeAi, 2); } catch (e) { short = e.status; }
+    assert(short === 400, 'a call with no real transcript is not summarized (400)');
+    let bad = null; try { cai.parseNotes('sorry, no json here'); } catch (e) { bad = e.status; }
+    assert(bad === 502, 'an unreadable AI reply is refused (502)');
+    assert(cai.classify({ lead: { callback_requested: 1 } }) === 'callback', 'callback requested is classified as a callback');
+    assert(cai.classify({ lead: { stage: 'Proposal Sent' } }) === 'proposal', 'proposal stage is a proposal follow-up');
+    assert(cai.classify({ customer: { id: 3 } }) === 'customer', 'a customer is an existing customer');
+    assert(cai.classify({ call: { handling: 'AI' }, lead: { assigned_to: null, source: 'Website' } }) === 'unassigned', 'an unowned lead is unassigned');
+    assert(cai.classify({ call: { direction: 'Outbound' }, lead: { source: 'List' } }) === 'outbound', 'an outbound call to a non-web lead is business development');
+    assert(cai.classify({ lead: { source: 'Website', assigned_to: 'Sam' } }) === 'inquiry', 'a website inquiry is an inquiry');
+    let scriptCalls = 0;
+    const scriptAi = async (messages, system, maxTokens, extra) => { scriptCalls++; if (extra.__onUsage) extra.__onUsage({ cost: 0.004 }); return 'Opening: Thanks for reaching out to Bright Cleaning Sev Inc.\nAsk: What is your timeline?'; };
+    const s1 = await cai.callScript(db, scriptAi, { callId: 1 });
+    assert(s1.kind === 'Website inquiry' && s1.script.includes('Opening') && s1.cached === false, 'script built from the lead: ' + JSON.stringify(s1));
+    const s2 = await cai.callScript(db, scriptAi, { callId: 1 });
+    assert(s2.cached === true && scriptCalls === 1, 'same context gives the cached script');
+    return 'drafts fill every field and mark gaps Not stated; a second request is cached; costs are recorded; short transcripts and bad replies are refused; kinds are classified; scripts are cached';
+  });
   await check('Call outcomes', 'Calls use the seven approved outcomes; a next step needs a date; the next-action time is stored in Central time and every change is kept in history', async () => {
     const mk = await req('POST', '/api/admin/calls', { token: T, json: { phone: '5155550166', contact_name: 'Outcome Caller', direction: 'Outbound', outcome: 'Connected', purpose: 'New business' } });
     assert(mk.data && mk.data.call, 'create call: ' + mk.status);
