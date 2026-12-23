@@ -79,7 +79,6 @@ function runSteps(convId, who) {
   if (!stepDone(conv.id, 'link_awarded_work')) {
     const est = db.prepare("SELECT id FROM estimates WHERE lead_id=? AND status='Approved' ORDER BY id DESC LIMIT 1").get(lead.id);
     if (!est) return fail(conv, 'link_awarded_work', 'No approved proposal is linked to this lead.', who);
-    db.prepare('UPDATE estimates SET customer_id=COALESCE(customer_id,?) WHERE id=?').run(conv.customer_id, est.id);
     db.prepare('UPDATE lead_conversions SET estimate_id=? WHERE id=?').run(est.id, conv.id);
     setStep(conv.id, 'link_awarded_work', 'done', 'Proposal #' + est.id);
   }

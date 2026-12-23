@@ -5,7 +5,7 @@ const db = new Database(':memory:');
 db.exec(`
   CREATE TABLE leads(id INTEGER PRIMARY KEY AUTOINCREMENT, contact_name TEXT, company TEXT, email TEXT, phone TEXT, address TEXT,
     status TEXT DEFAULT 'New', stage TEXT DEFAULT 'new', customer_id INTEGER, assigned_to TEXT, follow_up_date TEXT, notes TEXT, updated_at TEXT, created_at TEXT);
-  CREATE TABLE estimates(id INTEGER PRIMARY KEY AUTOINCREMENT, lead_id INTEGER, status TEXT, customer_id INTEGER, site_address TEXT);
+  CREATE TABLE estimates(id INTEGER PRIMARY KEY AUTOINCREMENT, lead_id INTEGER, status TEXT, site_address TEXT);
   CREATE TABLE contracts(id INTEGER PRIMARY KEY AUTOINCREMENT, estimate_id INTEGER, status TEXT DEFAULT 'Active', signature_status TEXT, customer_id INTEGER, project_id INTEGER, created_at TEXT);
   CREATE TABLE projects(id INTEGER PRIMARY KEY AUTOINCREMENT, contract_id INTEGER, customer_id INTEGER);
 `);
