@@ -6929,10 +6929,13 @@
       else if (outcome === 'waiting') finish = WQ_WAIT[d];
       else if (outcome === 'noanswer' && d === 'leads') finish = 'no_answer';
       // A task completes in one request that carries the note, so the note is not saved twice.
-      const directComplete = finish === 'complete' && d === 'tasks';
-      if (note && !directComplete) await api(`/api/admin/work-queue/${d}/${encodeURIComponent(id)}/note`, { method: 'POST', json: { body: note } });
+      // Completing these departments in one request keeps the note in one place, and avoids a second form.
+      const DIRECT = { tasks: [id => `/api/admin/tasks/${encodeURIComponent(id)}/work`, 'complete'], leads: [id => `/api/admin/leads/${encodeURIComponent(id)}/work`, 'complete'], emails: [id => `/api/admin/inbox/${encodeURIComponent(id)}/state`, 'handle'], calls: [id => `/api/admin/calls/${encodeURIComponent(id)}/work`, 'handle'] };
+      const directComplete = !!finish && finish === WQ_COMPLETE[d] && !!DIRECT[d];
+      // The note is also kept in the popup notes list, so it shows next to the rest of the history.
+      if (note) await api(`/api/admin/work-queue/${d}/${encodeURIComponent(id)}/note`, { method: 'POST', json: { body: note } });
       closeWorkDetail();
-      if (directComplete) { await api(`/api/admin/tasks/${encodeURIComponent(id)}/work`, { method: 'POST', json: { action: 'complete', note: note } }); toast('Completed'); await loadWorkQueue(); return; }
+      if (directComplete) { await api(DIRECT[d][0](id), { method: 'POST', json: { action: DIRECT[d][1], note: note } }); toast('Completed'); await loadWorkQueue(); return; }
       if (finish) { await wqAct({ dataset: { wqAct: finish, wqDept: d, id } }, document); return; }
       const changed = (date && date !== (it.due || '')) || (newOwner !== (it.assigned_to || '')) || note;
       toast(mode === 'reschedule' && !changed ? 'No change to save' : mode === 'reschedule' ? 'Rescheduled' : 'Saved');
