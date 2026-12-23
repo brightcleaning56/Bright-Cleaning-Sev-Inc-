@@ -6,7 +6,7 @@ const Database = require('better-sqlite3');
 const W = require('../work-engine');
 
 const db = new Database(':memory:');
-db.exec(`CREATE TABLE leads(id INTEGER PRIMARY KEY, contact_name TEXT, company TEXT, status TEXT, stage TEXT, follow_up_date TEXT, assigned_to TEXT, customer_id INTEGER);`);
+db.exec(`CREATE TABLE leads(id INTEGER PRIMARY KEY, contact_name TEXT, company TEXT, status TEXT, stage TEXT, follow_up_date TEXT, assigned_to TEXT, customer_id INTEGER, updated_at TEXT);`);
 db.prepare(`INSERT INTO leads(id,contact_name,company,status,stage,follow_up_date,assigned_to) VALUES
   (1,'Ana','Ridge Dental','New','followup','2026-11-25','ana@bc.test'),
   (2,'Ben','Oak Clinic','Proposal Sent','new',NULL,NULL),
