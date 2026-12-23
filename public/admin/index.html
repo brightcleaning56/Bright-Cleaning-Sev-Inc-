@@ -1111,7 +1111,7 @@
 
     <section class="view" id="v-workqueue">
       <div class="pagehead"><div><h1>Today’s work</h1><p>What needs attention now. Future items wait in Scheduled, handled items move to Completed, and nothing is deleted.</p><p class="muted" id="wqDate"></p></div>
-        <div class="headact"><button class="btn" id="wqAddTask" type="button">+ Add task</button><button class="btn ghost" id="wqCloseoutBtn" type="button">End-of-day report</button></div></div>
+        <div class="headact"><button class="btn" id="wqAddTask" type="button">+ Add work item</button><button class="btn ghost" id="wqCloseoutBtn" type="button">End-of-day report</button></div></div>
       <div class="kpis small k5" id="wqKpis"></div>
       <div class="wqlayout" style="display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap"><div class="wqmain" style="flex:1 1 640px;min-width:0">
       <div class="segtabs" role="group" aria-label="Whose work" style="margin:6px 0"><button type="button" id="wqScopeMine">My work</button><button type="button" id="wqScopeAll" class="on">All work</button></div>
@@ -1800,6 +1800,10 @@
   #v-workqueue .tablewrap table.t { min-width: 900px; }
   @media (max-width: 1400px) { #v-workqueue .wqside { flex: 1 1 100% !important; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; align-items: start; } #v-workqueue .wqside .card { margin-bottom: 0; } #v-workqueue .wqlayout > .wqmain { flex-basis: 100% !important; } }
   @media (max-width: 900px) { #v-workqueue .wqside { grid-template-columns: 1fr; } }
+</style>
+<style>
+  .wq-pick { display: flex; gap: 10px; flex-wrap: wrap; }
+  @media (max-width: 980px) { .shell { grid-template-columns: 1fr !important; } }
 </style>
 <div id="wqDetailRoot"></div>
 <div id="drawerRoot"></div>

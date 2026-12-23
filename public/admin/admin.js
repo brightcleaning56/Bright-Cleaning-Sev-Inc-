@@ -6760,7 +6760,14 @@
       + (r.follow_ups.length ? '<ul class="plain">' + r.follow_ups.map(f => '<li style="margin:4px 0">' + (f.overdue ? '<span class="badge red">Overdue</span> ' : '') + esc(fmtDate(f.date)) + ' · ' + esc(f.who) + ' <small class="muted">' + esc(f.what) + '</small></li>').join('') + '</ul>' : '<p class="muted">No follow-ups due.</p>');
   }
 
-  if ($('#wqAddTask')) $('#wqAddTask').onclick = () => { go('issues'); setTimeout(() => { const b = $('#issAdd'); if (b) b.click(); }, 300); };
+  // Add work item: a chooser for the two things that can join Today's work, each using its own existing form.
+  if ($('#wqAddTask')) $('#wqAddTask').onclick = () => {
+    openDrawer({ title: 'Add work item', sub: 'Choose what to add. It joins Today’s work when it has a date or an owner.',
+      body: '<div class="wq-pick"><button class="btn" type="button" id="wqPickTask">Task or follow-up</button><button class="btn ghost" type="button" id="wqPickEquip">Equipment or facility item</button></div>',
+      footer: '' });
+    $('#wqPickTask').onclick = () => { closeDrawer(); go('issues'); setTimeout(() => { const b = $('#issAdd'); if (b) b.click(); }, 300); };
+    $('#wqPickEquip').onclick = () => { closeDrawer(); addMaintenance(); };
+  };
   async function loadWorkQueue() {
     await wqLoadUsers();
     // Company-wide count for the nav badge only. The tabs and KPIs come from wqRender, which uses the owner scope shown.
