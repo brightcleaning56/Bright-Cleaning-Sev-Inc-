@@ -1065,6 +1065,20 @@
     $('#ovRenewCard').hidden = !d.renewals.length;
     list('#ovRenew', d.renewals, c => `<li data-rec="contracts:${c.id}"><span><b>${esc(c.title || 'Contract')}</b><small>${esc(c.company || c.customer_name || '')}</small></span><span class="r"><small>Ends ${fmtDate(c.end_date)}</small></span></li>`, '');
     bindOpeners($('#v-overview'));
+    loadCoverage().catch(() => {});
+  }
+
+  // Lead coverage summary: who owns each active lead (a person or AI coverage) and which leads have no next step.
+  // Read-only here; ownership is set from the lead itself.
+  async function loadCoverage() {
+    const body = $('#ovCoverageBody'); if (!body) return;
+    const cv = await api('/api/admin/lead-coverage');
+    const c = cv.counts || {};
+    const tile = (l, v, bg, fg) => `<div style="background:${bg};color:${fg}"><b>${esc(String(v))}</b><small>${esc(l)}</small></div>`;
+    const top = (cv.queue || []).filter(x => !x.owner_type).slice(0, 8);
+    body.innerHTML = `<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:10px">${tile('Active leads', c.active || 0, '#e8f0fb', '#1f6fd1')}${tile('No owner', c.unowned || 0, '#fdecec', '#b42318')}${tile('AI coverage', c.ai_owned || 0, '#f1ecfb', '#5b3fb0')}${tile('Person owns', c.human_owned || 0, '#e7f6ee', '#178a4c')}${tile('No next step', c.no_next_action || 0, '#fff4e5', '#a15c07')}${tile('Overdue', c.overdue || 0, '#fdecec', '#b42318')}</div>`
+      + (top.length ? `<ul class="attn">${top.map(x => `<li data-lead="${Number(x.id)}"><span><b>${esc(x.contact_name || x.company || 'Lead #' + x.id)}</b><small>${esc(x.service || '')}</small></span><span class="r"><small>No owner</small></span></li>`).join('')}</ul>` : '<small>Every active lead has an owner.</small>');
+    bindOpeners(body);
   }
 
   function bindOpeners(root) {

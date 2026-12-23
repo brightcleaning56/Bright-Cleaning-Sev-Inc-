@@ -242,7 +242,7 @@ require('./capacity-report').mount(app,{db,auth,roleOf:roleFor});
 // Nightly review of AI calls: suggestions only, owner only, off until the owner turns it on.
 { const cr = require('./call-review'); cr.mount(app,{db,auth,roleOf:roleFor,logAction}); if (!process.env.DISABLE_SCHEDULER) cr.startScheduler(db,{aiKey:process.env.ANTHROPIC_API_KEY||''}); }
 require('./subscriptions')(app,{db,auth,logAction,clean,adminEmail});
-require('./workqueue')(app,{db,auth,logAction,clean,getMailer:()=>mailer});require('./maintenance')(app,{db,auth,logAction});require('./work-engine').mount(app,{db,auth});
+require('./workqueue')(app,{db,auth,logAction,clean,getMailer:()=>mailer});require('./maintenance')(app,{db,auth,logAction});require('./work-engine').mount(app,{db,auth});require('./lead-coverage').mount(app,{db,auth,logAction});
 // Owner or manager: record that the customer approved a proposal outside the portal (signed paper copy, email, phone).
 // The customer's online approval is the only other way to reach Approved, so this step needs a written reason, which is kept in the audit log.
 app.post('/api/admin/estimates/:id/record-approval',auth,(req,res)=>{
