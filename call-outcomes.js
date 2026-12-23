@@ -2,7 +2,7 @@
 const CALL_OUTCOMES = ['Connected', 'Left Voicemail', 'No Answer', 'Callback Requested', 'Waiting for Response', 'Proposal Discussion', 'Next Step Scheduled'];
 
 // Names used on older calls, shown under their new name. The stored value is not changed.
-const LEGACY = { Answered: 'Connected', Completed: 'Connected', Transferred: 'Connected', Missed: 'No Answer', Voicemail: 'Left Voicemail', 'Callback requested': 'Callback Requested' };
+const LEGACY = { Answered: 'Connected', Completed: 'Connected', Transferred: 'Connected', Missed: 'No Answer', Voicemail: 'Left Voicemail', 'Callback requested': 'Callback Requested', 'No answer': 'No Answer', 'No-answer': 'No Answer', Busy: 'No Answer' };
 
 // Outcomes that leave the call open for a follow-up when no date is set. A connected call does not.
 const NEEDS_FOLLOW_UP = new Set(['Left Voicemail', 'No Answer', 'Callback Requested', 'Waiting for Response', 'Proposal Discussion']);

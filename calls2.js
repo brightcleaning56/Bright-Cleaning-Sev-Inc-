@@ -67,6 +67,8 @@ module.exports = function mountCalls(app, ctx) {
   // Twilio wants each status event as its own parameter (a single space-separated value is rejected).
   const withEvents = p => { for (const e of ['initiated', 'ringing', 'answered', 'completed']) p.append('StatusCallbackEvent', e); return p; };
   const e164 = p => { const d = String(p || '').replace(/\D/g, ''); return d.length === 10 ? '+1' + d : d.length === 11 && d[0] === '1' ? '+' + d : ''; };
+  const callControl = require('./call-control');
+  callControl.migrate(db);
   const hook = fn => (req, res) => {
     if (!token()) return res.status(503).type('text/plain').send('Phone capture is not set up (TWILIO_AUTH_TOKEN missing).');
     if (!valid(req)) { console.error('twilio webhook rejected: bad signature', req.path, String((req.body || {}).CallSid || '')); return res.status(403).type('text/plain').send('Invalid signature.'); }
@@ -278,6 +280,11 @@ module.exports = function mountCalls(app, ctx) {
   // Customer leg outcome: answered → Answered; otherwise No answer / Busy with a follow-up for today.
   app.post('/api/webhooks/twilio/bridge-result', hook((req, res) => {
     const c = db.prepare('SELECT id FROM calls WHERE id=?').get(Number(req.query.call)), st = String((req.body || {}).DialCallStatus || '');
+    if (c && callControl.enabled()) {
+      const leg = db.prepare('SELECT customer_leg_sid FROM calls WHERE id=?').get(c.id);
+      const moved = db.prepare("SELECT 1 FROM call_control_log WHERE call_id=? AND action='transfer' AND result IN ('pending','ok')").get(c.id);
+      if (leg && leg.customer_leg_sid && !moved) callControl.twilio({ fetch, api: twBase(), sid: acctSid(), token: token() }, 'POST', `/Calls/${leg.customer_leg_sid}.json`, { Status: 'completed' }).catch(() => {});
+    }
     if (c) {
       if (st === 'completed' || st === 'answered') db.prepare("UPDATE calls SET outcome='Answered', duration_s=? WHERE id=?").run(Math.max(0, Math.trunc(Number((req.body || {}).DialCallDuration) || 0)), c.id);
       else db.prepare("UPDATE calls SET outcome=?, follow_up_date=COALESCE(follow_up_date,?), summary=CASE WHEN summary='' OR summary IS NULL THEN ? ELSE summary END WHERE id=?").run(st === 'busy' ? 'Busy' : 'No answer', today(), 'Customer did not answer — try again.', c.id);
@@ -317,12 +324,28 @@ module.exports = function mountCalls(app, ctx) {
     res.status(201).json({ call_id: id, to });
   });
   // Twilio calls this (signed) when the browser places a call: dial the customer from the business number, recorded.
+  // Starts the customer's leg of a browser-phone call and records its SID, so hold and transfer can reach it.
+  const startCustomerLeg = async (callId, conf, to) => {
+    const j = await callControl.twilio({ fetch, api: twBase(), sid: acctSid(), token: token() }, 'POST', '/Calls.json', { To: to, From: twNumber(), Url: `${base()}/api/webhooks/twilio/customer-leg?conf=${conf}` });
+    db.prepare('UPDATE calls SET customer_leg_sid=? WHERE id=?').run(j && j.sid ? String(j.sid) : null, callId);
+  };
+  app.post('/api/webhooks/twilio/customer-leg', hook((req, res) => {
+    const conf = String(req.query.conf || '');
+    if (!callControl.isConfName(conf)) return res.status(400).type('text/xml').send('<?xml version="1.0" encoding="UTF-8"?><Response/>');
+    const say = callNotice() ? `<Say voice="Polly.Joanna">${callNotice()}</Say>` : '';
+    res.type('text/xml').send(`<?xml version="1.0" encoding="UTF-8"?><Response>${say}<Dial><Conference startConferenceOnEnter="true" endConferenceOnExit="true">${conf}</Conference></Dial></Response>`);
+  }));
   app.post('/api/webhooks/twilio/client-voice', hook((req, res) => {
     const b = req.body || {}, c = b.call_id ? db.prepare('SELECT * FROM calls WHERE id=?').get(Number(b.call_id)) : null;
     const to = e164(c ? c.phone : b.To);
     if (to && require('./work-engine').isDoNotCall(db, to)) return res.type('text/xml').send('<?xml version="1.0" encoding="UTF-8"?><Response><Say voice="Polly.Joanna">This number asked us not to call.</Say><Hangup/></Response>');
     if (!to || !String(b.From || '').startsWith('client:')) return res.type('text/xml').send('<?xml version="1.0" encoding="UTF-8"?><Response><Say voice="Polly.Joanna">This call could not be placed.</Say></Response>');
     if (c && b.CallSid) db.prepare('UPDATE calls SET provider_sid=COALESCE(provider_sid,?) WHERE id=?').run(clean(b.CallSid, 64), c.id);
+    if (callControl.enabled() && c && b.CallSid) {
+      const conf = callControl.confName(c.id);
+      startCustomerLeg(c.id, conf, to).catch(err => console.error('customer leg not started:', err.message));
+      return res.type('text/xml').send(`<?xml version="1.0" encoding="UTF-8"?><Response>${liveTranscribe()}<Dial callerId="${esc(twNumber())}" timeout="30" ${recAttr()} action="${base()}/api/webhooks/twilio/bridge-result?call=${c.id}"><Conference startConferenceOnEnter="true" endConferenceOnExit="false">${conf}</Conference></Dial></Response>`);
+    }
     res.type('text/xml').send(`<?xml version="1.0" encoding="UTF-8"?><Response>${liveTranscribe()}<Dial callerId="${esc(twNumber())}" timeout="30" ${recAttr()}${c ? ` action="${base()}/api/webhooks/twilio/bridge-result?call=${c.id}"` : ''}><Number url="${base()}/api/webhooks/twilio/call-notice">${esc(to)}</Number></Dial></Response>`);
   }));
   app.post('/api/webhooks/twilio/live-transcript', hook((req, res) => {
@@ -1238,6 +1261,30 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
   };
   // Twilio only creates transcripts while a call is being recorded, so this fetches the transcript Twilio already made
   // for the recording (if it made one). It cannot create one after the fact.
+  // Hold, resume, transfer and add call on a live browser-phone call. Off until PHONE_CONTROLS_ENABLED=true.
+  const lastHold = id => { const r = db.prepare("SELECT action FROM call_control_log WHERE call_id=? AND action IN ('hold','resume') AND result='ok' ORDER BY id DESC LIMIT 1").get(id); return !!r && r.action === 'hold'; };
+  app.get('/api/admin/calls/:id/control', auth, (req, res) => {
+    const c = db.prepare('SELECT id, provider_sid, customer_leg_sid FROM calls WHERE id=?').get(Number(req.params.id));
+    if (!c) return res.status(404).json({ error: 'Call not found.' });
+    res.json(callControl.statusFor(c, lastHold(c.id)));
+  });
+  app.post('/api/admin/calls/:id/control', auth, async (req, res) => {
+    if (!callControl.enabled()) return res.status(409).json({ error: 'Phone controls are not turned on for this phone line yet.' });
+    const c = db.prepare('SELECT id, provider_sid, customer_leg_sid FROM calls WHERE id=?').get(Number(req.params.id));
+    if (!c) return res.status(404).json({ error: 'Call not found.' });
+    const b = req.body || {}, action = String(b.action || '').slice(0, 20), target = String(b.target || '').slice(0, 40);
+    if (!c.customer_leg_sid || !c.provider_sid) return res.status(409).json({ error: 'This call is not live on the browser phone.' });
+    const by = (req.user && req.user.email) || 'staff', ts = now();
+    const logId = db.prepare('INSERT INTO call_control_log(call_id,action,target,result,error,by_user,at) VALUES(?,?,?,?,?,?,?)').run(c.id, action, target || null, 'pending', null, by, ts).lastInsertRowid;
+    const finish = (result, error) => db.prepare('UPDATE call_control_log SET result=?, error=? WHERE id=?').run(result, error || null, logId);
+    try {
+      const leg = { conf: callControl.confName(c.id), agentSid: c.provider_sid, customerSid: c.customer_leg_sid, from: twNumber() };
+      const out = await callControl.run({ fetch, api: twBase(), sid: acctSid(), token: token() }, action, leg, target);
+      finish('ok', null);
+      const hold = action === 'hold' ? true : action === 'resume' ? false : lastHold(c.id);
+      res.json({ ok: true, ...out, status: { ...callControl.statusFor(c, hold) } });
+    } catch (err) { finish('failed', err.message); res.status(400).json({ error: err.message }); }
+  });
   app.post('/api/admin/calls/:id/transcribe', auth, async (req, res) => {
     const c = db.prepare('SELECT id, recording_url, transcript FROM calls WHERE id=?').get(Number(req.params.id));
     if (!c) return res.status(404).json({ error: 'Call not found.' });

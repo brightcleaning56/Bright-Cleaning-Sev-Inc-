@@ -5873,9 +5873,9 @@
           <div class="cp-controls" role="group" aria-label="Call controls">
             <button type="button" class="btn small ghost" id="ccMute" ${activeCall ? '' : 'disabled title="Mute works during a live call on the browser phone"'}>Mute</button>
             <button type="button" class="btn small ghost" disabled title="Keypad is on the phone dock during a live call">Keypad</button>
-            <button type="button" class="btn small ghost" disabled title="Hold needs call control on the phone line. Not available yet.">Hold</button>
-            <button type="button" class="btn small ghost" disabled title="Transfer needs call control on the phone line. Not available yet.">Transfer</button>
-            <button type="button" class="btn small ghost" disabled title="Add call needs call control on the phone line. Not available yet.">Add call</button>
+            <button type="button" class="btn small ghost" id="ccHold" disabled title="Hold works on a live call on the browser phone">Hold</button>
+            <button type="button" class="btn small ghost" id="ccTransfer" disabled title="Transfer works on a live call on the browser phone">Transfer</button>
+            <button type="button" class="btn small ghost" id="ccAdd" disabled title="Add call works on a live call on the browser phone">Add call</button>
           </div>
           <label for="ccOutcome">Call outcome</label>
           <select id="ccOutcome" aria-label="Call outcome">${outcomes.map(o => `<option value="${esc(o)}"${shownOutcome === o ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>
@@ -5948,6 +5948,19 @@
     if ($('#ccSmsCount')) $('#ccSms').oninput = () => { $('#ccSmsCount').textContent = $('#ccSms').value.length; };
     if ($('#ccMute')) $('#ccMute').onclick = () => { if (!activeCall) return; const on = !activeCall.isMuted(); activeCall.mute(on); $('#ccMute').textContent = on ? 'Unmute' : 'Mute'; };
     loadCcRelated(m);
+    // Hold, transfer and add call: on only for a live browser-phone call once the provider controls are turned on.
+    const runCtl = async body => { try { return await api('/api/admin/calls/' + c.id + '/control', { method: 'POST', json: body }); } catch (err) { toast(err.message, true); return null; } };
+    if (activeCall) api('/api/admin/calls/' + c.id + '/control').then(st => {
+      const h = $('#ccHold'), t = $('#ccTransfer'), a = $('#ccAdd');
+      if (!h || !st) return;
+      const live = !!(st.enabled && st.live);
+      [h, t, a].forEach(x => { x.disabled = !live; if (!live) x.title = st.reason || 'Not available on this call.'; });
+      if (!live) return;
+      h.textContent = st.hold ? 'Resume' : 'Hold';
+      h.onclick = async () => { const r = await runCtl({ action: st.hold ? 'resume' : 'hold' }); if (r) renderCallPanel(c); };
+      t.onclick = () => openForm({ title: 'Transfer this call', sub: 'Only approved numbers can be transferred to. The customer moves to that number and you leave the call.', defs: [{ name: 'target', label: 'Approved number (with area code)', type: 'text', wide: true }], submit: f => api('/api/admin/calls/' + c.id + '/control', { method: 'POST', json: { action: 'transfer', target: f.target } }), after: () => { toast('Call transferred'); closeCallPopup(); loadCalls(); } });
+      a.onclick = () => openForm({ title: 'Add a call', sub: 'Adds this number to the call, so you and the customer can talk with them.', defs: [{ name: 'target', label: 'Number to add (with area code)', type: 'text', wide: true }], submit: f => api('/api/admin/calls/' + c.id + '/control', { method: 'POST', json: { action: 'add', target: f.target } }), after: () => toast('Number added to the call') });
+    }).catch(() => {});
     loadCcTab();
     $('#ccOutcome').onchange = async () => { try { await api('/api/admin/calls/' + c.id, { method: 'PATCH', json: { outcome: $('#ccOutcome').value } }); toast('Outcome saved'); await loadCalls(); } catch (err) { toast(err.message, true); } };
     if ($('#ccSend')) $('#ccSend').onclick = async () => {

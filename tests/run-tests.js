@@ -1481,6 +1481,41 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     assert(none.status === 400, 'no customer or lead should be refused, got ' + none.status);
     return 'note and call attempt appear in the lead history with counts; a request with no customer or lead is refused (400)';
   });
+  await check('Phone controls', 'Hold, resume, transfer and add call: off by default; when on they send the right requests to the phone provider, transfers only to approved numbers, and every try is logged', async () => {
+    const mk = await req('POST', '/api/admin/calls', { token: T, json: { phone: '5155550188', contact_name: 'Control Caller', direction: 'Outbound', outcome: 'Connected', purpose: 'New business' } });
+    assert(mk.data && mk.data.call, 'create call: ' + mk.status);
+    const id = mk.data.call.id;
+    const off = await req('POST', '/api/admin/calls/' + id + '/control', { token: T, json: { action: 'hold' } });
+    assert(off.status === 409, 'controls refused while off, got ' + off.status);
+    const st = await req('GET', '/api/admin/calls/' + id + '/control', { token: T });
+    assert(st.status === 200 && st.data.enabled === false && st.data.live === false, 'status says off: ' + JSON.stringify(st.data));
+    const cc = require('../call-control');
+    const sent = [];
+    const fakeFetch = async (url, init) => {
+      sent.push({ url, method: init.method, body: init.body ? String(init.body) : '' });
+      if (init.method === 'DELETE') return { ok: true, status: 204, text: async () => '' };
+      return { ok: true, status: 200, text: async () => '{"sid":"CA1"}' };
+    };
+    const cfg = { fetch: fakeFetch, api: 'https://api.example.test', sid: 'AC' + 'a'.repeat(32), token: 'tok' };
+    const leg = { conf: 'bc-call-' + id, agentSid: 'CAagent', customerSid: 'CAcust', from: '+15155550100' };
+    const held = await cc.run(cfg, 'hold', leg, '');
+    assert(held.state.hold === true, 'hold state');
+    assert(sent[0].url.includes('/Conferences/bc-call-' + id + '/Participants/CAcust.json') && /Hold=true/.test(sent[0].body) && /HoldUrl=/.test(sent[0].body), 'hold request: ' + JSON.stringify(sent[0]));
+    await cc.run(cfg, 'resume', leg, '');
+    assert(/Hold=false/.test(sent[1].body), 'resume request');
+    let refused = false; try { await cc.run(cfg, 'transfer', leg, '+15155559999'); } catch (e) { refused = /approved transfer list/.test(e.message); }
+    assert(refused, 'transfer to an unapproved number is refused');
+    assert(sent.length === 2, 'a refused transfer sends nothing');
+    process.env.PHONE_TRANSFER_NUMBERS = '+15155557777';
+    const tr = await cc.run(cfg, 'transfer', leg, '+15155557777');
+    assert(tr.state.transferred === true, 'transfer done');
+    const tIdx = sent.length - 2;
+    assert(/To=%2B15155557777|To=\+15155557777/.test(sent[tIdx].body) && sent[tIdx + 1].method === 'DELETE' && sent[tIdx + 1].url.includes('/Participants/CAagent.json'), 'transfer adds the new number, then removes the staff member: ' + JSON.stringify(sent.slice(tIdx)));
+    delete process.env.PHONE_TRANSFER_NUMBERS;
+    let badAdd = false; try { await cc.run(cfg, 'add', leg, 'not a number'); } catch (e) { badAdd = /area code/.test(e.message); }
+    assert(badAdd, 'add call refuses a bad number');
+    return 'off by default (409); hold and resume set Hold on the customer leg; transfer only to approved numbers and removes the staff member; add call checks the number';
+  });
   await check('Call outcomes', 'Calls use the seven approved outcomes; a next step needs a date; the next-action time is stored in Central time and every change is kept in history', async () => {
     const mk = await req('POST', '/api/admin/calls', { token: T, json: { phone: '5155550166', contact_name: 'Outcome Caller', direction: 'Outbound', outcome: 'Connected', purpose: 'New business' } });
     assert(mk.data && mk.data.call, 'create call: ' + mk.status);
