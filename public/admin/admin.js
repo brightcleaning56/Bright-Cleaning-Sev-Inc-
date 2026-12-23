@@ -6833,7 +6833,7 @@
   const WQ_CANCEL = { emails: 'cancel', calls: 'cancel', tasks: 'cancel' };
   const WQ_REOPEN = ['emails', 'calls', 'tasks', 'sent', 'messages'];
   const WQ_RECORD = { emails: ['emails', 'Open in Emails'], calls: ['calls', 'Open in Calls'], leads: ['leads', 'Open lead'], tasks: ['issues', 'Open in Issues'], messages: ['clientmsgs', 'Open in Client messages'], estimates: ['proposals', 'Open proposal'], invoices: ['invoices', 'Open invoice'], inspections: ['quality', 'Open in Quality'] };
-  const WQ_OUTCOMES = [['reached', 'Customer reached'], ['noanswer', 'No answer'], ['waiting', 'Waiting for response'], ['callback', 'Callback requested'], ['done', 'Follow-up completed']];
+  const WQ_OUTCOMES = [['reached', 'Customer Reached'], ['noanswer', 'No Answer'], ['waiting', 'Waiting for Response'], ['callback', 'Callback Requested'], ['done', 'Follow-up Completed']];
   let wqDetailKey = null;
   const wqDetailKeydown = e => { if (e.key === 'Escape') closeWorkDetail(); };
   function closeWorkDetail() {
@@ -6860,11 +6860,16 @@
     const notesHtml = j.notes.length
       ? j.notes.map(n => `<div class="wd-note"><small class="muted">${esc(fmtWhen(n.created_at))} · ${esc(n.by_user || '')}</small><p>${esc(n.body)}</p></div>`).join('')
       : '<p class="muted">No notes yet.</p>';
+    // Status changes only through the item's existing actions (waiting, complete, cancel), so each keeps its note or reason step.
+    const stOpts = [['', status]];
+    if (!isDone && WQ_WAIT[d]) stOpts.push([WQ_WAIT[d], 'Waiting']);
+    if (!isDone && WQ_COMPLETE[d]) stOpts.push([WQ_COMPLETE[d], 'Completed']);
+    if (!isDone && WQ_CANCEL[d]) stOpts.push([WQ_CANCEL[d], 'Cancelled']);
     const outcomeChips = WQ_OUTCOMES.map(([k, l]) => `<button type="button" class="wd-chip" data-wd-outcome="${k}" aria-pressed="false">${esc(l)}</button>`).join('');
     const quick = [
-      phone ? `<a class="wd-qa green" href="tel:${esc(phone.replace(/[^\d+]/g, ''))}">Call ${esc(c.name || 'customer')}</a>` : '<span class="wd-qa muted">No phone on file</span>',
-      email ? `<a class="wd-qa" href="mailto:${esc(email)}">Send email</a>` : '<span class="wd-qa muted">No email on file</span>',
-      '<button class="wd-qa" type="button" data-wd-focus-date>Schedule follow-up</button>',
+      phone ? `<a class="wd-qa green" href="tel:${esc(phone.replace(/[^\d+]/g, ''))}">Call Customer</a>` : '<span class="wd-qa muted">No phone on file</span>',
+      email ? `<a class="wd-qa" href="mailto:${esc(email)}">Send Email</a>` : '<span class="wd-qa muted">No email on file</span>',
+      '<button class="wd-qa" type="button" data-wd-focus-date>Schedule Follow-up</button>',
       rec ? `<button class="wd-qa" type="button" data-wd-go="${rec[0]}">${esc(rec[1])}</button>` : ''
     ].join('');
     const other = [
@@ -6878,10 +6883,11 @@
             <div class="wd-fields">
               <label>Assigned to<input list="wqOwners" data-owner-for="${esc(id)}" value="${esc(it.assigned_name || '')}" placeholder="Unassigned"></label>
               <label>Due date<input type="date" data-date-for="${esc(id)}" value="${esc(it.due || '')}"></label>
-              <div><span class="muted">Status</span><br><b>${esc(status)}</b></div>
+              <div><span class="muted">Status</span><br><select data-wd-status aria-label="Status">${stOpts.map(([v, l]) => `<option value="${esc(v)}"${v === '' ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></div>
               <div><span class="muted">Priority</span><br><b>${esc(it.priority || '—')}</b></div>
               <div><span class="muted">Work type</span><br><b>${esc(dl)}</b></div>
               <div><span class="muted">Related to</span><br><b>${esc(it.who || '—')}</b></div>
+              ${d === 'leads' ? `<div><span class="muted">Lead stage</span><br><b>${esc(it.stage || '—')}</b></div>` : ''}
             </div></div>
           <div class="wd-card"><h4>Customer and project</h4>
             <p><b>${esc(c.company || c.name || it.who || 'No contact on file')}</b>${c.name && c.company ? `<br><span class="muted">${esc(c.name)}</span>` : ''}</p>
@@ -6896,7 +6902,7 @@
       docs: '<div class="wd-card"><p>Documents for this customer or project are kept in Documents.</p><button class="btn ghost" type="button" data-wd-go="documents">Open Documents</button></div>',
       activity: `<div class="wd-card"><h4>Notes and activity</h4>${notesHtml}</div>`
     };
-    const tabs = [['overview', 'Overview'], ['comms', 'Communications'], ['record', 'Related record'], ['docs', 'Documents'], ['activity', 'Activity']];
+    const tabs = [['overview', 'Overview'], ['comms', 'Communications'], ['record', 'Related Record'], ['docs', 'Documents'], ['activity', 'Activity']];
     let root = document.getElementById('wqDetailRoot');
     if (!root) { root = document.createElement('div'); root.id = 'wqDetailRoot'; document.body.appendChild(root); }
     wqDetailKey = { d, id };
@@ -6912,16 +6918,16 @@
           <div class="wd-main">${tabs.map(([k], i) => `<section data-wd-panel="${k}" ${i ? 'hidden' : ''}>${panels[k]}</section>`).join('')}</div>
           <aside class="wd-side">
             <div class="wd-card"><h4>Quick actions</h4><div class="wd-qas">${quick}</div>${other ? `<div class="wd-other">${other}</div>` : ''}</div>
-            <div class="wd-card"><h4>Next action</h4><p>${esc(step)}</p><p class="muted">${it.due ? 'Due ' + esc(it.due) : 'No date set'}</p></div>
-            <div class="wd-card wd-ai"><h4>AI assistant</h4><p>${esc(suggestion)}</p><p class="muted" style="font-size:12px">Rule-based suggestion from this item’s status and date.</p><button class="btn ghost small" type="button" data-wd-use>Use suggestion</button></div>
+            <div class="wd-card"><h4>Next Action</h4><p>${esc(step)}</p><p class="muted">${it.due ? 'Due ' + esc(it.due) : 'No date set'} <button class="linklike" type="button" data-wd-focus-date aria-label="Edit next action date">Edit date</button></p></div>
+            <div class="wd-card wd-ai"><h4>AI assistant</h4><p>${esc(suggestion)}</p><p class="muted" style="font-size:12px">Rule-based suggestion from this item’s status and date.</p><button class="btn ghost small" type="button" data-wd-use>Use Suggestion</button></div>
           </aside>
         </div>
         <footer class="wd-foot">
           <button class="btn ghost" type="button" data-wd-close>Cancel</button>
           <div class="wd-save">
             ${!isDone ? '<button class="btn ghost" type="button" data-wd-mode="reschedule">Reschedule</button>' : ''}
-            ${!isDone ? '<button class="btn" type="button" data-wd-mode="save">Save and update</button>' : ''}
-            ${!isDone && WQ_COMPLETE[d] ? '<button class="btn green" type="button" data-wd-mode="complete">Complete work</button>' : ''}
+            ${!isDone ? '<button class="btn" type="button" data-wd-mode="save">Save &amp; Update</button>' : ''}
+            ${!isDone && WQ_COMPLETE[d] ? '<button class="btn green" type="button" data-wd-mode="complete">Complete Work</button>' : ''}
           </div>
         </footer>
       </div>`;
@@ -6933,7 +6939,8 @@
       root.querySelectorAll('[data-wd-tab]').forEach(x => x.classList.toggle('on', x === b));
       root.querySelectorAll('[data-wd-panel]').forEach(p => p.hidden = p.dataset.wdPanel !== b.dataset.wdTab);
     });
-    root.querySelectorAll('[data-wd-go]').forEach(b => b.onclick = () => { closeWorkDetail(); go(b.dataset.wdGo); });
+    // An email opens in the email popup, not on the Email Center page.
+    root.querySelectorAll('[data-wd-go]').forEach(b => b.onclick = () => { closeWorkDetail(); if (d === 'emails' && b.dataset.wdGo === 'emails') openEmailPopup('in-' + id); else go(b.dataset.wdGo); });
     root.querySelectorAll('[data-wd-outcome]').forEach(b => b.onclick = () => {
       const on = !b.classList.contains('on');
       root.querySelectorAll('[data-wd-outcome]').forEach(x => { x.classList.remove('on'); x.setAttribute('aria-pressed', 'false'); });
@@ -6947,6 +6954,13 @@
       closeWorkDetail();
       try { await wqAct({ dataset: { wqAct: act, wqDept: d, id } }, document); } catch (err) { toast(err.message, true); }
     });
+    const stSel = modal.querySelector('[data-wd-status]');
+    if (stSel) stSel.onchange = () => {
+      const act = stSel.value;
+      if (!act) return;
+      closeWorkDetail();
+      wqAct({ dataset: { wqAct: act, wqDept: d, id } }, document).catch(err => toast(err.message, true));
+    };
     // One save path for Save and update, Reschedule and Complete work. Each step uses the existing action for that department.
     root.querySelectorAll('[data-wd-mode]').forEach(b => b.onclick = () => wdSave(b.dataset.wdMode, modal, d, id, it));
     modal.querySelector('[data-wd-tab]').focus();
@@ -7238,7 +7252,8 @@
     let ib = document.getElementById('inboxCard');
     if (ms.connected) { if (!ib) { ib = document.createElement('div'); ib.id = 'inboxCard'; ib.className = 'card'; ib.style.cssText = 'margin:14px 0;padding:14px'; document.querySelector('.emgrid').after(ib); }
       const m = await api('/api/admin/inbox').catch(() => ({ messages: [] }));
-      ib.innerHTML = `<h2 style="margin:0 0 8px;font-size:17px">Inbox (Outlook)</h2>${m.messages.length ? `<div class="tablewrap"><table class="t"><thead><tr><th>Received</th><th>From</th><th>Subject</th><th>Linked to</th></tr></thead><tbody>${m.messages.slice(0, 50).map(x => `<tr><td>${esc(fmtWhen(x.received_at))}</td><td>${esc(x.from_name || x.from_addr)}<small>${esc(x.from_addr)}</small></td><td>${x.web_link ? `<a href="${esc(webHref(x.web_link))}" target="_blank" rel="noopener">${esc(x.subject || '(no subject)')}</a>` : esc(x.subject || '')}<small>${esc(String(x.preview || '').slice(0, 120))}</small></td><td>${x.lead_id ? `<a href="#" data-ilead="${x.lead_id}">Lead #${x.lead_id}</a>` : ''}${x.customer_id ? ` <a href="#" data-icust="${x.customer_id}">Customer #${x.customer_id}</a>` : ''}${!x.lead_id && !x.customer_id ? '<span class="muted">—</span>' : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">No messages synced yet.</p>'}`;
+      ib.innerHTML = `<h2 style="margin:0 0 8px;font-size:17px">Inbox (Outlook)</h2>${m.messages.length ? `<div class="tablewrap"><table class="t"><thead><tr><th>Received</th><th>From</th><th>Subject</th><th>Linked to</th></tr></thead><tbody>${m.messages.slice(0, 50).map(x => `<tr><td>${esc(fmtWhen(x.received_at))}</td><td>${esc(x.from_name || x.from_addr)}<small>${esc(x.from_addr)}</small></td><td><button type="button" class="linklike" data-ipop="in-${esc(String(x.id))}">${esc(x.subject || '(no subject)')}</button><small>${esc(String(x.preview || '').slice(0, 120))}</small></td><td>${x.lead_id ? `<a href="#" data-ilead="${x.lead_id}">Lead #${x.lead_id}</a>` : ''}${x.customer_id ? ` <a href="#" data-icust="${x.customer_id}">Customer #${x.customer_id}</a>` : ''}${!x.lead_id && !x.customer_id ? '<span class="muted">—</span>' : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">No messages synced yet.</p>'}`;
+      $$('#inboxCard [data-ipop]').forEach(b => b.onclick = () => openEmailPopup(b.dataset.ipop));
       $$('#inboxCard [data-ilead]').forEach(a => a.onclick = ev => { ev.preventDefault(); go('leads'); setTimeout(() => openLead(Number(a.dataset.ilead)), 350); });
       $$('#inboxCard [data-icust]').forEach(a => a.onclick = ev => { ev.preventDefault(); go('customers'); setTimeout(() => openCustomerPage(Number(a.dataset.icust)), 350); });
     } else if (ib) ib.remove();
@@ -7324,8 +7339,46 @@
       + '<td><span class="pill" style="font-size:11px">' + esc(m.category) + '</span></td>'
       + '<td>' + esc(m.delivery) + (m.reply ? '<small class="muted">' + esc(m.reply) + '</small>' : '') + '</td></tr>').join('')
       : '<tr><td class="emptyrow" colspan="5">' + (box === 'Drafts' ? 'No drafts saved.' : box === 'Archived' ? 'Nothing archived yet.' : 'No emails in this mailbox yet.') + '</td></tr>';
-    $$('#emailsRows [data-mkey]').forEach(r => r.onclick = () => { mailState.selKey = r.dataset.mkey; renderEmails(); renderEmailView(r.dataset.mkey); });
-    if (!mailState.selKey) $('#emView').innerHTML = '<p class="muted">Select an email to see the whole conversation, the linked record and the next step.</p>';
+    $$('#emailsRows [data-mkey]').forEach(r => r.onclick = () => openEmailPopup(r.dataset.mkey));
+    renderEmPopList();
+  }
+  // Every email opens in this popup: the Email Center list, Today's work, and the Outlook inbox all come here.
+  function openEmailPopup(key) {
+    mailState.selKey = key;
+    let root = document.getElementById('emPopRoot');
+    if (!root) { root = document.createElement('div'); root.id = 'emPopRoot'; document.body.appendChild(root); }
+    root.innerHTML = `<div class="wd-scrim" data-em-pop-close></div>
+      <div class="wqd emp" role="dialog" aria-modal="true" aria-labelledby="emPopTitle">
+        <header class="wd-head">
+          <div class="wd-headtext"><span class="wd-kicker">Email – Customer Conversation</span><h2 id="emPopTitle">Email</h2></div>
+          <button class="x" type="button" data-em-pop-close aria-label="Close">×</button>
+        </header>
+        <div class="emp-body">
+          <aside class="emp-list" aria-label="Emails"><div id="emPopList"></div></aside>
+          <section class="emp-main" id="emView" aria-label="Email"><p class="muted">Loading the conversation…</p></section>
+          <aside class="emp-side" id="emPanel" aria-label="Customer"></aside>
+        </div>
+      </div>`;
+    root.querySelectorAll('[data-em-pop-close]').forEach(b => b.onclick = closeEmailPopup);
+    document.removeEventListener('keydown', emPopKeydown);
+    document.addEventListener('keydown', emPopKeydown);
+    renderEmPopList();
+    renderEmailView(key);
+  }
+  function emPopKeydown(e) { if (e.key === 'Escape' && document.getElementById('emView')) closeEmailPopup(); }
+  function closeEmailPopup() {
+    const root = document.getElementById('emPopRoot'); if (root) root.innerHTML = '';
+    document.removeEventListener('keydown', emPopKeydown);
+    mailState.selKey = null;
+    renderEmails();
+  }
+  // The emails in the current mailbox, so a person can move to the next one without leaving the popup.
+  function renderEmPopList() {
+    const box = document.getElementById('emPopList'); if (!box) return;
+    const C = mailState.center || { messages: [] }; const cur = mailState.box || 'All';
+    const rows = (C.messages || []).filter(m => inMailbox(m, cur));
+    box.innerHTML = rows.length ? rows.map(m => `<button type="button" class="emp-row${mailState.selKey === m.key ? ' on' : ''}" data-emp-key="${esc(m.key)}"><b>${esc((m.direction === 'in' ? m.from : m.to) || '')}</b><span>${esc(m.subject || '(no subject)')}</span><small class="muted">${esc(fmtWhen(m.at))}</small></button>`).join('') : '<p class="muted">No emails in this mailbox.</p>';
+    box.querySelectorAll('[data-emp-key]').forEach(b => b.onclick = () => { mailState.selKey = b.dataset.empKey; renderEmPopList(); renderEmailView(b.dataset.empKey); });
   }
   // A saved draft: edit, save, send to a customer (after a click), or discard.
   function renderDraftEditor(m, key, d) {
