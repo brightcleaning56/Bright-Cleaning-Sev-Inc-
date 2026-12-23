@@ -70,6 +70,8 @@ module.exports = function mountCalls(app, ctx) {
   const callControl = require('./call-control');
   callControl.migrate(db);
   require('./call-ai').migrate(db);
+  const inboundRing = require('./inbound-ring');
+  inboundRing.migrate(db);
   const hook = fn => (req, res) => {
     if (!token()) return res.status(503).type('text/plain').send('Phone capture is not set up (TWILIO_AUTH_TOKEN missing).');
     if (!valid(req)) { console.error('twilio webhook rejected: bad signature', req.path, String((req.body || {}).CallSid || '')); return res.status(403).type('text/plain').send('Invalid signature.'); }
@@ -172,11 +174,42 @@ module.exports = function mountCalls(app, ctx) {
     const caller = e164((req.body || {}).From);
     startLiveCall(req.body || {}, 'ringing', null);
     if (aiAnswersNow()) return res.type('text/xml').send(aiStart(req.body || {}, 'answered by AI'));
+    // Phone controls on and recording off: the caller waits in a conference while the staff phones ring (see inbound-ring.js).
+    if (callControl.enabled() && !recordingOn() && inboundRing.isCallSid((req.body || {}).CallSid)) {
+      const targets = ringPhones().filter(p => p !== caller).map(p => e164(p)).filter(Boolean);
+      if (softphone()) targets.push('client:office');
+      if (targets.length) {
+        const conf = inboundRing.prepare(db, { callSid: (req.body || {}).CallSid, body: req.body || {}, legs: targets.length });
+        inboundRing.dialLegs(db, { fetch, api: twBase(), sid: acctSid(), token: token() }, { callSid: (req.body || {}).CallSid, from: twNumber(), base: base(), targets })
+          .catch(err => console.error('inbound ring:', err.message));
+        return res.type('text/xml').send(`<?xml version="1.0" encoding="UTF-8"?><Response><Say voice="Polly.Joanna">${nameLine()}</Say>${liveTranscribe()}<Dial><Conference startConferenceOnEnter="false" endConferenceOnExit="false">${conf}</Conference></Dial></Response>`);
+      }
+    }
     const cli = softphone() ? '<Client>office</Client>' : '';
     const num = ringPhones().filter(p => p !== caller).map(p => `<Number>${esc(p)}</Number>`).join('');
     if (!cli && !num) { const ai = ctx.aiTakeover && ctx.aiTakeover(req.body || {}); if (ai) return res.type('text/xml').send(ai); recordVoicemail(req.body || {}, 'no phone is set to ring'); return res.type('text/xml').send(`<?xml version="1.0" encoding="UTF-8"?><Response>${voicemail()}</Response>`); }
     const xml = `<Say voice="Polly.Joanna">${nameLine()} ${recordingNotice()}</Say>${liveTranscribe()}<Dial timeout="20" ${recAttr()} action="${base()}/api/webhooks/twilio/dial-result">${cli}${num}</Dial>`;
     res.type('text/xml').send(`<?xml version="1.0" encoding="UTF-8"?><Response>${xml}</Response>`);
+  }));
+  // Inbound conference ring (phone controls on). See inbound-ring.js. Every route validates its input and rejects a late answer.
+  const xmlOut = (res, inner) => res.type('text/xml').send(`<?xml version="1.0" encoding="UTF-8"?><Response>${inner}</Response>`);
+  app.post('/api/webhooks/twilio/inbound-join', hook((req, res) => {
+    const sid = String(req.query.sid || '');
+    if (!inboundRing.isCallSid(sid) || !inboundRing.claim(db, sid, (req.body || {}).CallSid)) return xmlOut(res, '<Reject/>');
+    xmlOut(res, `<Dial><Conference startConferenceOnEnter="true" endConferenceOnExit="true">${inboundRing.confFor(sid)}</Conference></Dial>`);
+  }));
+  app.post('/api/webhooks/twilio/inbound-leg', hook((req, res) => {
+    const sid = String(req.query.sid || '');
+    xmlOut(res, '');
+    if (inboundRing.isCallSid(sid)) inboundRing.legEnded(db, { fetch, api: twBase(), sid: acctSid(), token: token() }, { callSid: sid, base: base() })
+      .catch(err => console.error('inbound leg:', err.message));
+  }));
+  app.post('/api/webhooks/twilio/inbound-fallback', hook((req, res) => {
+    const sid = String(req.query.sid || ''), row = inboundRing.isCallSid(sid) ? inboundRing.get(db, sid) : null;
+    let b = {}; try { b = row ? JSON.parse(row.body || '{}') : {}; } catch { b = {}; }
+    if (row && ctx.aiTakeover) { const x = ctx.aiTakeover(b); if (x) return res.type('text/xml').send(x); }
+    recordVoicemail(b, 'no one answered' + (ctx.aiWhyNot ? ' — ' + ctx.aiWhyNot() : ''));
+    xmlOut(res, voicemail());
   }));
   // After the <Dial>: answered → done; otherwise record the outcome now and take a voicemail.
   app.post('/api/webhooks/twilio/dial-result', hook((req, res) => {

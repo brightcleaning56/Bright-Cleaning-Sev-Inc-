@@ -1560,6 +1560,38 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     assert(s2.cached === true && scriptCalls === 1, 'same context gives the cached script');
     return 'drafts fill every field and mark gaps Not stated; a second request is cached; costs are recorded; short transcripts and bad replies are refused; kinds are classified; scripts are cached';
   });
+  await check('Inbound ring', 'Inbound calls with phone controls on: the caller waits in a conference, the first staff phone to answer wins, a late answer is refused, and no answer sends the caller to voicemail or AI once', async () => {
+    const D = require('better-sqlite3');
+    const ir = require('../inbound-ring');
+    const db = new D(':memory:'); ir.migrate(db);
+    const sid = 'CA' + 'ab'.repeat(16), base = 'https://brightclean.test';
+    const sent = [];
+    const cfg = { fetch: async (url, init) => { sent.push({ url, body: String(init.body || '') }); return { ok: true, status: 201, text: async () => '{}' }; }, api: 'https://api.example.test', sid: 'AC' + 'a'.repeat(32), token: 'tok' };
+    const conf = ir.prepare(db, { callSid: sid, body: { From: '+15155550123', CallSid: sid }, legs: 2 });
+    assert(conf === 'bc-in-' + sid && ir.isConf(conf), 'conference name is derived from the caller SID');
+    await ir.dialLegs(db, cfg, { callSid: sid, from: '+15155550100', base, targets: ['+15155557001', 'client:office'] });
+    assert(sent.length === 2 && /To=%2B15155557001/.test(sent[0].body) && sent[0].body.includes('inbound-join') && sent[0].body.includes('inbound-leg') && /To=client%3Aoffice/.test(sent[1].body), 'one leg per phone, each with the join and status webhooks');
+    assert(ir.claim(db, sid, 'CAleg1') === true, 'the first staff phone to answer wins');
+    assert(ir.claim(db, sid, 'CAleg2') === false, 'a later answer is refused');
+    const afterConnect = await ir.legEnded(db, cfg, { callSid: sid, base });
+    const afterConnect2 = await ir.legEnded(db, cfg, { callSid: sid, base });
+    assert(afterConnect.fallback === false && afterConnect2.fallback === false && sent.length === 2, 'a connected call never sends the caller to voicemail');
+    const sid2 = 'CA' + 'cd'.repeat(16);
+    ir.prepare(db, { callSid: sid2, body: { From: '+15155550199', CallSid: sid2 }, legs: 2 });
+    sent.length = 0;
+    await ir.legEnded(db, cfg, { callSid: sid2, base });
+    const last = await ir.legEnded(db, cfg, { callSid: sid2, base });
+    assert(last.fallback === true && sent.length === 1 && sent[0].url.endsWith('/Calls/' + sid2 + '.json') && /inbound-fallback/.test(sent[0].body), 'when every leg ends unanswered, the caller is redirected once');
+    const again = await ir.legEnded(db, cfg, { callSid: sid2, base });
+    assert(again.fallback === false && sent.length === 1, 'the caller is not redirected a second time');
+    const sid3 = 'CA' + 'ef'.repeat(16);
+    ir.prepare(db, { callSid: sid3, body: {}, legs: 1 });
+    const bad = { ...cfg, fetch: async () => ({ ok: false, status: 400, text: async () => '{"message":"bad"}' }) };
+    await ir.dialLegs(db, bad, { callSid: sid3, from: '+15155550100', base, targets: ['+15155557003'] });
+    assert(ir.get(db, sid3).state === 'fallback', 'a phone that cannot be dialed counts as ended, so the caller is not left waiting');
+    assert(!ir.isConf('bc-in-CA' + 'x'.repeat(32)) && !ir.isCallSid('CA12') && !ir.isCallSid(undefined), 'bad names are refused');
+    return 'one leg per phone; first answer wins and a late one is refused; a connected call never falls back; no answer redirects once; a failed dial counts as ended; bad names refused';
+  });
   await check('Call outcomes', 'Calls use the seven approved outcomes; a next step needs a date; the next-action time is stored in Central time and every change is kept in history', async () => {
     const mk = await req('POST', '/api/admin/calls', { token: T, json: { phone: '5155550166', contact_name: 'Outcome Caller', direction: 'Outbound', outcome: 'Connected', purpose: 'New business' } });
     assert(mk.data && mk.data.call, 'create call: ' + mk.status);
