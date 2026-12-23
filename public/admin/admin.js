@@ -6969,10 +6969,15 @@
       const bucketLabel = (WQ_BUCKETS[wq.dept].find(([k]) => k === wq.bucket) || [])[1] || wq.bucket;
       const elsewhere = WQ_DEPTS.filter(([k]) => k !== wq.dept && c[k] && Number(c[k].overdue) > 0)
         .map(([k, l]) => `<button type="button" class="btn small ghost" data-wq-jump="${k}">${esc(l)}: ${c[k].overdue} overdue</button>`).join(' ');
-      const next = !elsewhere ? `<p class="muted" style="margin:10px 0 6px">Nothing needs attention right now. To get started: <button type="button" class="btn small ghost" data-wq-go="leads">Add or review leads</button> <button type="button" class="btn small ghost" data-wq-go="calls">Check calls and the phone line</button> <button type="button" class="btn small ghost" data-wq-go="customers">Add a customer</button></p>` : '';
+      // Work due today is not in "Needs attention", but the header counts it. Say so and link to it, so the empty list never contradicts the counts.
+      const dueToday = WQ_DEPTS.reduce((n, [k]) => n + Number(((c[k] || {}).today) || 0), 0);
+      const todayNote = dueToday && wq.bucket !== 'today' ? `<p class="muted" style="margin:6px 0">${dueToday} due today. <button type="button" class="btn small ghost" data-wq-today="1">Show due today</button></p>` : '';
+      const next = !elsewhere ? `${todayNote}<p class="muted" style="margin:10px 0 6px">Nothing needs attention right now. To get started: <button type="button" class="btn small ghost" data-wq-go="leads">Add or review leads</button> <button type="button" class="btn small ghost" data-wq-go="calls">Check calls and the phone line</button> <button type="button" class="btn small ghost" data-wq-go="customers">Add a customer</button></p>` : '';
       return `<tr><td colspan="8"><p class="muted" style="margin:6px 0">Nothing in ${esc(deptLabel)} · ${esc(bucketLabel)} right now.</p>${elsewhere ? `<p class="muted" style="margin:6px 0">Other departments have overdue work:</p>${elsewhere}` : ''}${next}</td></tr>`;
     };
     $('#wqRows').innerHTML = shown.length ? shown.slice(from, from + size).map(wqRow).join('') : wqEmpty();
+    const todayBtn = $('#wqRows [data-wq-today]');
+    if (todayBtn) todayBtn.onclick = () => { wq.bucket = 'today'; wqRender().catch(err => toast(err.message, true)); wqTabs(); };
     wqPagerRender(shown.length, from, pages);
     $('#wqRows').querySelectorAll('[data-wq-more]').forEach(b => b.onclick = () => { const p = b.closest('td').querySelector('.wqrow-more'); const open = p.hidden; p.hidden = !open; b.setAttribute('aria-expanded', String(open)); });
     $('#wqRows').querySelectorAll('[data-wq-go]').forEach(b => b.onclick = () => go(b.dataset.wqGo));
