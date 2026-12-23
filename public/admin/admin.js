@@ -5725,6 +5725,68 @@
     loadWorkQueue();
     if (wcKey && callPopupOpen()) openCommForQueueItem(wcKey.d, wcKey.id, wcKey.tab);
   }
+  // Lead conversion panel: shows the handoff steps, saves the operations owner and notes, retries, and confirms.
+  // The Confirm button is enabled only when the server says every required step passed against the records.
+  const CONV_STEPS = [
+    ['verify_customer', '1. Confirm customer account'],
+    ['link_awarded_work', '2. Confirm awarded scope and proposal'],
+    ['contract_project', '3. Create or link contract and project'],
+    ['ops_owner', '4. Assign operations owner']
+  ];
+  const CONV_STATE = { done: ['Complete', 'green'], waiting: ['Waiting', 'blue'], failed: ['Needs attention', 'red'] };
+  async function renderLeadConversion(body, leadId, company, contact) {
+    let lead = { id: leadId, status: '', company, contact_name: contact };
+    try { const x = await api('/api/admin/leads/' + leadId); lead.status = (x.lead || x).status || ''; } catch (e) { /* status unknown: the conversion state below still shows */ }
+    let conv = null;
+    try { conv = (await api('/api/admin/leads/' + leadId + '/conversion')).conversion; } catch (e) { return body.innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
+    const won = lead.status === 'Won' || !!(conv && conv.lead_id);
+    if (!conv) {
+      body.innerHTML = `<div class="formsection">Lead conversion</div>
+        <p class="muted">${won ? 'This lead is Won, but no conversion has been started.' : 'Mark the lead Won to start its conversion. The sales responsibility stays open until the handoff is confirmed.'}</p>
+        <div class="wc-actions"><button type="button" class="btn" id="convWon">${won ? 'Start conversion' : 'Mark Won and start conversion'}</button></div>`;
+      $('#convWon').onclick = async () => { try { await api('/api/admin/leads/' + lead.id + '/won', { method: 'POST', json: {} }); toast('Conversion started'); wcReload(); } catch (err) { toast(err.message, true); } };
+      return;
+    }
+    const byStep = Object.fromEntries((conv.steps || []).map(s => [s.step, s]));
+    const confirmed = conv.status === 'done';
+    const headline = confirmed ? 'Confirmed' : conv.status === 'ready' ? 'Ready to confirm' : conv.status === 'failed' ? 'Needs attention' : 'In progress';
+    const rows = CONV_STEPS.map(([key, label]) => {
+      const s = byStep[key];
+      const [txt, col] = s ? (CONV_STATE[s.status] || ['Pending', '']) : ['Pending', ''];
+      return `<li style="margin:6px 0"><span class="badge ${col}">${esc(txt)}</span> <b>${esc(label)}</b>${s && s.detail ? `<br><small class="muted">${esc(s.detail)}</small>` : ''}</li>`;
+    });
+    const confirmRow = `<li style="margin:6px 0"><span class="badge ${confirmed ? 'green' : ''}">${confirmed ? 'Complete' : 'Pending'}</span> <b>5. Confirm handoff and close sales responsibility</b>${confirmed && conv.completed_at ? `<br><small class="muted">Confirmed by ${esc(conv.confirmed_by || '')} · ${esc(fmtWhen(conv.completed_at))}</small>` : ''}</li>`;
+    const attention = conv.status === 'failed' || conv.status === 'open'
+      ? `<p class="badge red" style="white-space:normal">${esc(conv.failure_reason || 'Something needs attention before this can be confirmed.')}</p>` : '';
+    const events = (conv.events || []).map(e => `<li style="margin:4px 0">${esc(fmtWhen(e.at))} · <b>${esc(e.detail || e.kind)}</b>${e.by_user ? `<br><small class="muted">${esc(e.by_user)}</small>` : ''}</li>`).join('');
+    body.innerHTML = `<div class="formsection">Lead conversion · ${esc(headline)}</div>
+      <p class="muted">Sales outcome: Won. Customer #${esc(conv.customer_id || '—')} · Proposal #${esc(conv.estimate_id || '—')} · Contract #${esc(conv.contract_id || '—')} · Project #${esc(conv.project_id || '—')}</p>
+      ${attention}
+      <ol class="plain" style="padding-left:0;list-style:none">${rows.join('')}${confirmRow}</ol>
+      ${confirmed ? '<p class="muted">The handoff is confirmed and the sales responsibility is closed.</p>' : `
+      <div class="formsection">Operations owner</div>
+      <div class="wc-actions"><input list="wqOwners" id="convOwner" value="${esc(conv.ops_owner || '')}" placeholder="Select responsible project manager" aria-label="Operations owner"><button type="button" class="btn small ghost" id="convOwnerSave">Save owner</button></div>
+      <div class="formsection">Handoff notes</div>
+      <label for="convNotes" class="sr-only">Handoff notes</label><textarea id="convNotes" rows="3" maxlength="4000" placeholder="Add handoff instructions and project requirements">${esc(conv.notes || '')}</textarea>
+      <div class="wc-actions"><button type="button" class="btn small ghost" id="convNotesSave">Save notes</button>${conv.status !== 'ready' ? '<button type="button" class="btn small ghost" id="convRetry">Retry steps</button>' : ''}</div>
+      <div class="wc-actions"><button type="button" class="btn" id="convConfirm" ${conv.can_confirm ? '' : 'disabled'}>Confirm conversion &amp; close sales responsibility</button></div>
+      ${conv.can_confirm ? '' : '<p class="muted">Confirmation unlocks when every step above passes.</p>'}`}
+      <div class="formsection">Owner and handoff history</div>
+      <ul class="plain">${events || '<li class="muted">Nothing recorded yet.</li>'}</ul>`;
+    const act = async (path, json, msg) => { try { await api('/api/admin/leads/' + lead.id + '/conversion/' + path, { method: 'POST', json }); toast(msg); wcReload(); } catch (err) { toast(err.message, true); } };
+    if ($('#convOwnerSave')) $('#convOwnerSave').onclick = () => {
+      const v = ($('#convOwner').value || '').trim();
+      if (!v) return toast('Choose the operations owner first.', true);
+      const dl = document.getElementById('wqOwners'); const o = dl ? [...dl.options].find(x => x.text === v || x.value === v) : null;
+      act('owner', { owner: o ? o.text : v }, 'Operations owner saved');
+    };
+    if ($('#convNotesSave')) $('#convNotesSave').onclick = () => act('notes', { notes: $('#convNotes').value }, 'Notes saved');
+    if ($('#convRetry')) $('#convRetry').onclick = () => act('retry', {}, 'Steps checked again');
+    if ($('#convConfirm')) $('#convConfirm').onclick = () => {
+      if (!confirm('Confirm this handoff and close the sales responsibility for ' + (lead.company || lead.contact_name || 'this lead') + '?')) return;
+      act('confirm', {}, 'Handoff confirmed');
+    };
+  }
   async function openCommForQueueItem(d, id, tabName) {
     let j; try { j = await api(`/api/admin/work-queue/detail?dept=${encodeURIComponent(d)}&id=${encodeURIComponent(id)}`); } catch (e) { return toast(e.message, true); }
     const it = j.item, c = j.contact || {};
@@ -5735,7 +5797,7 @@
     const status = (WQ_LABEL_TEXT && WQ_LABEL_TEXT[it.bucket]) || it.bucket;
     const deptLabel = (WQ_DEPTS.find(x => x[0] === d) || [d, d])[1];
     const notes = j.notes || [];
-    const TABS = [['overview', 'Overview'], ['call', 'Call'], ['text', 'Text'], ['email', 'Email'], ['notes', 'Notes'], ['history', 'History']];
+    const TABS = [['overview', 'Overview'], ['call', 'Call'], ['text', 'Text'], ['email', 'Email'], ['notes', 'Notes'], ...(d === 'leads' ? [['conversion', 'Conversion']] : []), ['history', 'History']];
     let tab = TABS.some(t => t[0] === tabName) ? tabName : 'overview';
     const contactQ = leadId ? { lead_id: leadId } : custId ? { customer_id: custId } : null;
     const canTalk = !!(phone && contactQ);
@@ -5819,6 +5881,10 @@
           try { await api(`/api/admin/work-queue/${d}/${it.id}/note`, { method: 'POST', json: { body: text } }); toast('Note saved'); openCommForQueueItem(d, id, 'notes'); }
           catch (err) { toast(err.message, true); }
         };
+      } else if (tab === 'conversion') {
+        body.innerHTML = '<p class="muted">Loading…</p>';
+        if (leadId) await renderLeadConversion(body, leadId, c.company || it.company || '', name);
+        else body.innerHTML = '<p class="muted">This item is not a lead.</p>';
       } else if (tab === 'history') {
         body.innerHTML = '<div class="formsection">History</div><div id="wcHist"><p class="muted">Loading…</p></div>';
         let entries = [];

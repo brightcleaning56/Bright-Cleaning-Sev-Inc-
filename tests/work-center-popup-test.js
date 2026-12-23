@@ -11,7 +11,7 @@ const end = adm.indexOf('// Older outcome names on past calls', start);
 assert.ok(start > 0 && end > start, 'the unified popup function is present');
 const fn = adm.slice(start, end);
 
-assert.ok(fn.includes("const TABS = [['overview', 'Overview'], ['call', 'Call'], ['text', 'Text'], ['email', 'Email'], ['notes', 'Notes'], ['history', 'History']];"), 'six tabs in the shared order');
+assert.ok(fn.includes("const TABS = [['overview', 'Overview'], ['call', 'Call'], ['text', 'Text'], ['email', 'Email'], ['notes', 'Notes'], ...(d === 'leads' ? [['conversion', 'Conversion']] : []), ['history', 'History']];"), 'the shared tabs in order; Conversion is added for leads only');
 assert.ok(fn.includes('data-wq-act="complete"') && fn.includes('data-wq-act="waiting"'), 'Overview has the Complete and Waiting work buttons');
 assert.ok(fn.includes("tab === 'history'") && fn.includes("'/api/admin/leads/' + leadId + '/activity'"), 'History reads the lead timeline');
 assert.ok(fn.includes("'/api/admin/leads/' + leadId + '/email'"), 'Email sends through the lead email route');

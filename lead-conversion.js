@@ -1,28 +1,35 @@
 // Won-to-conversion. Marking a lead Won starts a controlled handoff: the lead is Won, but the sales responsibility stays open
-// until every step has succeeded. Steps run in order and each one is recorded:
+// until the handoff is confirmed. Four required steps are verified against the real records each time the conversion runs:
 //   verify_customer     the customer record exists and the lead is linked to it
 //   link_awarded_work   the approved proposal for this lead is linked to the customer
 //   contract_project    a signed contract exists for that proposal, and it has a project
 //   ops_owner           an operations owner is named
-//   confirm             all steps are done: the sales responsibility closes and the handoff is recorded
+// When all four pass, the conversion becomes 'ready'. Only an explicit confirm (confirmFor) closes the sales responsibility,
+// and confirm re-verifies the steps first, so a step that is shown as complete is never trusted on its own.
 // A missing customer or proposal FAILS the conversion and raises one exception item for management. An unsigned contract
-// or a missing owner WAITS (the conversion stays open, no exception). Retry runs only the steps that are not done, so it never
-// creates a second customer, contract or project. The lead keeps its Won status and stays in Needs Attention until confirmed.
+// or a missing owner WAITS (no exception). Retry runs only the steps that are not done, so it never creates a second
+// customer, contract or project. The sales owner (leads.assigned_to) and the sales history are never changed here.
 const SIGNED = ['Signed', 'Executed', 'Fully signed', 'Customer signed'];
+const REQUIRED = ['verify_customer', 'link_awarded_work', 'contract_project', 'ops_owner'];
 const now = () => new Date().toISOString();
 
-let db = null, ops = null, WE = null, logAction = () => {};
+let db = null, ops = null, WE = null, logAction = () => {}, recomputeFn = null;
 
-let recomputeFn = null;
 function bind(deps) { ({ db, ops, logAction } = deps); recomputeFn = deps.recompute || null; WE = require('./work-engine'); ensureSchema(); }
 
 function ensureSchema() {
   db.exec(`CREATE TABLE IF NOT EXISTS lead_conversions(id INTEGER PRIMARY KEY AUTOINCREMENT, lead_id INTEGER NOT NULL,
     status TEXT NOT NULL DEFAULT 'open', customer_id INTEGER, estimate_id INTEGER, contract_id INTEGER, project_id INTEGER,
-    ops_owner TEXT, failure_reason TEXT, started_by TEXT, started_at TEXT, updated_at TEXT, completed_at TEXT);
+    ops_owner TEXT, failure_reason TEXT, notes TEXT, started_by TEXT, started_at TEXT, updated_at TEXT, completed_at TEXT, confirmed_by TEXT);
   CREATE INDEX IF NOT EXISTS lead_conversions_lead ON lead_conversions(lead_id);
   CREATE TABLE IF NOT EXISTS lead_conversion_steps(conversion_id INTEGER NOT NULL, step TEXT NOT NULL, status TEXT NOT NULL,
-    detail TEXT, at TEXT, PRIMARY KEY(conversion_id, step));`);
+    detail TEXT, at TEXT, PRIMARY KEY(conversion_id, step));
+  CREATE TABLE IF NOT EXISTS lead_conversion_events(id INTEGER PRIMARY KEY AUTOINCREMENT, conversion_id INTEGER NOT NULL,
+    kind TEXT NOT NULL, detail TEXT, by_user TEXT, at TEXT);`);
+  // Columns added after the first release: add them to an existing table.
+  for (const [col, def] of [['notes', 'TEXT'], ['confirmed_by', 'TEXT']]) {
+    try { db.exec(`ALTER TABLE lead_conversions ADD COLUMN ${col} ${def}`); } catch { /* already present */ }
+  }
 }
 
 const openFor = leadId => db.prepare("SELECT * FROM lead_conversions WHERE lead_id=? AND status<>'done' ORDER BY id DESC LIMIT 1").get(Number(leadId));
@@ -32,28 +39,30 @@ function setStep(convId, step, status, detail) {
   db.prepare(`INSERT INTO lead_conversion_steps(conversion_id,step,status,detail,at) VALUES(?,?,?,?,?)
     ON CONFLICT(conversion_id,step) DO UPDATE SET status=excluded.status, detail=excluded.detail, at=excluded.at`).run(convId, step, status, detail || null, now());
 }
+function event(convId, kind, detail, who) {
+  db.prepare('INSERT INTO lead_conversion_events(conversion_id,kind,detail,by_user,at) VALUES(?,?,?,?,?)').run(convId, kind, detail || null, who || null, now());
+}
 
-// One exception item per conversion that needs management (the engine returns the existing item when one is already open).
-function exception(conv, title, detail, who) {
+// One exception item per lead that needs management (the engine returns the existing item when one is already open).
+function exception(conv, title, who) {
   const lead = db.prepare('SELECT contact_name, company FROM leads WHERE id=?').get(conv.lead_id) || {};
-  WE.create(db, { kind: 'other', ref_type: 'lead', ref_id: conv.lead_id, title: 'Won lead not converted: ' + (lead.company || lead.contact_name || ('lead #' + conv.lead_id)), detail: title + (detail ? ' ' + detail : ''), priority: 'high', by: who });
+  WE.create(db, { kind: 'other', ref_type: 'lead', ref_id: conv.lead_id, title: 'Won lead not converted: ' + (lead.company || lead.contact_name || ('lead #' + conv.lead_id)), detail: title, priority: 'high', by: who });
 }
 
 function fail(conv, step, reason, who) {
   setStep(conv.id, step, 'failed', reason);
   db.prepare("UPDATE lead_conversions SET status='failed', failure_reason=?, updated_at=? WHERE id=?").run(reason, now(), conv.id);
-  exception(conv, reason, '', who);
+  exception(conv, reason, who);
 }
 function wait(conv, step, reason) {
   setStep(conv.id, step, 'waiting', reason);
   db.prepare("UPDATE lead_conversions SET status='open', failure_reason=?, updated_at=? WHERE id=?").run(reason, now(), conv.id);
 }
 
-// Runs every step that is not done yet, in order. Returns the conversion row after the run.
+// Verifies each required step against the records, in order. Sets the conversion to 'ready' only when all four pass.
 function runSteps(convId, who) {
-  let conv = db.prepare('SELECT * FROM lead_conversions WHERE id=?').get(convId);
   db.prepare("UPDATE lead_conversions SET status='open', failure_reason=NULL, updated_at=? WHERE id=?").run(now(), convId);
-  conv = db.prepare('SELECT * FROM lead_conversions WHERE id=?').get(convId);
+  let conv = db.prepare('SELECT * FROM lead_conversions WHERE id=?').get(convId);
   const lead = db.prepare('SELECT * FROM leads WHERE id=?').get(conv.lead_id);
   if (!lead) return fail(conv, 'verify_customer', 'The lead is no longer on file.', who);
 
@@ -86,22 +95,11 @@ function runSteps(convId, who) {
   }
   conv = db.prepare('SELECT * FROM lead_conversions WHERE id=?').get(convId);
 
-  if (!stepDone(conv.id, 'ops_owner')) {
-    if (!conv.ops_owner) return wait(conv, 'ops_owner', 'Name the operations owner.');
-    setStep(conv.id, 'ops_owner', 'done', conv.ops_owner);
-  }
+  if (!conv.ops_owner) { setStep(conv.id, 'ops_owner', 'waiting', 'Name the operations owner.'); db.prepare("UPDATE lead_conversions SET status='open', failure_reason=?, updated_at=? WHERE id=?").run('Name the operations owner.', now(), conv.id); return; }
+  setStep(conv.id, 'ops_owner', 'done', conv.ops_owner);
 
-  // Confirm: every step is done. Only now does the sales responsibility close.
-  db.prepare("UPDATE lead_conversions SET status='done', failure_reason=NULL, completed_at=?, updated_at=? WHERE id=?").run(now(), now(), conv.id);
-  setStep(conv.id, 'confirm', 'done', 'Handoff recorded');
-  db.prepare("UPDATE leads SET stage='converted', updated_at=? WHERE id=?").run(now(), lead.id);
-  try { if (WE.activeLeadItem(db, lead.id)) WE.leadComplete(db, lead.id, 'Converted. Operations owner: ' + conv.ops_owner, who); } catch { /* no open next step */ }
-  // Close the management exception raised for this lead, if any.
-  const exc = db.prepare("SELECT id FROM work_items WHERE kind='other' AND ref_type='lead' AND ref_id=? AND status IN ('open','in_progress','waiting') ORDER BY id DESC LIMIT 1").get(lead.id);
-  if (exc) { try { WE.act(db, exc.id, 'complete', { note: 'Converted' }, who); } catch { /* already closed */ } }
-  try { require('./leadlog').record(db, lead.id, 'converted', 'Converted to customer #' + conv.customer_id + '; operations owner ' + conv.ops_owner, who); }
-  catch (e) { console.error('lead timeline for conversion:', e.message); } // the handoff is confirmed even if the timeline write fails
-  return db.prepare('SELECT * FROM lead_conversions WHERE id=?').get(convId);
+  // Every required step passed against the records. The handoff still needs an explicit confirm.
+  db.prepare("UPDATE lead_conversions SET status='ready', failure_reason=NULL, updated_at=? WHERE id=?").run(now(), conv.id);
 }
 
 // Runs the steps, then refreshes the lead's stage so an open conversion keeps the lead in the open list.
@@ -120,46 +118,93 @@ function startFor(leadId, who) {
   const lead = db.prepare('SELECT * FROM leads WHERE id=?').get(Number(leadId));
   if (!lead) throw new Error('Lead not found.');
   if (['Lost', 'Archived'].includes(lead.status)) throw new Error('This lead is ' + lead.status.toLowerCase() + '. It cannot be won.');
-  // A lead whose handoff is already confirmed is not converted again.
   const finished = latestFor(lead.id);
   if (finished && finished.status === 'done') return finished;
   db.prepare("UPDATE leads SET status='Won', updated_at=? WHERE id=?").run(now(), lead.id);
   let conv = openFor(lead.id);
   if (!conv) {
     const id = db.prepare("INSERT INTO lead_conversions(lead_id,status,started_by,started_at,updated_at) VALUES(?,'open',?,?,?)").run(lead.id, who, now(), now()).lastInsertRowid;
+    event(id, 'started', 'Marked Won; conversion started', who);
     conv = db.prepare('SELECT * FROM lead_conversions WHERE id=?').get(id);
   }
-  return run(conv.id, who);
+  run(conv.id, who);
+  return db.prepare('SELECT * FROM lead_conversions WHERE id=?').get(conv.id);
 }
 
 function stateFor(leadId) {
   const conv = latestFor(leadId);
   if (!conv) return null;
   const steps = db.prepare('SELECT step, status, detail, at FROM lead_conversion_steps WHERE conversion_id=? ORDER BY rowid').all(conv.id);
-  return { ...conv, steps };
+  const events = db.prepare('SELECT kind, detail, by_user, at FROM lead_conversion_events WHERE conversion_id=? ORDER BY id DESC LIMIT 50').all(conv.id);
+  const complete = REQUIRED.every(s => steps.some(x => x.step === s && x.status === 'done'));
+  return { ...conv, steps, events, required: REQUIRED, can_confirm: conv.status === 'ready' && complete };
 }
 
+// Names or changes the operations owner. Every change is kept in the history with who made it.
 function setOwner(leadId, owner, who) {
   const conv = openFor(leadId);
   if (!conv) throw new Error('This lead has no open conversion.');
-  db.prepare('UPDATE lead_conversions SET ops_owner=?, updated_at=? WHERE id=?').run(String(owner).slice(0, 120), now(), conv.id);
-  return run(conv.id, who);
+  const name = String(owner).slice(0, 120);
+  if (conv.ops_owner !== name) event(conv.id, 'owner', (conv.ops_owner ? 'Owner changed from ' + conv.ops_owner + ' to ' : 'Owner set to ') + name, who);
+  db.prepare('UPDATE lead_conversions SET ops_owner=?, updated_at=? WHERE id=?').run(name, now(), conv.id);
+  run(conv.id, who);
+  return db.prepare('SELECT * FROM lead_conversions WHERE id=?').get(conv.id);
+}
+
+function setNotes(leadId, notes, who) {
+  const conv = openFor(leadId);
+  if (!conv) throw new Error('This lead has no open conversion.');
+  const text = String(notes || '').slice(0, 4000);
+  db.prepare('UPDATE lead_conversions SET notes=?, updated_at=? WHERE id=?').run(text, now(), conv.id);
+  event(conv.id, 'notes', 'Handoff notes saved', who);
+  return db.prepare('SELECT * FROM lead_conversions WHERE id=?').get(conv.id);
 }
 
 function retry(leadId, who) {
   const conv = openFor(leadId);
   if (!conv) throw new Error('This lead has no open conversion.');
-  return run(conv.id, who);
+  event(conv.id, 'retry', 'Retry requested', who);
+  run(conv.id, who);
+  return db.prepare('SELECT * FROM lead_conversions WHERE id=?').get(conv.id);
 }
 
-// Routes: Won, state, owner and retry. Permission: the same roles that can change follow-ups.
+// Confirms the handoff. The steps are verified again first; the sales responsibility closes only if all of them pass.
+function confirmFor(leadId, who) {
+  const conv0 = openFor(leadId);
+  if (!conv0) {
+    const done = latestFor(leadId);
+    if (done && done.status === 'done') return done;
+    throw new Error('This lead has no open conversion.');
+  }
+  run(conv0.id, who);
+  const conv = db.prepare('SELECT * FROM lead_conversions WHERE id=?').get(conv0.id);
+  if (conv.status !== 'ready') {
+    const missing = REQUIRED.filter(s => !stepDone(conv.id, s));
+    throw new Error('The handoff is not ready. Still needed: ' + (conv.failure_reason || missing.join(', ')) + '.');
+  }
+  db.prepare("UPDATE lead_conversions SET status='done', failure_reason=NULL, completed_at=?, confirmed_by=?, updated_at=? WHERE id=?").run(now(), who, now(), conv.id);
+  setStep(conv.id, 'confirm', 'done', 'Handoff confirmed by ' + who);
+  event(conv.id, 'confirmed', 'Handoff confirmed; sales responsibility closed', who);
+  db.prepare("UPDATE leads SET stage='converted', updated_at=? WHERE id=?").run(now(), conv.lead_id);
+  try { if (WE.activeLeadItem(db, conv.lead_id)) WE.leadComplete(db, conv.lead_id, 'Converted. Operations owner: ' + conv.ops_owner, who); } catch { /* no open next step */ }
+  const exc = db.prepare("SELECT id FROM work_items WHERE kind='other' AND ref_type='lead' AND ref_id=? AND status IN ('open','in_progress','waiting') ORDER BY id DESC LIMIT 1").get(conv.lead_id);
+  if (exc) { try { WE.act(db, exc.id, 'complete', { note: 'Converted' }, who); } catch { /* already closed */ } }
+  try { require('./leadlog').record(db, conv.lead_id, 'converted', 'Converted to customer #' + conv.customer_id + '; operations owner ' + conv.ops_owner, who); }
+  catch (e) { console.error('lead timeline for conversion:', e.message); } // the handoff is confirmed even if the timeline write fails
+  return db.prepare('SELECT * FROM lead_conversions WHERE id=?').get(conv.id);
+}
+
+// Routes. Permission: the same roles that can change follow-ups (canWork).
 function mount(app, { auth, logAction: log, canWork }) {
   const who = req => (req.user && req.user.email) || 'admin';
   const wrap = fn => (req, res) => { if (!canWork(req)) return res.status(403).json({ error: 'Your role cannot change conversions.' }); try { res.json(fn(req)); } catch (e) { res.status(400).json({ error: e.message }); } };
-  app.get('/api/admin/leads/:id/conversion', auth, (req, res) => res.json({ conversion: stateFor(req.params.id) }));
-  app.post('/api/admin/leads/:id/won', auth, wrap(req => { const r = startFor(req.params.id, who(req)); log(req, 'marked lead won', 'lead', Number(req.params.id), r.status); return { conversion: stateFor(req.params.id) }; }));
-  app.post('/api/admin/leads/:id/conversion/owner', auth, wrap(req => { const name = String((req.body || {}).owner || '').trim(); if (!name) throw new Error('Name the operations owner.'); setOwner(req.params.id, name, who(req)); log(req, 'set conversion owner', 'lead', Number(req.params.id), name); return { conversion: stateFor(req.params.id) }; }));
-  app.post('/api/admin/leads/:id/conversion/retry', auth, wrap(req => { retry(req.params.id, who(req)); log(req, 'retried conversion', 'lead', Number(req.params.id), ''); return { conversion: stateFor(req.params.id) }; }));
+  const view = id => ({ conversion: stateFor(id) });
+  app.get('/api/admin/leads/:id/conversion', auth, (req, res) => res.json(view(req.params.id)));
+  app.post('/api/admin/leads/:id/won', auth, wrap(req => { startFor(req.params.id, who(req)); log(req, 'marked lead won', 'lead', Number(req.params.id), ''); return view(req.params.id); }));
+  app.post('/api/admin/leads/:id/conversion/owner', auth, wrap(req => { const name = String((req.body || {}).owner || '').trim(); if (!name) throw new Error('Name the operations owner.'); setOwner(req.params.id, name, who(req)); log(req, 'set conversion owner', 'lead', Number(req.params.id), name); return view(req.params.id); }));
+  app.post('/api/admin/leads/:id/conversion/notes', auth, wrap(req => { setNotes(req.params.id, (req.body || {}).notes, who(req)); return view(req.params.id); }));
+  app.post('/api/admin/leads/:id/conversion/retry', auth, wrap(req => { retry(req.params.id, who(req)); log(req, 'retried conversion', 'lead', Number(req.params.id), ''); return view(req.params.id); }));
+  app.post('/api/admin/leads/:id/conversion/confirm', auth, wrap(req => { confirmFor(req.params.id, who(req)); log(req, 'confirmed lead conversion', 'lead', Number(req.params.id), ''); return view(req.params.id); }));
 }
 
-module.exports = { bind, mount, startFor, stateFor, setOwner, retry, openFor, SIGNED };
+module.exports = { bind, mount, startFor, stateFor, setOwner, setNotes, retry, confirmFor, openFor, SIGNED, REQUIRED };

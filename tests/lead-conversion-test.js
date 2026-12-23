@@ -4,7 +4,7 @@ const Database = require('better-sqlite3');
 const db = new Database(':memory:');
 db.exec(`
   CREATE TABLE leads(id INTEGER PRIMARY KEY AUTOINCREMENT, contact_name TEXT, company TEXT, email TEXT, phone TEXT, address TEXT,
-    status TEXT DEFAULT 'New', stage TEXT DEFAULT 'new', customer_id INTEGER, follow_up_date TEXT, notes TEXT, updated_at TEXT, created_at TEXT);
+    status TEXT DEFAULT 'New', stage TEXT DEFAULT 'new', customer_id INTEGER, assigned_to TEXT, follow_up_date TEXT, notes TEXT, updated_at TEXT, created_at TEXT);
   CREATE TABLE estimates(id INTEGER PRIMARY KEY AUTOINCREMENT, lead_id INTEGER, status TEXT, customer_id INTEGER, site_address TEXT);
   CREATE TABLE contracts(id INTEGER PRIMARY KEY AUTOINCREMENT, estimate_id INTEGER, status TEXT DEFAULT 'Active', signature_status TEXT, customer_id INTEGER, project_id INTEGER, created_at TEXT);
   CREATE TABLE projects(id INTEGER PRIMARY KEY AUTOINCREMENT, contract_id INTEGER, customer_id INTEGER);
@@ -17,7 +17,7 @@ const ops = { upsertCustomer: () => { customers += 1; return 500 + customers; } 
 const LC = require('../lead-conversion');
 LC.bind({ db, ops, logAction: () => {} });
 
-const lead = db.prepare("INSERT INTO leads(contact_name, company, email, status, stage, updated_at, created_at) VALUES('Ana Ruiz','Ruiz Offices','ana@example.test','In Review','worked',?,?)").run(new Date().toISOString(), new Date().toISOString()).lastInsertRowid;
+const lead = db.prepare("INSERT INTO leads(contact_name, company, email, status, stage, assigned_to, updated_at, created_at) VALUES('Ana Ruiz','Ruiz Offices','ana@example.test','In Review','worked','sales@example.test',?,?)").run(new Date().toISOString(), new Date().toISOString()).lastInsertRowid;
 const conv = () => db.prepare('SELECT * FROM lead_conversions WHERE lead_id=? ORDER BY id DESC LIMIT 1').get(lead);
 const step = name => (db.prepare('SELECT status FROM lead_conversion_steps WHERE conversion_id=? AND step=?').get(conv().id, name) || {}).status;
 const exceptions = () => db.prepare("SELECT COUNT(*) n FROM work_items WHERE kind='other' AND ref_type='lead' AND ref_id=? AND status IN ('open','in_progress','waiting')").get(lead).n;
@@ -51,17 +51,39 @@ assert.strictEqual(step('contract_project'), 'done', 'the signed contract and it
 assert.strictEqual(step('ops_owner'), 'waiting', 'the operations owner is still needed');
 assert.strictEqual(conv().status, 'open', 'no owner means the sales responsibility stays open');
 
-// 5. Naming the owner confirms the handoff: the sales responsibility closes and the exception clears.
+// 5. Naming the owner makes the handoff ready, but does not close the sales responsibility by itself.
 LC.setOwner(lead, 'Operations Lead', 'staff@example.test');
+assert.strictEqual(conv().status, 'ready', 'all steps pass, so the conversion is ready');
+assert.strictEqual(LC.stateFor(lead).can_confirm, true, 'the confirm button is allowed only when the steps really pass');
+assert.strictEqual(conv().status === 'done', false, 'naming the owner does not close the sales responsibility');
+assert.strictEqual(db.prepare('SELECT assigned_to FROM leads WHERE id=?').get(lead).assigned_to, 'sales@example.test', 'the sales owner is untouched');
+
+// 6. Owner changes are kept in the history with who made them.
+LC.setOwner(lead, 'Field Ops Manager', 'manager@example.test');
+const owners = LC.stateFor(lead).events.filter(e => e.kind === 'owner');
+assert.strictEqual(owners.length, 2, 'the first owner and the change are both recorded');
+assert.ok(owners.some(e => /changed from Operations Lead to Field Ops Manager/.test(e.detail) && e.by_user === 'manager@example.test'), 'the change names who made it');
+
+// 7. Confirming closes the sales responsibility and the exception; it re-verifies first.
+LC.setNotes(lead, 'Crew starts Monday. Gate code on file.', 'staff@example.test');
+LC.confirmFor(lead, 'staff@example.test');
 assert.strictEqual(conv().status, 'done', 'a confirmed conversion is done');
 assert.strictEqual(step('confirm'), 'done', 'the handoff is recorded');
 assert.strictEqual(exceptions(), 0, 'the management exception closes on success');
 assert.strictEqual(db.prepare('SELECT stage FROM leads WHERE id=?').get(lead).stage, 'converted', 'the lead is converted');
+assert.strictEqual(conv().notes, 'Crew starts Monday. Gate code on file.', 'handoff notes are kept');
 
-// 6. Running it again after success changes nothing.
+// 8. Running it again after success changes nothing.
 const before = customers;
 LC.startFor(lead, 'staff@example.test');
+LC.confirmFor(lead, 'staff@example.test');
 assert.strictEqual(customers, before, 'no second customer after success');
 assert.strictEqual(db.prepare("SELECT COUNT(*) n FROM lead_conversions WHERE lead_id=?").get(lead).n, 1, 'still one conversion');
+
+// 9. Confirm is refused while a step still fails (a second lead with no proposal).
+const lead2 = db.prepare("INSERT INTO leads(contact_name, company, email, status, stage, updated_at, created_at) VALUES('Ben Wu','Wu Build','ben@example.test','In Review','worked',?,?)").run(new Date().toISOString(), new Date().toISOString()).lastInsertRowid;
+LC.startFor(lead2, 'staff@example.test');
+assert.throws(() => LC.confirmFor(lead2, 'staff@example.test'), /not ready/, 'confirm is refused while a step fails');
+assert.strictEqual(db.prepare("SELECT status FROM lead_conversions WHERE lead_id=?").get(lead2).status, 'failed', 'the failed conversion stays open');
 
 console.log('lead-conversion: all checks passed');
