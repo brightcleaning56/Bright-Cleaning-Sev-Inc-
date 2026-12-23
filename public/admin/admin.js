@@ -7401,7 +7401,7 @@
     }
     if (d === 'leads' && (act === 'complete' || act === 'waiting')) {
       // Complete records what happened (an outcome and a note) and the next date. Connected needs no date; the others do.
-      const OUTCOMES = ['Connected', 'Left Voicemail', 'No Answer', 'Callback Requested', 'Waiting for Response', 'Proposal Discussion', 'Next Step Scheduled'];
+      const OUTCOMES = ['Connected', 'Left Voicemail', 'No Answer', 'Callback Requested', 'Waiting for Response', 'Proposal Discussion', 'Next Step Scheduled', 'Not Interested'];
       const defs = act === 'complete' ? [{ name: 'outcome', label: 'What happened', type: 'select', options: OUTCOMES, wide: true },
           { name: 'note', label: 'Notes (what was said or done, and what happens next)', type: 'textarea', wide: true },
           { name: 'date', label: 'Next follow-up date (not needed for Connected or No Answer)', type: 'date' }]

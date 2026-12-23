@@ -236,10 +236,11 @@ module.exports = function (app, { db, auth, logAction, clean, roleOf, ops }) {
         // Every completion records what happened. The outcome uses the seven call outcomes; "no_answer" is the older name.
         let outcome = clean(b.outcome, 40);
         if (outcome === 'no_answer') outcome = 'No Answer';
-        if (!CALL_OUTCOMES.includes(outcome)) return res.status(400).json({ error: 'Choose what happened: ' + CALL_OUTCOMES.join(', ') + '.' });
+        const LEAD_OUTCOMES = [...CALL_OUTCOMES, 'Not Interested'];
+        if (!LEAD_OUTCOMES.includes(outcome)) return res.status(400).json({ error: 'Choose what happened: ' + LEAD_OUTCOMES.join(', ') + '.' });
         // Connected and No Answer do not need a date typed here (No Answer follows the cadence below). Every other outcome needs the next step's date.
         const date = clean(b.date, 10);
-        if (!['Connected', 'No Answer'].includes(outcome) && !/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({ error: 'Choose the next follow-up date (YYYY-MM-DD) for this outcome.' });
+        if (!['Connected', 'No Answer', 'Not Interested'].includes(outcome) && !/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({ error: 'Choose the next follow-up date (YYYY-MM-DD) for this outcome.' });
         // An attempt that got no answer follows the no-answer cadence (lead-sequence.js) instead of the generic rule.
         const noAnswer = outcome === 'No Answer';
         const seq = noAnswer ? require('./lead-sequence') : null;
@@ -247,6 +248,8 @@ module.exports = function (app, { db, auth, logAction, clean, roleOf, ops }) {
         if (WE.activeLeadItem(db, lead.id)) WE.leadComplete(db, lead.id, note, who);
         clearFollowUp(lead, who);
         require('./leadlog').record(db, lead.id, 'next_step_done', `${outcome}: ${note}`, who);
+        // Not interested closes the lead by its recorded outcome: it leaves Needs Attention and the open lists.
+        if (outcome === 'Not Interested') db.prepare("UPDATE leads SET status='Lost', stage='done', updated_at=? WHERE id=?").run(new Date().toISOString(), lead.id);
         if (noAnswer) {
           require('./leadlog').record(db, lead.id, 'no_answer', `No answer (attempt ${plan.attempt} of ${seq.MAX_ATTEMPTS}): ${note.slice(0, 300)}`, who);
           if (plan.date) scheduleFollowUp(lead, plan.date, `No answer, try again (attempt ${plan.attempt + 1} of ${seq.MAX_ATTEMPTS})`, who);
