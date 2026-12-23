@@ -51,7 +51,7 @@ const marksFor = (ids) => ids.map(() => '?').join(',');
 function callContacts(db, ids) {
   try {
     return db.prepare(`SELECT lead_id, direction, outcome, created_at FROM calls WHERE lead_id IN (${marksFor(ids)})`).all(...ids)
-      .filter((c) => c.direction === 'Outbound' || c.outcome === 'Answered')
+      .filter((c) => c.direction === 'Outbound' || ['Answered', 'Connected'].includes(c.outcome))
       .map((c) => ({ lead_id: c.lead_id, created_at: c.created_at }));
   } catch { return []; }
 }

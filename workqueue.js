@@ -14,7 +14,7 @@
 const { today: bizToday, TZ } = require('./bizdate');
 
 const DEPTS = ['emails', 'calls', 'leads', 'tasks', 'sent', 'messages', 'inspections', 'invoices', 'estimates', 'maintenance'];
-const MISSED = ['Missed', 'Voicemail', 'No answer', 'No-answer'];
+const MISSED = ['Missed', 'Voicemail', 'No answer', 'No-answer', 'No Answer', 'Left Voicemail'];
 const ISSUE_CLOSED = ['Resolved', 'Verified', 'Closed'];
 const validDate = s => /^\d{4}-\d{2}-\d{2}$/.test(String(s || '')) && !isNaN(Date.parse(s));
 const nowIso = () => new Date().toISOString();

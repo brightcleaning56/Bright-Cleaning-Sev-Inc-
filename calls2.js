@@ -103,9 +103,9 @@ module.exports = function mountCalls(app, ctx) {
       if (inbound && outcome === 'Missed') db.prepare("UPDATE calls SET summary=CASE WHEN summary IS NULL OR summary='' THEN ? ELSE summary END, follow_up_date=COALESCE(follow_up_date, ?) WHERE id=?").run('Missed call — call back.', today(), cur.id);
       // An automatic callback that reached the lead ends the callback request, so the sweep stops calling them.
       const done = db.prepare("SELECT outcome, source, lead_id FROM calls WHERE id=?").get(cur.id);
-      if (done && done.outcome === 'Answered' && done.source === 'Automatic callback' && done.lead_id) db.prepare('UPDATE leads SET callback_requested=0 WHERE id=?').run(done.lead_id);
+      if (done && ['Answered','Connected'].includes(done.outcome) && done.source === 'Automatic callback' && done.lead_id) db.prepare('UPDATE leads SET callback_requested=0 WHERE id=?').run(done.lead_id);
       // The automatic call reached the caller: close the callback tasks already open for that number, so staff do not call them again.
-      if (done && done.outcome === 'Answered' && done.source === 'Automatic callback') { const ph = (db.prepare('SELECT phone FROM calls WHERE id=?').get(cur.id) || {}).phone; if (ph) for (const r of db.prepare("SELECT DISTINCT callback_issue_id AS iid FROM calls WHERE phone=? AND callback_issue_id IS NOT NULL").all(ph)) db.prepare("UPDATE customer_issues SET status='Resolved', resolution=COALESCE(resolution,?), resolved_at=?, updated_at=? WHERE id=? AND status NOT IN ('Resolved','Verified','Closed')").run('Reached by the automatic callback', now(), now(), r.iid); } }
+      if (done && ['Answered','Connected'].includes(done.outcome) && done.source === 'Automatic callback') { const ph = (db.prepare('SELECT phone FROM calls WHERE id=?').get(cur.id) || {}).phone; if (ph) for (const r of db.prepare("SELECT DISTINCT callback_issue_id AS iid FROM calls WHERE phone=? AND callback_issue_id IS NOT NULL").all(ph)) db.prepare("UPDATE customer_issues SET status='Resolved', resolution=COALESCE(resolution,?), resolved_at=?, updated_at=? WHERE id=? AND status NOT IN ('Resolved','Verified','Closed')").run('Reached by the automatic callback', now(), now(), r.iid); } }
     else {
       const id = db.prepare(`INSERT INTO calls(direction,phone,contact_name,company,customer_id,outcome,purpose,summary,follow_up_date,created_by,created_at,duration_s,provider_sid,source) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'Twilio')`)
         .run(inbound ? 'Inbound' : 'Outbound', clean(other, 40), cu ? clean(cu.name, 150) : clean(b.CallerName, 150), cu ? clean(cu.company, 200) : '', cu ? cu.id : null, outcome, 'Other',
@@ -121,9 +121,14 @@ module.exports = function mountCalls(app, ctx) {
   const nameLine = () => esc(`Thank you for calling ${COMPANY_NAME}.`);
   const greeting = () => nameLine() + ' ' + esc(process.env.TWILIO_GREETING || 'We are with a customer right now. Please leave your name, number and how we can help, and we will call you back shortly.');
   // Recording notice (readiness 5.10): callers hear it before they are connected or leave a message. Wording is set by TWILIO_RECORDING_NOTICE.
-  const recordingNotice = () => esc(process.env.TWILIO_RECORDING_NOTICE || 'Calls and messages may be recorded for quality and training.');
+  // Call recording stays off until consent has been checked (CALL_RECORDING_ENABLED=true turns it on). No call is recorded silently.
+  const recordingOn = () => process.env.CALL_RECORDING_ENABLED === 'true';
+  const recClause = () => recordingOn() ? ' This call may be recorded.' : '';
+  const recAttr = () => recordingOn() ? ' record="record-from-answer" recordingStatusCallback="' + base() + '/api/webhooks/twilio/recording"' : '';
+  // The consent announcement is spoken only when recording is on. The text is set by TWILIO_RECORDING_NOTICE.
+  const recordingNotice = () => recordingOn() ? esc(process.env.TWILIO_RECORDING_NOTICE || 'Calls and messages may be recorded for quality and training.') : '';
   // Said to the customer before a call the team places is connected (approved wording; set by TWILIO_CALL_NOTICE).
-  const callNotice = () => esc(process.env.TWILIO_CALL_NOTICE || 'This call may be recorded for quality and training.');
+  const callNotice = () => recordingOn() ? esc(process.env.TWILIO_CALL_NOTICE || 'This call may be recorded for quality and training.') : '';
   app.post('/api/webhooks/twilio/call-notice', hook((req, res) => {
     res.type('text/xml').send(`<?xml version="1.0" encoding="UTF-8"?><Response><Say voice="Polly.Joanna">${callNotice()}</Say></Response>`);
   }));
@@ -167,7 +172,7 @@ module.exports = function mountCalls(app, ctx) {
     const cli = softphone() ? '<Client>office</Client>' : '';
     const num = ringPhones().filter(p => p !== caller).map(p => `<Number>${esc(p)}</Number>`).join('');
     if (!cli && !num) { const ai = ctx.aiTakeover && ctx.aiTakeover(req.body || {}); if (ai) return res.type('text/xml').send(ai); recordVoicemail(req.body || {}, 'no phone is set to ring'); return res.type('text/xml').send(`<?xml version="1.0" encoding="UTF-8"?><Response>${voicemail()}</Response>`); }
-    const xml = `<Say voice="Polly.Joanna">${nameLine()} ${recordingNotice()}</Say>${liveTranscribe()}<Dial timeout="20" record="record-from-answer" recordingStatusCallback="${base()}/api/webhooks/twilio/recording" action="${base()}/api/webhooks/twilio/dial-result">${cli}${num}</Dial>`;
+    const xml = `<Say voice="Polly.Joanna">${nameLine()} ${recordingNotice()}</Say>${liveTranscribe()}<Dial timeout="20" ${recAttr()} action="${base()}/api/webhooks/twilio/dial-result">${cli}${num}</Dial>`;
     res.type('text/xml').send(`<?xml version="1.0" encoding="UTF-8"?><Response>${xml}</Response>`);
   }));
   // After the <Dial>: answered → done; otherwise record the outcome now and take a voicemail.
@@ -178,7 +183,7 @@ module.exports = function mountCalls(app, ctx) {
     const tryNo = Number(req.query.try || 1);
     if (req.query.ai && tryNo < 6) {
       const nums = ringPhones().filter(p => p !== b.From).map(p => `<Number>${esc(p)}</Number>`).join(''), cli = softphone() ? '<Client>office</Client>' : '';
-      if (cli || nums) return res.type('text/xml').send(`<?xml version="1.0" encoding="UTF-8"?><Response><Say voice="${VOICE()}">Still trying to reach someone for you. Please hold.</Say><Dial timeout="20" record="record-from-answer" recordingStatusCallback="${base()}/api/webhooks/twilio/recording" action="${base()}/api/webhooks/twilio/dial-result?ai=done&amp;try=${tryNo + 1}">${cli}${nums}</Dial></Response>`);
+      if (cli || nums) return res.type('text/xml').send(`<?xml version="1.0" encoding="UTF-8"?><Response><Say voice="${VOICE()}">Still trying to reach someone for you. Please hold.</Say><Dial timeout="20" ${recAttr()} action="${base()}/api/webhooks/twilio/dial-result?ai=done&amp;try=${tryNo + 1}">${cli}${nums}</Dial></Response>`);
     }
     if (!req.query.ai && ctx.aiTakeover) { const x = ctx.aiTakeover(b); if (x) return res.type('text/xml').send(x); }
     recordVoicemail(b, req.query.ai ? 'AI receptionist transferred the caller; no one answered' : 'no one answered' + (ctx.aiWhyNot ? ' — ' + ctx.aiWhyNot() : ''));
@@ -215,7 +220,7 @@ module.exports = function mountCalls(app, ctx) {
     res.json({ receptionist: ctx.aiStatus ? ctx.aiStatus() : null, connected: !!token(), forwarding: ringPhones().length > 0, webhook: base() + '/api/webhooks/twilio/status', voice_url: base() + '/api/webhooks/twilio/voice',
       by_intent: q("SELECT intent k, COUNT(*) n FROM calls WHERE created_at>=? AND intent IS NOT NULL GROUP BY intent ORDER BY n DESC"),
       by_sentiment: q("SELECT sentiment k, COUNT(*) n FROM calls WHERE created_at>=? AND sentiment IS NOT NULL GROUP BY sentiment"),
-      missed_30: db.prepare("SELECT COUNT(*) n FROM calls WHERE created_at>=? AND outcome IN ('Missed','Voicemail')").get(from).n,
+      missed_30: db.prepare("SELECT COUNT(*) n FROM calls WHERE created_at>=? AND outcome IN ('Missed','Voicemail','No Answer','Left Voicemail')").get(from).n,
       total_30: db.prepare("SELECT COUNT(*) n FROM calls WHERE created_at>=?").get(from).n,
       hot_leads: db.prepare("SELECT id, contact_name, company, lead_score, intent, created_at FROM calls WHERE lead_score>=70 AND created_at>=? ORDER BY lead_score DESC LIMIT 10").all(from) });
   });
@@ -268,7 +273,7 @@ module.exports = function mountCalls(app, ctx) {
     db.prepare("UPDATE calls SET outcome=CASE WHEN outcome='Dialing' THEN 'Connecting' ELSE outcome END WHERE id=?").run(c.id);
     if (require('./work-engine').isDoNotCall(db, c.phone)) return res.type('text/xml').send('<?xml version="1.0" encoding="UTF-8"?><Response><Say voice="Polly.Joanna">This number asked us not to call.</Say><Hangup/></Response>');
     const name = c.company || c.contact_name;
-    res.type('text/xml').send(`<?xml version="1.0" encoding="UTF-8"?><Response><Say voice="Polly.Joanna">Connecting your call${name ? ' to ' + esc(name) : ''}.</Say>${liveTranscribe()}<Dial callerId="${esc(twNumber())}" timeout="30" record="record-from-answer" recordingStatusCallback="${base()}/api/webhooks/twilio/recording" action="${base()}/api/webhooks/twilio/bridge-result?call=${c.id}"><Number url="${base()}/api/webhooks/twilio/call-notice">${esc(e164(c.phone))}</Number></Dial></Response>`);
+    res.type('text/xml').send(`<?xml version="1.0" encoding="UTF-8"?><Response><Say voice="Polly.Joanna">Connecting your call${name ? ' to ' + esc(name) : ''}.</Say>${liveTranscribe()}<Dial callerId="${esc(twNumber())}" timeout="30" ${recAttr()} action="${base()}/api/webhooks/twilio/bridge-result?call=${c.id}"><Number url="${base()}/api/webhooks/twilio/call-notice">${esc(e164(c.phone))}</Number></Dial></Response>`);
   }));
   // Customer leg outcome: answered → Answered; otherwise No answer / Busy with a follow-up for today.
   app.post('/api/webhooks/twilio/bridge-result', hook((req, res) => {
@@ -318,7 +323,7 @@ module.exports = function mountCalls(app, ctx) {
     if (to && require('./work-engine').isDoNotCall(db, to)) return res.type('text/xml').send('<?xml version="1.0" encoding="UTF-8"?><Response><Say voice="Polly.Joanna">This number asked us not to call.</Say><Hangup/></Response>');
     if (!to || !String(b.From || '').startsWith('client:')) return res.type('text/xml').send('<?xml version="1.0" encoding="UTF-8"?><Response><Say voice="Polly.Joanna">This call could not be placed.</Say></Response>');
     if (c && b.CallSid) db.prepare('UPDATE calls SET provider_sid=COALESCE(provider_sid,?) WHERE id=?').run(clean(b.CallSid, 64), c.id);
-    res.type('text/xml').send(`<?xml version="1.0" encoding="UTF-8"?><Response>${liveTranscribe()}<Dial callerId="${esc(twNumber())}" timeout="30" record="record-from-answer" recordingStatusCallback="${base()}/api/webhooks/twilio/recording"${c ? ` action="${base()}/api/webhooks/twilio/bridge-result?call=${c.id}"` : ''}><Number url="${base()}/api/webhooks/twilio/call-notice">${esc(to)}</Number></Dial></Response>`);
+    res.type('text/xml').send(`<?xml version="1.0" encoding="UTF-8"?><Response>${liveTranscribe()}<Dial callerId="${esc(twNumber())}" timeout="30" ${recAttr()}${c ? ` action="${base()}/api/webhooks/twilio/bridge-result?call=${c.id}"` : ''}><Number url="${base()}/api/webhooks/twilio/call-notice">${esc(to)}</Number></Dial></Response>`);
   }));
   app.post('/api/webhooks/twilio/live-transcript', hook((req, res) => {
     const b = req.body || {}, sid = clean(b.CallSid, 64);
@@ -877,7 +882,7 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
   // Why the AI handed the call to a person: shown to whoever takes it, on the live panel.
   try { db.exec('ALTER TABLE ai_call_sessions ADD COLUMN handoff_reason TEXT'); } catch { /* already added */ }
   const transferXml = sess => { db.prepare("UPDATE ai_call_sessions SET transferred=1 WHERE call_sid=?").run(sess.call_sid); const nums = ringPhones().filter(p => p !== sess.caller).map(p => `<Number>${esc(p)}</Number>`).join(''); const cli = softphone() ? '<Client>office</Client>' : '';
-    return `<?xml version="1.0" encoding="UTF-8"?><Response><Say voice="${VOICE()}">One moment while I connect you.</Say>${cli || nums ? `<Dial timeout="20" record="record-from-answer" recordingStatusCallback="${base()}/api/webhooks/twilio/recording" action="${base()}/api/webhooks/twilio/dial-result?ai=done&amp;try=1">${cli}${nums}</Dial>` : `<Say voice="${VOICE()}">No one is available right now. Please leave a message after the tone.</Say><Record maxLength="180" playBeep="true" transcribe="true" transcribeCallback="${base()}/api/webhooks/twilio/transcription" recordingStatusCallback="${base()}/api/webhooks/twilio/recording"/>`}</Response>`; };
+    return `<?xml version="1.0" encoding="UTF-8"?><Response><Say voice="${VOICE()}">One moment while I connect you.</Say>${cli || nums ? `<Dial timeout="20" ${recAttr()} action="${base()}/api/webhooks/twilio/dial-result?ai=done&amp;try=1">${cli}${nums}</Dial>` : `<Say voice="${VOICE()}">No one is available right now. Please leave a message after the tone.</Say><Record maxLength="180" playBeep="true" transcribe="true" transcribeCallback="${base()}/api/webhooks/twilio/transcription" recordingStatusCallback="${base()}/api/webhooks/twilio/recording"/>`}</Response>`; };
   app.post('/api/webhooks/twilio/ai-turn', hook(async (req, res) => {
     const b = req.body || {}, sid = clean(b.CallSid, 64);
     let sess = db.prepare('SELECT * FROM ai_call_sessions WHERE call_sid=?').get(sid);
@@ -1107,8 +1112,8 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
     if (!sid || !lead) return null;
     const vendor = lead.kind === 'vendor';
     const hello = vendor
-      ? 'Hello. This is an automated assistant calling for Bright Cleaning Sev Inc. This call may be recorded. I am calling about your subcontractor or bidder list for construction final cleaning and janitorial services. Is there someone available who handles that?'
-      : 'Hello. This is an automated assistant calling for Bright Cleaning Sev Inc. This call may be recorded. I am calling to follow up on ' + (svc ? 'your request for ' + svc : 'the callback you requested') + '. Is now a good time to talk? You can ask for a person at any time.';
+      ? 'Hello. This is an automated assistant calling for Bright Cleaning Sev Inc.' + recClause() + ' I am calling about your subcontractor or bidder list for construction final cleaning and janitorial services. Is there someone available who handles that?'
+      : 'Hello. This is an automated assistant calling for Bright Cleaning Sev Inc.' + recClause() + ' I am calling to follow up on ' + (svc ? 'your request for ' + svc : 'the callback you requested') + '. Is now a good time to talk? You can ask for a person at any time.';
     db.prepare('INSERT OR IGNORE INTO ai_call_sessions(call_sid, caller, reason, lead_id, started_at, greeting) VALUES(?,?,?,?,?,?)').run(sid, e164(lead.phone) || clean(b.To, 40), vendor ? 'vendor outreach' : 'outbound callback', lead.id, now(), hello);
     return `<?xml version="1.0" encoding="UTF-8"?><Response>${liveTranscribe()}<Start><Recording recordingStatusCallback="${base()}/api/webhooks/twilio/recording"/></Start>${gather(hello)}<Redirect method="POST">${base()}/api/webhooks/twilio/ai-turn</Redirect></Response>`;
   }
@@ -1129,7 +1134,7 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
     const lead = Number(req.query.lead) || 0, answeredBy = String((req.body || {}).AnsweredBy || '');
     if (!req.query.test && /^(machine|fax)/.test(answeredBy)) return res.type('text/xml').send(voicemailXml(lead, req.body || {}));
     if (!req.query.test && obGet().ai_conversation && aiReady()) { const xml = outboundAi(lead, req.body || {}); if (xml) return res.type('text/xml').send(xml); }
-    res.type('text/xml').send(`<?xml version="1.0" encoding="UTF-8"?><Response>${req.query.test ? '<Say voice="Polly.Joanna">This is a test call from Bright Cleaning Sev Inc. This is an automated assistant. This call may be recorded. You can hang up now. Goodbye.</Say>' : ''}${req.query.test ? '' : `<Gather numDigits="1" timeout="8" action="${base()}/api/webhooks/twilio/outbound-press?lead=${lead}" method="POST"><Say voice="Polly.Joanna">Hello. This is an automated assistant calling for Bright Cleaning Sev Inc. This call may be recorded. You asked us to call you back. Press 1 to be connected to our team now, or hang up and we will follow up.</Say></Gather><Say voice="Polly.Joanna">Thank you. Our team will follow up with you. Goodbye.</Say>`}</Response>`);
+    res.type('text/xml').send(`<?xml version="1.0" encoding="UTF-8"?><Response>${req.query.test ? '<Say voice="Polly.Joanna">This is a test call from Bright Cleaning Sev Inc. This is an automated assistant.' + recClause() + ' You can hang up now. Goodbye.</Say>' : ''}${req.query.test ? '' : `<Gather numDigits="1" timeout="8" action="${base()}/api/webhooks/twilio/outbound-press?lead=${lead}" method="POST"><Say voice="Polly.Joanna">Hello. This is an automated assistant calling for Bright Cleaning Sev Inc. This call may be recorded. You asked us to call you back. Press 1 to be connected to our team now, or hang up and we will follow up.</Say></Gather><Say voice="Polly.Joanna">Thank you. Our team will follow up with you. Goodbye.</Say>`}</Response>`);
   }));
   // Caller pressed a key: 1 connects to the team's phones; anything else ends the call politely.
   app.post('/api/webhooks/twilio/outbound-press', hook((req, res) => {
@@ -1138,7 +1143,7 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
       // Rings the phones to ring and the browser phone (admin open in a browser) so someone can answer.
       const num = phones.map(p => `<Number>${esc(p)}</Number>`).join('') + (softphone() ? '<Client>office</Client>' : '');
       if (lead) db.prepare("INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES('automation','callback connected','lead',?,?,?)").run(lead, 'caller pressed 1', new Date().toISOString());
-      return res.type('text/xml').send(`<?xml version="1.0" encoding="UTF-8"?><Response><Say voice="Polly.Joanna">Connecting you now.</Say><Dial callerId="${esc(twNumber())}" timeout="25" record="record-from-answer" recordingStatusCallback="${base()}/api/webhooks/twilio/recording" action="${base()}/api/webhooks/twilio/callback-dial?lead=${lead}">${num}</Dial></Response>`);
+      return res.type('text/xml').send(`<?xml version="1.0" encoding="UTF-8"?><Response><Say voice="Polly.Joanna">Connecting you now.</Say><Dial callerId="${esc(twNumber())}" timeout="25" ${recAttr()} action="${base()}/api/webhooks/twilio/callback-dial?lead=${lead}">${num}</Dial></Response>`);
     }
     res.type('text/xml').send('<?xml version="1.0" encoding="UTF-8"?><Response><Say voice="Polly.Joanna">Thank you. Our team will follow up. Goodbye.</Say></Response>');
   }));

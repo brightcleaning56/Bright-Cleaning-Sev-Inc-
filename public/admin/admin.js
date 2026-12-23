@@ -5671,7 +5671,7 @@
     });
   }
   const CC_QUEUES = ['Existing customer', 'New lead', 'Returning lead', 'Unknown caller', 'Missed / callbacks', 'Scheduled', 'Do not call', 'Completed'];
-  const outcomeBadge = o => '<span class="badge ' + (o === 'Missed' ? 'red' : o === 'Voicemail' ? 'amber' : o === 'Answered' ? 'green' : '') + '">' + esc(o || '—') + '</span>';
+  const outcomeBadge = o => '<span class="badge ' + (['Missed', 'No Answer'].includes(o) ? 'red' : ['Voicemail', 'Left Voicemail'].includes(o) ? 'amber' : ['Answered', 'Connected'].includes(o) ? 'green' : '') + '">' + esc(o || '—') + '</span>';
   function callerLabel(c) {
     const m = c.match;
     return m ? (m.type === 'customer' ? custBtn({ customer_id: m.id, company: m.company, customer_name: m.name, email: '' }, m.company || m.name) : '<button type="button" class="linklike" data-cc-lead="' + m.id + '">' + esc(m.company || m.name || 'Lead') + '</button>') : esc(c.contact_name || c.company || 'Unknown caller');
@@ -5687,7 +5687,7 @@
     const rows = cc.calls.filter(c => (sel === 'All' ? (callState.tab === 'all' || (c.queue !== 'Completed' && c.queue !== 'Scheduled' && c.queue !== 'Do not call')) : c.queue === sel)
       && (!q || [c.contact_name, c.company, c.phone, c.summary, c.customer_company, c.match && c.match.name].join(' ').toLowerCase().includes(q))
       && (!due || (!c.follow_up_done && c.follow_up_date && c.follow_up_date <= t))
-      && (!vm || c.outcome === 'Voicemail'));
+      && (!vm || ['Voicemail', 'Left Voicemail'].includes(c.outcome)));
     $('#callsRows').innerHTML = rows.length ? rows.map(c => '<tr class="click' + (callState.selId === c.id ? ' on' : '') + '" data-call="' + c.id + '">'
       + '<td>' + esc(fmtWhen(c.created_at)) + '</td>'
       + '<td>' + callerLabel(c) + '<small>' + esc(c.phone || '') + '</small></td>'
@@ -5777,6 +5777,8 @@
     [...holder.querySelectorAll('li')].forEach(li => { if (!li.textContent.includes('Text')) li.remove(); });
     if (!holder.querySelector('li')) thread.innerHTML = '<p class="muted">No texts yet.</p>';
   }
+  // Older outcome names on past calls, shown under the seven current names.
+  const LEGACY_OUTCOME = { Answered: 'Connected', Completed: 'Connected', Transferred: 'Connected', Missed: 'No Answer', Voicemail: 'Left Voicemail', 'Callback requested': 'Callback Requested' };
   // Text templates: starting points for a text. The person can change the words before pressing Send.
   const SMS_TEMPLATES = [
     ['Missed your call', 'Hi {first}, we missed your call at Bright Cleaning Sev Inc. When is a good time for us to call you back?'],
@@ -5842,7 +5844,8 @@
     if (callState.selId !== c.id) return; // another call was picked while this loaded
     const cu = x.customer, ld = x.lead, m = x.match;
     const name = m ? m.name : (c.contact_name || 'Unknown caller');
-    const outcomes = (callState.cc && callState.cc.outcomes) || ['Answered', 'Missed', 'Voicemail', 'Transferred', 'Completed', 'Callback requested'];
+    const outcomes = (callState.cc && callState.cc.outcomes) || ['Connected', 'Left Voicemail', 'No Answer', 'Callback Requested', 'Waiting for Response', 'Proposal Discussion', 'Next Step Scheduled'];
+    const shownOutcome = LEGACY_OUTCOME[c.outcome] || c.outcome;
     const tomorrow = localISO(new Date(Date.now() + 864e5));
     const who = m ? (m.type === 'customer' ? 'Existing customer' : 'Lead') : 'Unknown caller';
     box.innerHTML = `
@@ -5858,7 +5861,7 @@
           <div class="formsection">Work and deals</div><div id="ccRelated"><p class="muted">Loading…</p></div>
           <div class="formsection">Next action</div>
           <label for="ccTask">Follow-up date</label>
-          <div style="display:flex;gap:8px;flex-wrap:wrap"><input type="date" id="ccTask" value="${esc(c.follow_up_date || tomorrow)}"><button type="button" class="btn small ghost" id="ccTaskSave">Set follow-up</button></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap"><input type="date" id="ccTask" aria-label="Next action date" value="${esc(c.next_action_date || c.follow_up_date || tomorrow)}"><input type="time" id="ccTaskTime" aria-label="Next action time" value="${esc(c.next_action_time || '')}"><button type="button" class="btn small ghost" id="ccTaskSave">Set follow-up</button></div><small class="muted">Time is Central unless set otherwise. Leave the time empty for a date-only follow-up.</small>
           <div class="formsection">Related</div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">${m ? '<button type="button" class="btn small ghost" id="ccEst">New estimate</button>' : ''}<button type="button" class="btn small ghost" id="ccDetails">Call details</button></div>
         </section>
@@ -5875,7 +5878,7 @@
             <button type="button" class="btn small ghost" disabled title="Add call needs call control on the phone line. Not available yet.">Add call</button>
           </div>
           <label for="ccOutcome">Call outcome</label>
-          <select id="ccOutcome" aria-label="Call outcome">${outcomes.map(o => `<option value="${esc(o)}"${c.outcome === o ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>
+          <select id="ccOutcome" aria-label="Call outcome">${outcomes.map(o => `<option value="${esc(o)}"${shownOutcome === o ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>
           <div class="formsection">Live call notes</div>
           <textarea id="ccNote" rows="3" placeholder="What was said, and what happens next"></textarea>
           <button type="button" class="btn small ghost" id="ccNoteSave" style="margin:6px 0">Save note</button>
@@ -5964,7 +5967,8 @@
     };
     $('#ccTaskSave').onclick = async () => {
       const d = $('#ccTask').value; if (!d) return toast('Pick the callback date.', true);
-      try { await api('/api/admin/calls/' + c.id + '/work', { method: 'POST', json: { action: 'schedule', date: d } }); toast('Callback task set for ' + fmtDate(d)); loadCalls(); }
+      const t = $('#ccTaskTime').value || null;
+      try { await api('/api/admin/calls/' + c.id + '/work', { method: 'POST', json: { action: 'schedule', date: d } }); if (t) await api('/api/admin/calls/' + c.id, { method: 'PATCH', json: { next_action_time: t, next_action_type: 'Callback', next_action_status: 'Open' } }); toast('Callback task set for ' + fmtDate(d) + (t ? ' at ' + t : '')); loadCalls(); }
       catch (err) { toast(err.message, true); }
     };
     if ($('#ccEst')) $('#ccEst').onclick = () => { if (ld) openEstimator(null, ld); else openEstimator(null, { contact_name: name, company: cu.company, email: cu.email }); };
@@ -5986,7 +5990,7 @@
   }
   async function logCall(prefill) {
     if (!callState.options) { try { Object.assign(callState, await api('/api/admin/calls')); } catch { /* */ } }
-    const o = callState.options || { direction: ['Inbound'], outcome: ['Answered'], purpose: ['New business'] };
+    const o = callState.options || { direction: ['Inbound'], outcome: ['Connected'], purpose: ['New business'] };
     openForm({ title: 'Log a call', defs: [
       { name: 'direction', label: 'Direction', type: 'select', options: o.direction }, { name: 'outcome', label: 'Outcome', type: 'select', options: o.outcome },
       { name: 'contact_name', label: 'Caller name' }, { name: 'phone', label: 'Phone', type: 'tel' },

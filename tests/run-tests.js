@@ -1481,6 +1481,26 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     assert(none.status === 400, 'no customer or lead should be refused, got ' + none.status);
     return 'note and call attempt appear in the lead history with counts; a request with no customer or lead is refused (400)';
   });
+  await check('Call outcomes', 'Calls use the seven approved outcomes; a next step needs a date; the next-action time is stored in Central time and every change is kept in history', async () => {
+    const mk = await req('POST', '/api/admin/calls', { token: T, json: { phone: '5155550166', contact_name: 'Outcome Caller', direction: 'Outbound', outcome: 'Connected', purpose: 'New business' } });
+    assert(mk.data && mk.data.call, 'create call: ' + mk.status);
+    const id = mk.data.call.id;
+    const bad = await req('PATCH', '/api/admin/calls/' + id, { token: T, json: { outcome: 'Answered?' } });
+    assert(bad.status === 400, 'unknown outcome refused, got ' + bad.status);
+    const none = await req('PATCH', '/api/admin/calls/' + id, { token: T, json: { outcome: 'Next Step Scheduled' } });
+    assert(none.status === 400, 'next step needs a date, got ' + none.status);
+    const vm = await req('PATCH', '/api/admin/calls/' + id, { token: T, json: { outcome: 'Left Voicemail' } });
+    assert(vm.status === 200 && vm.data.call.outcome === 'Left Voicemail' && vm.data.call.follow_up_date, 'voicemail sets a follow-up date: ' + JSON.stringify(vm.data.call));
+    const badT = await req('PATCH', '/api/admin/calls/' + id, { token: T, json: { next_action_time: '25:99' } });
+    assert(badT.status === 400, 'bad time refused, got ' + badT.status);
+    const ok = await req('PATCH', '/api/admin/calls/' + id, { token: T, json: { outcome: 'Next Step Scheduled', next_action_date: '2026-12-24', next_action_time: '14:30', next_action_type: 'Site walkthrough' } });
+    assert(ok.status === 200 && ok.data.call.next_action_date === '2026-12-24' && ok.data.call.next_action_time === '14:30' && ok.data.call.next_action_timezone === 'America/Chicago' && ok.data.call.next_action_status === 'Open', 'next step saved: ' + JSON.stringify(ok.data.call));
+    const r = await req('PATCH', '/api/admin/calls/' + id, { token: T, json: { next_action_time: '09:00' } });
+    assert(r.status === 200 && r.data.call.next_action_time === '09:00', 'reschedule time');
+    const h = await req('GET', '/api/admin/calls/' + id + '/next-action-history', { token: T });
+    assert(h.status === 200 && h.data.history.length >= 2 && h.data.history[0].next_action_time === '14:30' && h.data.history[h.data.history.length - 1].next_action_time === '09:00', 'history keeps both times: ' + JSON.stringify(h.data));
+    return 'seven outcomes only; a next step needs a date; time stored as HH:MM in America/Chicago; reschedule keeps history';
+  });
   await check('Call center', 'Calls are grouped into queues; a missed call gets a callback date; a call is linked to a lead; the caller context loads; texts are refused until Twilio is set up', async () => {
     const phone = '5155550177';
     const unknown = await req('POST', '/api/admin/calls', { token: T, json: { phone: '5155559999', contact_name: 'Stranger', direction: 'Inbound', outcome: 'Answered', purpose: 'Other', summary: 'Asked about prices' } });
@@ -1489,7 +1509,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     assert(missed.status === 201, 'missed call should save, got ' + missed.status);
     const cc = await req('GET', '/api/admin/calls-center', { token: T });
     assert(cc.status === 200 && Array.isArray(cc.data.queues) && cc.data.queues.length === 8, 'queues should load');
-    assert((cc.data.outcomes || []).includes('Transferred') && (cc.data.outcomes || []).includes('Completed'), 'outcomes should include Transferred and Completed');
+    assert(['Connected', 'Left Voicemail', 'No Answer', 'Callback Requested', 'Waiting for Response', 'Proposal Discussion', 'Next Step Scheduled'].every(o => (cc.data.outcomes || []).includes(o)) && (cc.data.outcomes || []).length === 7, 'outcomes should be the seven approved names');
     const mrow = cc.data.calls.find(c => c.id === missed.data.call.id);
     assert(mrow && mrow.queue === 'Missed / callbacks' && mrow.callback_open, 'missed call should be in Missed / callbacks: ' + JSON.stringify(mrow));
     assert(mrow.follow_up_date, 'missed call should get a callback date');
@@ -3075,7 +3095,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     const ans = { ...v, CallSid: 'CA444', DialCallStatus: 'completed' };
     const ar = await (await post('/api/webhooks/twilio/dial-result', ans, sign('/api/webhooks/twilio/dial-result', ans))).text();
     const intel = (await req('GET', '/api/admin/calls-intel', { token: T })).data;
-    assert(/may be recorded for quality/.test(vx), 'voicemail greeting carries the recording notice: ' + vx);
+    assert(!/may be recorded for quality/.test(vx), 'recording is off by default, so the voicemail greeting does not claim recording: ' + vx);
     assert(forged.status === 403 && vr.status === 200 && /<Record [^>]*transcribe="true"/.test(vx) && /transcribeCallback="https:\/\/brightclean\.net\/api\/webhooks\/twilio\/transcription"/.test(vx) && !/<Dial/.test(vx) && /<Record/.test(dx) && c.length === 1 && c[0].outcome === 'Voicemail' && c[0].follow_up_date === require('../bizdate').today() && c[0].duration_s === 40 && /<Hangup\/>/.test(ar) && intel.voice_url === 'https://brightclean.net/api/webhooks/twilio/voice' && intel.forwarding === false, JSON.stringify({ vx, dx, c, ar, intel }));
     return 'unsigned 403; no forward number → greeting + transcribed voicemail; unanswered dial → Voicemail call with today follow-up; later "completed" kept Voicemail (40 s); answered dial hangs up cleanly';
   });
@@ -3698,7 +3718,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     assert(notReady.status === 503 && badSid.status === 400 && staffSet.status === 403 && set.status === 200 && set.data.can_dial
       && d.status === 201 && tw.To === '+15155550199' && tw.From === '+15153033024' && /\/bridge\?call=/.test(tw.Url) && /^Basic /.test(tw.auth)
       && c1.customer_id === cu && c1.direction === 'Outbound' && forged.status === 403
-      && br.status === 200 && xml.includes('<Dial callerId="+15153033024"') && xml.includes('+15155550177') && xml.includes('record-from-answer') && xml.includes('Dial Co')
+      && br.status === 200 && xml.includes('<Dial callerId="+15153033024"') && xml.includes('+15155550177') && !xml.includes('record-from-answer') && xml.includes('Dial Co')
       && c2.outcome === 'Answered' && c2.duration_s === 93 && c3.outcome === 'No answer' && c3.follow_up_date && same.status === 400,
       JSON.stringify({ nr: notReady.status, bad: badSid.status, staff: staffSet.status, set: set.data, d: d.data, tw, c1: c1 && [c1.customer_id, c1.direction, c1.outcome], forged: forged.status, xml: xml.slice(0, 200), c2: c2 && [c2.outcome, c2.duration_s], c3: c3 && [c3.outcome, c3.follow_up_date], same: same.status }));
     return `rings ${tw.To} first, bridges to ${'+15155550177'} from ${tw.From}; answered 93s; no-answer → follow-up; forged bridge 403`;
@@ -3717,7 +3737,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     const appCreates = globalThis.__twCalls.slice(n0).filter(c => /Applications\.json/.test(c.url)).length;
     const vin = { CallSid: 'CAin' + 'c'.repeat(28), From: '+15155550144', To: '+15153033024', Direction: 'inbound', AccountSid: 'AC' + 'a'.repeat(32) };
     const vx = await (await post('/api/webhooks/twilio/voice', vin)).text();
-    assert(/<Say[^>]*>[^<]*may be recorded for quality[^<]*<\/Say>[\s\S]*<Dial/.test(vx), 'live call hears the recording notice before ringing: ' + vx);
+    assert(!/may be recorded for quality/.test(vx) && !/record=/.test(vx), 'recording is off by default: no notice and no record attribute before ringing: ' + vx);
     assert(/<Say[^>]*>Thank you for calling Bright Cleaning Sev Inc\.[\s\S]*<Dial/.test(vx) && vx.indexOf('Thank you for calling') < vx.indexOf('<Dial'), 'live call says the company name before ringing: ' + vx);
     const cu = (await req('POST', '/api/admin/customers', { token: T, json: { company: 'Browser Co', name: 'Bea Rowser', phone: '515-555-0155' } })).data.id;
     const st = await req('POST', '/api/admin/calls/browser-start', { token: T, json: { to: '515-555-0155', customer_id: cu } });
@@ -3955,7 +3975,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     const p = { CallSid: 'CAnot' + 'e'.repeat(27), From: '+15155550167', To: '+15153033024', Direction: 'outbound-api', AccountSid: 'AC' + 'a'.repeat(32) };
     const notice = await (await post('/api/webhooks/twilio/call-notice', p)).text();
     const dial = await (await post('/api/webhooks/twilio/client-voice', { ...p, From: 'client:office', To: '+15155550167' })).text();
-    assert(/This call may be recorded for quality and training\./.test(notice), 'notice text: ' + notice);
+    assert(!/may be recorded/.test(notice), 'recording is off by default, so the call does not claim it is recorded: ' + notice);
     assert(/<Number url="[^"]*\/api\/webhooks\/twilio\/call-notice">\+15155550167<\/Number>/.test(dial), 'client call should announce before connecting: ' + dial);
     return 'customer hears the notice, then the call connects';
   });

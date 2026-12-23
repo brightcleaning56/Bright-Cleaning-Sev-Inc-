@@ -78,13 +78,15 @@ module.exports = function mountSuite(app, ctx) {
   });
 
   // ---------- Call log ----------
-  const CALL = { direction: ['Inbound', 'Outbound'], outcome: ['Answered', 'Missed', 'Voicemail', 'Transferred', 'Completed', 'Callback requested'],
+  const { CALL_OUTCOMES, NEEDS_FOLLOW_UP } = require('./call-outcomes');
+  require('./call-next-action').migrate(db);
+  const CALL = { direction: ['Inbound', 'Outbound'], outcome: CALL_OUTCOMES,
     purpose: ['New business', 'Bid request', 'Existing customer', 'Complaint', 'Invoice question', 'Pricing question', 'Other'] };
   const callRow = id => db.prepare(`SELECT c.*, cu.company customer_company, cu.name customer_name FROM calls c LEFT JOIN customers cu ON cu.id=c.customer_id WHERE c.id=?`).get(id);
   app.get('/api/admin/calls', auth, (req, res) => {
     const since = new Date(require('./bizdate').startUTC(today())); // start of the business day (Central), not UTC midnight
     const rows = db.prepare(`SELECT c.*, cu.company customer_company, cu.name customer_name FROM calls c LEFT JOIN customers cu ON cu.id=c.customer_id ORDER BY c.id DESC LIMIT 300`).all();
-    const t = db.prepare(`SELECT COUNT(*) total, SUM(outcome='Answered') answered, SUM(outcome IN ('Missed','Voicemail')) missed FROM calls WHERE created_at>=?`).get(since.toISOString());
+    const t = db.prepare(`SELECT COUNT(*) total, SUM(outcome IN ('Answered','Connected')) answered, SUM(outcome IN ('Missed','Voicemail','No Answer','Left Voicemail')) missed FROM calls WHERE created_at>=?`).get(since.toISOString());
     const fu = db.prepare(`SELECT COUNT(*) n FROM calls WHERE follow_up_done=0 AND follow_up_date IS NOT NULL AND follow_up_date<>'' AND follow_up_date<=?`).get(today()).n;
     res.json({ calls: rows, today: { total: t.total || 0, answered: t.answered || 0, missed: t.missed || 0 }, follow_ups_due: fu, options: CALL });
   });
@@ -103,27 +105,50 @@ module.exports = function mountSuite(app, ctx) {
     }
     const info = db.prepare(`INSERT INTO calls(direction,phone,contact_name,company,customer_id,lead_id,outcome,purpose,summary,follow_up_date,created_by,created_at)
       VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`).run(pick(b.direction, CALL.direction, 'Inbound'), clean(b.phone, 40), clean(b.contact_name, 150), clean(b.company, 200), cid, leadId,
-      pick(b.outcome, CALL.outcome, 'Answered'), purpose, clean(b.summary, 4000), isDate(b.follow_up_date) ? b.follow_up_date : null, who(req), now());
+      require('./call-outcomes').normalizeOutcome(b.outcome), purpose, clean(b.summary, 4000), isDate(b.follow_up_date) ? b.follow_up_date : null, who(req), now());
     { const digits = String(b.phone || '').replace(/\D/g, '').slice(-10);
       const target = leadId || (digits.length === 10 ? (db.prepare(`SELECT id FROM leads WHERE status NOT IN ('Won','Lost','Archived') AND substr(replace(replace(replace(replace(replace(replace(phone,'-',''),' ',''),'(',''),')',''),'+',''),'.',''), -10) = ? ORDER BY id DESC LIMIT 1`).get(digits) || {}).id : null);
       if (target && app.locals.touchLead) app.locals.touchLead(target, isDate(b.follow_up_date) ? b.follow_up_date : null, b.summary, who(req), isDate(b.follow_up_date) ? undefined : { defaultIfMissing: true }); }
     logAction(req, 'logged', 'call', info.lastInsertRowid, `${purpose}: ${clean(b.company || b.contact_name || b.phone, 200)}`);
     res.status(201).json({ call: callRow(info.lastInsertRowid), lead_id: leadId });
   });
+  // Every change to a call's next action, oldest first, so a reschedule keeps the earlier times.
+  app.get('/api/admin/calls/:id/next-action-history', auth, (req, res) => {
+    const cur = callRow(Number(req.params.id)); if (!cur) return res.status(404).json({ error: 'Call not found.' });
+    res.json({ history: db.prepare('SELECT * FROM call_next_action_history WHERE call_id=? ORDER BY id').all(cur.id) });
+  });
   app.patch('/api/admin/calls/:id', auth, (req, res) => {
     const cur = callRow(Number(req.params.id)); if (!cur) return res.status(404).json({ error: 'Call not found.' });
     const b = req.body || {}, set = {};
     // Once a call is on the work queue, its follow-up moves only through the queue's actions (kept in the work history).
-    if (('follow_up_done' in b || 'follow_up_date' in b) && require('./work-engine').callItemOf(db, cur.id)) {
+    if (('follow_up_done' in b || 'follow_up_date' in b || 'next_action_date' in b) && require('./work-engine').callItemOf(db, cur.id)) {
       return res.status(409).json({ error: 'This call is on the work queue. Use Complete, Waiting, Schedule or Reopen on the call so the change is kept in its history.' });
     }
     if ('follow_up_done' in b) set.follow_up_done = b.follow_up_done ? 1 : 0;
     if ('summary' in b) set.summary = clean(b.summary, 4000);
     if ('follow_up_date' in b) { if (b.follow_up_date && !isDate(b.follow_up_date)) return res.status(400).json({ error: 'Follow-up date must be a date.' }); set.follow_up_date = b.follow_up_date || null; }
-    if ('outcome' in b) set.outcome = pick(b.outcome, CALL.outcome, cur.outcome);
-    if (set.outcome === 'Missed' && !cur.follow_up_done && !('follow_up_date' in set) && !cur.follow_up_date) set.follow_up_date = require('./bizdate').today();
+    if ('outcome' in b) {
+      const oc = require('./call-outcomes').normalizeOutcome(b.outcome, null);
+      if (!oc) return res.status(400).json({ error: 'Choose one of the call outcomes.' });
+      set.outcome = oc;
+    }
+    const na = require('./call-next-action').checkNextAction(b);
+    if (na.error) return res.status(400).json({ error: na.error });
+    Object.assign(set, na.values);
+    if (set.next_action_date) {
+      if (!('next_action_status' in set)) set.next_action_status = 'Open';
+      if (!('follow_up_date' in set)) set.follow_up_date = set.next_action_date;
+    }
+    // A time or type on a call that is on the work queue: keep the queue's date as the next action date, and set the business time zone.
+    if ((set.next_action_time || set.next_action_type) && !cur.next_action_date && !('next_action_date' in set) && cur.follow_up_date) set.next_action_date = cur.follow_up_date;
+    if (set.next_action_time && !cur.next_action_timezone && !('next_action_timezone' in set)) set.next_action_timezone = require('./call-next-action').TZ_DEFAULT;
+    if (set.next_action_time && !set.next_action_status && !cur.next_action_status) set.next_action_status = 'Open';
+    const nextDate = 'next_action_date' in set ? set.next_action_date : cur.next_action_date;
+    if (set.outcome === 'Next Step Scheduled' && !nextDate) return res.status(400).json({ error: 'Set the date of the next step before choosing Next Step Scheduled.' });
+    if (set.outcome && NEEDS_FOLLOW_UP.has(set.outcome) && !cur.follow_up_done && !('follow_up_date' in set) && !cur.follow_up_date) set.follow_up_date = require('./bizdate').today();
     const cols = Object.keys(set);
     if (cols.length) db.prepare(`UPDATE calls SET ${cols.map(c => c + '=?').join(',')} WHERE id=?`).run(...cols.map(c => set[c]), cur.id);
+    if (cols.some(k => k.startsWith('next_action_'))) require('./call-next-action').recordNextAction(db, cur.id, who(req), new Date().toISOString());
     if (cur.lead_id && app.locals.touchLead && ('follow_up_date' in b || 'outcome' in b)) app.locals.touchLead(cur.lead_id, set.follow_up_date, cur.summary, who(req));
     if (cur.lead_id && app.locals.clearLeadFollowUpIfSameDate && 'follow_up_date' in b && !b.follow_up_date && cur.follow_up_date) app.locals.clearLeadFollowUpIfSameDate(cur.lead_id, cur.follow_up_date);
     logAction(req, 'updated', 'call', cur.id, cols.join(', '));
@@ -269,7 +294,7 @@ module.exports = function mountSuite(app, ctx) {
     const w = decided.w || 0, l = decided.l || 0;
     const one = (sql, ...a) => { try { return db.prepare(sql).get(...a) || {}; } catch { return {}; } };
     const all = (sql, ...a) => { try { return db.prepare(sql).all(...a); } catch { return []; } };
-    const calls = byMonth(`SELECT substr(created_at,1,7) m, COUNT(*) n, SUM(outcome IN ('Missed','Voicemail')) v FROM calls WHERE created_at>=? GROUP BY m`);
+    const calls = byMonth(`SELECT substr(created_at,1,7) m, COUNT(*) n, SUM(outcome IN ('Missed','Voicemail','No Answer','Left Voicemail')) v FROM calls WHERE created_at>=? GROUP BY m`);
     const billed = byMonth(`SELECT substr(created_at,1,7) m, COUNT(*) n, COALESCE(SUM(amount),0) v FROM invoices WHERE created_at>=? AND status NOT IN ('Draft','Void') GROUP BY m`);
     const quality = byMonth(`SELECT substr(date,1,7) m, COUNT(*) n, ROUND(AVG(score),1) v FROM inspections WHERE date>=? GROUP BY m`);
     // Start-to-finish flow for the period: every stage a job passes through.
@@ -304,7 +329,7 @@ module.exports = function mountSuite(app, ctx) {
       complaints: one(`SELECT COUNT(*) n, SUM(status IN ('Resolved','Verified','Closed')) resolved, ROUND(AVG(CASE WHEN status IN ('Resolved','Verified','Closed') THEN julianday(updated_at)-julianday(created_at) END),1) days FROM customer_issues WHERE type='complaint' AND created_at>=?`, start),
       tasks_open: one(`SELECT COUNT(*) n FROM customer_issues WHERE type IN ('task','follow_up') AND status NOT IN ('Resolved','Verified','Closed')`).n || 0,
       tasks_overdue: one(`SELECT COUNT(*) n FROM customer_issues WHERE status NOT IN ('Resolved','Verified','Closed') AND due_date<>'' AND due_date<?`, today).n || 0,
-      calls: one(`SELECT COUNT(*) n, SUM(outcome IN ('Missed','Voicemail')) missed, SUM(lead_id IS NOT NULL) to_leads FROM calls WHERE created_at>=?`, start)
+      calls: one(`SELECT COUNT(*) n, SUM(outcome IN ('Missed','Voicemail','No Answer','Left Voicemail')) missed, SUM(lead_id IS NOT NULL) to_leads FROM calls WHERE created_at>=?`, start)
     };
     const automation = {
       ai_triaged: one(`SELECT COUNT(*) n FROM automation_log WHERE kind='ai_lead_triage' AND status='ok' AND created_at>=?`, start).n || 0,

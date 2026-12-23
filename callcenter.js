@@ -4,7 +4,7 @@ module.exports = function (app, { db, auth, logAction, clean }) {
   const bizdate = require('./bizdate');
   const digits = s => String(s || '').replace(/\D/g, '').slice(-10);
   const who = req => String((req.user && req.user.email) || '');
-  const OUTCOMES = ['Answered', 'Missed', 'Voicemail', 'Transferred', 'Completed', 'Callback requested'];
+  const OUTCOMES = require('./call-outcomes').CALL_OUTCOMES;
   const QUEUES = ['Existing customer', 'New lead', 'Returning lead', 'Unknown caller', 'Missed / callbacks', 'Scheduled', 'Do not call', 'Completed'];
   const DAY = 86400000;
 
@@ -12,7 +12,7 @@ module.exports = function (app, { db, auth, logAction, clean }) {
   // Calls that are on the work queue are left alone: the queue owns their state.
   function ensureMissedCallbacks() {
     // Automatic calls (callbacks and vendor outreach) are the system's own attempts: a missed one is not a callback for staff.
-    db.prepare(`UPDATE calls SET follow_up_date=? WHERE outcome='Missed' AND follow_up_done=0 AND (follow_up_date IS NULL OR follow_up_date='')
+    db.prepare(`UPDATE calls SET follow_up_date=? WHERE outcome IN ('Missed','No Answer') AND follow_up_done=0 AND (follow_up_date IS NULL OR follow_up_date='')
       AND COALESCE(source,'') NOT IN ('Automatic callback','Vendor outreach')
       AND id NOT IN (SELECT ref_id FROM work_items WHERE kind='call' AND ref_type='call' AND ref_id IS NOT NULL)`).run(bizdate.today());
   }
@@ -59,7 +59,7 @@ module.exports = function (app, { db, auth, logAction, clean }) {
       if (dn && dnc.has(dn)) queue = 'Do not call';
       else if (automatic && !openFollowUp) queue = 'Completed';
       else if (later) queue = 'Scheduled';
-      else if (c.outcome === 'Missed' && !c.follow_up_done) queue = 'Missed / callbacks';
+      else if (['Missed','No Answer'].includes(c.outcome) && !c.follow_up_done) queue = 'Missed / callbacks';
       else if (finished) queue = 'Completed';
       else if (match && match.type === 'customer') queue = 'Existing customer';
       else if (match && match.type === 'lead') {

@@ -219,8 +219,8 @@ module.exports = function (app, { db, auth, logAction, clean }) {
     res.json({
       days,
       calls: n('SELECT COUNT(*) n FROM calls WHERE created_at>=?', since),
-      voicemails: n("SELECT COUNT(*) n FROM calls WHERE created_at>=? AND outcome='Voicemail'", since),
-      missed: n("SELECT COUNT(*) n FROM calls WHERE created_at>=? AND outcome='Missed'", since),
+      voicemails: n("SELECT COUNT(*) n FROM calls WHERE created_at>=? AND outcome IN ('Voicemail','Left Voicemail')", since),
+      missed: n("SELECT COUNT(*) n FROM calls WHERE created_at>=? AND outcome IN ('Missed','No Answer')", since),
       texts_in: n("SELECT COUNT(*) n FROM sms_messages WHERE created_at>=? AND direction='in'", since),
       texts_out: n("SELECT COUNT(*) n FROM sms_messages WHERE created_at>=? AND (direction IS NULL OR direction<>'in')", since),
       emails_sent: n("SELECT COUNT(*) n FROM email_log WHERE created_at>=? AND status='sent'", since),

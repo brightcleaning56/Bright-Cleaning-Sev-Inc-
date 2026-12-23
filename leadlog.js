@@ -136,7 +136,7 @@ function timeline(db, lead, today) {
   const overdue = !!(open && lead.follow_up_date && lead.follow_up_date < today);
   // What the team has actually recorded. A call attempt is not a conversation: only a logged conversation, or a call
   // that was answered, counts as one. Promises and objections are shown only when someone wrote them down.
-  const isConv = e => e.kind === 'conversation' || (e.kind === 'call' && e.outcome === 'Answered');
+  const isConv = e => e.kind === 'conversation' || (e.kind === 'call' && ['Answered', 'Connected'].includes(e.outcome));
   const isAttempt = e => e.kind === 'call_attempt' || e.kind === 'call';
   const isVm = e => e.kind === 'voicemail' || (e.kind === 'call' && /voicemail/i.test(String(e.outcome || '')));
   const conversations = entries.filter(isConv);
