@@ -78,6 +78,8 @@ const INSPECTOR_ALLOW = [
   [/^GET$/, /^\/api\/admin\/mfa$/], [/^POST$/, /^\/api\/admin\/(mfa\/setup|mfa\/enable|mfa\/cancel|logout)$/]
 ];
 function check(role, method, path) {
+  // Clearing a lead's follow-up is not deleting a record. The roles that can set one (leadstage.js FOLLOW_ROLES) can clear it too.
+  if (method === 'DELETE' && /^\/api\/admin\/leads\/\d+\/follow-up$/.test(path) && ['owner', 'manager', 'staff', 'sales'].includes(role)) return null;
   // Deleting records is for owners and managers only, on every delete route.
   if (method === 'DELETE' && !['owner', 'manager'].includes(role)) return 'Only an owner or manager can delete records.';
   // Invoice notes and issue date (the issue date sets the business day revenue is reported in): owner only, every other role refused.
