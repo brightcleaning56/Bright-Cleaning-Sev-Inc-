@@ -7466,32 +7466,23 @@
     renderEmPopList();
   }
   // Every email opens in this popup: the Email Center list, Today's work, and the Outlook inbox all come here.
-  function openEmailPopup(key) {
+  // Emails open in the same three-column popup as calls, leads and tasks: the customer on the left, the email in the middle, and the mailbox list on the right.
+  async function openEmailPopup(key) {
     mailState.selKey = key;
-    let root = document.getElementById('emPopRoot');
-    if (!root) { root = document.createElement('div'); root.id = 'emPopRoot'; document.body.appendChild(root); }
-    root.innerHTML = `<div class="wd-scrim" data-em-pop-close></div>
-      <div class="wqd emp" role="dialog" aria-modal="true" aria-labelledby="emPopTitle">
-        <header class="wd-head">
-          <div class="wd-headtext"><span class="wd-kicker">Email – Customer Conversation</span><h2 id="emPopTitle">Email</h2></div>
-          <button class="x" type="button" data-em-pop-close aria-label="Close">×</button>
-        </header>
-        <div class="emp-body">
-          <aside class="emp-list" aria-label="Emails"><div id="emPopList"></div></aside>
-          <section class="emp-main" id="emView" aria-label="Email"><p class="muted">Loading the conversation…</p></section>
-          <aside class="emp-side" id="emPanel" aria-label="Customer"></aside>
-        </div>
+    if (!mailState.center) mailState.center = await api('/api/admin/email-center').catch(() => null);
+    openCallPopup();
+    const box = $('#callPanel'); if (!box) return;
+    box.innerHTML = `
+      <div class="cp3 emp3">
+        <section class="cp-left" aria-label="Customer"><div id="emPanel"></div></section>
+        <section class="cp-mid" aria-label="Email"><div id="emView"><p class="muted">Loading the conversation…</p></div></section>
+        <section class="cp-right" aria-label="Emails"><div class="formsection" style="margin-top:0">Emails</div><div id="emPopList"></div></section>
       </div>`;
-    root.querySelectorAll('[data-em-pop-close]').forEach(b => b.onclick = closeEmailPopup);
-    document.removeEventListener('keydown', emPopKeydown);
-    document.addEventListener('keydown', emPopKeydown);
     renderEmPopList();
     renderEmailView(key);
   }
-  function emPopKeydown(e) { if (e.key === 'Escape' && document.getElementById('emView')) closeEmailPopup(); }
   function closeEmailPopup() {
-    const root = document.getElementById('emPopRoot'); if (root) root.innerHTML = '';
-    document.removeEventListener('keydown', emPopKeydown);
+    closeCallPopup();
     mailState.selKey = null;
     renderEmails();
   }
