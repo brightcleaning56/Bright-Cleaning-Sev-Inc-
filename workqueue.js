@@ -139,10 +139,14 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
       const WE = require('./work-engine'), MT = require('./mail-triage');
       const suggest = MT.suggestions(db);
       // Automated and marketing mail never reaches the queue (it stays in the record; see mail-triage.js).
+      // Archived mail (Email Center) leaves the queue. Same table and columns as emailcenter.js, created here too so the queue works on its own.
+      db.exec('CREATE TABLE IF NOT EXISTS email_archive(key TEXT PRIMARY KEY, archived_at TEXT NOT NULL, archived_by TEXT)');
       return db.prepare(`SELECT m.id, m.from_name, m.from_addr, m.subject, m.preview, m.received_at, m.lead_id, m.customer_id, m.web_link, m.triage_role,
           (SELECT project_id FROM inbox_state WHERE message_id = m.id) AS project_id
         FROM inbox_messages m
-        WHERE m.from_addr NOT LIKE '%@brightclean.net' AND COALESCE(m.triage, 'person') = 'person' ORDER BY m.received_at DESC LIMIT 1000`).all().map(r => {
+        WHERE m.from_addr NOT LIKE '%@brightclean.net' AND COALESCE(m.triage, 'person') = 'person'
+          AND NOT EXISTS (SELECT 1 FROM email_archive a WHERE a.key = 'in-' || m.id)
+        ORDER BY m.received_at DESC LIMIT 1000`).all().map(r => {
           const st = WE.emailState(db, r.id);
           const sug = r.triage_role && suggest[r.triage_role] ? { role: r.triage_role, email: suggest[r.triage_role].email, name: suggest[r.triage_role].name } : null;
           return {
