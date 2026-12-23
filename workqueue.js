@@ -411,6 +411,9 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
     if (body.length > 2000) return res.status(400).json({ error: 'Notes are limited to 2000 characters.' });
     setViewer(req);
     if (!items(dept).some(x => String(x.id) === id)) return res.status(404).json({ error: 'That item is no longer on the work queue.' });
+    // The same note from the same person on the same item within 30 seconds is one note (a double click or a retry).
+    const recent = db.prepare("SELECT id FROM work_queue_notes WHERE dept=? AND ref_id=? AND body=? AND by_user=? AND created_at >= ? ORDER BY id DESC LIMIT 1").get(dept, id, body.slice(0, 2000), who, new Date(Date.now() - 30000).toISOString());
+    if (recent) return res.json({ ok: true, duplicate: true });
     db.prepare('INSERT INTO work_queue_notes(dept, ref_id, body, by_user, created_at) VALUES(?,?,?,?,?)').run(dept, id, body.slice(0, 2000), who, new Date().toISOString());
     // A note on a lead also goes on the lead's own timeline, so it shows on the lead record and in its history.
     if (dept === 'leads') require('./leadlog').record(db, Number(id), 'note', body.slice(0, 2000), who);

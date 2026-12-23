@@ -1584,6 +1584,43 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     assert(!rows.some(r => r.kind === 'email' || r.kind === 'call'), 'a department kind is counted twice');
   });
 
+  await check('Work hold and repeats', 'A held item needs a reason, an owner and a review date, leaves the due list, comes back for review on its date with history kept; a repeat of an active item joins it instead of adding a second one', async () => {
+    const D = require('better-sqlite3');
+    const WE = require('../work-engine');
+    const db = new D(':memory:');
+    WE.ensureSchema(db);
+    const T = '2026-12-23';
+    const id = WE.create(db, { kind: 'other', title: 'Hold me', assigned_to: 'a@x.test', due_date: T, by: 'x' }).id;
+    let refused = 0;
+    for (const body of [{ next_follow_up: '2026-12-30' }, { waiting_on: 'bid' }, { waiting_on: 'bid', next_follow_up: '12/30' }]) {
+      try { WE.act(db, id, 'wait', body, 'x'); } catch { refused++; }
+    }
+    assert(refused === 3, 'a hold without a reason or a review date was accepted');
+    const noOwner = WE.create(db, { kind: 'other', title: 'No owner', due_date: T, by: 'x' }).id;
+    let ownerRefused = false; try { WE.act(db, noOwner, 'wait', { waiting_on: 'bid', next_follow_up: '2026-12-30' }, null); } catch { ownerRefused = true; }
+    assert(ownerRefused, 'a hold without an owner was accepted');
+    WE.act(db, id, 'wait', { waiting_on: 'customer approval', next_follow_up: '2026-12-30' }, 'x');
+    const rowOf = () => WE.queueRowsOutside(db, T).find(r => r.id === id);
+    assert(rowOf().bucket === 'waiting', 'a held item is not in the waiting list');
+    assert(rowOf().bucket !== 'today' && rowOf().bucket !== 'overdue', 'a held item is still in the due list');
+    assert(WE.returnDueWaiting(db, '2026-12-29') === 0 && WE.get(db, id).status === 'waiting', 'a hold came back before its review date');
+    assert(WE.returnDueWaiting(db, '2026-12-30') === 1, 'a hold did not come back on its review date');
+    const back = WE.get(db, id);
+    assert(back.status === 'open' && back.due_date === '2026-12-30', 'a returned item is not open on its review date');
+    assert(back.history.some(h => h.action === 'waiting') && back.history.some(h => h.action === 'returned for review'), 'the hold history was lost');
+    assert(WE.returnDueWaiting(db, '2026-12-31') === 0, 'a returned item was moved again');
+    const a = WE.create(db, { kind: 'other', ref_type: 'manual', ref_id: 9, title: 'Repeat me', due_date: T, by: 'x' });
+    const b = WE.create(db, { kind: 'other', ref_type: 'manual', ref_id: 9, title: 'Repeat me', due_date: T, by: 'x' });
+    const c = WE.create(db, { kind: 'other', ref_type: 'manual', ref_id: 9, title: 'Repeat me', due_date: T, by: 'x' });
+    assert(a.id === b.id && b.id === c.id && b.repeat === true, 'a repeat with a reference created a second item');
+    const n = WE.create(db, { kind: 'other', title: 'No ref', assigned_to: 'a@x.test', due_date: T, by: 'x' });
+    const m = WE.create(db, { kind: 'other', title: 'No ref', assigned_to: 'a@x.test', due_date: T, by: 'x' });
+    assert(n.id === m.id, 'a repeat without a reference created a second item');
+    const count = db.prepare("SELECT COUNT(*) n FROM work_items WHERE title IN ('Repeat me','No ref')").get().n;
+    assert(count === 2, 'expected two items, found ' + count);
+    assert(WE.get(db, n.id).history.filter(h => h.action === 'repeated').length === 1, 'a repeat was not recorded once on the original');
+  });
+
   await check('Call reminders', 'Call next steps that are due or past due are counted in business time: a time that has passed counts, a later time does not, a done step does not, and a call with no time counts for the whole day', async () => {
     const D = require('better-sqlite3');
     const cna = require('../call-next-action');

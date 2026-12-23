@@ -72,15 +72,25 @@ function create(db, { kind, ref_type = null, ref_id = null, title, detail = null
   if (!t) throw new Error('A work item needs a title.');
   if (due_date && !isDate(due_date)) throw new Error('Due date must be a real date (YYYY-MM-DD).');
   if (!PRIORITIES.includes(priority)) throw new Error('Choose a valid priority.');
-  if (ref_id != null) {
-    const existing = db.prepare(`SELECT id FROM work_items WHERE kind=? AND ref_type IS ? AND ref_id=? AND status IN ('open','in_progress','waiting') ORDER BY id LIMIT 1`).get(kind, ref_type, Number(ref_id));
-    if (existing) return { id: existing.id, created: false };
-  }
-  const at = nowIso();
-  const id = db.prepare(`INSERT INTO work_items(kind,ref_type,ref_id,title,detail,status,priority,assigned_to,due_date,created_by,created_at,updated_by,updated_at)
-    VALUES(?,?,?,?,?,'open',?,?,?,?,?,?,?)`).run(kind, ref_type, ref_id == null ? null : Number(ref_id), t.slice(0, 300), r(detail), priority, r(assigned_to), due_date || null, by, at, by, at).lastInsertRowid;
-  history(db, id, { action: 'created', to: 'open', by, detail: t });
-  return { id: Number(id), created: true };
+  // Atomic: a repeat of an active item joins it. With a reference, the record and kind decide. Without one, the same title, owner and date do.
+  return db.transaction(() => {
+    const titleKey = t.slice(0, 300), owner = r(assigned_to), due = due_date || null;
+    const existing = ref_id != null
+      ? db.prepare(`SELECT id FROM work_items WHERE kind=? AND ref_type IS ? AND ref_id=? AND status IN ('open','in_progress','waiting') ORDER BY id LIMIT 1`).get(kind, ref_type, Number(ref_id))
+      : db.prepare(`SELECT id FROM work_items WHERE kind=? AND ref_type IS ? AND ref_id IS NULL AND title=? AND assigned_to IS ? AND due_date IS ? AND status IN ('open','in_progress','waiting') ORDER BY id LIMIT 1`).get(kind, ref_type, titleKey, owner, due);
+    if (existing) {
+      // Record the repeat on the original, once per distinct repeat in a row, so the relationship is kept without noise.
+      const last = db.prepare('SELECT action, detail FROM work_item_events WHERE item_id=? ORDER BY id DESC LIMIT 1').get(existing.id);
+      const detail = 'Repeat request joined this item: ' + titleKey.slice(0, 200);
+      if (!(last && last.action === 'repeated' && last.detail === detail)) history(db, existing.id, { action: 'repeated', by, detail });
+      return { id: existing.id, created: false, repeat: true };
+    }
+    const at = nowIso();
+    const id = db.prepare(`INSERT INTO work_items(kind,ref_type,ref_id,title,detail,status,priority,assigned_to,due_date,created_by,created_at,updated_by,updated_at)
+      VALUES(?,?,?,?,?,'open',?,?,?,?,?,?,?)`).run(kind, ref_type, ref_id == null ? null : Number(ref_id), titleKey, r(detail), priority, owner, due, by, at, by, at).lastInsertRowid;
+    history(db, id, { action: 'created', to: 'open', by, detail: t });
+    return { id: Number(id), created: true };
+  })();
 }
 
 // Moves an item along the lifecycle. Returns the updated item. Throws an Error with a plain message when the move is not allowed.
@@ -125,7 +135,13 @@ function act(db, itemId, action, body = {}, by = null) {
     events.push(['reassigned', `${it.assigned_to || 'no one'} → ${to || 'no one'}`]);
   }
   if (action === 'start') { next.status = 'in_progress'; events.push(['started', null]); }
-  if (action === 'wait') { next.status = 'waiting'; next.waiting_on = r(body.waiting_on); next.next_follow_up = body.next_follow_up; next.due_date = it.due_date; events.push(['waiting', `${next.waiting_on}, follow up ${next.next_follow_up}`]); }
+  if (action === 'wait') {
+    // A held item needs an owner, so someone is accountable when it comes back for review.
+    if (r(body.assigned_to) && r(body.assigned_to) !== it.assigned_to) { events.push(['reassigned', `${it.assigned_to || 'no one'} → ${r(body.assigned_to)}`]); next.assigned_to = r(body.assigned_to); }
+    // With no owner yet, the person placing the hold becomes the owner, and that change is recorded.
+    if (!next.assigned_to && r(by)) { events.push(['reassigned', `no one → ${r(by)}`]); next.assigned_to = r(by); }
+    if (!next.assigned_to) throw new Error('To put this on hold, add who owns it.');
+    next.status = 'waiting'; next.waiting_on = r(body.waiting_on); next.next_follow_up = body.next_follow_up; next.due_date = it.due_date; events.push(['waiting', `${next.waiting_on}, follow up ${next.next_follow_up}`]); }
   if (action === 'complete') { next.status = 'completed'; next.completion_note = r(body.note).slice(0, 2000); next.completed_at = at; events.push(['completed', next.completion_note]); }
   if (action === 'cancel') { next.status = 'cancelled'; next.cancel_reason = r(body.reason).slice(0, 1000); next.cancelled_at = at; events.push(['cancelled', next.cancel_reason]); }
   if (action === 'reopen') { next.status = 'open'; next.reopen_reason = r(body.reason).slice(0, 1000); next.completed_at = null; next.cancelled_at = null; events.push(['reopened', next.reopen_reason]); }
@@ -144,11 +160,12 @@ function get(db, itemId) {
   ensureSchema(db);
   const it = db.prepare('SELECT * FROM work_items WHERE id=?').get(Number(itemId));
   if (!it) return null;
-  return { ...it, overdue: ACTIVE.includes(it.status) && !!it.due_date && it.due_date < today(), history: db.prepare('SELECT * FROM work_item_events WHERE item_id=? ORDER BY id').all(it.id) };
+  return { ...it, overdue: ACTIVE.includes(it.status) && it.status !== 'waiting' && !!it.due_date && it.due_date < today(), history: db.prepare('SELECT * FROM work_item_events WHERE item_id=? ORDER BY id').all(it.id) };
 }
 
 // The active queue for one person (or everyone). Waiting items show with their follow-up date; completed and cancelled items are excluded.
 function queue(db, { assigned_to = null } = {}) {
+  returnDueWaiting(db, today());
   ensureSchema(db);
   const rows = db.prepare(`SELECT * FROM work_items WHERE status IN ('open','in_progress','waiting') AND (? IS NULL OR assigned_to=?) ORDER BY
     CASE WHEN due_date IS NULL THEN 1 ELSE 0 END, due_date, id`).all(assigned_to, assigned_to);
@@ -901,8 +918,22 @@ function queueBucket(r, t) {
   if (due > t) return 'scheduled';
   return 'today';
 }
+// Held items whose review date has come go back to open for review. Each move is recorded once.
+function returnDueWaiting(db, t) {
+  ensureSchema(db);
+  const due = db.prepare("SELECT id, next_follow_up, waiting_on FROM work_items WHERE status='waiting' AND next_follow_up IS NOT NULL AND next_follow_up <= ?").all(t);
+  for (const it of due) {
+    db.transaction(() => {
+      const moved = db.prepare("UPDATE work_items SET status='open', due_date=?, updated_at=? WHERE id=? AND status='waiting'").run(it.next_follow_up, nowIso(), it.id);
+      if (moved.changes) history(db, it.id, { action: 'returned for review', from: 'waiting', to: 'open', detail: `Review date reached. Was waiting on: ${it.waiting_on || 'no note'}` });
+    })();
+  }
+  return due.length;
+}
+
 // Rows for the unified "work" department: every engine item whose kind has no department of its own.
 function queueRowsOutside(db, t) {
+  returnDueWaiting(db, t);
   const marks = DEPARTMENT_KINDS.map(() => '?').join(',');
   return db.prepare(`SELECT * FROM work_items WHERE kind NOT IN (${marks}) ORDER BY id DESC LIMIT 1000`).all(...DEPARTMENT_KINDS).map(r => ({
     dept: 'work', id: r.id, kind: r.kind, title: r.title, who: r.kind, when: r.created_at,
@@ -911,4 +942,4 @@ function queueRowsOutside(db, t) {
   }));
 }
 
-module.exports = { DEPARTMENT_KINDS, queueRowsOutside, queueBucket, EST_FOLLOW_UP_DAYS, EST_STALE_DAYS, estStaleDays, ensureEstimateWork, isDoNotCall, KINDS, ACTIVE, TERMINAL, ACTIONS, ensureSchema, create, act, get, queue, mount, callbackToIssue, issueCallSync, emailItemOf, ensureEmailItem, emailState, applyEmailAction, migrateEmailState, callItemOf, ensureCallItem, callState, applyCallAction, migrateCallState, seedCallItem, activeLeadItem, leadNextStep, leadSchedule, leadComplete, leadWait, leadCancel, leadReassign, leadState, migrateLeadState, issueState, applyIssueAction, syncIssueFromScreen, syncInspection, inspState, applyInspectionAction, migrateInspectionState, INSPECTION_OPEN, invoiceState, closeInvoiceWork, applyInvoiceAction, INVOICE_OPEN_STATUSES, convState, applyConversationAction, syncConversation, conversationNeedsAttention, CONV_STATES, estState, applyEstimateAction, closeEstimateWork, ESTIMATE_OPEN };
+module.exports = { DEPARTMENT_KINDS, returnDueWaiting, queueRowsOutside, queueBucket, EST_FOLLOW_UP_DAYS, EST_STALE_DAYS, estStaleDays, ensureEstimateWork, isDoNotCall, KINDS, ACTIVE, TERMINAL, ACTIONS, ensureSchema, create, act, get, queue, mount, callbackToIssue, issueCallSync, emailItemOf, ensureEmailItem, emailState, applyEmailAction, migrateEmailState, callItemOf, ensureCallItem, callState, applyCallAction, migrateCallState, seedCallItem, activeLeadItem, leadNextStep, leadSchedule, leadComplete, leadWait, leadCancel, leadReassign, leadState, migrateLeadState, issueState, applyIssueAction, syncIssueFromScreen, syncInspection, inspState, applyInspectionAction, migrateInspectionState, INSPECTION_OPEN, invoiceState, closeInvoiceWork, applyInvoiceAction, INVOICE_OPEN_STATUSES, convState, applyConversationAction, syncConversation, conversationNeedsAttention, CONV_STATES, estState, applyEstimateAction, closeEstimateWork, ESTIMATE_OPEN };

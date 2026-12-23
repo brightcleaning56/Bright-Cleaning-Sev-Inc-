@@ -7184,7 +7184,7 @@
   // ---------- Work detail popup: opens from Open on any Today's work row ----------
   // Buttons use the same queue actions as the row (wqAct), so every change goes through the existing record endpoints.
   const WQ_COMPLETE = { emails: 'handle', calls: 'handle', leads: 'complete', tasks: 'complete', messages: 'close', sent: 'handle', maintenance: 'serviced', work: 'complete' };
-  const WQ_WAIT = { emails: 'waiting', calls: 'waiting', leads: 'waiting', tasks: 'waiting', messages: 'waiting', estimates: 'waiting', invoices: 'waiting' };
+  const WQ_WAIT = { emails: 'waiting', calls: 'waiting', leads: 'waiting', tasks: 'waiting', messages: 'waiting', estimates: 'waiting', invoices: 'waiting', work: 'wait' };
   const WQ_CANCEL = { emails: 'cancel', calls: 'cancel', tasks: 'cancel', work: 'cancel' };
   const WQ_REOPEN = ['emails', 'calls', 'tasks', 'sent', 'messages', 'work'];
   const WQ_RECORD = { emails: ['emails', 'Open in Emails'], calls: ['calls', 'Open in Calls'], leads: ['leads', 'Open lead'], tasks: ['issues', 'Open in Issues'], messages: ['clientmsgs', 'Open in Client messages'], estimates: ['proposals', 'Open proposal'], invoices: ['invoices', 'Open invoice'], inspections: ['quality', 'Open in Quality'] };
@@ -7320,14 +7320,21 @@
     root.querySelectorAll('[data-wd-mode]').forEach(b => b.onclick = () => wdSave(b.dataset.wdMode, modal, d, id, it));
     modal.querySelector('[data-wd-tab]').focus();
   }
+  let wdSaving = false;
   async function wdSave(mode, modal, d, id, it) {
+    // One save at a time. The buttons are disabled until the save ends, and the popup stays open if it fails.
+    if (wdSaving) return;
+    wdSaving = true;
+    const btns = [...modal.querySelectorAll('button')];
+    btns.forEach(b => { b.disabled = true; });
+    const restore = () => btns.forEach(b => { b.disabled = false; });
     const newOwner = ownerFromName((modal.querySelector(`[data-owner-for="${CSS.escape(id)}"]`).value || '').trim());
     const date = modal.querySelector(`[data-date-for="${CSS.escape(id)}"]`).value;
     let note = (modal.querySelector('#wdNote').value || '').trim();
     const picked = modal.querySelector('[data-wd-outcome].on');
     const outcome = picked ? picked.dataset.wdOutcome : '';
     if (outcome) note = (note ? note + '\n' : '') + 'Outcome: ' + (WQ_OUTCOMES.find(([k]) => k === outcome) || [0, outcome])[1];
-    if (mode === 'reschedule' && !date) return toast('Choose a date first.', true);
+    if (mode === 'reschedule' && !date) { restore(); return toast('Choose a date first.', true); }
     try {
       if (mode !== 'complete' && d !== 'sent' && newOwner !== (it.assigned_to || '')) await wqAct({ dataset: { wqAct: 'assign', wqDept: d, id } }, modal);
       if (date && date !== (it.due || '')) await wqAct({ dataset: { wqAct: 'schedule', wqDept: d, id } }, modal);
@@ -7342,13 +7349,14 @@
       const directComplete = !!finish && finish === WQ_COMPLETE[d] && !!DIRECT[d];
       // The note is also kept in the popup notes list, so it shows next to the rest of the history.
       if (note) await api(`/api/admin/work-queue/${d}/${encodeURIComponent(id)}/note`, { method: 'POST', json: { body: note } });
+      if (directComplete) { await api(DIRECT[d][0](id), { method: 'POST', json: { action: DIRECT[d][1], note: note } }); closeWorkDetail(); toast('Completed'); await loadWorkQueue(); return; }
+      if (finish) { await wqAct({ dataset: { wqAct: finish, wqDept: d, id } }, document); closeWorkDetail(); return; }
       closeWorkDetail();
-      if (directComplete) { await api(DIRECT[d][0](id), { method: 'POST', json: { action: DIRECT[d][1], note: note } }); toast('Completed'); await loadWorkQueue(); return; }
-      if (finish) { await wqAct({ dataset: { wqAct: finish, wqDept: d, id } }, document); return; }
       const changed = (date && date !== (it.due || '')) || (newOwner !== (it.assigned_to || '')) || note;
       toast(mode === 'reschedule' && !changed ? 'No change to save' : mode === 'reschedule' ? 'Rescheduled' : 'Saved');
       await loadWorkQueue();
-    } catch (err) { toast(err.message, true); }
+    } catch (err) { restore(); toast(err.message, true); }
+    finally { wdSaving = false; }
   }
 
   async function wqAct(btn, root = document) {
@@ -7356,6 +7364,15 @@
     if (act === 'link') return wqLink(id);
     if (act === 'thread') return wqThread(id);
     // Completing, waiting, cancelling and reopening need a note, a follow-up date or a reason. Collect it first, then send it.
+    // Unified work items: Waiting needs a reason, an owner and a review date. The item comes back for review on that date.
+    if (d === 'work' && act === 'wait') {
+      return openForm({ title: 'Put this on hold', sub: 'It leaves today’s due list and comes back for review on the review date. Its history is kept.', defs: [
+        { name: 'waiting_on', label: 'Waiting on (reason: what, or who)', wide: true },
+        { name: 'assigned_to', label: 'Owner', type: 'user' },
+        { name: 'next_follow_up', label: 'Review date', type: 'date' }],
+        submit: f => api(`/api/admin/work-items/${id}/wait`, { method: 'POST', json: { waiting_on: f.waiting_on, assigned_to: f.assigned_to, next_follow_up: f.next_follow_up } }),
+        after: () => { toast('On hold until the review date'); loadWorkQueue(); } });
+    }
     // Unified work items: the engine enforces the rules (completing needs a note; cancelling and reopening need a reason).
     if (d === 'work' && ['complete', 'cancel', 'reopen'].includes(act)) {
       const defs = act === 'complete' ? [{ name: 'note', label: 'Completion note (what was done)', type: 'textarea', wide: true }]
