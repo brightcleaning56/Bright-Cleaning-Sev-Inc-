@@ -58,7 +58,7 @@
     toast('Press Ctrl+C (Cmd+C on Mac) to copy'); return false;
   }
   // ---- Phone: in-browser calling (Twilio Voice SDK) when an API key is set; otherwise ring-my-phone-first. ----
-  let phoneCfg = null, device = null, activeCall = null, callTimer = null;
+  let phoneCfg = null, device = null, activeCall = null, callTimer = null, callStartedAt = 0;
   const SDK = { src: 'https://cdn.jsdelivr.net/npm/@twilio/voice-sdk@2.18.5/dist/twilio.min.js', sri: 'sha384-LUG7DmzDPWNKRYoqyGpV4d/IByMLiya/oUhMSc/4/6hi0wbzO/8PffM4lzeFEYS8' };
   const phonePanel = () => { let el = document.getElementById('phonePanel'); if (!el) { el = document.createElement('div'); el.id = 'phonePanel'; el.setAttribute('role', 'region'); el.setAttribute('aria-label', 'Phone');
     el.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:9999;background:#fff;border:1px solid #d6dee8;border-radius:14px;box-shadow:0 10px 30px rgba(15,38,66,.18);padding:12px 14px;min-width:230px;font:14px/1.4 inherit;display:none'; el.innerHTML = '<div id="dockLive"></div><div id="dockCall"></div>'; document.body.appendChild(el); } return el; };
@@ -76,9 +76,9 @@
     if (staffSid) api('/api/admin/calls/phone/hangup', { method: 'POST', json: { staff_call_sid: staffSid } }).catch(e => console.warn('hang up:', e.message));
   }
   function inCallUI(label) {
-    const t0 = Date.now(); clearInterval(callTimer);
+    const t0 = Date.now(); callStartedAt = t0; clearInterval(callTimer);
     showPanel(`<b>📞 ${esc(label)}</b><div id="phT" class="muted" style="margin:4px 0 10px">Connecting…</div><div id="phKeys" style="display:grid;grid-template-columns:repeat(3,1fr);gap:4px;max-width:150px;margin:0 0 10px">${['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'].map(k => `<button type="button" class="btn small ghost" data-d="${k}" style="padding:4px 0;font-size:15px">${k}</button>`).join('')}</div><button class="btn small ghost" id="phMute">Mute</button> <button class="btn small" id="phEnd" style="background:#c0392b;border-color:#c0392b">Hang up</button>`);
-    callTimer = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000), el = document.getElementById('phT'); if (el && activeCall && activeCall.status && activeCall.status() === 'open') el.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }, 1000);
+    callTimer = setInterval(() => { if (!activeCall || !activeCall.status || activeCall.status() !== 'open') return; const s = Math.floor((Date.now() - t0) / 1000), txt = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; for (const id of ['phT', 'ccTimer']) { const el = document.getElementById(id); if (el) el.textContent = txt; } }, 1000);
     document.getElementById('phEnd').onclick = () => hangUpPhone();
     document.querySelectorAll('#phKeys [data-d]').forEach(b => b.onclick = () => { if (activeCall && activeCall.status && activeCall.status() === 'open') { activeCall.sendDigits(b.dataset.d); } });
     document.getElementById('phMute').onclick = ev => { if (!activeCall) return; const m = !activeCall.isMuted(); activeCall.mute(m); ev.target.textContent = m ? 'Unmute' : 'Mute'; };
@@ -5803,7 +5803,7 @@
         </section>
         <section class="cp-mid" aria-label="Call">
           <div class="cp-status">
-            <span class="badge ${activeCall ? 'green' : ''}">${activeCall ? 'Call in progress' : (c.follow_up_done ? 'Work done' : 'Outcome: ' + esc(c.outcome || 'not set'))}</span>
+            <span class="badge ${activeCall ? 'green' : ''}">${activeCall ? 'Call in progress' : (c.follow_up_done ? 'Work done' : 'Outcome: ' + esc(c.outcome || 'not set'))}</span>${activeCall ? ` <span class="muted" id="ccTimer">${esc(callStartedAt ? (() => { const sec = Math.floor((Date.now() - callStartedAt) / 1000); return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0'); })() : '0:00')}</span>` : ''}
             ${c.recording_url ? '<span class="badge red">Recorded</span>' : ''}
           </div>
           <div class="cp-controls" role="group" aria-label="Call controls">
