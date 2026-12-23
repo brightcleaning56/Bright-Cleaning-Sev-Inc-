@@ -988,7 +988,7 @@
     const k = cc.kpis, per = `last ${cc.days} days`;
     const att = Object.assign({ follow_ups_today: k.attention.follow_ups_today }, k.attention.parts);
     // The five alerts shown on the Command Center, in the mockup's order. The total is the sum of these rows.
-    const ALERTS = [['Leads not contacted (2+ days)', att.leads_waiting_2_days, 'leads'], ['Overdue tasks', att.overdue_tasks, 'workqueue'], ['Follow-ups due today', att.follow_ups_today, 'calls'], ['Open issues / complaints', att.open_complaints, 'issues'], ['Invoices past due', att.overdue_invoices, 'invoices']];
+    const ALERTS = [['Leads not contacted (2+ days)', att.leads_waiting_2_days, 'leads'], ['Overdue tasks', att.overdue_tasks, 'workqueue'], ['Follow-ups due today', att.follow_ups_today, 'calls'], ['Call next steps past due', att.call_next_steps_past_due, 'calls'], ['Open issues / complaints', att.open_complaints, 'issues'], ['Invoices past due', att.overdue_invoices, 'invoices']];
     if ($('#ccAlerts')) {
       const alertTotal = ALERTS.reduce((s, a) => s + (Number(a[1]) || 0), 0);
       const AICON = { leads: 'user', workqueue: 'check', calls: 'cal', issues: 'alert', invoices: 'inv' };

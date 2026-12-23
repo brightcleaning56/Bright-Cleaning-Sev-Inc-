@@ -1600,6 +1600,24 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     ir.prepare(db, { callSid: sid5, body: {}, legs: 1 });
     const broken = { ...cfg, fetch: async () => ({ ok: false, status: 500, text: async () => '{}' }) };
     assert(await ir.callerGone(db, broken, sid5) === false && ir.claim(db, sid5, 'CAok') === true, 'if the caller status cannot be read, the call goes ahead');
+  await check('Call reminders', 'Call next steps that are due or past due are counted in business time: a time that has passed counts, a later time does not, a done step does not, and a call with no time counts for the whole day', async () => {
+    const D = require('better-sqlite3');
+    const cna = require('../call-next-action');
+    const db = new D(':memory:');
+    db.exec('CREATE TABLE calls(id INTEGER PRIMARY KEY, direction TEXT, phone TEXT, created_at TEXT)');
+    cna.migrate(db);
+    const ins = (id, date, time, status) => db.prepare("INSERT INTO calls(id,direction,phone,created_at,next_action_date,next_action_time,next_action_status) VALUES(?,?,?,?,?,?,?)").run(id, 'Outbound', '5155550' + id, '2026-12-01T00:00:00Z', date, time, status);
+    ins(1, '2026-12-22', '09:00', 'Open');
+    ins(2, '2026-12-23', '09:00', 'Open');
+    ins(3, '2026-12-23', '17:00', 'Open');
+    ins(4, '2026-12-23', null, 'Open');
+    ins(5, '2026-12-22', '09:00', 'Done');
+    ins(6, '2026-12-24', '09:00', 'Open');
+    const n = cna.pastDueCount(db, '2026-12-23', '12:00');
+    assert(n === 3, 'counted: an earlier day, today before now, and a whole-day step (got ' + n + ')');
+    assert(cna.pastDueCount(db, '2026-12-23', '08:00') === 2, 'before the time arrives, only earlier days and whole-day steps count');
+    return 'due and past-due steps counted in business time; done and future steps not counted';
+  });
     return 'one leg per phone; first answer wins and a late one is refused; a connected call never falls back; no answer redirects once; a failed dial counts as ended; bad names refused';
   });
   await check('Call outcomes', 'Calls use the seven approved outcomes; a next step needs a date; the next-action time is stored in Central time and every change is kept in history', async () => {

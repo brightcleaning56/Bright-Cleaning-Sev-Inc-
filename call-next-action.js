@@ -53,4 +53,11 @@ function recordNextAction(db, callId, who, now) {
     .run(callId, r.next_action_date, r.next_action_time, r.next_action_timezone, r.next_action_type, r.next_action_owner, r.next_action_status, who || null, now);
 }
 
-module.exports = { migrate, checkNextAction, recordNextAction, TZ_DEFAULT };
+// Calls whose next step is open and due: the date has passed, or it is today and its time has passed (business time zone).
+// Calls with no time are due for the whole day. Done or cancelled steps are not counted.
+function pastDueCount(db, today, nowHM) {
+  return db.prepare(`SELECT COUNT(*) n FROM calls WHERE next_action_status='Open' AND next_action_date IS NOT NULL
+    AND (next_action_date < ? OR (next_action_date = ? AND (next_action_time IS NULL OR next_action_time <= ?)))`).get(today, today, nowHM).n;
+}
+
+module.exports = { migrate, checkNextAction, recordNextAction, pastDueCount, TZ_DEFAULT };

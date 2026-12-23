@@ -2,6 +2,8 @@
 // clock (Central time by default), not UTC — otherwise everything ages a day early every evening.
 const TZ = process.env.BUSINESS_TZ || 'America/Chicago';
 const fmt = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
+const hm = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+exports.hhmm = (d = new Date()) => hm.format(d);
 exports.TZ = TZ;
 exports.today = (d = new Date()) => fmt.format(d);
 // UTC instant at which a business-local calendar day starts (handles daylight saving).

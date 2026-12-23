@@ -43,6 +43,7 @@ module.exports = function mountCommand(app, ctx) {
     // Revenue tile: money collected in the selected period, compared with the period before it
     const collectedPeriod = one(`SELECT COALESCE(SUM(amount),0) v FROM payments WHERE invoice_id IN (SELECT id FROM invoices WHERE status<>'Void') AND received_at>=?`, bz.startUTC(fromDay)).v - refundsIn(fromDay);
     const collectedPrev = one(`SELECT COALESCE(SUM(amount),0) v FROM payments WHERE invoice_id IN (SELECT id FROM invoices WHERE status<>'Void') AND received_at>=? AND received_at<?`, bz.startUTC(prevFromDay), bz.startUTC(fromDay)).v - refundsIn(prevFromDay, fromDay);
+    const callNextDue = require('./call-next-action').pastDueCount(db, today, require('./bizdate').hhmm(now));
     const followUpsToday = one(`SELECT COUNT(*) n FROM calls WHERE follow_up_date = ? AND COALESCE(follow_up_done,0)=0`, today).n;
     const activeProjects = one(`SELECT COUNT(*) n FROM projects WHERE status NOT IN ('Completed','On Hold','Cancelled','Archived')`).n;
 
@@ -88,7 +89,7 @@ module.exports = function mountCommand(app, ctx) {
         invoice_tiles: { open: invOpen, overdue: invOver, collected_month: collectedMonth, collected_30: Math.round(collected30 * 100) / 100 },
         active_projects: { value: activeProjects },
         attention: { value: overdueInvoices + lateProjects + staleLeads + failedEmails + openComplaints + overdueItems + awaitingApproval,
-          parts: { awaiting_approval: awaitingApproval, open_complaints: openComplaints, overdue_tasks: overdueItems, overdue_invoices: overdueInvoices, late_projects: lateProjects, leads_waiting_2_days: staleLeads, failed_emails_7_days: failedEmails }, follow_ups_today: followUpsToday }
+          parts: { awaiting_approval: awaitingApproval, open_complaints: openComplaints, overdue_tasks: overdueItems, overdue_invoices: overdueInvoices, late_projects: lateProjects, leads_waiting_2_days: staleLeads, failed_emails_7_days: failedEmails }, follow_ups_today: followUpsToday, call_next_steps_past_due: callNextDue }
       },
       pipeline,
       activity: db.prepare('SELECT * FROM audit_log ORDER BY id DESC LIMIT 6').all(),
