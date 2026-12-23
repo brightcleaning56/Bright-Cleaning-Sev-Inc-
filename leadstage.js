@@ -1,4 +1,5 @@
 const { schedInterval } = require('./sched-guard');
+const { CALL_OUTCOMES } = require('./call-outcomes');
 // Lead stages and follow-ups. A lead is in exactly one stage:
 //   new        nobody has touched it yet
 //   worked     someone added a note, changed the status, called it, or sent a reply
@@ -230,21 +231,33 @@ module.exports = function (app, { db, auth, logAction, clean, roleOf, ops }) {
     const b = req.body || {}, action = clean(b.action, 30), who = (req.user && req.user.email) || 'admin';
     try {
       if (action === 'complete') {
-        if (!clean(b.note, 2000)) return res.status(400).json({ error: 'To complete this next step, add a completion note.' });
+        const note = clean(b.note, 2000);
+        if (!note) return res.status(400).json({ error: 'To complete this next step, add a completion note.' });
+        // Every completion records what happened. The outcome uses the seven call outcomes; "no_answer" is the older name.
+        let outcome = clean(b.outcome, 40);
+        if (outcome === 'no_answer') outcome = 'No Answer';
+        if (!CALL_OUTCOMES.includes(outcome)) return res.status(400).json({ error: 'Choose what happened: ' + CALL_OUTCOMES.join(', ') + '.' });
+        // Connected and No Answer do not need a date typed here (No Answer follows the cadence below). Every other outcome needs the next step's date.
+        const date = clean(b.date, 10);
+        if (!['Connected', 'No Answer'].includes(outcome) && !/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({ error: 'Choose the next follow-up date (YYYY-MM-DD) for this outcome.' });
         // An attempt that got no answer follows the no-answer cadence (lead-sequence.js) instead of the generic rule.
-        const noAnswer = clean(b.outcome, 20) === 'no_answer';
+        const noAnswer = outcome === 'No Answer';
         const seq = noAnswer ? require('./lead-sequence') : null;
         const plan = noAnswer ? seq.planNoAnswer(db, lead.id, require('./bizdate').today()) : null;
-        if (WE.activeLeadItem(db, lead.id)) WE.leadComplete(db, lead.id, clean(b.note, 2000), who);
+        if (WE.activeLeadItem(db, lead.id)) WE.leadComplete(db, lead.id, note, who);
         clearFollowUp(lead, who);
+        require('./leadlog').record(db, lead.id, 'next_step_done', `${outcome}: ${note}`, who);
         if (noAnswer) {
-          require('./leadlog').record(db, lead.id, 'no_answer', `No answer (attempt ${plan.attempt} of ${seq.MAX_ATTEMPTS}): ${clean(b.note, 300)}`, who);
+          require('./leadlog').record(db, lead.id, 'no_answer', `No answer (attempt ${plan.attempt} of ${seq.MAX_ATTEMPTS}): ${note.slice(0, 300)}`, who);
           if (plan.date) scheduleFollowUp(lead, plan.date, `No answer, try again (attempt ${plan.attempt + 1} of ${seq.MAX_ATTEMPTS})`, who);
           else require('./leadlog').record(db, lead.id, 'sequence_exhausted', `No answer after ${plan.attempt} attempts. No new date set; a manager decides the next step.`, who);
+        } else if (date) {
+          scheduleFollowUp(lead, date, `${outcome}: ${note.slice(0, 200)}`, who);
         }
-        logAction(req, 'completed next step', 'lead', lead.id, clean(b.note, 200));
+        logAction(req, 'completed next step', 'lead', lead.id, `${outcome}: ${note.slice(0, 180)}`);
       } else if (action === 'wait' || action === 'waiting') {
         const waitingOn = clean(b.waiting_on, 300);
+        if (!waitingOn) return res.status(400).json({ error: 'Say what the lead is waiting on (what, or who).' });
         WE.leadWait(db, lead.id, waitingOn, b.date, who);
         setWaiting(lead.id);
         scheduleFollowUp(lead, b.date, 'Waiting on: ' + waitingOn, who);

@@ -410,6 +410,8 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
     setViewer(req);
     if (!items(dept).some(x => String(x.id) === id)) return res.status(404).json({ error: 'That item is no longer on the work queue.' });
     db.prepare('INSERT INTO work_queue_notes(dept, ref_id, body, by_user, created_at) VALUES(?,?,?,?,?)').run(dept, id, body.slice(0, 2000), who, new Date().toISOString());
+    // A note on a lead also goes on the lead's own timeline, so it shows on the lead record and in its history.
+    if (dept === 'leads') require('./leadlog').record(db, Number(id), 'note', body.slice(0, 2000), who);
     logAction(req, 'added a note', 'work queue ' + dept, id, '');
     res.json({ ok: true });
   });

@@ -7265,10 +7265,14 @@
         after: () => { toast('No answer recorded'); loadWorkQueue(); } });
     }
     if (d === 'leads' && (act === 'complete' || act === 'waiting')) {
-      const defs = act === 'complete' ? [{ name: 'note', label: 'Completion note (what was done)', type: 'textarea', wide: true }]
-        : [{ name: 'waiting_on', label: 'Waiting on (what, or who)', wide: true }, { name: 'date', label: 'Follow up on', type: 'date' }];
-      return openForm({ title: act === 'complete' ? 'Complete this next step' : 'Waiting on this lead', sub: 'The note is kept with the lead and in the work history.', defs,
-        submit: f => api(`/api/admin/leads/${id}/work`, { method: 'POST', json: { action: act, ...f } }),
+      // Complete records what happened (an outcome and a note) and the next date. Connected needs no date; the others do.
+      const OUTCOMES = ['Connected', 'Left Voicemail', 'No Answer', 'Callback Requested', 'Waiting for Response', 'Proposal Discussion', 'Next Step Scheduled'];
+      const defs = act === 'complete' ? [{ name: 'outcome', label: 'What happened', type: 'select', options: OUTCOMES, wide: true },
+          { name: 'note', label: 'Notes (what was said or done, and what happens next)', type: 'textarea', wide: true },
+          { name: 'date', label: 'Next follow-up date (not needed for Connected or No Answer)', type: 'date' }]
+        : [{ name: 'waiting_on', label: 'Reason: waiting on (what, or who)', wide: true }, { name: 'date', label: 'Review on (required)', type: 'date' }];
+      return openForm({ title: act === 'complete' ? 'Complete this next step' : 'Waiting on this lead', sub: 'The outcome and note are kept on the lead’s timeline and in the work history.', defs,
+        submit: f => api(`/api/admin/leads/${id}/work`, { method: 'POST', json: { action: act === 'waiting' ? 'waiting' : act, ...f } }),
         after: () => { toast(act === 'complete' ? 'Completed' : 'Waiting'); loadWorkQueue(); } });
     }
     if ((d === 'emails' || d === 'calls') && ['handle', 'waiting', 'cancel', 'reopen'].includes(act)) {
