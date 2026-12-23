@@ -183,20 +183,14 @@ module.exports = function (app, { db, auth, logAction, clean, roleOf, ops }) {
 
   // Turn a lead into a customer. The customer is matched on email or company first, so the same business is never listed twice.
   // The lead keeps its quote history and stays linked; it moves to "converted" and leaves the open list.
+  // Won-to-conversion (lead-conversion.js). Marking a lead Won starts a handoff; the sales responsibility closes only when the handoff is confirmed.
+  const LC = require('./lead-conversion');
+  LC.bind({ db, ops, logAction, recompute });
+  LC.mount(app, { auth, logAction, canWork: req => FOLLOW_ROLES.includes(roleOf(req.user && req.user.email)) });
   app.post('/api/admin/leads/:id/convert', auth, (req, res) => {
     if (!FOLLOW_ROLES.includes(roleOf(req.user && req.user.email))) return res.status(403).json({ error: 'Your role cannot convert leads.' });
-    const lead = db.prepare('SELECT * FROM leads WHERE id=?').get(Number(req.params.id));
-    if (!lead) return res.status(404).json({ error: 'Lead not found.' });
-    if (lead.customer_id) return res.json({ ok: true, customer_id: lead.customer_id, already: true });
-    if (!ops || !ops.upsertCustomer) return res.status(500).json({ error: 'Customer records are not available right now.' });
-    const cid = ops.upsertCustomer({ name: lead.contact_name, company: lead.company, email: lead.email, phone: lead.phone, address: lead.address }, 'converted lead #' + lead.id);
-    if (!cid) return res.status(400).json({ error: 'Add a name, company, email or phone to the lead before converting it.' });
-    // Converting an open lead means the business is now a customer, so the lead is marked Won. Lost and Archived leads keep their status.
-    db.prepare("UPDATE leads SET customer_id=?, status=CASE WHEN status IN ('New','In Review','Site Walkthrough','Proposal in Progress','Proposal Sent') THEN 'Won' ELSE status END, updated_at=? WHERE id=?").run(cid, new Date().toISOString(), lead.id);
-    recompute(lead.id);
-    require('./leadlog').record(db, lead.id, 'converted', 'Converted to customer #' + cid, (req.user && req.user.email) || 'admin');
-    logAction(req, 'converted lead to customer', 'lead', lead.id, `customer #${cid}`);
-    res.json({ ok: true, customer_id: cid });
+    try { LC.startFor(Number(req.params.id), (req.user && req.user.email) || 'admin'); logAction(req, 'started lead conversion', 'lead', Number(req.params.id), ''); const st = LC.stateFor(Number(req.params.id)); res.json({ ok: true, customer_id: st && st.customer_id || null, conversion: st }); }
+    catch (e) { res.status(400).json({ error: e.message }); }
   });
 
   // Set a follow-up from the lead drawer.

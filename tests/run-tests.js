@@ -5502,7 +5502,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     return 'overdue lead rescheduled 2 to 9 days out; future date kept; staff run it, supervisor refused';
   });
 
-  await check('Leads', 'Lead to customer: converting a lead creates (or matches) one customer, links it, moves the lead to converted, and never duplicates on a second convert; supervisors refused', async () => {
+  await check('Leads', 'Lead to customer: converting a lead creates (or matches) one customer, links it, marks it Won but keeps it open until the handoff is confirmed, never duplicates on a second convert; supervisors refused', async () => {
     const jwt = require('../node_modules/jsonwebtoken'), mint = em => jwt.sign({ role: 'admin', email: em, tv: 0, mfa: true }, globalThis.__jwtSecret, { expiresIn: '1h' });
     const made = await (await fetch(B + '/api/inquiries', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Convert Test', email: 'convert.test@example.com', message: 'Please send a quote' }) })).json();
     const id = made.id;
@@ -5515,7 +5515,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     const matches = customers.filter(c => (c.email || '').toLowerCase() === 'convert.test@example.com');
     const chk = {
       supervisorRefused: supRefused.status === 403,
-      converted: first.status === 200 && !!first.data.customer_id && l.customer_id === first.data.customer_id && l.stage === 'converted' && l.status === 'Won',
+      wonWhileOpen: first.status === 200 && !!first.data.customer_id && l.customer_id === first.data.customer_id && l.status === 'Won' && l.stage === 'worked' && !!first.data.conversion && first.data.conversion.status !== 'done',
       noDuplicate: second.status === 200 && second.data.customer_id === first.data.customer_id && matches.length === 1
     };
     const failed = Object.entries(chk).filter(([, v]) => !v).map(([k]) => k);

@@ -80,6 +80,8 @@ function leadNeedsNextStep(row, bucket, hasStep) {
 // Leads. "contact_today" = never contacted and received today; an untouched lead from an earlier day is "overdue".
 // Qualified = a site walkthrough or proposal is in progress. Converted = now a customer (or won). Lost/archived = closed.
 function leadBucket(row, today, bizDayOf) {
+  // A Won lead whose conversion is not yet confirmed stays in Needs Attention: the sales responsibility is still open.
+  if (row.conv_open) return 'new';
   if (row.stage === 'converted' || row.customer_id || row.status === 'Won') return 'converted';
   if (row.status === 'Lost' || row.status === 'Archived' || row.stage === 'done') return 'closed';
   if (row.stage === 'followup' && validDate(row.follow_up_date)) return dateBucket(row.follow_up_date, today);
@@ -196,7 +198,8 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
         });
     }
     if (dept === 'leads') {
-      return db.prepare(`SELECT id, kind, contact_name, company, email, phone, status, stage, follow_up_date, follow_up_note, customer_id, assigned_to, created_at
+      return db.prepare(`SELECT id, kind, contact_name, company, email, phone, status, stage, follow_up_date, follow_up_note, customer_id, assigned_to, created_at,
+          (SELECT COUNT(*) FROM lead_conversions c WHERE c.lead_id = leads.id AND c.status <> 'done') AS conv_open
           FROM leads WHERE status <> 'Archived' ORDER BY COALESCE(follow_up_date,'9999'), id DESC LIMIT 1000`).all().map(r => {
           // A lead's next step comes from the work engine when it has one. Converted and closed leads keep their own state.
           const st = require('./work-engine').leadState(db, r.id);
