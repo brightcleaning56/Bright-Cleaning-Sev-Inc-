@@ -193,9 +193,12 @@ module.exports = function mountCalls(app, ctx) {
   }));
   // Inbound conference ring (phone controls on). See inbound-ring.js. Every route validates its input and rejects a late answer.
   const xmlOut = (res, inner) => res.type('text/xml').send(`<?xml version="1.0" encoding="UTF-8"?><Response>${inner}</Response>`);
-  app.post('/api/webhooks/twilio/inbound-join', hook((req, res) => {
+  app.post('/api/webhooks/twilio/inbound-join', hook(async (req, res) => {
     const sid = String(req.query.sid || '');
-    if (!inboundRing.isCallSid(sid) || !inboundRing.claim(db, sid, (req.body || {}).CallSid)) return xmlOut(res, '<Reject/>');
+    if (!inboundRing.isCallSid(sid)) return xmlOut(res, '<Reject/>');
+    // The caller may have hung up while the phone rang: do not connect a staff member to an empty line.
+    if (await inboundRing.callerGone(db, { fetch, api: twBase(), sid: acctSid(), token: token() }, sid)) return xmlOut(res, '<Reject/>');
+    if (!inboundRing.claim(db, sid, (req.body || {}).CallSid)) return xmlOut(res, '<Reject/>');
     xmlOut(res, `<Dial><Conference startConferenceOnEnter="true" endConferenceOnExit="true">${inboundRing.confFor(sid)}</Conference></Dial>`);
   }));
   app.post('/api/webhooks/twilio/inbound-leg', hook((req, res) => {

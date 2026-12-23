@@ -1590,6 +1590,16 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     await ir.dialLegs(db, bad, { callSid: sid3, from: '+15155550100', base, targets: ['+15155557003'] });
     assert(ir.get(db, sid3).state === 'fallback', 'a phone that cannot be dialed counts as ended, so the caller is not left waiting');
     assert(!ir.isConf('bc-in-CA' + 'x'.repeat(32)) && !ir.isCallSid('CA12') && !ir.isCallSid(undefined), 'bad names are refused');
+    // The caller hangs up while the phone rings: the answer is refused, not connected to an empty line.
+    const sid4 = 'CA' + '12'.repeat(16);
+    ir.prepare(db, { callSid: sid4, body: {}, legs: 1 });
+    const gone = { ...cfg, fetch: async () => ({ ok: true, status: 200, text: async () => '{"status":"completed"}' }) };
+    assert(await ir.callerGone(db, gone, sid4) === true && ir.get(db, sid4).state === 'gone', 'a caller who hung up is detected and the ring is closed');
+    assert(ir.claim(db, sid4, 'CAlate') === false, 'a staff phone that answers after the caller left is not connected');
+    const sid5 = 'CA' + '34'.repeat(16);
+    ir.prepare(db, { callSid: sid5, body: {}, legs: 1 });
+    const broken = { ...cfg, fetch: async () => ({ ok: false, status: 500, text: async () => '{}' }) };
+    assert(await ir.callerGone(db, broken, sid5) === false && ir.claim(db, sid5, 'CAok') === true, 'if the caller status cannot be read, the call goes ahead');
     return 'one leg per phone; first answer wins and a late one is refused; a connected call never falls back; no answer redirects once; a failed dial counts as ended; bad names refused';
   });
   await check('Call outcomes', 'Calls use the seven approved outcomes; a next step needs a date; the next-action time is stored in Central time and every change is kept in history', async () => {

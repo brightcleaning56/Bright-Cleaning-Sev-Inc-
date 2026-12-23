@@ -64,4 +64,15 @@ async function legEnded(db, cfg, { callSid, base }) {
   return { fallback: true };
 }
 
-module.exports = { migrate, prepare, dialLegs, claim, legEnded, get, isCallSid, isConf, confFor };
+// True when the caller has already hung up. A failed lookup returns false, so a provider error never drops a live caller.
+const ENDED = new Set(['completed', 'canceled', 'failed', 'busy', 'no-answer']);
+async function callerGone(db, cfg, callSid) {
+  try {
+    const j = await twilio(cfg, 'GET', '/Calls/' + callSid + '.json', null);
+    const gone = ENDED.has(String((j && j.status) || ''));
+    if (gone) db.prepare("UPDATE inbound_ring SET state='gone' WHERE call_sid=? AND state='ringing'").run(callSid);
+    return gone;
+  } catch (err) { return false; }
+}
+
+module.exports = { migrate, prepare, dialLegs, claim, legEnded, callerGone, get, isCallSid, isConf, confFor };
