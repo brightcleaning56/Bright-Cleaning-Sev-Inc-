@@ -131,7 +131,8 @@ module.exports = function mountCalls(app, ctx) {
   // Call recording stays off until consent has been checked (CALL_RECORDING_ENABLED=true turns it on). No call is recorded silently.
   const recordingOn = () => process.env.CALL_RECORDING_ENABLED === 'true';
   const recClause = () => recordingOn() ? ' This call may be recorded.' : '';
-  const recAttr = () => recordingOn() ? ' record="record-from-answer" recordingStatusCallback="' + base() + '/api/webhooks/twilio/recording"' : '';
+  // Recording never starts from the call itself. It starts only after recorded consent, through /recording/start below.
+  const recAttr = () => '';
   // The consent announcement is spoken only when recording is on. The text is set by TWILIO_RECORDING_NOTICE.
   const recordingNotice = () => recordingOn() ? esc(process.env.TWILIO_RECORDING_NOTICE || 'Calls and messages may be recorded for quality and training.') : '';
   // Said to the customer before a call the team places is connected (approved wording; set by TWILIO_CALL_NOTICE).
@@ -767,16 +768,75 @@ module.exports = function mountCalls(app, ctx) {
     logAction(req, 'linked calls', 'customer', cu.id, `${ids.length} call(s) from ${phone}`);
     res.status(created ? 201 : 200).json({ customer: cu, created, linked_calls: ids.length });
   });
-  // Recording consent: what was announced and what the caller answered. Recording itself still needs CALL_RECORDING_ENABLED=true.
-  app.get('/api/admin/calls/:id/recording-consent', auth, (req, res) => res.json({ ...recordingConsent.getConsent(db, Number(req.params.id)), mode: recordingConsent.mode(), retention_days: recordingConsent.retentionDays() }));
-  app.post('/api/admin/calls/:id/recording-consent', auth, (req, res) => {
-    const id = Number(req.params.id), who = (req.user && req.user.email) || '';
-    if (!db.prepare('SELECT 1 FROM calls WHERE id=?').get(id)) return res.status(404).json({ error: 'Call not found.' });
+  // Recording and consent (call popup). Consent must name how it was obtained and its evidence; a click alone is not enough.
+  // Recording starts only after consent is recorded as given, on a live call, through the phone provider. It stops at once
+  // if consent is declined or withdrawn. AI-handled and conference calls are not recorded yet.
+  const RC = recordingConsent;
+  const providerCfg = () => ({ fetch, api: twBase(), sid: acctSid(), token: token() });
+  const callFacts = c => ({
+    aiHandled: !!(c.provider_sid && db.prepare('SELECT 1 FROM ai_call_sessions WHERE call_sid=?').get(c.provider_sid)),
+    conference: callControl.enabled() || !!c.customer_leg_sid,
+  });
+  const callLive = async c => {
+    if (!c.provider_sid || !token() || !acctSid()) return false;
+    try { const j = await callControl.twilio(providerCfg(), 'GET', '/Calls/' + c.provider_sid + '.json', null); return !!j && j.status === 'in-progress'; }
+    catch { return false; }
+  };
+  const stopProviderRecording = async (c, st) => {
+    if (!st.recording_sid || !c.provider_sid) return { ok: false, error: 'No recording id is on file for this call.' };
+    try { await callControl.twilio(providerCfg(), 'POST', '/Calls/' + c.provider_sid + '/Recordings/' + st.recording_sid + '.json', { Status: 'stopped' }); return { ok: true }; }
+    catch (err) { return { ok: false, error: err.message }; }
+  };
+  const callRow = id => db.prepare('SELECT id, phone, provider_sid, customer_leg_sid FROM calls WHERE id=?').get(id);
+  app.get('/api/admin/calls/:id/recording-consent', auth, (req, res) => {
+    const id = Number(req.params.id), c = callRow(id);
+    if (!c) return res.status(404).json({ error: 'Call not found.' });
+    const f = callFacts(c);
+    res.json({
+      consent: RC.getConsent(db, id), history: RC.getHistory(db, id), contact: RC.getContact(db, c.phone), recording: RC.recordingState(db, id),
+      recording_enabled: RC.recordingEnabled(), ai_handled: f.aiHandled, conference: f.conference,
+      start_blocked: RC.startBlock(db, { callId: id, aiHandled: f.aiHandled, conference: f.conference, live: true }),
+      ai_disclosure: process.env.AI_DISCLOSURE_TEXT || null, methods: RC.METHODS, retention_days: RC.retentionDays(),
+    });
+  });
+  app.post('/api/admin/calls/:id/recording-consent', auth, async (req, res) => {
+    const id = Number(req.params.id), who = (req.user && req.user.email) || '', role = roleOf(req), b = req.body || {}, c = callRow(id);
+    if (!c) return res.status(404).json({ error: 'Call not found.' });
+    let out;
+    try { out = RC.setConsent(db, id, { status: String(b.status || ''), method: String(b.method || ''), evidence: b.evidence, by: who, phone: c.phone }); }
+    catch (e) { return res.status(e.status || 500).json({ error: e.message }); }
+    RC.logAccess(db, { callId: id, who, role, action: 'consent:' + out.consent.status, allowed: true });
+    let stop = null;
+    const st = RC.recordingState(db, id);
+    if ((out.consent.status === 'declined' || out.consent.status === 'withdrawn') && st.state === 'active') {
+      stop = await stopProviderRecording(c, st);
+      if (stop.ok) RC.markRecording(db, id, { state: 'stopped', by: who });
+      else RC.logAccess(db, { callId: id, who, role, action: 'recording:stop-failed', allowed: false, reason: stop.error });
+    }
+    res.json({ consent: out.consent, recording: RC.recordingState(db, id), stop });
+  });
+  app.post('/api/admin/calls/:id/recording/start', auth, async (req, res) => {
+    const id = Number(req.params.id), who = (req.user && req.user.email) || '', role = roleOf(req), c = callRow(id);
+    if (!c) return res.status(404).json({ error: 'Call not found.' });
+    if (RC.recordingState(db, id).state === 'active') return res.status(409).json({ error: 'A recording is already active on this call.' });
+    const f = callFacts(c), live = await callLive(c);
+    const why = RC.startBlock(db, { callId: id, aiHandled: f.aiHandled, conference: f.conference, live });
+    if (why) { RC.logAccess(db, { callId: id, who, role, action: 'recording:refused', allowed: false, reason: why }); return res.status(409).json({ error: why }); }
     try {
-      const c = recordingConsent.setConsent(db, id, String((req.body || {}).status || ''), who);
-      recordingConsent.logAccess(db, { callId: id, who, role: roleOf(req), action: 'consent:' + c.status, allowed: true });
-      res.json(c);
-    } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+      const j = await callControl.twilio(providerCfg(), 'POST', '/Calls/' + c.provider_sid + '/Recordings.json', { RecordingStatusCallback: base() + '/api/webhooks/twilio/recording', RecordingStatusCallbackEvent: 'completed' });
+      RC.markRecording(db, id, { state: 'active', recordingSid: j && j.sid, by: who });
+      res.status(201).json({ recording: RC.recordingState(db, id) });
+    } catch (err) { RC.logAccess(db, { callId: id, who, role, action: 'recording:start-failed', allowed: false, reason: err.message }); res.status(502).json({ error: 'The phone provider did not start the recording: ' + err.message }); }
+  });
+  app.post('/api/admin/calls/:id/recording/stop', auth, async (req, res) => {
+    const id = Number(req.params.id), who = (req.user && req.user.email) || '', role = roleOf(req), c = callRow(id);
+    if (!c) return res.status(404).json({ error: 'Call not found.' });
+    const st = RC.recordingState(db, id);
+    if (st.state !== 'active') return res.status(409).json({ error: 'No active recording on this call.' });
+    const r = await stopProviderRecording(c, st);
+    if (!r.ok) { RC.logAccess(db, { callId: id, who, role, action: 'recording:stop-failed', allowed: false, reason: r.error }); return res.status(502).json({ error: 'Could not stop the recording at the phone provider (' + r.error + '). Stop it there directly.' }); }
+    RC.markRecording(db, id, { state: 'stopped', by: who });
+    res.json({ recording: RC.recordingState(db, id) });
   });
   // ---- Play a call recording / voicemail inside the admin: the server fetches it from Twilio with the account credentials. ----
   app.get('/api/admin/calls/:id/recording', auth, async (req, res) => {
@@ -795,7 +855,6 @@ module.exports = function mountCalls(app, ctx) {
       res.set({ 'Content-Type': 'audio/mpeg', 'Content-Length': buf.length, 'Cache-Control': 'private, max-age=3600', 'Content-Disposition': `inline; filename="call-${c.id}.mp3"` }).send(buf);
     } catch (e) { res.status(502).json({ error: 'Could not reach Twilio: ' + e.message }); }
   });
-  // =====================================================================================================
   // Daily: remove recordings past the retention limit, and any the caller declined, from Twilio and from the call record.
   const deleteRecording = (cfg, sid) => callControl.twilio(cfg, 'DELETE', '/Recordings/' + sid + '.json', null);
   require('./sched-guard').schedInterval(() => {

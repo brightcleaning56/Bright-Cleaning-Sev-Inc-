@@ -5870,6 +5870,7 @@
             <span class="badge ${activeCall ? 'green' : ''}">${activeCall ? 'Call in progress' : (c.follow_up_done ? 'Work done' : 'Outcome: ' + esc(c.outcome || 'not set'))}</span>${activeCall ? ` <span class="muted" id="ccTimer">${esc(callStartedAt ? (() => { const sec = Math.floor((Date.now() - callStartedAt) / 1000); return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0'); })() : '0:00')}</span>` : ''}
             ${c.recording_url ? '<span class="badge red">Recorded</span>' : ''}
           </div>
+          <div id="ccRec"></div>
           <div class="cp-controls" role="group" aria-label="Call controls">
             <button type="button" class="btn small ghost" id="ccMute" ${activeCall ? '' : 'disabled title="Mute works during a live call on the browser phone"'}>Mute</button>
             <button type="button" class="btn small ghost" disabled title="Keypad is on the phone dock during a live call">Keypad</button>
@@ -5969,6 +5970,44 @@
       } catch (err) { showAi('<p class="err">' + esc(err.message) + '</p>'); }
     };
     loadCcRelated(m);
+    // Recording & Consent: recording starts only after consent is recorded with how it was obtained and its evidence. Never automatic.
+    const RECL = { consented: 'Consent received', declined: 'Consent declined', withdrawn: 'Consent withdrawn', not_asked: 'Consent not yet requested' };
+    const METHL = { verbal_on_call: 'Verbal, on this call', written_email: 'Written, by email', written_text: 'Written, by text', web_form: 'Web form', ai_call_transcript: 'AI call transcript' };
+    const when = t => t ? new Date(t).toLocaleString() : '';
+    const renderRec = async () => {
+      const box = $('#ccRec'); if (!box) return;
+      let d; try { d = await api('/api/admin/calls/' + c.id + '/recording-consent'); } catch (err) { box.innerHTML = '<p class="err">' + esc(err.message) + '</p>'; return; }
+      const active = d.recording.state === 'active';
+      const recLabel = active ? 'Active' : (d.recording_enabled ? 'Available' : 'Off');
+      const hist = (d.history || []).slice(0, 5).map(h => '<li>' + esc(RECL[h.status] || h.status) + ' · ' + esc(METHL[h.method] || h.method || '') + ' · ' + esc(h.evidence || '') + ' · ' + esc(h.by_user || '') + ' · ' + esc(when(h.at)) + '</li>').join('');
+      box.innerHTML = '<div class="rec-box" style="border:1px solid #d7e0ec;border-radius:8px;padding:10px;margin:8px 0">'
+        + '<div class="cardhead"><h3 style="margin:0">Recording &amp; Consent</h3></div>'
+        + '<p><strong>Recording:</strong> <span class="badge ' + (active ? 'red' : '') + '">' + recLabel + '</span>' + (d.recording_enabled ? '' : ' <span class="muted">Recording is disabled until counsel approves the wording and the owner turns it on.</span>') + '</p>'
+        + '<p><strong>Consent:</strong> ' + esc(RECL[d.consent.status] || d.consent.status) + (d.consent.decided_at ? ' · ' + esc(METHL[d.consent.method] || '') + ' · ' + esc(d.consent.evidence || '') + ' · ' + esc(d.consent.decided_by || '') + ' · ' + esc(when(d.consent.decided_at)) : '') + '</p>'
+        + (d.contact ? '<p class="muted">Saved to the contact record: ' + esc(RECL[d.contact.status] || d.contact.status) + '</p>' : '')
+        + (d.ai_handled ? '<p class="muted"><strong>AI disclosure:</strong> ' + (d.ai_disclosure ? esc(d.ai_disclosure) : 'Not yet approved by counsel. The AI must not record this call.') + '</p>' : '')
+        + '<div style="display:grid;gap:6px;margin:6px 0">'
+        + '<label>Consent answer <select id="recStatus"><option value="consented">Customer consent received</option><option value="declined">Consent declined</option><option value="withdrawn">Consent withdrawn</option></select></label>'
+        + '<label>How it was obtained <select id="recMethod">' + d.methods.map(m => '<option value="' + m + '">' + esc(METHL[m] || m) + '</option>').join('') + '</select></label>'
+        + '<label>Evidence (email message id, time in the call, form reference) <input id="recEvidence" maxlength="300" placeholder="Required: what proves consent"></label>'
+        + '<div>' + '<button type="button" class="btn small" id="recSave">Save consent</button> '
+        + (active ? '<button type="button" class="btn small ghost" id="recStop">Stop recording</button>' : '<button type="button" class="btn small ghost" id="recStart"' + (d.start_blocked ? ' disabled title="' + esc(d.start_blocked) + '"' : '') + '>Start recording</button>') + '</div>'
+        + (!active && d.start_blocked ? '<p class="muted">' + esc(d.start_blocked) + '</p>' : '')
+        + '</div>'
+        + '<details><summary>Consent history (' + (d.history || []).length + ')</summary><ul>' + (hist || '<li class="muted">No consent recorded yet.</li>') + '</ul></details>'
+        + '</div>';
+      $('#recSave').onclick = async () => {
+        const body = { status: $('#recStatus').value, method: $('#recMethod').value, evidence: $('#recEvidence').value.trim() };
+        try {
+          const r = await api('/api/admin/calls/' + c.id + '/recording-consent', { method: 'POST', json: body });
+          toast(r.stop && !r.stop.ok ? 'Consent saved, but the recording could not be stopped at the phone provider. Stop it there directly.' : 'Consent saved');
+          await renderRec();
+        } catch (err) { toast(err.message, true); }
+      };
+      if ($('#recStart')) $('#recStart').onclick = async () => { try { await api('/api/admin/calls/' + c.id + '/recording/start', { method: 'POST', json: {} }); toast('Recording started'); await renderRec(); } catch (err) { toast(err.message, true); } };
+      if ($('#recStop')) $('#recStop').onclick = async () => { try { await api('/api/admin/calls/' + c.id + '/recording/stop', { method: 'POST', json: {} }); toast('Recording stopped'); await renderRec(); } catch (err) { toast(err.message, true); } };
+    };
+    renderRec();
     // Hold, transfer and add call: on only for a live browser-phone call once the provider controls are turned on.
     const runCtl = async body => { try { return await api('/api/admin/calls/' + c.id + '/control', { method: 'POST', json: body }); } catch (err) { toast(err.message, true); return null; } };
     if (activeCall) api('/api/admin/calls/' + c.id + '/control').then(st => {
