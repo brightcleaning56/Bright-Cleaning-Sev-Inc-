@@ -5691,11 +5691,17 @@
   // The call panel opens in a popup over the list, not beside it. Escape or the background closes it.
   const callPopupOpen = () => { const p = document.getElementById('callPopup'); return !!p && !p.hidden; };
   function closeCallPopup() { const p = document.getElementById('callPopup'); if (p) p.hidden = true; }
+  // Today’s work: a call row opens the same call and text popup as the Calls page.
+  async function openCallFromQueue(id) {
+    let d; try { d = await api(`/api/admin/calls/${id}/detail`); } catch (e) { return toast(e.message, true); }
+    callState.selId = Number(id); callState.panelTab = 'activity';
+    openCallPopup(); renderCallPanel(d.call);
+  }
   function openCallPopup() {
     let p = document.getElementById('callPopup');
     if (!p) {
       p = document.createElement('div'); p.id = 'callPopup'; p.className = 'callPopup'; p.hidden = true;
-      p.innerHTML = '<div class="callPopupCard" role="dialog" aria-modal="true" aria-label="Caller"><div class="callPopupHead"><button type="button" class="btn small ghost" id="callPopupClose">Close</button></div><div id="callPanel"></div></div>';
+      p.innerHTML = '<div class="callPopupCard cp-wide" role="dialog" aria-modal="true" aria-label="Caller"><div class="callPopupHead"><button type="button" class="btn small ghost" id="callPopupClose">Close</button></div><div id="callPanel"></div></div>';
       document.body.appendChild(p);
       p.addEventListener('click', e => { if (e.target === p) closeCallPopup(); });
       p.querySelector('#callPopupClose').onclick = closeCallPopup;
@@ -5714,22 +5720,50 @@
     const tomorrow = localISO(new Date(Date.now() + 864e5));
     const who = m ? (m.type === 'customer' ? 'Existing customer' : 'Lead') : 'Unknown caller';
     box.innerHTML = `
-      <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start"><div style="min-width:0"><span class="badge blue">${esc(who)}</span><h3 style="margin:6px 0 0;overflow-wrap:anywhere">${esc(name)}</h3><p class="muted" style="margin:2px 0">${esc((m && m.company) || c.company || '')}</p></div></div>
-      <p style="margin:8px 0"><b>${esc(c.phone || 'No number recorded')}</b> ${c.phone ? `<button type="button" class="btn small ghost" data-dial="${esc(c.phone)}" data-cust="${m && m.type === 'customer' ? m.id : ''}" data-lead="${m && m.type === 'lead' ? m.id : ''}" data-name="${esc(name)}">Return call</button>` : ''}</p>
-      ${cu ? `<dl class="facts"><dt>Active projects</dt><dd>${cu.active_projects}${cu.last_project ? ' · latest: ' + esc(cu.last_project) : ''}</dd><dt>Open invoices</dt><dd>${cu.open_invoices} · $${Number(cu.open_balance).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} owed</dd><dt>Open tasks</dt><dd>${cu.open_tasks} <small class="muted">(${cu.open_issues} issues, ${cu.open_callbacks} callbacks)</small></dd></dl><p>${custBtn(cu, 'Open customer profile', 'btn ghost')}</p>` : ''}
-      ${ld ? `<dl class="facts"><dt>Lead status</dt><dd>${esc(ld.status || '—')}</dd><dt>Next follow-up</dt><dd>${ld.follow_up_date ? esc(fmtDate(ld.follow_up_date)) : 'Not set'}</dd><dt>Assigned to</dt><dd>${esc(ld.assigned_to || 'Nobody yet')}</dd></dl><p><button type="button" class="btn ghost" data-open-lead="${ld.id}">Open lead record</button></p>` : ''}
-      ${!m ? `<p class="muted">No customer or lead has this number yet.</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn small" id="ccNewLead">Create lead</button><button type="button" class="btn small ghost" id="ccNewCust">Create customer</button></div>` : ''}
-      <div class="formsection">Outcome</div>
-      <select id="ccOutcome" aria-label="Call outcome">${outcomes.map(o => `<option value="${esc(o)}"${c.outcome === o ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>
-      <div class="formsection">Quick actions</div>
-      ${c.phone ? `<label for="ccSms">Text ${esc(c.phone)}</label><textarea id="ccSms" rows="2" placeholder="Short, clear message"></textarea><button type="button" class="btn small" id="ccSend" style="margin:6px 0">Send SMS</button>` : ''}
-      <label for="ccNote">Add note</label><textarea id="ccNote" rows="2" placeholder="Internal note"></textarea><button type="button" class="btn small ghost" id="ccNoteSave" style="margin:6px 0">Save note</button>
-      <label for="ccTask">Callback task (due)</label><div style="display:flex;gap:8px;flex-wrap:wrap"><input type="date" id="ccTask" value="${esc(c.follow_up_date || tomorrow)}"><button type="button" class="btn small ghost" id="ccTaskSave">Create task</button></div>
-      <div class="formsection">Work this call</div><div style="display:flex;gap:8px;flex-wrap:wrap">${c.follow_up_done ? '<button type="button" class="btn small ghost" id="ccReopen">Reopen</button>' : '<button type="button" class="btn small" id="ccComplete">Complete</button><button type="button" class="btn small ghost" id="ccWait">Wait</button><button type="button" class="btn small ghost" id="ccSchedule">Schedule</button><button type="button" class="btn small ghost" id="ccDnc">Do not call</button><button type="button" class="btn small ghost" id="ccCancel">Cancel</button>'}</div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">${m ? '<button type="button" class="btn small ghost" id="ccEst">New estimate</button>' : ''}<button type="button" class="btn small ghost" id="ccDetails">More</button></div>
-      <div class="formsection">${c.recording_url ? '<button type="button" class="btn small ghost" id="ccPlay">Play recording</button> ' : ''}</div>
-      <div style="display:flex;gap:4px;flex-wrap:wrap;margin:6px 0" role="tablist">${[['activity', 'Activity'], ['sms', 'SMS'], ['notes', 'Notes'], ['files', 'Files']].map(([k, l]) => '<button type="button" class="btn small' + ((callState.panelTab || 'activity') === k ? '' : ' ghost') + '" data-cctab="' + k + '">' + l + '</button>').join('')}</div>
-      <div id="ccTabBody"><p class="muted">Loading…</p></div>`;
+      <div class="cp3">
+        <section class="cp-left" aria-label="Customer">
+          <span class="badge blue">${esc(who)}</span>
+          <h3 style="margin:6px 0 0;overflow-wrap:anywhere">${esc(name)}</h3>
+          <p class="muted" style="margin:2px 0">${esc((m && m.company) || c.company || '')}</p>
+          <p style="margin:8px 0"><b>${esc(c.phone || 'No number recorded')}</b> ${c.phone ? `<button type="button" class="btn small ghost" data-dial="${esc(c.phone)}" data-cust="${m && m.type === 'customer' ? m.id : ''}" data-lead="${m && m.type === 'lead' ? m.id : ''}" data-name="${esc(name)}">Return call</button>` : ''}</p>
+          ${cu ? `<dl class="facts"><dt>Active projects</dt><dd>${cu.active_projects}${cu.last_project ? ' · latest: ' + esc(cu.last_project) : ''}</dd><dt>Open invoices</dt><dd>${cu.open_invoices} · $${Number(cu.open_balance).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} owed</dd><dt>Open tasks</dt><dd>${cu.open_tasks} <small class="muted">(${cu.open_issues} issues, ${cu.open_callbacks} callbacks)</small></dd></dl><p>${custBtn(cu, 'Open customer profile', 'btn ghost')}</p>` : ''}
+          ${ld ? `<dl class="facts"><dt>Lead status</dt><dd>${esc(ld.status || '—')}</dd><dt>Next follow-up</dt><dd>${ld.follow_up_date ? esc(fmtDate(ld.follow_up_date)) : 'Not set'}</dd><dt>Assigned to</dt><dd>${esc(ld.assigned_to || 'Nobody yet')}</dd></dl><p><button type="button" class="btn ghost" data-open-lead="${ld.id}">Open lead record</button></p>` : ''}
+          ${!m ? `<p class="muted">No customer or lead has this number yet.</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn small" id="ccNewLead">Create lead</button><button type="button" class="btn small ghost" id="ccNewCust">Create customer</button></div>` : ''}
+          <div class="formsection">Next action</div>
+          <label for="ccTask">Follow-up date</label>
+          <div style="display:flex;gap:8px;flex-wrap:wrap"><input type="date" id="ccTask" value="${esc(c.follow_up_date || tomorrow)}"><button type="button" class="btn small ghost" id="ccTaskSave">Set follow-up</button></div>
+          <div class="formsection">Related</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">${m ? '<button type="button" class="btn small ghost" id="ccEst">New estimate</button>' : ''}<button type="button" class="btn small ghost" id="ccDetails">Call details</button></div>
+        </section>
+        <section class="cp-mid" aria-label="Call">
+          <div class="cp-status">
+            <span class="badge ${activeCall ? 'green' : ''}">${activeCall ? 'Call in progress' : (c.follow_up_done ? 'Work done' : 'Outcome: ' + esc(c.outcome || 'not set'))}</span>
+            ${c.recording_url ? '<span class="badge red">Recorded</span>' : ''}
+          </div>
+          <div class="cp-controls" role="group" aria-label="Call controls">
+            <button type="button" class="btn small ghost" id="ccMute" ${activeCall ? '' : 'disabled title="Mute works during a live call on the browser phone"'}>Mute</button>
+            <button type="button" class="btn small ghost" disabled title="Keypad is on the phone dock during a live call">Keypad</button>
+            <button type="button" class="btn small ghost" disabled title="Hold needs call control on the phone line. Not available yet.">Hold</button>
+            <button type="button" class="btn small ghost" disabled title="Transfer needs call control on the phone line. Not available yet.">Transfer</button>
+            <button type="button" class="btn small ghost" disabled title="Add call needs call control on the phone line. Not available yet.">Add call</button>
+          </div>
+          <label for="ccOutcome">Call outcome</label>
+          <select id="ccOutcome" aria-label="Call outcome">${outcomes.map(o => `<option value="${esc(o)}"${c.outcome === o ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>
+          <div class="formsection">Live call notes</div>
+          <textarea id="ccNote" rows="3" placeholder="What was said, and what happens next"></textarea>
+          <button type="button" class="btn small ghost" id="ccNoteSave" style="margin:6px 0">Save note</button>
+          <div class="formsection">Work this call</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">${c.follow_up_done ? '<button type="button" class="btn small ghost" id="ccReopen">Reopen</button>' : '<button type="button" class="btn small" id="ccComplete">Complete &amp; close</button><button type="button" class="btn small ghost" id="ccWait">Wait</button><button type="button" class="btn small ghost" id="ccSchedule">Schedule</button><button type="button" class="btn small ghost" id="ccDnc">Do not call</button><button type="button" class="btn small ghost" id="ccCancel">Cancel</button>'}</div>
+          <div style="display:flex;gap:4px;flex-wrap:wrap;margin:10px 0 6px" role="tablist">${[['activity', 'Call history'], ['notes', 'Activity &amp; notes'], ['files', 'Files']].map(([k, l]) => '<button type="button" class="btn small' + ((callState.panelTab || 'activity') === k ? '' : ' ghost') + '" data-cctab="' + k + '">' + l + '</button>').join('')}</div>
+          ${c.recording_url ? '<button type="button" class="btn small ghost" id="ccPlay">Play recording</button>' : ''}
+          <div id="ccTabBody"><p class="muted">Loading…</p></div>
+        </section>
+        <section class="cp-right" aria-label="Text messages">
+          <div class="formsection">Text messages</div>
+          <div id="ccSmsThread" class="cp-thread"><p class="muted">Loading…</p></div>
+          ${c.phone ? `<label for="ccSms">Message to ${esc(c.phone)}</label><textarea id="ccSms" rows="3" maxlength="320" placeholder="Short, clear message"></textarea><div class="cp-count"><span id="ccSmsCount">0</span> / 320</div><button type="button" class="btn small" id="ccSend" style="margin:6px 0">Send text</button>` : '<p class="muted">No phone number on this call, so there is nothing to text.</p>'}
+        </section>
+      </div>`;
     box.querySelectorAll('[data-open-lead]').forEach(b => b.onclick = () => openLead(Number(b.dataset.openLead)));
     const loadCcTab = async () => {
       const body = $('#ccTabBody'); if (!body) return;
@@ -5768,6 +5802,20 @@
         const holder = $('#ccTabBody'); if (holder) holder.insertAdjacentHTML('afterbegin', '<audio controls src="' + url + '" style="width:100%;margin-bottom:8px"></audio>');
       } catch (err) { toast(err.message, true); }
     };
+    // Right column: the text thread for this customer or lead, then the composer below it.
+    const loadCcSms = async () => {
+      const thread = $('#ccSmsThread'); if (!thread) return;
+      const q = m && m.type === 'customer' ? { customer_id: m.id } : m && m.type === 'lead' ? { lead_id: m.id } : null;
+      if (!q) { thread.innerHTML = '<p class="muted">Texts appear here once this caller is linked to a customer or lead.</p>'; return; }
+      const holder = document.createElement('div'); holder.id = 'ccSmsList'; thread.innerHTML = ''; thread.appendChild(holder);
+      await loadComms(q, 'ccSmsList');
+      const items = [...holder.querySelectorAll('li')];
+      items.forEach(li => { if (!li.textContent.includes('Text')) li.remove(); });
+      if (!holder.querySelector('li')) thread.innerHTML = '<p class="muted">No texts yet.</p>';
+    };
+    loadCcSms();
+    if ($('#ccSmsCount')) $('#ccSms').oninput = () => { $('#ccSmsCount').textContent = $('#ccSms').value.length; };
+    if ($('#ccMute')) $('#ccMute').onclick = () => { if (!activeCall) return; const on = !activeCall.isMuted(); activeCall.mute(on); $('#ccMute').textContent = on ? 'Unmute' : 'Mute'; };
     loadCcTab();
     $('#ccOutcome').onchange = async () => { try { await api('/api/admin/calls/' + c.id, { method: 'PATCH', json: { outcome: $('#ccOutcome').value } }); toast('Outcome saved'); await loadCalls(); } catch (err) { toast(err.message, true); } };
     if ($('#ccSend')) $('#ccSend').onclick = async () => {
@@ -6767,7 +6815,7 @@
       wqRender().catch(err => toast(err.message, true));
     });
     bindOpeners($('#wqRows')); // "Review and send" and similar buttons open their record
-    $('#wqRows').querySelectorAll('[data-wq-open]').forEach(b => b.onclick = () => openWorkDetail(b.dataset.wqOpen, b.dataset.id).catch(err => toast(err.message, true)));
+    $('#wqRows').querySelectorAll('[data-wq-open]').forEach(b => b.onclick = () => (b.dataset.wqOpen === 'calls' ? openCallFromQueue(b.dataset.id) : openWorkDetail(b.dataset.wqOpen, b.dataset.id)).catch(err => toast(err.message, true)));
     $$('#wqRows .wqpick').forEach(x => x.onchange = wqBulkSync); wqBulkSync();
     $('#wqCount').textContent = `${shown.length} item${shown.length === 1 ? '' : 's'}${j.items.length === 500 ? ' (first 500 shown)' : ''}`;
   }
