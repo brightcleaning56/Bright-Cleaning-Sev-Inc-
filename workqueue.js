@@ -403,8 +403,52 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
     if (!row) return res.status(404).json({ error: 'That item is no longer on the work queue.' });
     const names = require('./mail-triage').nameMap(db);
     const item = { ...row, dept, assigned_name: row.assigned_to ? (names[String(row.assigned_to).toLowerCase()] || row.assigned_to) : null };
+    // A task that came from a call must be finished with a call outcome.
+    if (dept === 'tasks') item.from_call = !!db.prepare('SELECT 1 FROM calls WHERE callback_issue_id=?').get(Number(id));
     const notes = db.prepare('SELECT id, body, by_user, created_at FROM work_queue_notes WHERE dept=? AND ref_id=? ORDER BY id DESC LIMIT 200').all(dept, id);
     res.json({ item, contact: contactOf(dept, { ...row, id: row.id }), notes });
+  });
+  // Full timeline for a work item's contact: lead history, calls, texts, emails, task changes and notes, newest first.
+  app.get('/api/admin/work-queue/timeline', auth, (req, res) => {
+    const dept = String(req.query.dept || '');
+    const id = String(req.query.id || '');
+    setViewer(req);
+    if (!DEPTS.includes(dept)) return res.status(400).json({ error: 'Unknown department.' });
+    const row = items(dept).find(x => String(x.id) === id);
+    if (!row) return res.status(404).json({ error: 'That item is no longer on the work queue.' });
+    const out = [];
+    const add = (at, kind, summary, detail, who) => out.push({ at: at || '', kind, summary: summary || '', detail: detail || '', actor: who || '' });
+    const leadId = dept === 'leads' ? Number(id) : (row.lead_id ? Number(row.lead_id) : null);
+    const custId = row.customer_id ? Number(row.customer_id) : null;
+    // Addresses this contact uses, so their emails show even when they were not linked by id.
+    const addrs = new Set();
+    if (leadId) { const l = db.prepare('SELECT email FROM leads WHERE id=?').get(leadId); if (l && l.email) addrs.add(String(l.email).toLowerCase()); }
+    if (custId) { const c = db.prepare('SELECT email FROM customers WHERE id=?').get(custId); if (c && c.email) addrs.add(String(c.email).toLowerCase()); }
+    if (row.email) addrs.add(String(row.email).toLowerCase());
+    if (leadId) for (const r of db.prepare('SELECT email FROM lead_emails WHERE lead_id=?').all(leadId)) { if (r.email) addrs.add(String(r.email).toLowerCase()); }
+    const addrList = [...addrs];
+    if (leadId) for (const e of db.prepare('SELECT created_at, kind, summary, detail, actor FROM lead_activity WHERE lead_id=? ORDER BY id DESC LIMIT 300').all(leadId)) add(e.created_at, e.kind, e.summary, e.detail, e.actor);
+    if (leadId || custId) {
+      for (const c of db.prepare('SELECT created_at, direction, outcome, purpose, summary, contact_name FROM calls WHERE (lead_id=? AND ?) OR (customer_id=? AND ?) ORDER BY id DESC LIMIT 300').all(leadId || 0, leadId ? 1 : 0, custId || 0, custId ? 1 : 0))
+        add(c.created_at, 'call', (c.direction || 'Call') + ' call: ' + (c.outcome || 'no outcome'), [c.purpose, c.summary].filter(Boolean).join(' · '), c.contact_name || '');
+    }
+    if (custId) {
+      try { for (const m of db.prepare('SELECT created_at, body, status, created_by FROM sms_messages WHERE customer_id=? ORDER BY id DESC LIMIT 300').all(custId)) add(m.created_at, 'text', 'Text (' + (m.status || 'sent') + ')', m.body, m.created_by); } catch { /* texts not set up on this database */ }
+    }
+    if (addrList.length) {
+      const q = addrList.map(() => '?').join(',');
+      for (const e of db.prepare(`SELECT created_at, to_addr, subject, body, status, error FROM email_log WHERE LOWER(to_addr) IN (${q}) ORDER BY id DESC LIMIT 300`).all(...addrList))
+        add(e.created_at, 'email', 'Email to ' + e.to_addr + ' (' + (e.status || 'sent') + ')', [e.subject, e.error ? 'Not sent: ' + e.error : ''].filter(Boolean).join(' · '), '');
+    }
+    if (dept === 'tasks') {
+      try { for (const c of db.prepare('SELECT created_at, body, author FROM issue_comments WHERE issue_id=? ORDER BY id DESC LIMIT 300').all(Number(id))) add(c.created_at, 'comment', 'Comment', c.body, c.author); } catch { /* no comments table yet */ }
+      const wi = db.prepare("SELECT id FROM work_items WHERE ref_type='issue' AND ref_id=?").all(Number(id)).map(x => x.id);
+      for (const w of wi) for (const e of db.prepare('SELECT at, action, from_status, to_status, by FROM work_item_events WHERE item_id=? ORDER BY id DESC LIMIT 300').all(w))
+        add(e.at, 'task', 'Task ' + e.action + (e.to_status ? ' → ' + e.to_status : ''), e.from_status ? 'was ' + e.from_status : '', e.by);
+    }
+    for (const n of db.prepare('SELECT created_at, body, by_user FROM work_queue_notes WHERE dept=? AND ref_id=? ORDER BY id DESC LIMIT 300').all(dept, id)) add(n.created_at, 'note', 'Note', n.body, n.by_user);
+    out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    res.json({ entries: out });
   });
   app.post('/api/admin/work-queue/:dept/:id/note', auth, (req, res) => {
     const dept = String(req.params.dept || '');
@@ -765,7 +809,7 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
     const who = (req.user && req.user.email) || 'admin', WE = require('./work-engine');
     try {
       for (const action of steps) {
-        const body = action === 'schedule' ? { action, date: b.date || b.due_date } : action === 'assign' ? { action, assigned_to: assignee } : { ...b, action };
+        const body = action === 'schedule' ? { action, date: b.date || b.due_date, time: b.time || undefined } : action === 'assign' ? { action, assigned_to: assignee } : { ...b, action };
         res.locals.item = WE.applyIssueAction(db, id, body, who);
         logAction(req, `task ${action}`, 'issue', id, action === 'schedule' ? 'due ' + (b.date || b.due_date) : action === 'assign' ? 'assigned ' + (assignee || 'none') : (b.note || b.reason || b.waiting_on || '').slice(0, 200));
       }

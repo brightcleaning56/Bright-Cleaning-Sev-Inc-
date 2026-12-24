@@ -35,6 +35,8 @@ const nowIso = () => new Date().toISOString();
 const today = () => require('./bizdate').today();
 
 function ensureSchema(db) {
+  // Task next action time (added after the first release; safe to repeat).
+  try { db.exec('ALTER TABLE customer_issues ADD COLUMN due_time TEXT'); } catch { /* already there, or the tasks table is not created yet */ }
   db.exec(`CREATE TABLE IF NOT EXISTS work_items(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     kind TEXT NOT NULL, ref_type TEXT, ref_id INTEGER,
@@ -494,6 +496,8 @@ function migrateLeadState(db) {
 // The task keeps its own status, resolution and verification. Queue actions update both; changes made on the Issues screen are
 // carried to the item by syncIssueFromScreen, so the two agree.
 const ISSUE_DONE = ['Resolved', 'Verified', 'Closed'];
+// The same seven outcomes the call popup uses (Not Interested is kept for lead work).
+const CALL_OUTCOMES = ['Connected', 'Left Voicemail', 'No Answer', 'Callback Requested', 'Waiting for Response', 'Proposal Discussion', 'Next Step Scheduled', 'Not Interested'];
 const issueActive = (db, id) => db.prepare(`SELECT * FROM work_items WHERE kind='issue' AND ref_type='issue' AND ref_id=? AND status IN ('open','in_progress','waiting') ORDER BY id DESC LIMIT 1`).get(Number(id));
 const issueLatest = (db, id) => db.prepare(`SELECT * FROM work_items WHERE kind='issue' AND ref_type='issue' AND ref_id=? ORDER BY id DESC LIMIT 1`).get(Number(id));
 const issueRow = (db, id) => db.prepare('SELECT * FROM customer_issues WHERE id=?').get(Number(id));
@@ -525,9 +529,13 @@ function applyIssueAction(db, taskId, body = {}, by = null) {
   if (action === 'complete') {
     if (done) throw new Error('This task is already resolved.');
     if (!r(body.note)) throw new Error('To complete this task, add a completion note.');
+    // A task that came from a call needs a structured outcome; a note alone does not finish it.
+    const fromCall = db.prepare('SELECT id FROM calls WHERE callback_issue_id=?').get(x.id);
+    if (fromCall && !CALL_OUTCOMES.includes(body.outcome)) throw new Error('To complete this call task, choose what happened (the call outcome).');
+    const noteText = fromCall ? 'Outcome: ' + body.outcome + '. ' + body.note : body.note;
     itemId = issueNextItem(db, x, by);
-    act(db, itemId, 'complete', { note: body.note }, by);
-    db.prepare("UPDATE customer_issues SET status='Resolved', resolution=?, resolved_at=?, updated_at=? WHERE id=?").run(r(body.note).slice(0, 4000), at, at, x.id);
+    act(db, itemId, 'complete', { note: noteText, outcome: fromCall ? body.outcome : undefined }, by);
+    db.prepare("UPDATE customer_issues SET status='Resolved', resolution=?, resolved_at=?, updated_at=? WHERE id=?").run(r(noteText).slice(0, 4000), at, at, x.id);
     issueCallSync(db, x.id, by);
   } else if (action === 'cancel') {
     if (done) throw new Error('This task is already resolved.');
@@ -554,9 +562,11 @@ function applyIssueAction(db, taskId, body = {}, by = null) {
   } else if (action === 'schedule') {
     needOpen();
     if (!isDate(body.date)) throw new Error('Choose a valid due date.');
+    const time = body.time ? String(body.time) : null;
+    if (time !== null && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) throw new Error('Choose a valid time (HH:MM).');
     itemId = issueNextItem(db, x, by);
-    act(db, itemId, 'edit', { due_date: body.date }, by);
-    db.prepare('UPDATE customer_issues SET due_date=?, updated_at=? WHERE id=?').run(body.date, at, x.id);
+    act(db, itemId, 'edit', { due_date: body.date, due_time: time }, by);
+    db.prepare('UPDATE customer_issues SET due_date=?, due_time=?, updated_at=? WHERE id=?').run(body.date, time, at, x.id);
   } else if (action === 'assign') {
     needOpen();
     const to = r(body.assigned_to) ? String(body.assigned_to).trim().toLowerCase() : null;

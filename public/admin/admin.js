@@ -5826,6 +5826,22 @@
              ${d === 'leads' ? `<div class="formsection">Next step</div><div class="wc-actions"><input type="date" data-date-for="${it.id}" aria-label="Next step date"><button type="button" class="btn small ghost" data-wq-act="schedule" data-wq-dept="${d}" data-id="${it.id}">Set next step</button></div>` : ''}
              ${d === 'leads' ? '<p style="margin-top:10px"><button type="button" class="btn ghost" id="wcOpenLead">Open lead record</button></p>' : ''}`;
         if ($('#wcOpenLead')) $('#wcOpenLead').onclick = () => { closeCallPopup(); openLead(it.id); };
+        if (d === 'tasks' && !done) {
+          body.insertAdjacentHTML('beforeend', `<div class="formsection">Next action</div>
+            <div class="wc-actions"><input type="date" id="wcTaskDate" aria-label="Next action date"><input type="time" id="wcTaskTime" aria-label="Next action time"><input list="wqOwners" id="wcTaskOwner" aria-label="Next action owner" placeholder="Owner" value="${esc(ownerTxt)}"><button type="button" class="btn small ghost" id="wcTaskNext">Set next action</button></div>`);
+          $('#wcTaskNext').onclick = async () => {
+            const date = ($('#wcTaskDate').value || '').trim(), time = ($('#wcTaskTime').value || '').trim();
+            const v = ($('#wcTaskOwner').value || '').trim();
+            if (!date) return toast('Choose the next action date first.', true);
+            const dl = document.getElementById('wqOwners'); const o = dl ? [...dl.options].find(x => x.text === v || x.value === v) : null;
+            const owner = o ? o.value : v;
+            try {
+              await api('/api/admin/tasks/' + it.id + '/work', { method: 'POST', json: { action: 'schedule', date, time: time || undefined } });
+              if (owner && owner !== ((it.assigned_to || '') + '')) await api('/api/admin/tasks/' + it.id + '/work', { method: 'POST', json: { action: 'assign', assigned_to: owner } });
+              toast('Next action set'); wcReload();
+            } catch (err) { toast(err.message, true); }
+          };
+        }
       } else if (tab === 'call') {
         body.innerHTML = `${canTalk
           ? `<p><button type="button" class="btn" data-dial="${esc(phone)}" data-lead="${leadId || ''}" data-cust="${custId || ''}" data-name="${esc(name)}">Call ${esc(name)}</button></p>
@@ -5855,7 +5871,7 @@
       } else if (tab === 'email') {
         let addrs = []; if (leadId) { try { const r = await api('/api/admin/leads/' + leadId + '/emails'); addrs = [r.primary, ...((r.emails || []).map(x => x.email))].filter(Boolean); } catch (e) { /* no addresses */ } }
         if (!addrs.length && c.email) addrs = [c.email];
-        body.innerHTML = leadId && addrs.length
+        body.innerHTML = (leadId || custId) && addrs.length
           ? `<div class="formsection">Send an email</div>
              <label for="wcTo">To</label><select id="wcTo">${[...new Set(addrs)].map(a => `<option>${esc(a)}</option>`).join('')}</select>
              <label for="wcSubj">Subject</label><input id="wcSubj" maxlength="200">
@@ -5868,7 +5884,7 @@
           const subject = $('#wcSubj').value.trim(), text = $('#wcBody2').value.trim(), to = $('#wcTo').value;
           if (!subject || !text) return toast('Write a subject and a message.', true);
           if (!confirm('Send this email to ' + to + ' now?')) return;
-          try { await api('/api/admin/leads/' + leadId + '/email', { method: 'POST', json: { to, subject, body: text } }); toast('Email sent'); openCommForQueueItem(d, id, 'email'); }
+          try { await api(leadId ? '/api/admin/leads/' + leadId + '/email' : '/api/admin/customers/' + custId + '/email', { method: 'POST', json: { to, subject, body: text } }); toast('Email sent'); openCommForQueueItem(d, id, 'email'); }
           catch (err) { toast(err.message, true); }
         };
       } else if (tab === 'notes') {
@@ -5888,12 +5904,13 @@
       } else if (tab === 'history') {
         body.innerHTML = '<div class="formsection">History</div><div id="wcHist"><p class="muted">Loading…</p></div>';
         let entries = [];
-        if (leadId) { try { entries = (await api('/api/admin/leads/' + leadId + '/activity')).entries || []; } catch (e) { entries = []; } }
+        try { entries = (await api('/api/admin/work-queue/timeline?dept=' + encodeURIComponent(d) + '&id=' + encodeURIComponent(id))).entries || []; } catch (e) { entries = []; }
         const rows = entries.length ? entries : notes.map(n => ({ created_at: n.created_at || n.at, summary: n.body || n.text || '', actor: n.by_user || n.author || '' }));
         $('#wcHist').innerHTML = rows.length
-          ? '<ul class="plain">' + rows.map(e => `<li style="margin:4px 0">${esc(fmtWhen(e.created_at))} · <b>${esc(e.summary || e.kind || '')}</b>${e.detail ? '<br><small class="muted">' + esc(e.detail) + '</small>' : ''}<br><small class="muted">${esc(e.actor || '')}</small></li>`).join('') + '</ul>'
+          ? '<ul class="plain">' + rows.map(e => `<li style="margin:4px 0">${esc(fmtWhen(e.at || e.created_at))} · <b>${esc(e.summary || e.kind || '')}</b>${e.detail ? '<br><small class="muted">' + esc(e.detail) + '</small>' : ''}<br><small class="muted">${esc(e.actor || '')}</small></li>`).join('') + '</ul>'
           : '<p class="muted">No history yet.</p>';
       }
+      if (d === 'tasks' && it.from_call) body.querySelectorAll('[data-wq-act="complete"]').forEach(b => b.dataset.callTask = '1');
       body.querySelectorAll('[data-wq-act]').forEach(b => b.onclick = () => wqAct(b).catch(err => toast(err.message, true)));
     };
 
@@ -5910,7 +5927,7 @@
               <div><b>${esc(phone || 'No number recorded')}</b></div>
               ${c.email ? `<div class="muted" style="overflow-wrap:anywhere">${esc(c.email)}</div>` : ''}
               <div>Due: ${it.due ? esc(fmtDate(it.due)) : '—'}</div>
-              ${d === 'leads'
+              ${d === 'leads' || d === 'tasks'
                 ? `<div><label for="wcOwner">Owner</label> <input list="wqOwners" id="wcOwner" value="${esc(ownerTxt)}" placeholder="Choose an owner"> <button type="button" class="btn small ghost" id="wcOwnerSave">Save owner</button></div>`
                 : `<div>Owner: ${esc(ownerTxt || 'Nobody yet')}</div>`}
             </div>
@@ -5922,7 +5939,7 @@
       if ($('#wcOwnerSave')) $('#wcOwnerSave').onclick = async () => {
         const v = ($('#wcOwner').value || '').trim();
         const dl = document.getElementById('wqOwners'); const o = dl ? [...dl.options].find(x => x.text === v || x.value === v) : null;
-        try { await api('/api/admin/leads/' + it.id + '/assign', { method: 'POST', json: { assigned_to: o ? o.value : v } }); toast('Owner saved'); wcReload(); }
+        try { await api(d === 'tasks' ? '/api/admin/tasks/' + it.id + '/work' : '/api/admin/leads/' + it.id + '/assign', { method: 'POST', json: d === 'tasks' ? { action: 'assign', assigned_to: o ? o.value : v } : { assigned_to: o ? o.value : v } }); toast('Owner saved'); wcReload(); }
         catch (err) { toast(err.message, true); }
       };
     };
@@ -7449,7 +7466,9 @@
         after: () => { toast(act === 'complete' ? 'Completed' : act === 'cancel' ? 'Cancelled' : 'Reopened'); loadWorkQueue(); } });
     }
     if (d === 'tasks' && ['complete', 'waiting', 'cancel', 'reopen'].includes(act)) {
-      const defs = act === 'complete' ? [{ name: 'note', label: 'Completion note (what was done)', type: 'textarea', wide: true }]
+      // A task that came from a call is finished with the call outcome, not a note alone.
+      const outcomeDef = (act === 'complete' && btn.dataset.callTask === '1') ? [{ name: 'outcome', label: 'What happened (call outcome)', type: 'select', options: ['Connected', 'Left Voicemail', 'No Answer', 'Callback Requested', 'Waiting for Response', 'Proposal Discussion', 'Next Step Scheduled', 'Not Interested'], wide: true }] : [];
+      const defs = act === 'complete' ? [...outcomeDef, { name: 'note', label: 'Completion note (what was done)', type: 'textarea', wide: true }]
         : act === 'waiting' ? [{ name: 'waiting_on', label: 'Waiting on (what, or who)', wide: true }, { name: 'date', label: 'Follow up on', type: 'date' }]
         : [{ name: 'reason', label: act === 'cancel' ? 'Reason for cancelling' : 'Reason for reopening', type: 'textarea', wide: true }];
       const title = { complete: 'Complete this task', waiting: 'Waiting on this task', cancel: 'Cancel this task', reopen: 'Reopen this task' }[act];
