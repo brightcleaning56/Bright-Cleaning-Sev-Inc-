@@ -4683,12 +4683,12 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     const staffAssign = await req('POST', `/api/admin/dispatch/visits/${v}/crew`, { token: st, json: { employee_id: pid } });
     const staffSkip = await req('POST', `/api/admin/dispatch/visits/${v}/skip`, { token: st, json: { reason: 'Staff try' } });
     const ownerAssign = await req('POST', `/api/admin/dispatch/visits/${v}/crew`, { token: T, json: { employee_id: pid } });
-    const chk = { staffRateRefused: staffRate.status === 403, staffRenameOk: staffName.status === 200, staffNewRateRefused: staffNew.status === 403, ownerRateOk: ownerRate.status === 200,
+    const chk = { staffRateRefused: staffRate.status === 403, staffRenameRefused: staffName.status === 403, staffNewRateRefused: staffNew.status === 403, ownerRateOk: ownerRate.status === 200,
       staffAssignRefused: staffAssign.status === 403, staffSkipRefused: staffSkip.status === 403, ownerAssignOk: ownerAssign.status === 200 };
     const failed = Object.entries(chk).filter(([, x]) => !x).map(([k]) => k);
     assert(!failed.length, 'failed: ' + failed.join(', ') + ' | ' + JSON.stringify({ staffRate: staffRate.data, staffAssign: staffAssign.data, ownerAssign: ownerAssign.status }));
     globalThis.__payTest = { pid, st };
-    return 'staff: pay rate refused (also on create), name change allowed, assign/skip refused; owner: rate and assignment allowed';
+    return 'staff: pay rate refused (also on create), name change refused (2026-12-24 identity decision: owner or manager only), assign/skip refused; owner: rate and assignment allowed';
   });
   await check('Crew controls', 'Customer sign-off and acceptance are the owner\'s; sign-off needs a completed visit; an acceptance with exceptions does not pass completion until the owner waives it; labor cost is dated on the business day', async () => {
     const { st } = globalThis.__payTest;

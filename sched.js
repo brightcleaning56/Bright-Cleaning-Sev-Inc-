@@ -106,10 +106,13 @@ module.exports = function mountSched(app, ctx) {
   // Pay and payroll fields: a change to one of them is refused unless the signed-in role may make it.
   const PAY_DEFAULTS = { hourly_rate: 0, max_week_hours: 40, payroll_id: null };
   const PAY_LABEL = { hourly_rate: 'hourly pay rate', max_week_hours: 'weekly hour limit', payroll_id: 'payroll file number' };
-  // Name, phone, email and role of a crew member: owner, manager and office staff (supervisors keep dispatch fields).
+  // Name, phone, email and role of an employee: owner and manager (the admin/HR role) only. Staff, sales, supervisors and inspectors
+  // get a refusal here on the API, not only in the admin UI. Employees cannot change their own record through this route.
   function identityRefusal(req, body) {
     if (!body || !['name', 'phone', 'email', 'role'].some(k => k in body)) return null;
-    return ['owner', 'manager', 'staff'].includes(req.bcRole) ? null : 'Only an owner, manager or office staff can change a crew member\'s name, phone, email or role.';
+    if (['owner', 'manager'].includes(req.bcRole)) return null;
+    logAction(req, 'permission denied', 'employee', null, 'changed name, phone, email or role (role ' + (req.bcRole || 'unknown') + ')');
+    return 'Only an owner or manager can change an employee\'s name, phone, email or role. Ask one of them to make the correction.';
   }
   function payRefusal(req, out, cur) {
     const R = require('./roles'), role = roleOf(req);
@@ -147,6 +150,9 @@ module.exports = function mountSched(app, ctx) {
     const c = Object.keys(out); if (!c.length) return res.json({ ok: true });
     db.prepare(`UPDATE employees SET ${c.map(k => k + '=?').join(',')}, updated_at=? WHERE id=?`).run(...c.map(k => out[k]), now(), e.id);
     const payChanged = Object.keys(PAY_DEFAULTS).filter(k => k in out && String(out[k] ?? '') !== String(e[k] ?? ''));
+    // Identity changes are audited with the old and new value, so a name, phone, email or role change can be traced to who made it.
+    const idChanged = ['name', 'phone', 'email', 'role'].filter(k => k in out && String(out[k] ?? '') !== String(e[k] ?? ''));
+    if (idChanged.length) logAction(req, 'changed employee identity', 'employee', e.id, idChanged.map(k => `${k}: ${e[k] ?? '–'} → ${out[k] ?? '–'}`).join('; '));
     logAction(req, out.token ? 'reset crew link for' : 'updated', 'employee', e.id, e.name + (payChanged.length ? ` (changed: ${payChanged.map(k => PAY_LABEL[k] + ' ' + (e[k] ?? '–') + ' → ' + (out[k] ?? '–')).join('; ')})` : ''));
     res.json({ employee: empPublic(getEmp(e.id)) });
   });
