@@ -6467,6 +6467,11 @@
       jobs.sort((x, y) => (x.date + (x.start_time || '')).localeCompare(y.date + (y.start_time || '')));
     } catch { /* the board is optional here */ }
     const jobsHtml = jobs.length ? `<ul class="plain">${jobs.slice(0, 20).map(v => `<li>${esc(fmtDate(v.date))}${v.start_time ? ' ' + esc(v.start_time) : ''} · <b>${esc(v.title || 'Job')}</b> <small class="muted">${esc(v.customer_company || v.customer_name || v.project_name || '')}</small></li>`).join('')}</ul>` : '<p class="muted">No jobs on the schedule in the next two weeks.</p>';
+    // Contact verification: a new or changed email or phone is trusted only after a code is entered (see contact-verify.js).
+    let cv = null; try { cv = (await api('/api/admin/employees/' + e.id + '/contact')).contact; } catch { cv = null; }
+    const cvText = s => s === 'verified' ? '<b>Verified</b>' : s === 'pending' ? 'Code sent, waiting for it' : s === 'unverified' ? '<b>Not verified</b> (no sign-in or texts by this until it is)' : 'None on file';
+    const cvRow = (ch, label) => cv && cv[ch].value ? `<div class="row" style="gap:8px;align-items:center;flex-wrap:wrap"><span>${esc(label)}: ${esc(cv[ch].value)}</span><small>${cvText(cv[ch].state)}</small>${cv[ch].state === 'verified' ? '' : `<button class="btn small ghost" type="button" data-cv-send="${ch}">Send code</button><button class="btn small ghost" type="button" data-cv-hand="${ch}">Verify by hand</button>`}</div>` : '';
+    const cvBlock = cv ? `<h3 class="secth">Contact verification</h3>${cvRow('email', 'Email')}${cvRow('phone', 'Phone')}${!cv.email.value && !cv.phone.value ? '<small class="muted">No email or phone on file.</small>' : ''}` : '';
     const status = !e.active ? 'Inactive' : e.off ? 'Off: ' + e.off : e.available ? 'Available' : 'Busy';
     const tiles = [['Status', esc(status)], ['Role', esc(e.role || '—')], ['Crew', esc(e.crew || '—')],
       ['Phone', e.phone ? `<span>${esc(e.phone)}</span>` : '<span class="muted">None on file</span>'],
@@ -6474,9 +6479,19 @@
       ['Hours this month', (mins / 60).toFixed(1)], ['Labor cost this month', money(cost)]];
     openDrawer({ title: e.name, sub: `${e.role || 'Crew'}${e.crew ? ' · Crew ' + e.crew : ''}`,
       body: `<div class="snaptiles">${tiles.map(([k, v]) => `<div class="snaptile"><small>${esc(k)}</small><b>${v}</b></div>`).join('')}</div>
-        <h3 class="secth">Upcoming jobs</h3>${jobsHtml}
+        ${cvBlock}<h3 class="secth">Upcoming jobs</h3>${jobsHtml}
         <h3 class="secth">Time this month</h3>${entries.length ? `<div class="tablewrap" style="padding:0"><table class="t"><thead><tr><th>Date</th><th>Job</th><th class="num">Hours</th></tr></thead><tbody>${entries.slice(0, 50).map(t => `<tr><td>${esc(fmtDate(String(t.clock_in).slice(0, 10)))}</td><td>${esc(t.visit_title || t.project_name || '—')}</td><td class="num">${((t.minutes || 0) / 60).toFixed(2)}</td></tr>`).join('')}</tbody></table></div>${entries.length > 50 ? `<p class="muted">Showing the latest 50 of ${entries.length}.</p>` : ''}` : '<p class="muted">No time recorded this month.</p>'}`,
       footer: '<button class="btn ghost" data-close>Close</button><button class="btn ghost" id="cmemMsg" type="button">Message</button><button class="btn" id="cmemEdit" type="button">Edit</button>' });
+    $('[data-cv-send]').forEach(b => b.onclick = async () => {
+      try { const r = await api('/api/admin/employees/' + e.id + '/contact/send', { method: 'POST', json: { channel: b.dataset.cvSend } }); toast(r.state === 'verified' ? 'Already verified' : 'Code sent to the address on file'); closeDrawer(); openCrewMember(e); }
+      catch (err) { toast(err.message, true); }
+    });
+    $$('[data-cv-hand]').forEach(b => b.onclick = async () => {
+      const reason = await askText('Why are you verifying this by hand? (for example: checked the phone in person). This is written to the audit log.');
+      if (!reason) return;
+      try { await api('/api/admin/employees/' + e.id + '/contact/manual-verify', { method: 'POST', json: { channel: b.dataset.cvHand, reason } }); toast('Verified by hand'); closeDrawer(); openCrewMember(e); }
+      catch (err) { toast(err.message, true); }
+    });
     $('#cmemMsg').onclick = () => { closeDrawer(); openCrewMessages(e.id).catch(err => toast(err.message, true)); };
     $('#cmemEdit').onclick = () => { closeDrawer(); editEmployee(e); };
   }
