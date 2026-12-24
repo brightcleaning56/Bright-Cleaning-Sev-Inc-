@@ -1,3 +1,4 @@
+const ROLES_R = require('./roles');
 const { schedInterval } = require('./sched-guard');
 // Project Management Center: work plans per cleaning service, weighted tasks with verification, readiness and
 // dispatch approval, actual costs vs budget, work orders, customer sign-off, completion certificate and billing handoff.
@@ -35,7 +36,7 @@ module.exports = function mountPM(app, ctx) {
     CREATE TABLE IF NOT EXISTS project_updates(id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL, kind TEXT NOT NULL DEFAULT 'Update', body TEXT NOT NULL, author TEXT, created_at TEXT NOT NULL);`);
   const now = () => new Date().toISOString(), today = () => require('./bizdate').today();
   const who = req => (req.user && req.user.email) || null;
-  const roleOf = req => { const e = String(who(req) || '').toLowerCase(); if (adminEmail && e === adminEmail.toLowerCase()) return 'owner'; const r = db.prepare('SELECT role FROM admin_users WHERE lower(email)=?').get(e); return (r && r.role) || 'staff'; };
+  const roleOf = req => ROLES_R.roleForEmail(db, adminEmail, String(who(req) || ''));
   // Project cost and billing figures are for owners, managers and office staff. Other roles still see the project, without them.
   const COST_KEYS = ['actual_cost', 'cost_by', 'budget', 'gross_profit', 'costs', 'invoices'];
   const stripCosts = v => Array.isArray(v) ? v.map(stripCosts) : (v && typeof v === 'object') ? Object.fromEntries(Object.entries(v).filter(([k]) => !COST_KEYS.includes(k)).map(([k, x]) => [k, stripCosts(x)])) : v;

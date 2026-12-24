@@ -38,7 +38,8 @@ assert.strictEqual(R.check('inspector', 'POST', '/api/admin/qc/inspections/3/sig
 // The central gate decodes the path first and gives the role to handlers.
 const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
 assert.ok(/decodeURIComponent\(req\.path\)/.test(server), 'central gate decodes the path before matching');
-assert.ok(/req\.bcRole=rl/.test(server), 'central gate passes the role to handlers as req.bcRole');
+assert.ok(/req\.bcRole=role/.test(server), 'central gate passes the role to handlers as req.bcRole');
+assert.ok(/ROLESDEF\.authorize\(role,M,full\)/.test(server), 'central gate asks roles.authorize for every decision (one policy)');
 assert.ok(/400\)\.json\(\{error:'Bad request\.'\}\)/.test(server), 'a malformed path is refused, not matched raw');
 
 console.log('PASS  role gates: sales and staff refused on field and people writes; supervisors and owners keep them; path decoded before matching');

@@ -1,10 +1,10 @@
 // Checks the server's permission rule for bills: approving, paying, voiding, and changing a split are owner/manager only.
-// Reads the rule straight from server.js so the test fails if the rule is loosened.
+// Reads the rule straight from roles.js (ROLE_RULES) so the test fails if the rule is loosened.
 // Run: node tests/expense-gate-test.js
 const fs = require('fs'), path = require('path');
-const src = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+const src = fs.readFileSync(path.join(__dirname, '..', 'roles.js'), 'utf8'); // the route rules now live in roles.js
 const line = src.split('\n').find(l => l.includes("'Bills, splits and payments are limited to owners and managers.'"));
-if (!line) { console.error('FAIL  the bill permission rule was not found in server.js'); process.exit(1); }
+if (!line) { console.error('FAIL  the bill permission rule was not found in roles.js'); process.exit(1); }
 const rule = eval('(' + line.trim().replace(/,$/, '') + ')');
 const allowed = (method, url) => rule.m.test(method) && rule.p.test(url);
 const roleOk = role => rule.roles.includes(role);

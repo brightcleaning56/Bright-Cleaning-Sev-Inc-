@@ -1,8 +1,9 @@
+const ROLES_R = require('./roles');
 // Bright Clean Command Center: real figures only. Modules that need an outside account report
 // "not connected" with what is required, instead of showing sample data.
 module.exports = function mountCommand(app, ctx) {
   const { db, auth } = ctx;
-  const roleOfReq = req => { const e = String((req.user && req.user.email) || '').toLowerCase(), ow = String(ctx.adminEmail || process.env.ADMIN_EMAIL || '').toLowerCase(); if (ow && e === ow) return 'owner'; return ((db.prepare('SELECT role FROM admin_users WHERE lower(email)=?').get(e) || {}).role) || 'staff'; };
+  const roleOfReq = req => ROLES_R.roleForEmail(db, ctx.adminEmail || process.env.ADMIN_EMAIL || '', String((req.user && req.user.email) || ''));
 
   db.exec(`CREATE TABLE IF NOT EXISTS payments(
     id INTEGER PRIMARY KEY AUTOINCREMENT, invoice_id INTEGER NOT NULL, amount REAL NOT NULL, note TEXT,

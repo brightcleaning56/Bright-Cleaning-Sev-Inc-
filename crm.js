@@ -1,3 +1,4 @@
+const ROLES_R = require('./roles');
 // Customers CRM: multiple contacts and properties per customer, structured internal notes (author + time),
 // account status/owner, and one profile endpoint that gathers every related record with separated financials.
 // Notes are internal only: no customer-facing page or email reads this table.
@@ -31,7 +32,7 @@ module.exports = function mountCRM(app, ctx) {
   const STATUSES = ['Prospect', 'Active', 'Inactive', 'Do not service'], NOTE_CATS = ['General', 'Special handling', 'Site access', 'Billing', 'Sales', 'Service', 'Complaint follow-up'];
   const PROP_TYPES = ['Office', 'Multifamily', 'Construction site', 'Retail', 'Healthcare', 'School', 'Industrial', 'Other'];
   const getCust = id => db.prepare('SELECT * FROM customers WHERE id=?').get(Number(id));
-  const roleOf = req => { const e = String(who(req) || '').toLowerCase(); if (adminEmail && e === adminEmail.toLowerCase()) return 'owner'; const r = db.prepare('SELECT role FROM admin_users WHERE lower(email)=?').get(e); return r ? r.role : 'staff'; };
+  const roleOf = req => ROLES_R.roleForEmail(db, adminEmail, String(who(req) || ''));
 
   function profile(c) {
     ensureContact(c);

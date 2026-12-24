@@ -1,3 +1,4 @@
+const ROLES_R = require('./roles');
 // Contracts Management Center: numbered contracts with full terms, a private customer signing link
 // (typed name + authorization, signer/time/IP recorded), customer decline with reason, owner countersignature
 // (only then "Signed" = executed), PDF, amendments (new version supersedes the old once executed), renewals.
@@ -22,7 +23,7 @@ module.exports = function mountContracts(app, ctx) {
     if (!cols.includes(c)) db.exec(`ALTER TABLE contracts ADD COLUMN ${c} ${t}`);
   const now = () => new Date().toISOString(), today = () => require('./bizdate').today();
   const who = req => (req.user && req.user.email) || null;
-  const roleOf = req => { const e = String(who(req) || '').toLowerCase(); if (adminEmail && e === adminEmail.toLowerCase()) return 'owner'; const r = db.prepare('SELECT role FROM admin_users WHERE lower(email)=?').get(e); return (r && r.role) || 'staff'; };
+  const roleOf = req => ROLES_R.roleForEmail(db, adminEmail, String(who(req) || ''));
   const number = k => `C-${String(k.created_at || '').slice(0, 4) || '2026'}-${1000 + k.id}${k.version > 1 ? '-v' + k.version : ''}`;
   const get = id => { const k = db.prepare('SELECT * FROM contracts WHERE id=?').get(Number(id)); if (!k) return k; const src = k.estimate_id ? db.prepare('SELECT status FROM estimates WHERE id=?').get(k.estimate_id) : null; return { ...k, number: number(k), proposal_status: src ? src.status : null }; };
   const base = () => process.env.PUBLIC_BASE_URL || process.env.PUBLIC_URL || 'https://brightclean.net';

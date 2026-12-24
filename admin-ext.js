@@ -1,3 +1,4 @@
+const ROLES_R = require('./roles');
 // Admin back-office routes added in the admin upgrade.
 // Mounted from server.js before the static and 404 handlers.
 const fs = require('fs');
@@ -452,7 +453,7 @@ module.exports = function mountAdminExt(app, ctx) {
 
   // Roles: owner (approves, manages roles and rules), manager (approves proposals), staff (prepares, requests approval).
   if (!db.prepare('PRAGMA table_info(admin_users)').all().some(c => c.name === 'role')) db.exec("ALTER TABLE admin_users ADD COLUMN role TEXT NOT NULL DEFAULT 'staff'");
-  const roleOf = email => { const e = String(email || '').toLowerCase(); if (adminEmail && e === adminEmail.toLowerCase()) return 'owner'; const r = db.prepare('SELECT role FROM admin_users WHERE lower(email)=?').get(e); return r ? r.role : 'staff'; };
+  const roleOf = email => ROLES_R.roleForEmail(db, adminEmail, email);
   app.get('/api/admin/users', auth, (req, res) => {
     const rows = db.prepare('SELECT id,email,name,role,created_at,last_login_at FROM admin_users ORDER BY id').all();
     const envListed = adminEmail && !rows.some(r => r.email === adminEmail);

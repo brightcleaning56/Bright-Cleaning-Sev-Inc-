@@ -1,3 +1,4 @@
+const ROLES_R = require('./roles');
 // Unified daily work queue. It does not copy or hide records: it reads the existing emails, calls, leads and tasks,
 // and sorts each one into a view by its next action and date. Full history stays in each module.
 //
@@ -353,7 +354,7 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
     res.json({ ok: true });
   });
   // Who is looking: owners and managers see everything; sales see their own proposals.
-  const roleOfViewer = req => { const em = String((req.user && req.user.email) || '').toLowerCase(); if (process.env.ADMIN_EMAIL && em === String(process.env.ADMIN_EMAIL).toLowerCase()) return 'owner'; const row = db.prepare('SELECT role FROM admin_users WHERE lower(email)=?').get(em); return (row && row.role) || 'staff'; };
+  const roleOfViewer = req => ROLES_R.roleForEmail(db, process.env.ADMIN_EMAIL, String((req.user && req.user.email) || ''));
   function setViewer(req) { viewerEmail = String((req.user && req.user.email) || '').toLowerCase(); const role = roleOfViewer(req); viewerFinance = ['owner', 'manager'].includes(role); viewerSales = role === 'sales'; }
   const financeViewer = req => { const em = String((req.user && req.user.email) || '').toLowerCase(); if (process.env.ADMIN_EMAIL && em === String(process.env.ADMIN_EMAIL).toLowerCase()) return true; const row = db.prepare('SELECT role FROM admin_users WHERE lower(email)=?').get(em); return !!row && ['owner', 'manager'].includes(row.role); };
 

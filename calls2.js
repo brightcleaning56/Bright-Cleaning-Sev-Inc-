@@ -1,3 +1,4 @@
+const ROLES_R = require('./roles');
 const { schedInterval } = require('./sched-guard');
 const { COMPANY_NAME } = require('./company');
 // Phone-provider capture (Twilio). Off until TWILIO_AUTH_TOKEN is set. Every webhook is verified with Twilio's
@@ -267,7 +268,7 @@ module.exports = function mountCalls(app, ctx) {
       hot_leads: db.prepare("SELECT id, contact_name, company, lead_score, intent, created_at FROM calls WHERE lead_score>=70 AND created_at>=? ORDER BY lead_score DESC LIMIT 10").all(from) });
   });
   // ---- Click-to-call: ring the staff member's phone first, then bridge to the customer from the Twilio number ----
-  const roleOf = req => { const e = String((req.user && req.user.email) || '').toLowerCase(), ow = String(process.env.ADMIN_EMAIL || '').toLowerCase(); if (ow && e === ow) return 'owner'; const r = db.prepare('SELECT role FROM admin_users WHERE lower(email)=?').get(e); return (r && r.role) || 'staff'; };
+  const roleOf = req => ROLES_R.roleForEmail(db, process.env.ADMIN_EMAIL || '', String((req.user && req.user.email) || ''));
   app.get('/api/admin/phone/settings', auth, (req, res) => res.json({ connected: !!token(), account_sid: acctSid() ? acctSid().slice(0, 6) + '…' + acctSid().slice(-4) : '', number: twNumber(), callback_owner: callbackOwner(), ai_receptionist: { mode: getS('ai_receptionist_mode') || process.env.AI_RECEPTIONIST || 'off', ai_key: !!process.env.ANTHROPIC_API_KEY, hours: (() => { try { return JSON.parse(getS('ai_receptionist_hours') || ''); } catch { return { days: [1, 2, 3, 4, 5], open: '08:00', close: '17:00' }; } })() }, ring_phone: ringPhones()[0] || '', ring_phones: ringPhones(), ring_source: getS('twilio_ring_phones') ? 'admin' : 'render', render_forward_digits: String(process.env.TWILIO_FORWARD_TO || '').replace(/\D/g, '').length, render_forward_parsed: parsePhones(process.env.TWILIO_FORWARD_TO).map(p => '…' + p.slice(-4)), can_dial: !!(token() && acctSid() && twNumber()), softphone: softphone() }));
   app.put('/api/admin/phone/settings', auth, (req, res) => {
     if (!['owner', 'manager'].includes(roleOf(req))) return res.status(403).json({ error: 'Only an owner or manager can change phone settings.' });
@@ -1167,7 +1168,7 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
   });
   // Columns for automatic callbacks on leads.
   { const lc = db.prepare('PRAGMA table_info(leads)').all().map(c => c.name); for (const [c, t] of [['callback_requested', 'INTEGER NOT NULL DEFAULT 0'], ['last_callback_at', 'TEXT'], ['callback_calls', 'INTEGER NOT NULL DEFAULT 0']]) if (!lc.includes(c)) db.exec(`ALTER TABLE leads ADD COLUMN ${c} ${t}`); }
-  const roleOfEmail = e => { const em = String(e || '').toLowerCase(); if (process.env.ADMIN_EMAIL && em === String(process.env.ADMIN_EMAIL).toLowerCase()) return 'owner'; const r = db.prepare('SELECT role FROM admin_users WHERE lower(email)=?').get(em); return r ? r.role : 'staff'; };
+  const roleOfEmail = e => ROLES_R.roleForEmail(db, process.env.ADMIN_EMAIL, e);
   // ---- Automatic callbacks for leads who asked for one. OFF until the owner enables it AND confirms the legal review. ----
   // A lead is only called when someone has marked it "Call back requested". The caller hears a disclosure (automated assistant,
   // recorded call), and presses 1 to be connected to the team. Calls stay inside business hours and under a daily limit.

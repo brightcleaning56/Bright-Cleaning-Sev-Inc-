@@ -61,7 +61,7 @@ assert.ok(!/sendMail|mailer|sendSms|twilio|dial/i.test(src), 'no sending');
 console.log('PASS  the review contains no writes and no sending code');
 
 // 7. The owner-and-manager rule is in place for the route.
-const server = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+const server = fs.readFileSync(path.join(ROOT, 'roles.js'), 'utf8');
 assert.ok(server.includes("/^GET$/,p:/^\\/api\\/admin\\/(pricing\\/review|sales\\/learning|sales\\/learning-report)$/,roles:['owner','manager']"), 'role rule for pricing review and sales learning');
 console.log('PASS  the route is limited to owner and manager');
 

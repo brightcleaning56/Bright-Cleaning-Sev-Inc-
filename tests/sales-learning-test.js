@@ -63,7 +63,7 @@ console.log('PASS  a salesperson gets a win rate only with five decided proposal
 const src = fs.readFileSync(path.join(ROOT, 'sales-learning.js'), 'utf8');
 assert.ok(!/\b(INSERT|UPDATE|DELETE|REPLACE|ALTER|DROP)\b/.test(src), 'no SQL writes');
 assert.ok(!/sendMail|mailer|sendSms|twilio|dial|anthropic/i.test(src), 'no sending and no AI calls');
-const server = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+const server = fs.readFileSync(path.join(ROOT, 'roles.js'), 'utf8');
 assert.ok(server.includes("(pricing\\/review|sales\\/learning|sales\\/learning-report)"), 'role rule covers the route');
 console.log('PASS  read-only, no sending, no AI calls, owner and manager only');
 

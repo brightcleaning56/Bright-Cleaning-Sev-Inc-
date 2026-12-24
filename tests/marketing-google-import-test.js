@@ -186,7 +186,7 @@ check('audit: a small-spend term is not in the learned avoid list until it has w
 });
 
 check('audit: the Google budget route is owner-only in the server role rules', () => {
-  const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'server.js'), 'utf8');
+  const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'roles.js'), 'utf8');
   const rule = src.split('\n').find(l => l.includes("roles:['owner'],why:'Budgets, approvals"));
   assert(rule, 'owner rule not found');
   const budgetPath = '/api/admin/marketing/providers/google_ads/campaigns/12/budget';
@@ -209,7 +209,7 @@ check('audit: a learned term expires after 60 days unseen, but an owner decision
 
 check('audit: every write route in the provider module is owner-only in the server role rules', () => {
   const fs = require('fs'), path = require('path');
-  const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const server = fs.readFileSync(path.join(__dirname, '..', 'roles.js'), 'utf8');
   const rule = server.split('\n').find(l => l.includes("roles:['owner'],why:'Budgets, approvals"));
   assert(rule, 'owner rule not found');
   const re = new RegExp(rule.match(/p:\/(.*)\/,roles/)[1]);

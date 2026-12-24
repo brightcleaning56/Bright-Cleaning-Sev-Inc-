@@ -110,4 +110,74 @@ const canEditEmployeeField = (r, field) => !PAY_FIELD_ROLES[field] || PAY_FIELD_
 const SCHEDULE_WRITE = /^\/api\/admin\/dispatch\/visits\/\d+\/(crew|move|skip|dispatch)$/;
 const canInspect = r => ['owner', 'manager', 'supervisor', 'inspector'].includes(r);
 const seesMoney = r => ['owner', 'manager', 'staff'].includes(r); // sales figures (Command Center money) stay with managers and office staff
-module.exports = { ROLES, VIEWS, HOME, check, isRole, canRunOperations, canInspect, seesMoney, PAY_FIELD_ROLES, canEditEmployeeField };
+
+// ---- Route rules (moved from server.js). A rule says which roles may use a route; the first rule that matches decides. ----
+const ROLE_RULES=[
+  // A customer's properties (addresses, access notes, sizes) are added and changed by sales, office staff and managers.
+  // Supervisors and inspectors can read them on the customer page but cannot add or change them.
+  {m:/^(POST|PATCH)$/,p:/^\/api\/admin\/customers\/\d+\/properties(\/\d+)?$/,roles:['owner','manager','staff','sales'],why:'Only sales, office staff and managers can add or change a property.'},
+  {m:/^GET$/,p:/^\/api\/admin\/crew-metrics$/,roles:['owner'],why:'Crew performance facts are limited to the owner.'},
+  {m:/^(POST|DELETE)$/,p:/^\/api\/admin\/users(\/\d+)?$/,roles:['owner'],why:'Only an owner can add or remove users.'},
+  {m:/^(GET|POST)$/,p:/^\/api\/admin\/security(\/unblock)?$/,roles:['owner'],why:'Only an owner can see sign-in and security events or lift a block.'},
+  {m:/^(GET|POST)$/,p:/^\/api\/admin\/backups(\/.*)?$/,roles:['owner'],why:'Only an owner can create or download backups (they contain all company data).'},
+  {m:/^GET$/,p:/^\/api\/admin\/integrity$/,roles:['owner'],why:'Only an owner can run the data integrity report.'},
+  {m:/^(PUT|PATCH|POST)$/,p:/^\/api\/admin\/(settings|ai\/settings|automation\/ai-settings|issues\/config)$/,roles:['owner','manager'],why:'Only an owner or manager can change system settings.'},
+  {m:/^GET$/,p:/^\/api\/admin\/users$/,roles:['owner','manager'],why:'Only an owner or manager can view the user list.'},
+  {m:/^(GET|POST|DELETE)$/,p:/^\/api\/admin\/insurance(\/\d+|\/check-expiry)?$/,roles:['owner','manager'],why:'Insurance certificates are limited to owners and managers.'},
+  {m:/^POST$/,p:/^\/api\/admin\/invoices\/\d+\/payment$/,roles:['owner','manager'],why:'Only an owner or manager can record payments.'},
+  {m:/^GET$/,p:/^\/api\/admin\/reports\/(finance|aging|labor|pdf|tax|monthly)$/,roles:['owner','manager'],why:'Financial reports are limited to owners and managers.'},
+  {m:/^(GET|POST)$/,p:/^\/api\/admin\/reports\/schedules(\/.*)?$/,roles:['owner','manager'],why:'Report schedules are limited to owners and managers.'},
+  {m:/^GET$/,p:/^\/api\/admin\/audit-log$/,roles:['owner','manager'],why:'The full activity log is limited to owners and managers.'},
+  {m:/^GET$/,p:/^\/api\/admin\/financial-summary$/,roles:['owner','manager'],why:'Financial totals are limited to owners and managers.'},
+  {m:/^GET$/,p:/^\/api\/admin\/(ledger(\/.*)?|contract-value|projects\/\d+\/job-cost|blocked-intake)$/,roles:['owner','manager'],why:'Accounting, job-cost and intake-screen records are limited to owners and managers.'},
+  {m:/^POST$/,p:/^\/api\/admin\/ledger\/sync$/,roles:['owner','manager'],why:'Only an owner or manager can run the ledger sync.'},
+  {m:/^DELETE$/,p:/^\/api\/admin\/payments\/\d+$/,roles:['owner'],why:'Only an owner can remove a payment that is not on the ledger.'},
+  {m:/^(GET|POST)$/,p:/^\/api\/admin\/invoices\/\d+\/(deposit|earn)$/,roles:['owner','manager'],why:'Deposits and earned revenue are limited to owners and managers.'},
+  {m:/^POST$/,p:/^\/api\/admin\/ledger\/(adjustments|entries\/\d+\/reverse)$/,roles:['owner','manager'],why:'Only an owner or manager can post adjustments or reversals.'},
+  {m:/^GET$/,p:/^\/api\/admin\/receivables\/tie-out$/,roles:['owner','manager'],why:'Receivables tie-out is limited to owners and managers.'},
+  {m:/^(GET|POST|PATCH|PUT)$/,p:/^\/api\/admin\/expenses(\/\d+(\/(pay|approve|receipt|void|splits))?|\/close(\/approve)?)?$/,roles:['owner','manager'],why:'Bills, splits and payments are limited to owners and managers.'},
+  {m:/^(POST|PATCH)$/,p:/^\/api\/admin\/marketing\/(campaigns\/\d+\/(budget|approve|status|link)|content\/\d+\/approve|spend\/import|providers\/(google_ads|meta_ads)\/(connect|sync|disconnect)|providers\/google_ads\/account|providers\/google_ads\/campaigns\/\d+\/(create-paused|build-paused|budget)|providers\/google_ads\/keywords\/(decision|ai))$/,roles:['owner'],why:'Budgets, approvals, spend imports, Google Ads campaign creation, build and budget changes, keyword decisions, content approval and provider connections are limited to the owner.'},
+  {m:/^GET$/,p:/^\/api\/admin\/marketing\/events\/exceptions$/,roles:['owner'],why:'Unresolved marketing events are limited to the owner.'},
+  {m:/^GET$/,p:/^\/api\/admin\/(pricing\/review|sales\/learning|sales\/learning-report)$/,roles:['owner','manager'],why:'Past proposal prices, results and sales suggestions are limited to owners and managers.'},
+  {m:/^POST$/,p:/^\/api\/admin\/marketing\/prospects\/\d+\/(approve|reject|lead|outreach\/approve)$/,roles:['owner'],why:'Approving a prospect, adding it to the lead list, or approving an outreach draft is limited to the owner. Nothing is sent from here.'},
+  {m:/^(GET|POST|PATCH)$/,p:/^\/api\/admin\/marketing(\/.*)?$/,roles:['owner','manager'],why:'Marketing is limited to owners and managers.'},
+  {m:/^POST$/,p:/^\/api\/admin\/ai\/expenses\/(intake|\d+\/(read-receipt|suggest-category))$/,roles:['owner','manager'],why:'Reading receipts with AI and creating bills from them are limited to owners and managers.'},
+  {m:/^(GET|POST)$/,p:/^\/api\/admin\/recurring-bills(\/\d+\/stop)?$/,roles:['owner','manager'],why:'Monthly bills are standing rules: only owners and managers can set or stop them.'},
+  {m:/^POST$/,p:/^\/api\/admin\/ledger\/periods\/close$/,roles:['owner'],why:'Only an owner can close the books for a period.'},
+  {m:/^POST$/,p:/^\/api\/admin\/ledger\/rates$/,roles:['owner'],why:'Only an owner can change burden, sales tax or the overtime threshold.'},
+  {m:/^POST$/,p:/^\/api\/admin\/ledger\/reconciliations$/,roles:['owner','manager'],why:'Bank reconciliations are limited to owners and managers.'},
+  {m:/^POST$/,p:/^\/api\/admin\/invoices\/\d+\/tax$/,roles:['owner','manager'],why:'Only an owner or manager can set sales tax on an invoice.'},
+  {m:/^GET$/,p:/^\/api\/admin\/accounting\/trace$/,roles:['owner','manager'],why:'Document traces are limited to owners and managers.'},
+  {m:/^(GET|POST)$/,p:/^\/api\/admin\/invoices\/\d+\/(balance|refund|credit-note|tax-suggestion)$/,roles:['owner','manager'],why:'Refunds, credit notes and balances are limited to owners and managers.'},
+  {m:/^POST$/,p:/^\/api\/admin\/ledger\/payroll-payment$/,roles:['owner'],why:'Only an owner can record payroll payments.'},
+  {m:/^(GET|POST)$/,p:/^\/api\/admin\/payroll\/import\//,roles:['owner'],why:'Only an owner can import a pay register or post a pay run from one.'},
+  {m:/^(GET|POST)$/,p:/^\/api\/admin\/vendors$/,roles:['owner','manager'],why:'The vendor list is limited to owners and managers.'},
+  {m:/^(GET|POST)$/,p:/^\/api\/admin\/bank(\/.*)?$/,roles:['owner','manager'],why:'Bank statements and matching are limited to owners and managers.'},
+  {m:/^(GET|POST)$/,p:/^\/api\/admin\/(projects\/\d+\/(task-costs|tasks\/\d+\/budget)|time-entries\/\d+\/task|project-costs\/\d+\/task)$/,roles:['owner','manager'],why:'Task budgets and task cost are limited to owners and managers.'},
+  {m:/^(GET|POST)$/,p:/^\/api\/admin\/api-keys(\/\d+\/revoke)?$/,roles:['owner'],why:'Only an owner can create or revoke API keys.'},
+  {m:/^(GET|PUT)$/,p:/^\/api\/admin\/labor-assumptions$/,roles:['owner','manager','staff'],why:'Labor assumptions are limited to owners, managers and office staff.'},
+  {m:/^(GET|PUT)$/,p:/^\/api\/admin\/outbound-callbacks$/,roles:['owner'],why:'Only the owner can change automatic callbacks.'},
+  {m:/^(GET|POST|PATCH|DELETE)$/,p:/^\/api\/admin\/site-media(\/(\d+|reorder))?$/,roles:['owner','manager','staff'],why:'Only owners, managers and office staff can change website photos and videos.'},
+  {m:/^POST$/,p:/^\/api\/admin\/issues\/run-reminders$/,roles:['owner','manager'],why:'Only an owner or manager can run reminder emails manually.'}];
+
+// Only the owner changes roles (also enforced by the route, so an edit here cannot open a second path).
+ROLE_RULES.push({m:/^PATCH$/,p:/^\/api\/admin\/users\/\d+\/role$/,roles:['owner'],why:'Only an owner can change roles.'});
+
+// Role lookup used by every route: the owner email is always owner; otherwise the stored role; otherwise staff.
+function roleForEmail(db, ownerEmail, email){
+  const e=String(email||'').toLowerCase();
+  if(ownerEmail && e===String(ownerEmail).toLowerCase()) return 'owner';
+  try{const r=db.prepare('SELECT role FROM admin_users WHERE lower(email)=?').get(e); return (r&&r.role)||'staff'}catch{return 'staff'}
+}
+
+// One decision for a request. role = null means no valid admin session.
+// Returns null when allowed, or { code, why }: 401 (no session, rule needs one) or 403 (role not allowed).
+function authorize(role, method, path){
+  const rule = ROLE_RULES.find(r => r.m.test(method) && r.p.test(path));
+  if(role){ const why = check(role, method, path); if(why) return { code: 403, why }; }
+  if(!rule) return null;
+  if(!role) return { code: 401, why: 'Authentication required' };
+  if(rule.roles.includes(role)) return null;
+  return { code: 403, why: rule.why };
+}
+module.exports = { ROLES, VIEWS, HOME, check, authorize, ROLE_RULES, roleForEmail, isRole, canRunOperations, canInspect, seesMoney, PAY_FIELD_ROLES, canEditEmployeeField };
