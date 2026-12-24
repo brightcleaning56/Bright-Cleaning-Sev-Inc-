@@ -40,6 +40,9 @@ const SUPERVISOR_DENY = [
 // Sales: sales work (leads, estimates, proposals, contracts, calls, email). Refused: money, finance, settings and people admin.
 const SALES_DENY = [
   ...OFFICE_FIELD_DENY,
+  // Dispatch, quality and visits: sales see only the two restricted summaries (sales-view.js). Other reads (crew candidates, inspection detail, reports, templates) and every change are refused.
+  [/^GET$/, /^\/api\/admin\/(dispatch|qc|inspections|visits)(\/|$)/],
+  [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/admin\/(dispatch|qc|inspections|visits|quality)(\/|$)/],
   // Crew records: office staff may edit them (pay fields stay owner-only); sales may not.
   [/^(POST|PATCH)$/, /^\/api\/admin\/employees(\/\d+)?$/],
   // AI call lessons: owner and manager only.
@@ -85,12 +88,14 @@ function check(role, method, path) {
   // Invoice notes and issue date (the issue date sets the business day revenue is reported in): owner only, every other role refused.
   if (method === 'PATCH' && role !== 'owner' && /^\/api\/admin\/extra\/invoices\/\d+$/.test(path)) return 'Only the owner can change an invoice note or issue date.';
   if (method === 'POST' && SCHEDULE_WRITE.test(path) && !canRunOperations(role)) return 'Only an owner, manager or supervisor can assign, move, skip or dispatch crew work.';
+  // Sales: the dispatch board and quality dashboard as restricted read-only summaries (projected in sales-view.js).
+  if (role === 'sales' && method === 'GET' && /^\/api\/admin\/(dispatch\/board|qc\/dashboard)$/.test(path)) return null;
   if (role === 'supervisor') {
     for (const r of SUPERVISOR_DENY) { const [m, p] = Array.isArray(r) ? r : [null, r]; if ((!m || m.test(method)) && p.test(path)) return 'Supervisors do not have access to this (pricing, sales, finance and system settings stay with managers).'; }
     return null;
   }
   if (role === 'sales') {
-    for (const r of SALES_DENY) { const [m, p] = Array.isArray(r) ? r : [null, r]; if ((!m || m.test(method)) && p.test(path)) return 'Sales does not have access to this (invoices, finance, settings and user administration stay with managers).'; }
+    for (const r of SALES_DENY) { const [m, p] = Array.isArray(r) ? r : [null, r]; if ((!m || m.test(method)) && p.test(path)) return /dispatch|\/qc|inspections|\/visits|quality/.test(path) ? 'Sales see only the dispatch and quality summaries. Scheduling, crew details and inspection records stay with operations and quality staff.' : 'Sales does not have access to this (invoices, finance, settings and user administration stay with managers).'; }
     return null;
   }
   if (role === 'staff') {

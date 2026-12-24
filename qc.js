@@ -243,14 +243,17 @@ module.exports = function mountQC(app, ctx) {
     const corr = db.prepare("SELECT status, created_at, resolved_at FROM customer_issues WHERE inspection_id IS NOT NULL").all();
     const closed = corr.filter(c => c.resolved_at), days = closed.length ? Math.round(closed.reduce((s, c) => s + (Date.parse(c.resolved_at) - Date.parse(c.created_at)) / 864e5, 0) / closed.length * 10) / 10 : null;
     const byProject = {}; for (const r of scored.filter(x => x.project_id)) { const p = byProject[r.project_id] = byProject[r.project_id] || { project: r.project_name, n: 0, sum: 0, failed: 0 }; p.n++; p.sum += r.score; if (r.passed === 0) p.failed++; }
-    res.json({ from, to, inspections: rows,
+    const dashBody = { from, to, inspections: rows,
       kpis: { completed: signed.length, avg: scored.length ? Math.round(scored.reduce((s, r) => s + r.score, 0) / scored.length * 10) / 10 : null, failed: scored.filter(r => r.passed === 0).length, passed: scored.filter(r => r.passed === 1).length,
         pending: rows.filter(r => r.status === 'In progress').length, corrective_open: corr.filter(c => !['Resolved', 'Verified', 'Closed'].includes(c.status)).length, reinspections_due: rows.filter(r => r.status === 'Reinspection due' || r.status === 'Corrective action').length,
         acceptance_pending: rows.filter(r => r.status === 'Awaiting customer').length, corrective_avg_days: days },
       trend: Object.entries(weeks).sort().map(([w, s]) => ({ week: w, avg: Math.round(s.reduce((a, b) => a + b, 0) / s.length * 10) / 10, n: s.length })),
       deficiencies: Object.entries(deficiencies).sort((a, b) => b[1] - a[1]).map(([category, n]) => ({ category, n })),
       repeat_failures: Object.entries(repeats).filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).map(([k, n]) => ({ where: k.split('|')[0], item: k.split('|')[1], n })),
-      by_project: Object.values(byProject).map(p => ({ project: p.project, inspections: p.n, avg: Math.round(p.sum / p.n * 10) / 10, failed: p.failed })) });
+      by_project: Object.values(byProject).map(p => ({ project: p.project, inspections: p.n, avg: Math.round(p.sum / p.n * 10) / 10, failed: p.failed })) };
+    // Sales get a restricted read-only summary (no scores, notes, inspector names or deficiency detail). See sales-view.js.
+    if (req.bcRole === 'sales') return res.json(require('./sales-view').salesQuality(dashBody));
+    res.json(dashBody);
   });
   app.get('/api/admin/qc/report', auth, (req, res) => {
     const by = ['customer', 'property', 'project', 'service', 'crew', 'inspector', 'category'].includes(req.query.by) ? req.query.by : 'customer';

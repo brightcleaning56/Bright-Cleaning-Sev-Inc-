@@ -6,7 +6,8 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
 const sched = read('sched.js'), admin = read('public/admin/admin.js');
 const route = sched.slice(sched.indexOf("app.get('/api/admin/dispatch/board'"));
 const body = route.slice(0, route.indexOf('\n  });') + 6);
-assert(/res\.json\(\{[^]*visits: withCrew/.test(body), 'dispatch board should return visits');
+// The board body may be built in a variable (sales get a projected copy of it), so check the body and the response separately.
+assert(/visits: withCrew/.test(body) && /res\.json\(boardBody\)|res\.json\(\{[^]*visits: withCrew/.test(body), 'dispatch board should return visits');
 const panel = admin.slice(admin.indexOf('async function openCrewMember'), admin.indexOf('async function openCrewMember') + 2000);
 assert(/a\.visits[^]*b\.visits/.test(panel), 'crew panel should read visits from both board weeks');
 assert(!/a\.week|b\.week/.test(panel), 'crew panel should not read the missing week key');

@@ -343,11 +343,14 @@ module.exports = function mountSched(app, ctx) {
     const emps = db.prepare('SELECT * FROM employees WHERE active=1').all(), dow = new Date(d + 'T12:00:00Z').getUTCDay() || 7;
     const avail = emps.filter(e => String(e.work_days || '').split(',').map(Number).includes(dow) && !db.prepare('SELECT 1 FROM employee_timeoff WHERE employee_id=? AND start_date<=? AND end_date>=?').get(e.id, d, d)).length;
     const deadlines = db.prepare("SELECT id, name, due_date, status FROM projects WHERE due_date IS NOT NULL AND due_date<>'' AND due_date>=? AND status NOT IN ('Completed','Archived') ORDER BY due_date LIMIT 8").all(d);
-    res.json({ date: d, week_start: ws, visits: withCrew,
+    const boardBody = { date: d, week_start: ws, visits: withCrew,
       kpis: { today: day.length, week: week.length, dispatched_crews: new Set(day.filter(v => v.dispatched_at).flatMap(v => v.crew.map(c => c.crew || c.name))).size, unassigned: week.filter(v => !v.crew.length && v.status !== 'Done').length,
         available: avail, staff: emps.length, overdue: withCrew.filter(v => v.date < d && ['Scheduled', 'Tentative', 'In progress'].includes(v.status)).length, completed_today: day.filter(v => v.status === 'Done').length,
         in_progress: day.filter(v => v.status === 'In progress').length, conflicts: conflicts.length },
-      conflicts, deadlines, holidays: db.prepare('SELECT * FROM company_holidays WHERE date BETWEEN ? AND ?').all(addDays(ws, -7), addDays(we, 35)) });
+      conflicts, deadlines, holidays: db.prepare('SELECT * FROM company_holidays WHERE date BETWEEN ? AND ?').all(addDays(ws, -7), addDays(we, 35)) };
+    // Sales get a restricted read-only summary (no crew names, staffing or notes). See sales-view.js.
+    if (req.bcRole === 'sales') return res.json(require('./sales-view').salesBoard(boardBody));
+    res.json(boardBody);
   });
 
   // ---------- Time tracking ----------
