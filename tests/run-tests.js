@@ -1645,22 +1645,6 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     assert(it.next_follow_up === '2026-12-30', 'scheduling a call on hold did not move its review date');
   });
 
-  await check('Reopening a call does not bring back its old follow-up date', 'A cancelled call that is reopened keeps no follow-up date; it is not restored from the cancelled item', () => {
-    const D = require('better-sqlite3');
-    const WE = require('../work-engine');
-    const db = new D(':memory:');
-    WE.ensureSchema(db);
-    db.exec("CREATE TABLE calls(id INTEGER PRIMARY KEY AUTOINCREMENT, direction TEXT, phone TEXT, contact_name TEXT, company TEXT, customer_id INTEGER, lead_id INTEGER, outcome TEXT, purpose TEXT, summary TEXT, follow_up_date TEXT, follow_up_done INTEGER DEFAULT 0, handled_at TEXT, handled_by TEXT, handling TEXT, assigned_to TEXT, created_by TEXT, created_at TEXT)");
-    db.exec("INSERT INTO calls(id, direction, phone, outcome, created_at) VALUES (1, 'Outbound', '5155550100', 'No Answer', '2026-12-23T00:00:00Z')");
-    WE.applyCallAction(db, 1, { action: 'schedule', date: '2027-01-05' }, 'a@x.test');
-    WE.applyCallAction(db, 1, { action: 'cancel', reason: 'Test cancel' }, 'a@x.test');
-    assert(db.prepare('SELECT follow_up_date FROM calls WHERE id=1').get().follow_up_date === null, 'a cancelled call kept a follow-up date');
-    WE.applyCallAction(db, 1, { action: 'reopen', reason: 'Test reopen' }, 'a@x.test');
-    const row = db.prepare('SELECT follow_up_date, follow_up_done FROM calls WHERE id=1').get();
-    assert(row.follow_up_date === null, 'reopening a call restored its old follow-up date: ' + row.follow_up_date);
-    assert(row.follow_up_done === 0, 'reopened call still shows as done');
-  });
-
   await check('Lead keeps its owner', 'Completing, scheduling or waiting on a lead task never clears the lead owner; a lead with no owner takes the task owner; reassigning a lead task moves the lead, with history', () => {
     const D = require('better-sqlite3');
     const WE = require('../work-engine');

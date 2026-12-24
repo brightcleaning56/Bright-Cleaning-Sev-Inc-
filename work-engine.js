@@ -344,7 +344,7 @@ function applyCallAction(db, callId, body = {}, by = null) {
   if (action === 'handle' || action === 'complete') out = act(db, id, 'complete', { note: body.note }, by);
   else if (action === 'waiting' || action === 'wait') out = act(db, id, 'wait', { waiting_on: body.waiting_on || body.note, next_follow_up: body.date }, by);
   else if (action === 'cancel') out = act(db, id, 'cancel', { reason: body.reason }, by);
-  else if (action === 'reopen') { out = act(db, id, 'reopen', { reason: body.reason || body.note }, by); db.prepare('UPDATE work_items SET due_date=NULL, next_follow_up=NULL, updated_at=? WHERE id=?').run(nowIso(), id); out = get(db, id); }
+  else if (action === 'reopen') out = act(db, id, 'reopen', { reason: body.reason || body.note }, by);
   else if (action === 'do_not_call') {
     // Finishes the call and blocks its number: later calls from it go to the Do not call list, not the queue.
     if (!r(body.reason)) throw new Error('To mark do not call, add the reason.');
