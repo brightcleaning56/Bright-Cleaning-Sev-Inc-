@@ -266,8 +266,10 @@ module.exports = function mountSched(app, ctx) {
   });
   // Reaches a crew member: email first, then text if they have no email. Returns how, or null.
   const reachCrew = async (e, subject, text, smsText) => {
-    if (e.email && await notify(e.email, subject, text)) return 'email';
-    if (e.phone && app.locals.smsReady && app.locals.smsReady() && app.locals.sendSms) { try { await app.locals.sendSms(e.phone, smsText); return 'text'; } catch (err) { console.error('crew text failed:', err.message); } }
+    // Only a verified address or number is used (see contact-verify.js).
+    const CV = require('./contact-verify');
+    if (e.email && CV.trusted(e, 'email') && await notify(e.email, subject, text)) return 'email';
+    if (e.phone && CV.trusted(e, 'phone') && app.locals.smsReady && app.locals.smsReady() && app.locals.sendSms) { try { await app.locals.sendSms(e.phone, smsText); return 'text'; } catch (err) { console.error('crew text failed:', err.message); } }
     return null;
   };
   const SIGNIN_URL = (process.env.PUBLIC_URL || 'https://brightclean.net') + '/crew';
@@ -480,6 +482,7 @@ module.exports = function mountSched(app, ctx) {
   };
   const assigned = (e, vid) => db.prepare('SELECT v.* FROM visit_crew c JOIN visits v ON v.id=c.visit_id WHERE c.employee_id=? AND v.id=?').get(e.id, Number(vid));
   // Unit workstation: per-unit location, checklist, photos and office review (see crew-units.js). Mounted before the generic job action route.
+  require('./contact-verify')(app, { db, auth, roleOf, who, crewAuth, getEmp, notify, clean });
   const crewUnits = require('./crew-units')(app, { db, auth, logAction, who, now, J, clean, crewAuth, assigned, uploadDir, roleOf, notifyOffice: (subject, body) => { if (adminEmail) notify(adminEmail, subject, body).catch(() => {}); } });
   const crewGet = (req, res) => {
     const e = crewAuth(req, res); if (!e) return;
@@ -542,6 +545,8 @@ module.exports = function mountSched(app, ctx) {
     let e = null;
     if (raw.includes('@')) e = db.prepare('SELECT * FROM employees WHERE lower(email)=? AND active=1').get(raw);
     else { const d = raw.replace(/\D/g, '').slice(-10); if (d.length === 10) e = db.prepare("SELECT * FROM employees WHERE active=1 AND substr(replace(replace(replace(replace(replace(replace(phone,' ',''),'-',''),'(',''),')',''),'.',''),'+',''),-10)=? ORDER BY id LIMIT 1").get(d) || null; }
+    // Only a verified email or phone can sign in. An unverified one gets the same answer as a wrong one.
+    if (e && !require('./contact-verify').trusted(e, raw.includes('@') ? 'email' : 'phone')) e = null;
     const key = e ? 'emp:' + e.id : 'login:' + (raw.includes('@') ? raw : raw.replace(/\D/g, '').slice(-10));
     const f = failGet(key);
     if (f.until > Date.now()) return res.status(429).json({ error: 'Too many tries. Wait 15 minutes, then try again.' });

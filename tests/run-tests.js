@@ -42,6 +42,13 @@ async function req(method, url, { token, json, form, body, headers = {} } = {}) 
   const r = await fetch(B + url, { method, headers: h, body: b, redirect: 'manual' });
   const ct = r.headers.get('content-type') || '';
   const data = ct.includes('json') ? await r.json() : Buffer.from(await r.arrayBuffer());
+  // Test fixtures: an employee created here gets trusted email and phone (2026-12-24 verification rule), so the existing
+  // crew tests can sign in. The verification flow itself is tested in employee-contact-verification-test.js.
+  if (method === 'POST' && url === '/api/admin/employees' && r.status === 201 && data && data.employee && globalThis.__dataDir) {
+    const vdb = new (require('better-sqlite3'))(path.join(globalThis.__dataDir, 'brightclean.db'));
+    vdb.prepare('UPDATE employees SET email_verified_for=email, phone_verified_for=phone WHERE id=?').run(data.employee.id);
+    vdb.close();
+  }
   return { status: r.status, data, headers: r.headers };
 }
 // Crew sign-in puts the session in an HttpOnly cookie, not the response body.
