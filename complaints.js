@@ -1,4 +1,5 @@
 const ROLES_R = require('./roles');
+const SV = require('./sales-view');
 const { schedInterval, schedulerDisabled } = require('./sched-guard');
 // Quality complaint cases (Quality & Inspections → Customer Complaints) + Autopilot foundation (event/action log with
 // owners, evidence and policy). A complaint from any source (AI call, call→issue, manual issue, website) becomes ONE case,
@@ -120,7 +121,11 @@ module.exports = function mountComplaints(app, ctx) {
     if (q.customer_id) { w.push('q.customer_id=?'); a.push(Number(q.customer_id)); }
     if (q.call_id) { w.push('q.source_call_id=?'); a.push(Number(q.call_id)); }
     const rows = db.prepare(`SELECT q.*, cu.company customer_company, cu.name customer_name FROM quality_complaints q LEFT JOIN customers cu ON cu.id=q.customer_id ${w.length ? 'WHERE ' + w.join(' AND ') : ''} ORDER BY q.id DESC LIMIT 500`).all(...a);
-    res.json({ complaints: rows.map(view), stages: STAGES, side: SIDE, labels: LABEL });
+    const body = { complaints: rows.map(view), stages: STAGES, side: SIDE, labels: LABEL };
+    // Sales: customer-facing fields for every complaint. Staff: customer-facing fields for complaints on their assigned visits only.
+    if (req.bcRole === 'sales') return res.json(SV.salesComplaintList(body, 'sales'));
+    if (req.bcRole === 'staff') { const mine = SV.myVisitIds(db, SV.myEmployeeId(db, req.user && req.user.email)); return res.json(SV.salesComplaintList({ ...body, complaints: body.complaints.filter(c => c.visit_id && mine.has(c.visit_id)) }, 'staff')); }
+    res.json(body);
   });
   app.get('/api/admin/quality/complaints/:id', auth, (req, res) => {
     const c = getC(Number(req.params.id)); if (!c) return res.status(404).json({ error: 'Complaint not found.' });
@@ -129,6 +134,10 @@ module.exports = function mountComplaints(app, ctx) {
     const visit = c.visit_id ? db.prepare('SELECT id, title, date, address, status FROM visits WHERE id=?').get(c.visit_id) : null;
     const repeat = c.customer_id ? db.prepare('SELECT COUNT(*) n FROM quality_complaints WHERE customer_id=? AND id<>?').get(c.customer_id, c.id).n : 0;
     const inspections = c.customer_id ? db.prepare('SELECT id, area, date, passed, score FROM inspections WHERE customer_id=? ORDER BY id DESC LIMIT 10').all(c.customer_id) : [];
+    if (req.bcRole === 'sales' || req.bcRole === 'staff') {
+      if (req.bcRole === 'staff') { const mine = SV.myVisitIds(db, SV.myEmployeeId(db, req.user && req.user.email)); if (!c.visit_id || !mine.has(c.visit_id)) return res.status(403).json({ error: 'This complaint is not on your assigned work.' }); }
+      return res.json(SV.salesComplaintDetail({ complaint: view(c), customer: cu }, req.bcRole));
+    }
     res.json({ complaint: view(c), customer: cu, call, original_visit: visit, repeat_complaints: repeat, inspections,
       actions: db.prepare('SELECT * FROM quality_complaint_actions WHERE complaint_id=? ORDER BY id').all(c.id),
       comms: db.prepare('SELECT * FROM quality_complaint_comms WHERE complaint_id=? ORDER BY id').all(c.id),

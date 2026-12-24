@@ -178,6 +178,11 @@ module.exports = function mountSuite(app, ctx) {
     const from = isDate(req.query.from) ? req.query.from : today(), to = isDate(req.query.to) ? req.query.to : '9999-12-31';
     const rows = db.prepare(`SELECT v.*, c.company customer_company, c.name customer_name, p.name project_name FROM visits v LEFT JOIN customers c ON c.id=v.customer_id LEFT JOIN projects p ON p.id=v.project_id
       WHERE v.date>=? AND v.date<=? ORDER BY v.date, COALESCE(v.start_time,'99:99')`).all(from, to);
+    if (req.bcRole === 'staff') {
+      // Staff: their own assignments only. No internal notes, no other crew, no project due list.
+      const SV = require('./sales-view'); const mine = SV.myVisitIds(db, SV.myEmployeeId(db, req.user && req.user.email));
+      return res.json({ scope: 'staff', visits: rows.filter(v => mine.has(v.id)).map(v => ({ id: v.id, title: v.title, type: v.type, date: v.date, start_time: v.start_time, end_time: v.end_time, address: v.address, customer_id: v.customer_id, customer_company: v.customer_company, customer_name: v.customer_name, project_id: v.project_id, project_name: v.project_name, status: v.status, instructions: v.instructions || null, assigned_to_me: true })), project_due: [], options: VISIT });
+    }
     const due = db.prepare(`SELECT id,name,customer_name,due_date,status FROM projects WHERE due_date>=? AND due_date<=? AND status NOT IN ('Completed','On Hold')`).all(from, to);
     res.json({ visits: rows, project_due: due, options: VISIT });
   });

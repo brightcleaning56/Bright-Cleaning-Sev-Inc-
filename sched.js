@@ -79,12 +79,15 @@ module.exports = function mountSched(app, ctx) {
     const canLink = require('./roles').canRunOperations(roleOf(req));
     const money = require('./roles').seesMoney(roleOf(req));
     const d = clean(req.query.date, 10) || today();
+    const myEmpId = require('./sales-view').myEmployeeId(db, req.user && req.user.email);
     const list = db.prepare('SELECT * FROM employees ORDER BY active DESC, name').all().map(e => {
       const off = db.prepare('SELECT * FROM employee_timeoff WHERE employee_id=? AND start_date<=? AND end_date>=?').get(e.id, d, d);
       const jobs = db.prepare("SELECT COUNT(*) n FROM visit_crew c JOIN visits v ON v.id=c.visit_id WHERE c.employee_id=? AND v.date=? AND v.status NOT IN ('Cancelled','Skipped')").get(e.id, d).n;
       const ws = weekStart(d), hrs = db.prepare("SELECT v.start_time, v.end_time FROM visit_crew c JOIN visits v ON v.id=c.visit_id WHERE c.employee_id=? AND v.date BETWEEN ? AND ? AND v.status NOT IN ('Cancelled','Skipped')").all(e.id, ws, addDays(ws, 6)).reduce((t, x) => t + visitMins(x), 0) / 60;
       const dow = new Date(d + 'T12:00:00Z').getUTCDay() || 7;
-      const pub = { ...empPublic(e, canLink) }; if (!money) for (const k of Object.keys(PAY_DEFAULTS)) delete pub[k];
+      // Pay is hidden from staff as well as from roles without the money view. Staff see other people's phone and email only through their own record: no.
+      const pub = { ...empPublic(e, canLink) }; if (!money || req.bcRole === 'staff') for (const k of Object.keys(PAY_DEFAULTS)) delete pub[k];
+      if (req.bcRole === 'staff' && e.id !== myEmpId) { delete pub.phone; delete pub.email; }
       return { ...pub, off: off ? off.reason || 'Time off' : null, jobs_on_date: jobs, week_hours: Math.round(hrs * 10) / 10, available: !!e.active && !off && String(e.work_days || '').split(',').map(Number).includes(dow) };
     });
     res.json({ employees: list, roles: ROLES, timeoff: db.prepare('SELECT t.*, e.name FROM employee_timeoff t JOIN employees e ON e.id=t.employee_id WHERE t.end_date>=? ORDER BY t.start_date').all(addDays(d, -30)), holidays: db.prepare('SELECT * FROM company_holidays WHERE date>=? ORDER BY date').all(addDays(d, -30)) });
@@ -350,6 +353,7 @@ module.exports = function mountSched(app, ctx) {
       conflicts, deadlines, holidays: db.prepare('SELECT * FROM company_holidays WHERE date BETWEEN ? AND ?').all(addDays(ws, -7), addDays(we, 35)) };
     // Sales get a restricted read-only summary (no crew names, staffing or notes). See sales-view.js.
     if (req.bcRole === 'sales') return res.json(require('./sales-view').salesBoard(boardBody));
+    if (req.bcRole === 'staff') { const SV = require('./sales-view'); return res.json(SV.staffBoard(boardBody, SV.myVisitIds(db, SV.myEmployeeId(db, req.user && req.user.email)))); }
     res.json(boardBody);
   });
 

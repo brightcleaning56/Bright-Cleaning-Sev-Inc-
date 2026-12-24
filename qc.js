@@ -212,6 +212,8 @@ module.exports = function mountQC(app, ctx) {
 
   app.get('/api/admin/qc/inspections/:id', auth, (req, res) => {
     const r = get(req.params.id); if (!r) return res.status(404).json({ error: 'Inspection not found.' });
+    // Staff: only inspections on their own assigned visits, as the assigned-work view (no scores, inspector or signer names, notes or history).
+    if (req.bcRole === 'staff') { const SV = require('./sales-view'); const mine = SV.myVisitIds(db, SV.myEmployeeId(db, req.user && req.user.email)); if (!r.visit_id || !mine.has(r.visit_id)) return res.status(403).json({ error: 'This inspection is not on your assigned work.' }); return res.json(SV.staffInspectionDetail(r)); }
     let photos = []; try { photos = db.prepare('SELECT id,title,file_name,file_url,created_at FROM documents WHERE inspection_id=? ORDER BY id').all(r.id); } catch { /* */ }
     res.json({ inspection: r, photos, corrective: db.prepare('SELECT id,title,status,assigned_to,due_date,resolved_at,verified_by FROM customer_issues WHERE inspection_id=? ORDER BY id').all(r.id),
       reinspections: db.prepare('SELECT id,date,score,passed,status FROM inspections WHERE parent_id=? ORDER BY id').all(r.id), history: db.prepare("SELECT * FROM audit_log WHERE entity='inspection' AND entity_id=? ORDER BY id DESC").all(r.id) });
@@ -253,6 +255,7 @@ module.exports = function mountQC(app, ctx) {
       by_project: Object.values(byProject).map(p => ({ project: p.project, inspections: p.n, avg: Math.round(p.sum / p.n * 10) / 10, failed: p.failed })) };
     // Sales get a restricted read-only summary (no scores, notes, inspector names or deficiency detail). See sales-view.js.
     if (req.bcRole === 'sales') return res.json(require('./sales-view').salesQuality(dashBody));
+    if (req.bcRole === 'staff') { const SV = require('./sales-view'); return res.json(SV.staffQuality(dashBody, SV.myVisitIds(db, SV.myEmployeeId(db, req.user && req.user.email)))); }
     res.json(dashBody);
   });
   app.get('/api/admin/qc/report', auth, (req, res) => {

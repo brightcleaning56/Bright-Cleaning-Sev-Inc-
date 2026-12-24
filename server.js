@@ -83,9 +83,10 @@ app.use('/api/admin',(req,res,next)=>{
   // No valid admin session: role is null. Rules that need a role then answer 401.
   const role=(pp&&pp.email)?roleFor(pp.email):null;
   req.bcRole=role; // handlers read this (identity, owner-only fields); set only here.
+  // Every refusal (403) given to a signed-in role is audited: policy refusals here and refusals made inside a handler.
+  if(role){res.on('finish',()=>{if(res.statusCode!==403)return;try{db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run(pp.email,'permission denied','access',null,`${req.method} ${full} (role ${role})`,new Date().toISOString())}catch{}})}
   const denied=ROLESDEF.authorize(role,M,full);
   if(!denied)return next();
-  if(role){try{db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run(pp.email,'permission denied','access',null,`${req.method} ${full} (role ${role})`,new Date().toISOString())}catch{}}
   return res.status(denied.code).json({error:denied.why});
 });
 function logLead(kind,id,name){try{db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run('website','received',kind,id,clean(name,200),new Date().toISOString())}catch(e){console.error('Audit log failed:',e.message)}}

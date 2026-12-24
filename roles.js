@@ -40,6 +40,8 @@ const SUPERVISOR_DENY = [
 // Sales: sales work (leads, estimates, proposals, contracts, calls, email). Refused: money, finance, settings and people admin.
 const SALES_DENY = [
   ...OFFICE_FIELD_DENY,
+  // Employee records (phone, email, pay): sales have no use for them.
+  [/^GET$/, /^\/api\/admin\/employees(\/|$)/],
   // Dispatch, quality and visits: sales see only the two restricted summaries (sales-view.js). Other reads (crew candidates, inspection detail, reports, templates) and every change are refused.
   [/^GET$/, /^\/api\/admin\/(dispatch|qc|inspections|visits)(\/|$)/],
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/admin\/(dispatch|qc|inspections|visits|quality)(\/|$)/],
@@ -59,6 +61,10 @@ const SALES_DENY = [
 // Office staff: settings, people, backups, approval rules and automation stay with managers. Their own password and name stay available.
 const STAFF_DENY = [
   ...OFFICE_FIELD_DENY,
+  // Staff see their own assignments and assigned-work quality only: no crew availability for other jobs, no management report, no full inspection PDF.
+  [/^GET$/, /^\/api\/admin\/dispatch\/visits\/\d+\/candidates$/],
+  [/^GET$/, /^\/api\/admin\/qc\/report$/],
+  [/^GET$/, /^\/api\/admin\/qc\/inspections\/\d+\/pdf$/],
   // AI call lessons: owner and manager only.
   /^\/api\/admin\/call-learning(\/|$)/, [/^POST$/, /^\/api\/admin\/calls\/\d+\/learn$/],
   // The pricebook: pricing stays with managers, so office staff can read it but not change it.

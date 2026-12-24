@@ -29,7 +29,7 @@ const ROWS = [
   ['Leads', 'GET', '/api/admin/leads', { owner: 'ok', manager: 'ok', supervisor: 403, inspector: 403, sales: 'ok', staff: 'ok' }],
   ['Quality dashboard', 'GET', '/api/admin/qc/dashboard', { owner: 'ok', manager: 'ok', supervisor: 'ok', inspector: 'ok', sales: 'ok', staff: 'ok' }],
   ['Dispatch board (sales: limited summary)', 'GET', '/api/admin/dispatch/board', { owner: 'ok', manager: 'ok', supervisor: 'ok', inspector: 'ok', sales: 'ok', staff: 'ok' }],
-  ['Crew candidates for a job (sales refused)', 'GET', '/api/admin/dispatch/visits/999999/candidates', { owner: 'ok', manager: 'ok', supervisor: 'ok', inspector: 403, sales: 403, staff: 'ok' }],
+  ['Crew candidates for a job (sales and staff refused)', 'GET', '/api/admin/dispatch/visits/999999/candidates', { owner: 'ok', manager: 'ok', supervisor: 'ok', inspector: 403, sales: 403, staff: 403 }],
   ['Inspection detail (sales refused)', 'GET', '/api/admin/qc/inspections/999999', { owner: 'ok', manager: 'ok', supervisor: 'ok', inspector: 'ok', sales: 403, staff: 'ok' }],
   ['Start an inspection (sales refused)', 'POST', '/api/admin/qc/inspections', { owner: 'ok', manager: 'ok', supervisor: 'ok', inspector: 'ok', sales: 403, staff: 'ok' }],
   ['Edit a job (sales refused)', 'PATCH', '/api/admin/visits/999999', { owner: 'ok', manager: 'ok', supervisor: 'ok', inspector: 403, sales: 403, staff: 'ok' }],
