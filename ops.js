@@ -25,7 +25,7 @@ const TEMPLATES = [
 ];
 
 module.exports = function mountOps(app, ctx) {
-  const { db, auth, logAction, clean, getMailer, dataDir, version } = ctx;
+  const { db, auth, logAction, clean, getMailer, dataDir, uploadDir, version } = ctx;
   const now = () => new Date().toISOString();
   const baseUrl = () => (process.env.PUBLIC_BASE_URL || 'https://brightclean.net').replace(/\/+$/, '');
 
@@ -186,9 +186,11 @@ module.exports = function mountOps(app, ctx) {
   // ---------------- Backups ----------------
   const backupDir = path.join(dataDir, 'backups');
   fs.mkdirSync(backupDir, { recursive: true });
-  const BACKUP_NAME = /^brightclean-\d{8}-\d{6}\.db(\.enc)?$/;
+  const BACKUP_NAME = /^brightclean-\d{8}-\d{6}\.(db(\.enc)?|bundle\.enc)$/;
   const bcrypto = require('./backupcrypto');
   const b2 = require('./backupb2');
+  const { createBundle } = require('./backupbundle');
+  const buildShort = () => { try { return require('./buildinfo').compute().fingerprint.slice(0, 12); } catch { return null; } };
   const listBackups = () => fs.readdirSync(backupDir).filter(f => BACKUP_NAME.test(f)).sort().reverse()
     .map(f => { const st = fs.statSync(path.join(backupDir, f)); return { name: f, size: st.size, created_at: st.mtime.toISOString() }; });
   let backupRunning = false;
@@ -197,15 +199,18 @@ module.exports = function mountOps(app, ctx) {
     backupRunning = true;
     try {
       const d = new Date(), p = n => String(n).padStart(2, '0');
-      const name = `brightclean-${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}-${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}.db`;
-      await db.backup(path.join(backupDir, name));
-      let saved = name;
-      const key = bcrypto.keyFromEnv();
+      const stamp = `${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}-${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}`;
+      const key = process.env.BACKUP_KEY || '';
+      let saved, made = null;
       if (key) {
-        // With BACKUP_KEY set, the copy on disk is encrypted and the plain copy is removed.
-        bcrypto.encryptFile(path.join(backupDir, name), path.join(backupDir, name + '.enc'), key);
-        fs.unlinkSync(path.join(backupDir, name));
-        saved = name + '.enc';
+        // With BACKUP_KEY set, one encrypted bundle holds the database snapshot, every uploaded file and a manifest.
+        saved = `brightclean-${stamp}.bundle.enc`;
+        made = await createBundle({ db, uploadDir, outDir: backupDir, key, name: saved, build: buildShort(), now: d });
+      } else {
+        // No key: plain database copy only, as before. Uploaded files are not included in this case.
+        saved = `brightclean-${stamp}.db`;
+        await db.backup(path.join(backupDir, saved));
+        console.error('Backup without BACKUP_KEY: database only. Uploaded files are not included.');
       }
       // Off-site copy to Backblaze B2 when configured. A failure here is logged but does not fail the local backup.
       // Never copy the plain database off-site: without BACKUP_KEY the off-site copy is skipped.
@@ -215,7 +220,7 @@ module.exports = function mountOps(app, ctx) {
       if (!off.skipped) db.prepare('INSERT INTO automation_log(kind,ref_id,stage,sent_to,status,detail,created_at) VALUES(?,?,?,?,?,?,?)').run('backup-offsite', null, reason, null, off.ok ? 'ok' : 'failed', clean(off.detail, 500), now());
       const all = listBackups();
       for (const old of all.slice(14)) { try { fs.unlinkSync(path.join(backupDir, old.name)); } catch { /* ignore */ } }
-      db.prepare('INSERT INTO automation_log(kind,ref_id,stage,sent_to,status,detail,created_at) VALUES(?,?,?,?,?,?,?)').run('backup', null, reason, null, 'ok', saved, now());
+      db.prepare('INSERT INTO automation_log(kind,ref_id,stage,sent_to,status,detail,created_at) VALUES(?,?,?,?,?,?,?)').run('backup', null, reason, null, 'ok', made ? `${saved} (${made.files} uploaded files, ${made.unresolved} unresolved references)` : saved, now());
       return saved;
     } catch (e) {
       db.prepare('INSERT INTO automation_log(kind,ref_id,stage,sent_to,status,detail,created_at) VALUES(?,?,?,?,?,?,?)').run('backup', null, reason, null, 'failed', clean(e.message, 500), now());
@@ -232,7 +237,7 @@ module.exports = function mountOps(app, ctx) {
       await m.sendMail({ from: process.env.FROM_EMAIL || to, to, subject: '[Bright Clean] ' + subject, text });
     } catch (e) { console.error('Owner alert not sent:', e.message); }
   }
-  app.get('/api/admin/backups', auth, (req, res) => res.json({ backups: listBackups(), retention: 14, folder: 'data/backups', encrypted: !!bcrypto.keyFromEnv() }));
+  app.get('/api/admin/backups', auth, (req, res) => res.json({ backups: listBackups(), retention: 14, folder: 'data/backups', encrypted: !!bcrypto.keyFromEnv(), includes_uploads: !!bcrypto.keyFromEnv() }));
   app.post('/api/admin/backups', auth, async (req, res) => {
     const name = await runBackup('manual');
     if (!name) return res.status(500).json({ error: 'Backup failed. Check the server log.' });
