@@ -6470,7 +6470,7 @@
     // Contact verification: a new or changed email or phone is trusted only after a code is entered (see contact-verify.js).
     let cv = null; try { cv = (await api('/api/admin/employees/' + e.id + '/contact')).contact; } catch { cv = null; }
     const cvText = s => s === 'verified' ? '<b>Verified</b>' : s === 'pending' ? 'Code sent, waiting for it' : s === 'unverified' ? '<b>Not verified</b> (no sign-in or texts by this until it is)' : 'None on file';
-    const cvRow = (ch, label) => cv && cv[ch].value ? `<div class="row" style="gap:8px;align-items:center;flex-wrap:wrap"><span>${esc(label)}: ${esc(cv[ch].value)}</span><small>${cvText(cv[ch].state)}</small>${cv[ch].state === 'verified' ? '' : `<button class="btn small ghost" type="button" data-cv-send="${ch}">Send code</button><button class="btn small ghost" type="button" data-cv-hand="${ch}">Verify by hand</button>`}</div>` : '';
+    const cvRow = (ch, label) => cv && cv[ch].value ? `<div class="row" style="gap:8px;align-items:center;flex-wrap:wrap"><span>${esc(label)}: ${esc(cv[ch].value)}</span><small>${cvText(cv[ch].state)}</small>${cv[ch].state === 'verified' ? '' : `${cv[ch].state === 'pending' ? `<input class="input" data-cv-code="${ch}" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code" aria-label="${esc(label)} code from the employee" style="width:130px"><button class="btn small" type="button" data-cv-confirm="${ch}">Confirm code</button>` : ''}<button class="btn small ghost" type="button" data-cv-send="${ch}">Send code</button><button class="btn small ghost" type="button" data-cv-hand="${ch}">Verify by hand</button>`}</div>` : '';
     const cvBlock = cv ? `<h3 class="secth">Contact verification</h3>${cvRow('email', 'Email')}${cvRow('phone', 'Phone')}${!cv.email.value && !cv.phone.value ? '<small class="muted">No email or phone on file.</small>' : ''}` : '';
     const status = !e.active ? 'Inactive' : e.off ? 'Off: ' + e.off : e.available ? 'Available' : 'Busy';
     const tiles = [['Status', esc(status)], ['Role', esc(e.role || '—')], ['Crew', esc(e.crew || '—')],
@@ -6482,8 +6482,14 @@
         ${cvBlock}<h3 class="secth">Upcoming jobs</h3>${jobsHtml}
         <h3 class="secth">Time this month</h3>${entries.length ? `<div class="tablewrap" style="padding:0"><table class="t"><thead><tr><th>Date</th><th>Job</th><th class="num">Hours</th></tr></thead><tbody>${entries.slice(0, 50).map(t => `<tr><td>${esc(fmtDate(String(t.clock_in).slice(0, 10)))}</td><td>${esc(t.visit_title || t.project_name || '—')}</td><td class="num">${((t.minutes || 0) / 60).toFixed(2)}</td></tr>`).join('')}</tbody></table></div>${entries.length > 50 ? `<p class="muted">Showing the latest 50 of ${entries.length}.</p>` : ''}` : '<p class="muted">No time recorded this month.</p>'}`,
       footer: '<button class="btn ghost" data-close>Close</button><button class="btn ghost" id="cmemMsg" type="button">Message</button><button class="btn" id="cmemEdit" type="button">Edit</button>' });
-    $('[data-cv-send]').forEach(b => b.onclick = async () => {
+    $$('[data-cv-send]').forEach(b => b.onclick = async () => {
       try { const r = await api('/api/admin/employees/' + e.id + '/contact/send', { method: 'POST', json: { channel: b.dataset.cvSend } }); toast(r.state === 'verified' ? 'Already verified' : 'Code sent to the address on file'); closeDrawer(); openCrewMember(e); }
+      catch (err) { toast(err.message, true); }
+    });
+    $$('[data-cv-confirm]').forEach(b => b.onclick = async () => {
+      const inp = document.querySelector(`[data-cv-code="${b.dataset.cvConfirm}"]`), code = inp ? inp.value.replace(/\D/g, '') : '';
+      if (code.length !== 6) { toast('Enter the 6-digit code the employee received.', true); return; }
+      try { await api('/api/admin/employees/' + e.id + '/contact/confirm', { method: 'POST', json: { channel: b.dataset.cvConfirm, code } }); toast('Verified'); closeDrawer(); openCrewMember(e); }
       catch (err) { toast(err.message, true); }
     });
     $$('[data-cv-hand]').forEach(b => b.onclick = async () => {

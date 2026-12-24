@@ -172,6 +172,22 @@ module.exports = function mountContactVerify(app, ctx) {
     res.json({ ok: true, state: 'verified' });
   });
 
+  // Office confirmation: the employee reads the code from their phone or inbox to an owner or manager, who types it here.
+  // Same checks as the employee's own confirm (expiry, tries, one-time). Audited as entered by the office.
+  app.post('/api/admin/employees/:id/contact/confirm', auth, (req, res) => {
+    if (!canManage(req)) return res.status(403).json({ error: 'Only an owner or manager can confirm a code for an employee.' });
+    const e = getEmp(req.params.id); if (!e) return res.status(404).json({ error: 'Employee not found.' });
+    const channel = clean((req.body || {}).channel, 10);
+    if (!chanOk(channel)) return res.status(400).json({ error: 'Choose email or phone.' });
+    const r = check(db, { emp: e, channel, code: (req.body || {}).code });
+    if (!r.ok) {
+      audit(who(req) || 'admin', 'contact code refused', e.id, `${channel}: entered by office: ${r.reason}`);
+      return res.status(r.status).json({ error: r.reason });
+    }
+    audit(who(req) || 'admin', 'verified contact with code from employee', e.id, `${channel} ${maskTarget(channel, r.target)} (code entered by office)`);
+    res.json({ ok: true, state: 'verified', contact: view(db, getEmp(e.id)) });
+  });
+
   // ---- Employee (own record only): change through a code sent to the new value ----
   const crewRoutes = ['/api/crew/:token/contact', '/api/crew/me/contact'];
   app.get(crewRoutes, (req, res) => {
