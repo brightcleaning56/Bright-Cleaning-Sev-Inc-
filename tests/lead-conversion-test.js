@@ -8,6 +8,7 @@ db.exec(`
   CREATE TABLE estimates(id INTEGER PRIMARY KEY AUTOINCREMENT, lead_id INTEGER, status TEXT, site_address TEXT);
   CREATE TABLE contracts(id INTEGER PRIMARY KEY AUTOINCREMENT, estimate_id INTEGER, status TEXT DEFAULT 'Active', signature_status TEXT, customer_id INTEGER, project_id INTEGER, created_at TEXT);
   CREATE TABLE projects(id INTEGER PRIMARY KEY AUTOINCREMENT, contract_id INTEGER, customer_id INTEGER);
+  CREATE TABLE customers(id INTEGER PRIMARY KEY AUTOINCREMENT, match_key TEXT UNIQUE, company TEXT);
 `);
 
 const WE = require('../work-engine');
@@ -85,5 +86,16 @@ const lead2 = db.prepare("INSERT INTO leads(contact_name, company, email, status
 LC.startFor(lead2, 'staff@example.test');
 assert.throws(() => LC.confirmFor(lead2, 'staff@example.test'), /not ready/, 'confirm is refused while a step fails');
 assert.strictEqual(db.prepare("SELECT status FROM lead_conversions WHERE lead_id=?").get(lead2).status, 'failed', 'the failed conversion stays open');
+
+// 10. Same email, different company: the existing customer is not merged. The conversion stops with a clear reason.
+db.prepare("INSERT INTO customers(id, match_key, company) VALUES(77, 'e:shared@example.test', 'Shared Mail Holdings')").run();
+const lead3 = db.prepare("INSERT INTO leads(contact_name, company, email, status, stage, updated_at, created_at) VALUES('Cy Dale','Dale Painting','shared@example.test','In Review','worked',?,?)").run(new Date().toISOString(), new Date().toISOString()).lastInsertRowid;
+const before3 = customers;
+LC.startFor(lead3, 'staff@example.test');
+const c3 = db.prepare('SELECT * FROM lead_conversions WHERE lead_id=? ORDER BY id DESC LIMIT 1').get(lead3);
+assert.strictEqual(c3.status, 'failed', 'a shared email with a different company does not convert');
+assert.ok(/customer #77/.test(c3.failure_reason) && /different company/.test(c3.failure_reason), 'the reason names the existing customer');
+assert.strictEqual(customers, before3, 'no customer is merged or created');
+assert.strictEqual(db.prepare("SELECT COUNT(*) n FROM work_items WHERE kind='other' AND ref_type='lead' AND ref_id=? AND status IN ('open','in_progress','waiting')").get(lead3).n, 1, 'one management exception is raised');
 
 console.log('lead-conversion: all checks passed');

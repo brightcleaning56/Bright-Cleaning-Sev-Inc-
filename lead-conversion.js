@@ -68,7 +68,17 @@ function runSteps(convId, who) {
 
   if (!stepDone(conv.id, 'verify_customer')) {
     let cid = lead.customer_id;
-    if (!cid) cid = ops.upsertCustomer({ name: lead.contact_name, company: lead.company, email: lead.email, phone: lead.phone, address: lead.address }, 'won lead #' + lead.id);
+    if (!cid) {
+      // Customers are unique by email, so a customer with this email is reused only when the company also matches.
+      // A different company on the same email is not merged: the conversion stops and management decides.
+      const norm = s => String(s || '').trim().toLowerCase();
+      const email = norm(lead.email);
+      const byEmail = email ? db.prepare('SELECT id, company FROM customers WHERE match_key=?').get('e:' + email) : null;
+      if (byEmail && norm(byEmail.company) !== norm(lead.company)) {
+        return fail(conv, 'verify_customer', `The email ${lead.email} already belongs to customer #${byEmail.id} (${byEmail.company || 'no company'}), which is a different company. Correct the lead or customer record, then retry.`, who);
+      }
+      cid = ops.upsertCustomer({ name: lead.contact_name, company: lead.company, email: lead.email, phone: lead.phone, address: lead.address }, 'won lead #' + lead.id);
+    }
     if (!cid) return fail(conv, 'verify_customer', 'Add a name, company, email or phone to the lead before it can be converted.', who);
     db.prepare('UPDATE leads SET customer_id=? WHERE id=?').run(cid, lead.id);
     db.prepare('UPDATE lead_conversions SET customer_id=? WHERE id=?').run(cid, conv.id);
