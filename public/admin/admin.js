@@ -6013,7 +6013,7 @@
           <div class="formsection">Work and deals</div><div id="ccRelated"><p class="muted">Loading…</p></div>
           <div class="formsection">Next action</div>
           <label for="ccTask">Follow-up date</label>
-          <div style="display:flex;gap:8px;flex-wrap:wrap"><input type="date" id="ccTask" aria-label="Next action date" value="${esc(c.follow_up_done ? '' : (c.next_action_date || c.follow_up_date || (c.outcome ? '' : tomorrow)))}"><input type="time" id="ccTaskTime" aria-label="Next action time" value="${esc(c.next_action_time || '')}"><button type="button" class="btn small ghost" id="ccTaskSave">Set follow-up</button></div><small class="muted">Time is Central unless set otherwise. Leave the time empty for a date-only follow-up.</small>
+          <div style="display:flex;gap:8px;flex-wrap:wrap"><input type="date" id="ccTask" aria-label="Next action date" value="${esc(c.follow_up_done ? '' : (c.next_action_date || c.follow_up_date || tomorrow))}"><input type="time" id="ccTaskTime" aria-label="Next action time" value="${esc(c.next_action_time || '')}"><button type="button" class="btn small ghost" id="ccTaskSave">Set follow-up</button></div><small class="muted">Time is Central unless set otherwise. Leave the time empty for a date-only follow-up.</small>
           <div class="formsection">Related</div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">${m ? '<button type="button" class="btn small ghost" id="ccEst">New estimate</button>' : ''}<button type="button" class="btn small ghost" id="ccDetails">Call details</button></div>
         </section>
