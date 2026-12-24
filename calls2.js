@@ -874,7 +874,9 @@ module.exports = function mountCalls(app, ctx) {
   // Kept: a callback the AI asked for (a callback task, or a callback on the AI session). Cleared: the system's own follow-up dates,
   // and the callback request on leads that were already reached by an automatic call.
   try {
-    const cleared = db.prepare("UPDATE leads SET callback_requested=0 WHERE callback_requested=1 AND id IN (SELECT lead_id FROM calls WHERE source='Automatic callback' AND outcome='Answered' AND lead_id IS NOT NULL)").run().changes;
+    // On a brand-new database the leads columns are added further down, so this runs only once they exist.
+    const hasCallbackCol = db.prepare('PRAGMA table_info(leads)').all().some(c => c.name === 'callback_requested');
+    const cleared = hasCallbackCol ? db.prepare("UPDATE leads SET callback_requested=0 WHERE callback_requested=1 AND id IN (SELECT lead_id FROM calls WHERE source='Automatic callback' AND outcome='Answered' AND lead_id IS NOT NULL)").run().changes : 0;
     const dates = db.prepare(`UPDATE calls SET follow_up_date=NULL WHERE source IN ('Automatic callback','Vendor outreach') AND follow_up_done=0 AND follow_up_date IS NOT NULL AND callback_issue_id IS NULL
       AND NOT EXISTS (SELECT 1 FROM ai_call_sessions s WHERE s.call_sid=calls.provider_sid AND COALESCE(s.callback,'')<>'')`).run().changes;
     if (cleared || dates) console.log('Automatic call follow-ups cleared:', JSON.stringify({ leads_cleared: cleared, follow_ups_cleared: dates }));
