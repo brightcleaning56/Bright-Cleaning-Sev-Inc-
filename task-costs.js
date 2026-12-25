@@ -94,7 +94,15 @@ function mount(app, ctx) {
   const { db, auth } = ctx;
   ensureSchema(db);
   const run = (res, fn) => { try { res.json(fn()); } catch (e) { res.status(400).json({ error: e.message }); } };
-  app.get('/api/admin/projects/:id/task-costs', auth, (req, res) => { const r = taskReport(db, req.params.id); if (!r) return res.status(404).json({ error: 'Project not found.' }); res.json(r); });
+  app.get('/api/admin/projects/:id/task-costs', auth, (req, res) => {
+    const r = taskReport(db, req.params.id); if (!r) return res.status(404).json({ error: 'Project not found.' });
+    const EP = require('./employee-privacy');
+    if (EP.seesPay(req.bcRole)) return res.json(r);
+    // Labor is pay-derived. Task budgets and non-labor cost stay visible; anything built on labor is blanked.
+    const out = { ...r, tasks: r.tasks.map(t => ({ ...t, actual_labor: null, actual_cost: null, remaining_budget: null, variance: null, over_budget: null })),
+      totals: { ...r.totals, actual_on_tasks: null }, not_on_a_task: null, project_recorded_cost: null, reconciles: null, [EP.PAY_HIDDEN]: true };
+    res.json(out);
+  });
   app.post('/api/admin/projects/:pid/tasks/:tid/budget', auth, (req, res) => run(res, () => setBudget(db, req.params.pid, req.params.tid, req.body || {}, req.user && req.user.email)));
   app.post('/api/admin/time-entries/:id/task', auth, (req, res) => run(res, () => assignTime(db, req.params.id, (req.body || {}).task_id, req.user && req.user.email)));
   app.post('/api/admin/project-costs/:id/task', auth, (req, res) => run(res, () => assignCost(db, req.params.id, (req.body || {}).task_id, req.user && req.user.email)));

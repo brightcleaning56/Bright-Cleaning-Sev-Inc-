@@ -142,6 +142,21 @@ function trialBalance(db, { asOf = null } = {}) {
   return { as_of: asOf, accounts, total_debit: totalDebit / 100, total_credit: totalCredit / 100, balanced: totalDebit === totalCredit };
 }
 
+// Account 5000 (direct labor) is pay-derived. Owners and managers see it; other roles see the account with no amounts,
+// and the totals that include it are blanked, so nothing on the screen reveals labor cost.
+const PAY_ACCOUNT = '5000';
+function redactTrial(tb, role) {
+  const EP = require('./employee-privacy');
+  if (EP.seesPay(role)) return tb;
+  const accounts = tb.accounts.map(a => a.code === PAY_ACCOUNT ? { ...a, debit: null, credit: null, balance: null, [EP.PAY_HIDDEN]: true } : a);
+  return { ...tb, accounts, total_debit: null, total_credit: null, balanced: null, [EP.PAY_HIDDEN]: true };
+}
+function redactEntries(list, role) {
+  const EP = require('./employee-privacy');
+  if (EP.seesPay(role)) return list;
+  return list.map(e => ({ ...e, lines: e.lines.map(l => l.account === PAY_ACCOUNT ? { ...l, debit: null, credit: null, [EP.PAY_HIDDEN]: true } : l) }));
+}
+
 function mount(app, ctx) {
   const { db, auth } = ctx;
   seedChart(db);
@@ -152,7 +167,7 @@ function mount(app, ctx) {
   app.get('/api/admin/ledger/trial-balance', auth, (req, res) => {
     const asOf = req.query.as_of ? String(req.query.as_of) : null;
     if (asOf && !isDate(asOf)) return res.status(400).json({ error: 'as_of must be a date (YYYY-MM-DD).' });
-    res.json(trialBalance(db, { asOf }));
+    res.json(redactTrial(trialBalance(db, { asOf }), req.bcRole));
   });
   // Owner and manager adjustments: a manual journal entry (balanced, dated, with a memo) and a reversal of an entry.
   app.post('/api/admin/ledger/adjustments', auth, (req, res) => {
@@ -175,7 +190,7 @@ function mount(app, ctx) {
     ensureSchema(db);
     const entries = db.prepare('SELECT * FROM ledger_entries ORDER BY id DESC LIMIT 200').all();
     const lineStmt = db.prepare('SELECT account_code, debit_cents, credit_cents FROM ledger_lines WHERE entry_id=? ORDER BY id');
-    res.json({ entries: entries.map(e => ({ ...e, lines: lineStmt.all(e.id).map(l => ({ account: l.account_code, debit: l.debit_cents / 100, credit: l.credit_cents / 100 })) })) });
+    res.json({ entries: redactEntries(entries.map(e => ({ ...e, lines: lineStmt.all(e.id).map(l => ({ account: l.account_code, debit: l.debit_cents / 100, credit: l.credit_cents / 100 })) })), req.bcRole) });
   });
 }
 

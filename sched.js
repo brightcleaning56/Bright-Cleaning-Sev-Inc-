@@ -843,7 +843,7 @@ module.exports = function mountSched(app, ctx) {
     const arrival = v.arrived_lat != null ? { lat: v.arrived_lat, lng: v.arrived_lng, accuracy: v.arrived_accuracy, map: `https://www.google.com/maps?q=${v.arrived_lat},${v.arrived_lng}` } : null;
     // Crew still clocked in to this job: the office can end these from the job (a job cannot be completed until they are out)
     const open_entries = db.prepare('SELECT t.id, t.clock_in, e.name FROM time_entries t JOIN employees e ON e.id=t.employee_id WHERE t.visit_id=? AND t.clock_out IS NULL ORDER BY t.clock_in').all(v.id);
-    res.json({ photos, open_entries, units: crewUnits.unitsForVisit(v.id), unit_counts: crewUnits.countsFor(v.id), notes, track_url: trackUrl(v), client_email: (clientOf(v) || {}).email || null, time: { ...siteTime(v, null), on_break_now: !!db.prepare('SELECT 1 FROM visit_breaks WHERE visit_id=? AND end_at IS NULL').get(v.id) }, money: roleOf(req) && require('./roles').seesMoney(roleOf(req)) ? jobMoney(v) : null, arrival });
+    res.json({ photos, open_entries, units: crewUnits.unitsForVisit(v.id), unit_counts: crewUnits.countsFor(v.id), notes, track_url: trackUrl(v), client_email: (clientOf(v) || {}).email || null, time: { ...siteTime(v, null), on_break_now: !!db.prepare('SELECT 1 FROM visit_breaks WHERE visit_id=? AND end_at IS NULL').get(v.id) }, money: roleOf(req) && require('./roles').seesMoney(roleOf(req)) ? EP.redactPay(jobMoney(v), ['labor_cost', 'pending_labor_cost', 'profit_before_burden'], roleOf(req)) : null, arrival });
   });
   // ---------- Client job tracking: every job has a private link the client can follow, no sign-up needed ----------
   const trackToken = v => {

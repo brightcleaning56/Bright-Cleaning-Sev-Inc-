@@ -51,9 +51,21 @@ function stripPay(role, obj) {
   return obj;
 }
 
+// Pay-derived totals (labor cost, wage totals, figures that reveal one person's compensation) are owner and manager only.
+// Revenue, invoices and customer totals are not pay-derived and are not touched here.
+// Each listed key is set to null for other roles, and pay_hidden is set so the screen can say why a figure is blank.
+const PAY_HIDDEN = 'pay_hidden';
+function redactPay(obj, keys, role) {
+  if (!obj || seesPay(role)) return obj;
+  const out = { ...obj };
+  for (const k of keys) if (k in out) out[k] = null;
+  out[PAY_HIDDEN] = true;
+  return out;
+}
+
 // Sensitive fields that an object actually carries (used to decide whether to audit).
 function sensitiveIn(obj) {
   return SENSITIVE.filter(k => obj && obj[k] !== undefined && obj[k] !== null && obj[k] !== '');
 }
 
-module.exports = { FIELDS, SENSITIVE, PAY_KEYS, ALL, AVAILABILITY, OWNER_MANAGER, OWNER, CREW_LINK, canSee, seesPay, seesAvailability, pickEmployee, stripPay, sensitiveIn };
+module.exports = { FIELDS, SENSITIVE, PAY_KEYS, ALL, AVAILABILITY, OWNER_MANAGER, OWNER, CREW_LINK, PAY_HIDDEN, canSee, seesPay, seesAvailability, pickEmployee, stripPay, redactPay, sensitiveIn };

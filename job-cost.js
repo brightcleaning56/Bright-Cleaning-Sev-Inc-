@@ -159,12 +159,26 @@ function jobCostReport(db, projectId) {
   };
 }
 
+// Labor cost is pay-derived: other roles see the revenue side and non-labor costs only. Labor is removed from the lines, and every
+// figure that is built on it (total cost, profit, overhead on cost, unposted labor) is blanked.
+function redactLabor(r, role) {
+  if (require('./employee-privacy').seesPay(role)) return r;
+  const EP = require('./employee-privacy');
+  const a = r.actual || {};
+  return { ...r,
+    cost_by_account: r.cost_by_account.filter(l => l.code !== '5000'),
+    actual: { ...a, cost: null, contract_basis_profit: null, contract_basis_margin_pct: null, allocated_overhead: null,
+      contract_basis_profit_after_overhead: null, unposted_labor: null, unposted_labor_hours: null, [EP.PAY_HIDDEN]: true },
+    [EP.PAY_HIDDEN]: true,
+    gaps: r.gaps.filter(g => !/Labor burden|Burden on approved/.test(g)) };
+}
+
 function mount(app, ctx) {
   const { db, auth } = ctx;
   app.get('/api/admin/projects/:id/job-cost', auth, (req, res) => {
     const r = jobCostReport(db, req.params.id);
     if (!r) return res.status(404).json({ error: 'Project not found.' });
-    res.json(r);
+    res.json(redactLabor(r, req.bcRole));
   });
 }
 

@@ -78,6 +78,19 @@ module.exports = function mountReports2(app, ctx) {
       basis: LG ? 'Figures are read from the ledger, the books of record, for this period. Revenue = invoices issued less credit notes. Costs = job costs and approved labor posted to the ledger. Operating expenses = vendor bills and unassigned payroll, which are not job costs. Collected = cash received from customers less refunds. Project profitability below uses invoices and project costs recorded to date.' : 'Revenue = invoices issued in the period (not drafts or void). Costs = actual costs recorded on projects in the period plus approved labor not tied to a project. Collected = amount paid on the invoices issued in the period.',
       invoices: inv.length, projects, project_id: project_id || null, checks };
   }
+  // Labor and everything built on it is pay-derived: owners and managers only. Revenue, invoices and non-labor costs stay visible.
+  function redactFinance(f, role) {
+    const EP = require('./employee-privacy');
+    if (EP.seesPay(role)) return f;
+    const laborKey = k => /labou?r|wage|payroll/i.test(k);
+    const cost_by_category = Object.fromEntries(Object.entries(f.cost_by_category || {}).filter(([k]) => !laborKey(k)));
+    const projects = (f.projects || []).map(p => {
+      const pending = p.pending && typeof p.pending === 'object' ? Object.fromEntries(Object.entries(p.pending).filter(([k]) => !laborKey(k))) : p.pending;
+      return { ...p, cost: null, labor: null, other_cost: null, profit: null, margin: null, pending };
+    });
+    return { ...f, costs: null, cost_by_category, gross_profit: null, margin: null, operating_expenses: null, net_profit: null, projects, [EP.PAY_HIDDEN]: true,
+      checks: f.checks.filter(c => !/Costs of \$/.test(c)) };
+  }
   function aging() {
     const t = today();
     const open = db.prepare(`SELECT i.*, p.name project_name FROM invoices i LEFT JOIN projects p ON p.id=i.project_id WHERE i.status NOT IN ('Draft','Void','Paid')`).all()
@@ -148,9 +161,13 @@ module.exports = function mountReports2(app, ctx) {
     return { from, to, project_id: project_id || null, months: all.slice(-36), revenue, costs };
   }
   app.get('/api/admin/reports/monthly', auth, (req, res) => res.json(monthly({ ...range(req.query), project_id: Number(req.query.project_id) || null })));
-  app.get('/api/admin/reports/finance', auth, (req, res) => res.json(finance({ ...range(req.query), project_id: Number(req.query.project_id) || null })));
+  app.get('/api/admin/reports/finance', auth, (req, res) => res.json(redactFinance(finance({ ...range(req.query), project_id: Number(req.query.project_id) || null }), req.bcRole)));
   app.get('/api/admin/reports/aging', auth, (req, res) => res.json(aging()));
-  app.get('/api/admin/reports/labor', auth, (req, res) => res.json(labor(range(req.query))));
+  app.get('/api/admin/reports/labor', auth, (req, res) => {
+    // Per-employee hours and cost: owners and managers only.
+    if (!require('./employee-privacy').seesPay(req.bcRole)) return res.status(403).json({ error: 'Only owners and managers see labor cost reports.' });
+    res.json(labor(range(req.query)));
+  });
   // Each crew member's hours: per week, with every entry behind them. Breaks are shown, not deducted, until the owner decides (design A).
   function crewHours({ from, to }) {
     const LB = require('./labor'), bz = require('./bizdate'), WEEK = LB.thresholdHours(db);
@@ -192,7 +209,7 @@ module.exports = function mountReports2(app, ctx) {
   app.get('/api/admin/reports/crew-hours', auth, (req, res) => res.json(crewHours(range(req.query))));
   const money = n => '$' + (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   app.get('/api/admin/reports/pdf', auth, (req, res) => {
-    const rg = range(req.query), f = finance(rg), a = aging(), l = labor(rg), d = new Doc();
+    const rg = range(req.query), pay = require('./employee-privacy').seesPay(req.bcRole), f0 = finance(rg), f = pay ? f0 : redactFinance(f0, req.bcRole), a = aging(), l = pay ? labor(rg) : null, d = new Doc();
     d.box(0, 742, 612, 50, '0.06 0.15 0.26'); d.y = 762; d.text('BRIGHT CLEANING SEV INC.  -  BUSINESS REPORT', { size: 13, bold: true, color: '1 1 1' }); d.y = 712;
     d.heading(`${rg.from} to ${rg.to}`, 14); d.para(`Prepared ${today()} by ${who(req) || ''}`);
     d.heading('Profit & loss', 12);
@@ -201,10 +218,10 @@ module.exports = function mountReports2(app, ctx) {
     d.heading('Accounts receivable aging', 12);
     d.table([{ label: 'Bucket', w: 60 }, { label: 'Balance', w: 40, align: 'right' }], [...Object.entries(a.buckets).map(([k, v]) => [k === 'Current' ? 'Current (not yet due)' : k + ' days past due', money(v)]), ['Total open', money(a.total)]]);
     if (a.customers.length) d.table([{ label: 'Customer', w: 50 }, { label: 'Open', w: 25, align: 'right' }, { label: '61+ days', w: 25, align: 'right' }], a.customers.slice(0, 15).map(c => [c.customer, money(c.total), money((c['61–90'] || 0) + (c['90+'] || 0))]));
-    d.heading('Labor', 12);
-    d.para(`${l.totals.hours} hours, ${money(l.totals.cost)} labor cost, ${l.totals.overtime_hours} overtime hours, ${l.totals.pending_hours} hours awaiting approval.`);
-    if (l.employees.length) d.table([{ label: 'Employee', w: 40 }, { label: 'Hours', w: 20, align: 'right' }, { label: 'Overtime', w: 20, align: 'right' }, { label: 'Cost', w: 20, align: 'right' }], l.employees.slice(0, 20).map(e => [e.name, e.hours, e.overtime_hours, money(e.cost)]));
-    const pp = f.projects.filter(p => p.invoiced || p.cost); if (pp.length) { d.heading('Project profitability (all recorded to date)', 12); d.table([{ label: 'Project', w: 40 }, { label: 'Invoiced', w: 20, align: 'right' }, { label: 'Cost', w: 20, align: 'right' }, { label: 'Margin', w: 20, align: 'right' }], pp.slice(0, 20).map(p => [p.name || '#' + p.id, money(p.invoiced), money(p.cost), p.margin == null ? 'no costs' : p.margin + '%'])); }
+    if (pay) d.heading('Labor', 12);
+    if (pay) d.para(`${l.totals.hours} hours, ${money(l.totals.cost)} labor cost, ${l.totals.overtime_hours} overtime hours, ${l.totals.pending_hours} hours awaiting approval.`);
+    if (pay && l.employees.length) d.table([{ label: 'Employee', w: 40 }, { label: 'Hours', w: 20, align: 'right' }, { label: 'Overtime', w: 20, align: 'right' }, { label: 'Cost', w: 20, align: 'right' }], l.employees.slice(0, 20).map(e => [e.name, e.hours, e.overtime_hours, money(e.cost)]));
+    const pp = f.projects.filter(p => p.invoiced || p.cost); if (pay && pp.length) { d.heading('Project profitability (all recorded to date)', 12); d.table([{ label: 'Project', w: 40 }, { label: 'Invoiced', w: 20, align: 'right' }, { label: 'Cost', w: 20, align: 'right' }, { label: 'Margin', w: 20, align: 'right' }], pp.slice(0, 20).map(p => [p.name || '#' + p.id, money(p.invoiced), money(p.cost), p.margin == null ? 'no costs' : p.margin + '%'])); }
     d.footer(`Bright Cleaning Sev Inc. - business report ${rg.from} to ${rg.to}`);
     logAction(req, 'exported report PDF', 'report', 0, `${rg.from} to ${rg.to}`);
     res.setHeader('Content-Type', 'application/pdf'); res.setHeader('Content-Disposition', `attachment; filename="bright-clean-report-${rg.from}-to-${rg.to}.pdf"`); res.send(d.toBuffer());
@@ -212,10 +229,11 @@ module.exports = function mountReports2(app, ctx) {
 
   // ---------- Scheduled report emails ----------
   function summaryText(rg) {
-    const f = finance(rg), a = aging(), l = labor(rg);
-    return [`Bright Clean business summary, ${rg.from} to ${rg.to}`, '', `Invoiced: ${money(f.invoiced)}   Collected on those: ${money(f.collected)}`, `Recorded costs: ${money(f.costs)}   Job margin: ${money(f.gross_profit)}${f.margin != null ? ` (${f.margin}%)` : ''}`,
-      `Open receivables: ${money(a.total)} — 61–90 days: ${money(a.buckets['61–90'])}, 90+ days: ${money(a.buckets['90+'])}`, `Labor: ${l.totals.hours} h, ${money(l.totals.cost)}, overtime ${l.totals.overtime_hours} h, awaiting approval ${l.totals.pending_hours} h`,
-      ...(f.checks.length ? ['', 'Data checks:', ...f.checks.map(c => '- ' + c)] : []), '', `Full report and PDF: ${process.env.PUBLIC_URL || 'https://brightclean.net'}/admin/#reports`, '', f.basis].join('\n');
+    // Emailed summaries leave the system and their recipients cannot be role-checked, so they carry no pay-derived figures
+    // (labor, recorded costs, margin). Those are in the PDF and the reports, for owners and managers.
+    const f = finance(rg), a = aging();
+    return [`Bright Clean business summary, ${rg.from} to ${rg.to}`, '', `Invoiced: ${money(f.invoiced)}   Collected on those: ${money(f.collected)}`,
+      `Open receivables: ${money(a.total)} — 61–90 days: ${money(a.buckets['61–90'])}, 90+ days: ${money(a.buckets['90+'])}`,       ...(f.checks.length ? ['', 'Data checks:', ...f.checks.map(c => '- ' + c)] : []), '', `Full report and PDF: ${process.env.PUBLIC_URL || 'https://brightclean.net'}/admin/#reports`, '', f.basis].join('\n');
   }
   async function send(sch, rg) {
     const m = getMailer && getMailer(); if (!m) throw new Error('Email is not set up, so reports cannot be emailed.');
