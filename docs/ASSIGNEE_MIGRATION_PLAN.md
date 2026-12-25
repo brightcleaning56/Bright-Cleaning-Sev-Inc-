@@ -111,3 +111,23 @@ Exceptions are reviewed by the owner before step 7. Unmapped rows keep their ema
 ## 9. Pay-rate policy (implemented in this branch)
 
 Owner: view and change pay rates. Manager: view only. Owner-only changes also apply to max weekly hours (overtime) and the payroll file number. Tests: `tests/employee-privacy-test.js` (41 checks).
+
+## 10. Implementation status (owner decision: People Directory, option 1)
+
+Implemented on `stabilize-p1` (local, uncommitted at the time of writing; see commit):
+
+- **People Directory** (`people.js`): `people` (permanent `person_id`, display name, active flag), `people_email_links` (sign-in email to person, for legacy values only), `person_assignments` (history table, created, not yet written by routes), `legacy_assignee_history` (the protected record of every legacy value the migration read).
+- **Links:** `admin_users.person_id` and `employees.person_id` (unique, optional). Each login account and each crew record gets its own person. A crew record is never matched to a login account by email.
+- **Owner account:** the environment-configured owner gets a person and an email link.
+- **Assignee list:** `GET /api/admin/assignees` returns `person_id` and `display_name` only, for every role (inspectors included). Dropdowns can use it.
+- **Response safety net:** every `/api/admin` JSON response to a role other than owner or manager has sign-in and crew emails replaced by the person's display name (the viewer's own email is kept). This covers nested responses such as issues, complaints, leads and visits, for the legacy values still stored.
+- **Migration tooling:** `scripts/people-migrate.js` (dry run by default; `--apply` writes a backup copy first; `--rollback` clears migration-written person ids). Legacy email columns are never changed. Unmatched values are recorded, not dropped. Re-runs do not duplicate history.
+- **Tests:** `tests/people-migration-test.js` (8 checks: dry run, mapping, unmatched kept, legacy unchanged, idempotent, rollback, re-apply, mask) and `tests/people-runtime-test.js` (12 checks: six roles, assignee list, raw responses). Both are in the chain.
+- **Pay rates:** owner-only changes; managers view only.
+
+**Not yet done (required before this branch is ready):**
+1. **Write paths still store emails.** Issues, complaints, leads, projects, maintenance, visits and the other assignee columns are not yet switched to `assignee_person_id`. New writes still send emails. This needs the notification, filter and work-queue sync code in `issues.js`, `complaints.js`, `work-engine.js`, `maintenance.js` and `pm.js` to move to person ids, with tests per table.
+2. **Dropdowns still call `/api/admin/users`.** They should move to `/api/admin/assignees` in step with item 1, because the values they send must be person ids.
+3. **`person_assignments` is not written** by any route yet. History (assigned_at, assigned_by) starts with the write-path change.
+4. **Migration not run on any database copy.** The inventory has not been run on a production copy. Run `scripts/assignee-inventory.js` and `scripts/people-migrate.js` on a copy, and review `mapped_by_name` rows and the unmatched list before any production decision.
+5. **Actor fields** (`created_by`, `approved_by` and similar) are not migrated. Their values are masked for non-owner roles by the safety net, but they remain emails in the database. Decision B is still open.

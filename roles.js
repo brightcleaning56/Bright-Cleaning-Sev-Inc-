@@ -75,7 +75,9 @@ const INSPECTOR_ALLOW = [
   // Own display name: every role can change its own name (same as office staff).
   [/^PUT$/, /^\/api\/admin\/account\/name$/],
   // Sign-in itself: two-step set-up, confirmation, cancel and sign-out must work for every role, or an inspector can never get in.
-  [/^GET$/, /^\/api\/admin\/mfa$/], [/^POST$/, /^\/api\/admin\/(mfa\/setup|mfa\/enable|mfa\/cancel|logout)$/]
+  [/^GET$/, /^\/api\/admin\/mfa$/], [/^POST$/, /^\/api\/admin\/(mfa\/setup|mfa\/enable|mfa\/cancel|logout)$/],
+  // Assignee list: names and ids only (People Directory). Every role may see who can be assigned work.
+  [/^GET$/, /^\/api\/admin\/assignees$/]
 ];
 function check(role, method, path) {
   // Clearing a lead's follow-up is not deleting a record. The roles that can set one (leadstage.js FOLLOW_ROLES) can clear it too.
