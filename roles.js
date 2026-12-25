@@ -104,7 +104,7 @@ const isRole = r => Object.prototype.hasOwnProperty.call(ROLES, r);
 // Operational authority (dispatch crews, move complaint cases, schedule corrective work).
 const canRunOperations = r => ['owner', 'manager', 'supervisor'].includes(r);
 // Crew pay and payroll fields on an employee record. Changing one is limited to the roles listed here.
-const PAY_FIELD_ROLES = { hourly_rate: ['owner'], payroll_id: ['owner', 'manager'], max_week_hours: ['owner', 'manager'] };
+const PAY_FIELD_ROLES = { hourly_rate: ['owner', 'manager'], payroll_id: ['owner'], max_week_hours: ['owner', 'manager'] }; // employee-privacy policy 2026-12-25: pay rates owner and manager; payroll file number owner only
 const canEditEmployeeField = (r, field) => !PAY_FIELD_ROLES[field] || PAY_FIELD_ROLES[field].includes(r);
 // Scheduling writes (assign crew, move, skip, dispatch) are for owners, managers and supervisors only.
 const SCHEDULE_WRITE = /^\/api\/admin\/dispatch\/visits\/\d+\/(crew|move|skip|dispatch)$/;

@@ -41,7 +41,7 @@ module.exports = function mountSched(app, ctx) {
   const addDays = (d, n) => { const x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
   const getEmp = id => db.prepare('SELECT * FROM employees WHERE id=?').get(Number(id));
   const getVisit = id => db.prepare('SELECT * FROM visits WHERE id=?').get(Number(id));
-  const crewOf = vid => db.prepare('SELECT e.id, e.name, e.role, e.crew, e.phone, e.email, c.override_reason, c.notified_at FROM visit_crew c JOIN employees e ON e.id=c.employee_id WHERE c.visit_id=? ORDER BY e.name').all(vid);
+  const crewOf = vid => db.prepare('SELECT e.id, e.name, e.role, e.crew, c.override_reason, c.notified_at FROM visit_crew c JOIN employees e ON e.id=c.employee_id WHERE c.visit_id=? ORDER BY e.name').all(vid);
   const notify = async (to, subject, text) => { const m = ctx.getMailer && ctx.getMailer(); if (!m || !to) return false; try { await m.sendMail({ from: process.env.FROM_EMAIL || process.env.SMTP_USER || adminEmail, to, subject, text }); return true; } catch (e) { console.error('dispatch email failed:', e.message); return false; } };
 
   // Why an employee cannot take this visit (hard blocks) and soft warnings (overtime needs a reason).
@@ -72,21 +72,25 @@ module.exports = function mountSched(app, ctx) {
   // Device time (when the phone recorded it) and sync time (when the server received it), plus a flag when they were not trusted.
   for (const col of ['device_clock_in TEXT', 'device_clock_out TEXT', 'synced_at TEXT', 'time_flag TEXT']) { try { db.exec('ALTER TABLE time_entries ADD COLUMN ' + col); } catch { /* already there */ } }
   const empPublic = (e, withLink = false) => ({ ...e, token: undefined, pin_hash: undefined, crew_link: withLink && e.token ? `/crew/${e.token}` : null });
+  // Employee information policy (employee-privacy.js): every employee record leaves the API through pickEmployee for the caller's role.
+  const EP = require('./employee-privacy');
+  const employeeOut = (req, e) => EP.pickEmployee(roleOf(req), empPublic(e, false));
 
   // ---------- Employees ----------
   app.get('/api/admin/employees', auth, (req, res) => {
-    const canLink = require('./roles').canRunOperations(roleOf(req));
-    const money = require('./roles').seesMoney(roleOf(req));
+    const role = roleOf(req), canLink = require('./roles').canRunOperations(role);
     const d = clean(req.query.date, 10) || today();
     const list = db.prepare('SELECT * FROM employees ORDER BY active DESC, name').all().map(e => {
       const off = db.prepare('SELECT * FROM employee_timeoff WHERE employee_id=? AND start_date<=? AND end_date>=?').get(e.id, d, d);
       const jobs = db.prepare("SELECT COUNT(*) n FROM visit_crew c JOIN visits v ON v.id=c.visit_id WHERE c.employee_id=? AND v.date=? AND v.status NOT IN ('Cancelled','Skipped')").get(e.id, d).n;
       const ws = weekStart(d), hrs = db.prepare("SELECT v.start_time, v.end_time FROM visit_crew c JOIN visits v ON v.id=c.visit_id WHERE c.employee_id=? AND v.date BETWEEN ? AND ? AND v.status NOT IN ('Cancelled','Skipped')").all(e.id, ws, addDays(ws, 6)).reduce((t, x) => t + visitMins(x), 0) / 60;
       const dow = new Date(d + 'T12:00:00Z').getUTCDay() || 7;
-      const pub = { ...empPublic(e, canLink) }; if (!money) for (const k of Object.keys(PAY_DEFAULTS)) delete pub[k];
-      return { ...pub, off: off ? off.reason || 'Time off' : null, jobs_on_date: jobs, week_hours: Math.round(hrs * 10) / 10, available: !!e.active && !off && String(e.work_days || '').split(',').map(Number).includes(dow) };
+      const pub = EP.pickEmployee(role, { ...empPublic(e, canLink), off: off ? off.reason || 'Time off' : null, jobs_on_date: jobs, week_hours: Math.round(hrs * 10) / 10, available: !!e.active && !off && String(e.work_days || '').split(',').map(Number).includes(dow) });
+      // Audit: every record that carries a sensitive field (phone, email, pay rate, payroll number) is logged with who looked and when.
+      const sens = EP.sensitiveIn(pub); if (sens.length) logAction(req, 'viewed employee information', 'employee', e.id, sens.join(', '));
+      return pub;
     });
-    res.json({ employees: list, roles: ROLES, timeoff: db.prepare('SELECT t.*, e.name FROM employee_timeoff t JOIN employees e ON e.id=t.employee_id WHERE t.end_date>=? ORDER BY t.start_date').all(addDays(d, -30)), holidays: db.prepare('SELECT * FROM company_holidays WHERE date>=? ORDER BY date').all(addDays(d, -30)) });
+    res.json({ employees: list, roles: ROLES, timeoff: !EP.seesAvailability(role) ? [] : db.prepare('SELECT t.*, e.name FROM employee_timeoff t JOIN employees e ON e.id=t.employee_id WHERE t.end_date>=? ORDER BY t.start_date').all(addDays(d, -30)), holidays: db.prepare('SELECT * FROM company_holidays WHERE date>=? ORDER BY date').all(addDays(d, -30)) });
   });
   try { db.exec('ALTER TABLE employees ADD COLUMN payroll_id TEXT'); } catch { /* already added */ }
   db.exec('CREATE TABLE IF NOT EXISTS crew_actions(client_id TEXT PRIMARY KEY, employee_id INTEGER, action TEXT, visit_id INTEGER, created_at TEXT)');
@@ -120,6 +124,7 @@ module.exports = function mountSched(app, ctx) {
       if (!(k in out)) continue;
       const was = cur ? cur[k] : PAY_DEFAULTS[k];
       if (String(out[k] ?? '') !== String(was ?? '') && !R.canEditEmployeeField(role, k)) {
+        logAction(req, 'permission denied', 'employee', cur ? cur.id : null, 'changed ' + PAY_LABEL[k] + ' (role ' + role + ')');
         return `Only an ${R.PAY_FIELD_ROLES[k].join(' or ')} can change the ${PAY_LABEL[k]}.`;
       }
     }
@@ -133,7 +138,7 @@ module.exports = function mountSched(app, ctx) {
     const c = Object.keys(out), t = now();
     const id = db.prepare(`INSERT INTO employees(${c.join(',')},token,created_at,updated_at) VALUES(${c.map(() => '?').join(',')},?,?,?)`).run(...c.map(k => out[k]), crypto.randomBytes(18).toString('hex'), t, t).lastInsertRowid;
     logAction(req, 'added', 'employee', id, out.name);
-    res.status(201).json({ employee: empPublic(getEmp(id)) });
+    res.status(201).json({ employee: employeeOut(req, getEmp(id)) });
   });
   app.patch('/api/admin/employees/:id', auth, (req, res) => {
     const e = getEmp(req.params.id); if (!e) return res.status(404).json({ error: 'Employee not found.' });
@@ -154,11 +159,11 @@ module.exports = function mountSched(app, ctx) {
     const idChanged = ['name', 'phone', 'email', 'role'].filter(k => k in out && String(out[k] ?? '') !== String(e[k] ?? ''));
     if (idChanged.length) logAction(req, 'changed employee identity', 'employee', e.id, idChanged.map(k => `${k}: ${e[k] ?? '–'} → ${out[k] ?? '–'}`).join('; '));
     logAction(req, out.token ? 'reset crew link for' : 'updated', 'employee', e.id, e.name + (payChanged.length ? ` (changed: ${payChanged.map(k => PAY_LABEL[k] + ' ' + (e[k] ?? '–') + ' → ' + (out[k] ?? '–')).join('; ')})` : ''));
-    res.json({ employee: empPublic(getEmp(e.id)) });
+    res.json({ employee: employeeOut(req, getEmp(e.id)) });
   });
   // The crew link is only shown to owners/managers (it grants access to the crew page).
   app.get('/api/admin/employees/:id/link', auth, (req, res) => {
-    if (!require('./roles').canRunOperations(roleOf(req))) return res.status(403).json({ error: 'Only owners, managers and supervisors can see crew links.' });
+    if (!require('./roles').canRunOperations(roleOf(req))) { logAction(req, 'permission denied', 'employee', req.params.id, 'crew link (role ' + roleOf(req) + ')'); return res.status(403).json({ error: 'Only owners, managers and supervisors can see crew links.' }); }
     const e = getEmp(req.params.id); if (!e) return res.status(404).json({ error: 'Employee not found.' });
     res.json({ url: `/crew/${e.token}` });
   });
@@ -194,7 +199,7 @@ module.exports = function mountSched(app, ctx) {
     return onboardingOf(emp.id).items.filter(i => i.key !== 'background' && !i.done).map(i => i.label);
   };
   app.get('/api/admin/employees/:id/onboarding', auth, (req, res) => {
-    if (!require('./roles').canRunOperations(roleOf(req))) return res.status(403).json({ error: 'Only owners, managers and supervisors can see onboarding.' });
+    if (!require('./roles').canRunOperations(roleOf(req))) { logAction(req, 'permission denied', 'employee', req.params.id, 'onboarding checklist (role ' + roleOf(req) + ')'); return res.status(403).json({ error: 'Only owners, managers and supervisors can see onboarding.' }); }
     const e = getEmp(req.params.id); if (!e) return res.status(404).json({ error: 'Employee not found.' });
     res.json({ employee: { id: e.id, name: e.name }, ...onboardingOf(e.id) });
   });
@@ -228,6 +233,8 @@ module.exports = function mountSched(app, ctx) {
 
   // ---------- Crew assignment ----------
   app.get('/api/admin/dispatch/visits/:id/candidates', auth, (req, res) => {
+    // Crew availability is for owners, managers, supervisors and office staff only (employee-privacy policy).
+    if (!EP.seesAvailability(roleOf(req))) { logAction(req, 'permission denied', 'employee', null, 'crew availability for a job (role ' + roleOf(req) + ')'); return res.status(403).json({ error: 'Only owners, managers, supervisors and office staff can see crew availability.' }); }
     const v = getVisit(req.params.id); if (!v) return res.status(404).json({ error: 'Job not found.' });
     const need = String(v.equipment || '').toLowerCase();
     const list = db.prepare('SELECT * FROM employees WHERE active=1').all().map(e => {
@@ -342,9 +349,9 @@ module.exports = function mountSched(app, ctx) {
     const deadlines = db.prepare("SELECT id, name, due_date, status FROM projects WHERE due_date IS NOT NULL AND due_date<>'' AND due_date>=? AND status NOT IN ('Completed','Archived') ORDER BY due_date LIMIT 8").all(d);
     res.json({ date: d, week_start: ws, visits: withCrew,
       kpis: { today: day.length, week: week.length, dispatched_crews: new Set(day.filter(v => v.dispatched_at).flatMap(v => v.crew.map(c => c.crew || c.name))).size, unassigned: week.filter(v => !v.crew.length && v.status !== 'Done').length,
-        available: avail, staff: emps.length, overdue: withCrew.filter(v => v.date < d && ['Scheduled', 'Tentative', 'In progress'].includes(v.status)).length, completed_today: day.filter(v => v.status === 'Done').length,
-        in_progress: day.filter(v => v.status === 'In progress').length, conflicts: conflicts.length },
-      conflicts, deadlines, holidays: db.prepare('SELECT * FROM company_holidays WHERE date BETWEEN ? AND ?').all(addDays(ws, -7), addDays(we, 35)) });
+        available: EP.seesAvailability(roleOf(req)) ? avail : null, staff: emps.length, overdue: withCrew.filter(v => v.date < d && ['Scheduled', 'Tentative', 'In progress'].includes(v.status)).length, completed_today: day.filter(v => v.status === 'Done').length,
+        in_progress: day.filter(v => v.status === 'In progress').length, conflicts: EP.seesAvailability(roleOf(req)) ? conflicts.length : null },
+      conflicts: EP.seesAvailability(roleOf(req)) ? conflicts : [], deadlines, holidays: db.prepare('SELECT * FROM company_holidays WHERE date BETWEEN ? AND ?').all(addDays(ws, -7), addDays(we, 35)) });
   });
 
   // ---------- Time tracking ----------
@@ -389,7 +396,9 @@ module.exports = function mountSched(app, ctx) {
     const approvedCost = rows.filter(t => t.approved_by).reduce((s, t) => s + t.cost, 0), pendingCost = rows.filter(t => t.clock_out && !t.approved_by).reduce((s, t) => s + t.cost, 0);
     const totals = { minutes: rows.reduce((s, t) => s + (t.minutes || 0), 0), cost: Math.round(approvedCost * 100) / 100, pending_cost: Math.round(pendingCost * 100) / 100, open: rows.filter(t => !t.clock_out).length, unapproved: rows.filter(t => t.clock_out && !t.approved_by).length };
     // Pay rates and labor cost are money: only owner, manager and office staff see them (same rule as the Payroll and Labor screens).
-    if (!require('./roles').seesMoney(roleOf(req))) { for (const t of rows) { delete t.cost; delete t.hourly_rate; delete t.labor_rate; } delete totals.cost; delete totals.pending_cost; }
+    // Audit: pay rates shown on time entries are recorded per employee (who looked, when, which range).
+    if (EP.seesPay(roleOf(req))) for (const id of new Set(rows.map(t => t.employee_id))) logAction(req, 'viewed employee pay', 'employee', id, `time entries ${from} to ${to}`);
+    if (!EP.seesPay(roleOf(req))) { for (const t of rows) { delete t.cost; delete t.hourly_rate; delete t.labor_rate; delete t.labor_cost; } delete totals.cost; delete totals.pending_cost; }
     res.json({ entries: rows, totals });
   });
   app.post('/api/admin/time', auth, (req, res) => {

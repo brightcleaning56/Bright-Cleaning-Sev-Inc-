@@ -383,6 +383,7 @@ module.exports = function mountAdminExt(app, ctx) {
   const csvCell = v => { let s = String(v ?? ''); if (/^([=+@\t\r]|-(?![0-9.]))/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
   const sendCsv = (res, name, header, rows) => { res.setHeader('Content-Type', 'text/csv; charset=utf-8'); res.setHeader('Content-Disposition', `attachment; filename="${name}"`); res.send('﻿' + [header, ...rows].map(r => r.map(csvCell).join(',')).join('\r\n') + '\r\n'); };
   const isDay = d => /^\d{4}-\d{2}-\d{2}$/.test(String(d || ''));
+  const payGuard = (req, res) => { if (!require('./employee-privacy').seesPay(roleOf(req.user && req.user.email))) { res.status(403).json({ error: 'Only owners and managers can export pay records.' }); return false; } return true; };
   const moneyGuard = (req, res) => { if (!require('./roles').seesMoney(roleOf(req.user && req.user.email))) { res.status(403).json({ error: 'Only managers and office staff can export money records.' }); return false; } return true; };
   app.get('/api/admin/exports/accounting/:kind', auth, (req, res) => {
     if (!moneyGuard(req, res)) return;
@@ -408,7 +409,8 @@ module.exports = function mountAdminExt(app, ctx) {
   });
   // Payroll hours: one row per finished shift, in the business time zone, with hours to two decimals.
   app.get('/api/admin/exports/payroll/time', auth, (req, res) => {
-    if (!moneyGuard(req, res)) return;
+    if (!payGuard(req, res)) return;
+    logAction(req, 'exported payroll hours', 'export', 0, String(req.query.from || '') + ' to ' + String(req.query.to || ''));
     const from = String(req.query.from || ''), to = String(req.query.to || '');
     if (!isDay(from) || !isDay(to)) return res.status(400).json({ error: 'Enter a from and to date, like 2026-11-01.' });
     const bz = require('./bizdate');
@@ -420,7 +422,9 @@ module.exports = function mountAdminExt(app, ctx) {
   });
   // Payroll totals per person for the period: regular hours up to 40 a work week, overtime above it, with the payroll file number.
   app.get('/api/admin/exports/payroll/summary', auth, (req, res) => {
-    if (!moneyGuard(req, res)) return;
+    // Payroll file numbers are owner-only, so the summary export (which carries them) is owner-only.
+    if (roleOf(req.user && req.user.email) !== 'owner') { res.status(403).json({ error: 'Only an owner can export payroll totals with payroll file numbers.' }); return; }
+    logAction(req, 'exported payroll totals', 'export', 0, String(req.query.from || '') + ' to ' + String(req.query.to || ''));
     const from = String(req.query.from || ''), to = String(req.query.to || '');
     if (!isDay(from) || !isDay(to)) return res.status(400).json({ error: 'Enter a from and to date, like 2026-11-01.' });
     const bz = require('./bizdate');
