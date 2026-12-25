@@ -103,8 +103,8 @@ const USERS = { manager: 'manager.r4@brightclean.test', supervisor: 'supervisor.
       const row = dbq('SELECT created_by FROM invoices WHERE id=?', r.data.id || r.data.invoice.id)[0];
       assert(row.created_by === USERS.staff, 'creator ' + row.created_by);
     });
-    await check('Staff save a draft: notes, customer name and company change', async () => {
-      const r = await api('PATCH', '/api/admin/invoices/' + draftId, { notes: 'Staff note', customer_name: 'R4 Customer (updated)' }, TK.staff);
+    await check('Staff save a draft: customer name and company change', async () => {
+      const r = await api('PATCH', '/api/admin/invoices/' + draftId, { customer_name: 'R4 Customer (updated)', company: 'R4 Co (updated)' }, TK.staff);
       assert(r.status === 200, r.status + ' ' + r.text.slice(0, 120));
     });
     await check('Staff cannot change a draft amount, lines, due date or status', async () => {

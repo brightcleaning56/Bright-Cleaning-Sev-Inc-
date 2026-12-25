@@ -279,10 +279,11 @@ const USERS = { manager: 'manager.rv@brightclean.test', supervisor: 'supervisor.
     assert(corrB.status === 201, 'corrective for B: ' + corrB.status);
     const issueB = corrB.data.ids[0];
 
-    await check('Staff navigation: Invoices, Reports and Settings are not in their view list; their own quality and schedule are', async () => {
+    await check('Staff navigation: Reports and Settings are not in their view list; Invoices is drafts only; their own quality and schedule are', async () => {
       const me = await api('GET', '/api/admin/me', undefined, TK.staff);
       assert(Array.isArray(me.data.views), 'staff views not restricted');
-      for (const v of ['invoices', 'reports', 'settings']) assert(!me.data.views.includes(v), 'staff still see ' + v);
+      for (const v of ['reports', 'settings']) assert(!me.data.views.includes(v), 'staff still see ' + v);
+      assert(me.data.views.includes('invoices'), 'staff lost the drafts Invoices page (round 5)');
       for (const v of ['quality', 'schedule', 'workqueue']) assert(me.data.views.includes(v), 'staff lost ' + v);
       const o = await api('GET', '/api/admin/me', undefined, TK.owner);
       assert(o.data.views === null && o.data.role === 'owner', 'owner view list changed');

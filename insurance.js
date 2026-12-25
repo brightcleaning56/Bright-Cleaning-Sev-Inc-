@@ -87,7 +87,8 @@ module.exports = (app, { db, auth, logAction, clean, adminEmail, getMailer }) =>
     const est = db.prepare('SELECT id, required_insurance FROM estimates WHERE id=?').get(id);
     if (!est) return res.status(404).json({ error: 'Estimate not found.' });
     if (req.bcRole === 'staff' && !staffAssignedTo(id, req.user && req.user.email)) return res.status(403).json({ error: 'Certificates are shown only for jobs you are assigned to.' });
-    res.json({ required: requiredOf(est), attached: attachedOf(id), missing: gapsFor(id) });
+    const attached = attachedOf(id);
+    res.json({ required: requiredOf(est), attached: req.bcRole === 'sales' ? attached.map(c => ({ id: c.id, holder: c.holder, kind: c.kind, expires_on: c.expires_on, status: c.status })) : attached, missing: gapsFor(id) });
   });
   app.put('/api/admin/estimates/:id/insurance', auth, (req, res) => {
     const id = Number(req.params.id);
@@ -102,7 +103,9 @@ module.exports = (app, { db, auth, logAction, clean, adminEmail, getMailer }) =>
   app.post('/api/admin/estimates/:id/insurance/:certId', auth, (req, res) => {
     const id = Number(req.params.id), cid = Number(req.params.certId);
     if (!db.prepare('SELECT id FROM estimates WHERE id=?').get(id)) return res.status(404).json({ error: 'Estimate not found.' });
-    if (!db.prepare('SELECT id FROM insurance_certificates WHERE id=?').get(cid)) return res.status(404).json({ error: 'Certificate not found.' });
+    const cert = db.prepare('SELECT * FROM insurance_certificates WHERE id=?').get(cid);
+    if (!cert) return res.status(404).json({ error: 'Certificate not found.' });
+    if (req.bcRole === 'sales' && !['ok', 'expiring'].includes(status(cert.expires_on))) return res.status(409).json({ error: 'Only a current certificate can be attached: one with an expiry date that has not passed.' });
     db.prepare('INSERT OR IGNORE INTO estimate_certificates(estimate_id, certificate_id) VALUES(?,?)').run(id, cid);
     logAction(req, 'attached certificate', 'estimate', id, 'certificate #' + cid);
     res.json({ ok: true, missing: gapsFor(id) });
@@ -114,6 +117,10 @@ module.exports = (app, { db, auth, logAction, clean, adminEmail, getMailer }) =>
     res.json({ ok: true, missing: gapsFor(id) });
   });
 
+  app.get('/api/admin/insurance/approved', auth, (req, res) => {
+    const rows = db.prepare('SELECT * FROM insurance_certificates WHERE expires_on IS NOT NULL ORDER BY expires_on, holder').all().map(r => ({ ...r, status: status(r.expires_on) }));
+    res.json(rows.filter(r => r.status === 'ok' || r.status === 'expiring').map(r => ({ id: r.id, holder: r.holder, kind: r.kind, expires_on: r.expires_on, status: r.status })));
+  });
   app.get('/api/admin/insurance', auth, (req, res) => {
     const rows = db.prepare('SELECT * FROM insurance_certificates ORDER BY expires_on IS NULL, expires_on, holder').all();
     res.json(rows.map(r => ({ ...r, status: status(r.expires_on) })));

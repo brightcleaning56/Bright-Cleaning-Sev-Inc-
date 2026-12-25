@@ -43,6 +43,8 @@ db.exec('CREATE TABLE IF NOT EXISTS revoked_tokens(jti TEXT PRIMARY KEY, exp INT
 db.exec('CREATE TABLE IF NOT EXISTS admin_sessions(jti TEXT PRIMARY KEY, email TEXT NOT NULL, created_at TEXT NOT NULL, exp INTEGER NOT NULL)');
 // Who created an invoice (drafts show their creator and time).
 if(!db.prepare('PRAGMA table_info(invoices)').all().some(c=>c.name==='created_by'))db.exec('ALTER TABLE invoices ADD COLUMN created_by TEXT');
+// Draft review workflow: submitted for review (by whom, when), returned for correction (by whom, when, the note).
+for(const col of ['submitted_at TEXT','submitted_by TEXT','returned_at TEXT','returned_by TEXT','return_note TEXT']){const n=col.split(' ')[0];if(!db.prepare('PRAGMA table_info(invoices)').all().some(c=>c.name===n))db.exec('ALTER TABLE invoices ADD COLUMN '+col);}
 const tvFor=email=>{const e=String(email||'').toLowerCase();const r=db.prepare('SELECT token_ver FROM admin_users WHERE lower(email)=?').get(e);if(r)return r.token_ver||0;const s=db.prepare("SELECT value FROM settings WHERE key='owner_token_ver'").get();return s?Number(s.value)||0:0};
 const bumpTv=email=>{try{db.prepare('DELETE FROM admin_sessions WHERE lower(email)=?').run(String(email||'').toLowerCase())}catch{}const e=String(email||'').toLowerCase();const r=db.prepare('SELECT id FROM admin_users WHERE lower(email)=?').get(e);if(r)db.prepare('UPDATE admin_users SET token_ver=token_ver+1 WHERE id=?').run(r.id);else db.prepare("INSERT INTO settings(key,value,updated_at) VALUES('owner_token_ver',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at").run(String(tvFor(e)+1),new Date().toISOString());return tvFor(e)};
 // Tokens carry an mfa claim. Owners and managers must hold a token with mfa:true (issued only after their authenticator code)
@@ -90,6 +92,8 @@ app.use('/api/admin',(req,res,next)=>{
   // Every refusal (403) given to a signed-in role is audited: policy refusals here and refusals made inside a handler.
   if(role){res.on('finish',()=>{if(res.statusCode!==403)return;try{db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run(pp.email,'permission denied','access',null,`${req.method} ${full} (role ${role})`,new Date().toISOString())}catch{}})}
   const denied=ROLESDEF.authorize(role,M,full);
+  // Office staff reach only the invoices they created (drafts). Other staff invoices and sent invoices are refused on every route, including PDF and reads.
+  if(!denied&&role==='staff'){const mi=/^\/api\/admin\/invoices\/(\d+)(\/|$)/.exec(full);if(mi){const oi=db.prepare('SELECT created_by FROM invoices WHERE id=?').get(Number(mi[1]));if(oi&&String(oi.created_by||'').toLowerCase()!==String(pp.email).toLowerCase())return res.status(403).json({error:'Office staff can open only the invoices they created.'});}}
   if(!denied)return next();
   return res.status(denied.code).json({error:denied.why});
 });
@@ -159,22 +163,41 @@ if(decision==='approve'&&ops&&ops.isOn('auto_handoff')&&!db.prepare("SELECT id F
 const registers={contracts:{table:'contracts',fields:['estimate_id','customer_id','email','customer_name','company','title','scope','start_date','end_date','value','status','signature_status']},projects:{table:'projects',fields:['contract_id','customer_name','company','name','site_address','manager','start_date','due_date','status','progress','notes']},invoices:{table:'invoices',fields:['customer_id','line_items','project_id','customer_name','company','email','recipients','invoice_number','amount','due_date','status','paid_amount','created_by']}};
 for(const [key,cfg] of Object.entries(registers)){
  if(key==='invoices'){
- const DRAFT_EDITS=['notes','customer_name','company'];
+ const DRAFT_EDITS=['customer_name','company'];
  const isDraftText=v=>/^draft$/i.test(String(v||'').trim());
  // Creating: the creator is always the signed-in account (the request cannot name someone else). Staff may only create drafts.
  app.post('/api/admin/invoices',auth,(req,res,next)=>{const b=req.body||{};const email=String((req.user&&req.user.email)||'').toLowerCase();
-  if(req.bcRole==='staff'){if(typeof b.status==='string'&&b.status.trim()&&!isDraftText(b.status))return res.status(403).json({error:'Office staff can save invoices as drafts only. A manager or owner approves, sends and voids invoices.'});b.status='Draft';}
+  if(req.bcRole==='staff'){if(typeof b.status==='string'&&b.status.trim()&&!isDraftText(b.status))return res.status(403).json({error:'Office staff can save invoices as drafts only. A manager or owner approves, sends and voids invoices.'});b.status='Draft';if(!String(b.invoice_number||'').trim())b.invoice_number='DRAFT-'+Date.now().toString(36).toUpperCase()+'-'+Math.random().toString(36).slice(2,6).toUpperCase();}
   b.created_by=email;req.body=b;next();});
- // Editing: the creator is never changed. Staff may edit only a draft's notes, customer name and company, and cannot change its status.
+  // Staff see only their own drafts (sent, paid and void invoices are not on their page).
+ app.get('/api/admin/invoices',auth,(req,res,next)=>{if(req.bcRole!=='staff')return next();const me=String((req.user&&req.user.email)||'').toLowerCase();res.json({invoices:db.prepare("SELECT * FROM invoices WHERE status='Draft' AND lower(created_by)=? ORDER BY id DESC").all(me)})});
+ // Submit a draft for manager or owner review. Staff submit their own drafts; managers and owners may submit any.
+ app.post('/api/admin/invoices/:id/submit',auth,(req,res)=>{const id=Number(req.params.id);const cur=db.prepare('SELECT * FROM invoices WHERE id=?').get(id);if(!cur)return res.status(404).json({error:'Invoice not found.'});const me=String((req.user&&req.user.email)||'').toLowerCase();
+  if(req.bcRole==='staff'&&String(cur.created_by||'').toLowerCase()!==me)return res.status(403).json({error:'You can only submit drafts you created.'});
+  if(cur.status!=='Draft')return res.status(409).json({error:'Only a draft can be submitted for review.'});
+  if(!(Number(cur.amount)>0))return res.status(400).json({error:'Enter an amount before submitting for review.'});
+  if(cur.reviewed_at)return res.status(409).json({error:'This draft is already approved.'});
+  if(cur.submitted_at&&!(cur.returned_at&&cur.returned_at>cur.submitted_at))return res.status(409).json({error:'This draft is already waiting for review.'});
+  const t=new Date().toISOString();db.prepare('UPDATE invoices SET submitted_at=?,submitted_by=?,return_note=NULL WHERE id=?').run(t,me,id);
+  logAction(req,'submitted draft for review','invoice',id,cur.invoice_number+' for review');res.json({ok:true,invoice:db.prepare('SELECT * FROM invoices WHERE id=?').get(id)});});
+ // An owner or manager returns a draft for correction, with the reason. The creator sees the reason and edits it again.
+ app.post('/api/admin/invoices/:id/return',auth,(req,res)=>{const id=Number(req.params.id);const cur=db.prepare('SELECT * FROM invoices WHERE id=?').get(id);if(!cur)return res.status(404).json({error:'Invoice not found.'});
+  if(cur.status!=='Draft')return res.status(409).json({error:'Only a draft can be returned for correction.'});
+  const note=clean((req.body||{}).note,1000);if(!note)return res.status(400).json({error:'Say what needs correcting.'});
+  const me=String((req.user&&req.user.email)||'').toLowerCase(), t=new Date().toISOString();
+  db.prepare('UPDATE invoices SET returned_at=?,returned_by=?,return_note=?,submitted_at=NULL,reviewed_at=NULL,reviewed_by=NULL WHERE id=?').run(t,me,note,id);
+  logAction(req,'returned draft for correction','invoice',id,cur.invoice_number+': '+note);res.json({ok:true,invoice:db.prepare('SELECT * FROM invoices WHERE id=?').get(id)});});
+// Editing: the creator is never changed. Staff may edit only a draft's customer name and company (amount, due date and billing emails stay with managers and owners), and cannot change its status.
  app.patch('/api/admin/invoices/:id',auth,(req,res,next)=>{const b=req.body||{};delete b.created_by;
   if(req.bcRole!=='staff')return next();
-  const cur=db.prepare('SELECT status FROM invoices WHERE id=?').get(Number(req.params.id));
+  const cur=db.prepare('SELECT status,created_by FROM invoices WHERE id=?').get(Number(req.params.id));
   if(!cur)return next();
+  if(String(cur.created_by||'').toLowerCase()!==String((req.user&&req.user.email)||'').toLowerCase())return res.status(403).json({error:'You can only edit drafts you created.'});
   if(cur.status!=='Draft')return res.status(403).json({error:'Office staff can change a draft only. Sent, paid and voided invoices are managed by a manager or owner.'});
   if('status' in b&&!isDraftText(b.status))return res.status(403).json({error:'Office staff cannot change an invoice status. A manager or owner approves and sends it.'});
   const extra=Object.keys(b).filter(k=>k!=='status'&&!DRAFT_EDITS.includes(k));
   if(extra.length)return res.status(403).json({error:'Office staff can edit only the notes, customer name and company on a draft. Changing '+extra.join(', ')+' needs a manager or owner.'});
-  delete b.status;next();});
+  delete b.status;db.prepare('UPDATE invoices SET submitted_at=NULL,submitted_by=NULL,reviewed_at=NULL,reviewed_by=NULL WHERE id=?').run(Number(req.params.id));next();});
 }
 app.get(`/api/admin/${key}`,auth,(req,res)=>{const rows=db.prepare(`SELECT * FROM ${cfg.table} ORDER BY id DESC`).all();if(key==='invoices'){const R=require('./receivables');for(const r of rows){try{r.balance=R.invoiceBalance(db,r.id).owed}catch{}}}res.json({[key]:rows})});
  app.post(`/api/admin/${key}`,auth,(req,res)=>{const b=req.body||{};if(key==='contracts'&&((b.signature_status&&b.signature_status!=='Not sent')||['Active','Completed'].includes(b.status)))return res.status(409).json({error:'New contracts start as Draft. Send for signature, or record a signed copy after creating it.'});if(key==='projects'&&b.status&&b.status!=='Planning')return res.status(409).json({error:'New projects start in Planning. Their status changes by itself as the work moves.'});if(key==='invoices'&&'amount' in b&&(!Number.isFinite(Number(b.amount))||Number(b.amount)<0))return res.status(400).json({error:'Enter an invoice amount of zero or more.'});if(key==='invoices'&&typeof b.status==='string'){const C={draft:'Draft',sent:'Sent','partially paid':'Partially Paid',paid:'Paid',overdue:'Overdue',void:'Void'};const c=C[b.status.trim().toLowerCase()];if(!c)return res.status(400).json({error:'Choose a valid invoice status: Draft, Sent, Partially Paid, Paid, Overdue or Void.'});b.status=c;}if(key==='invoices'&&b.status==='Sent')return res.status(409).json({error:'Use Send invoice so the send checks run.'});if(key==='invoices'&&b.status==='Overdue')return res.status(409).json({error:'Send the invoice first. Send invoice runs the send checks.'});if(key==='invoices'&&(Number(b.paid_amount)>0||['Paid','Partially Paid'].includes(b.status)))return res.status(409).json({error:'Create the invoice first, then record payments with Record payment.'});if(key==='contracts'&&b.estimate_id){const pe=db.prepare('SELECT status,decision_ip FROM estimates WHERE id=?').get(Number(b.estimate_id));if(!pe)return res.status(400).json({error:'That proposal was not found.'});if(!(pe.status==='Approved'&&pe.decision_ip))return res.status(409).json({error:'A proposal becomes a contract only after the client approves it online.'})}if(key==='invoices'&&!String(b.invoice_number||'').trim()){const y=new Date().getFullYear();const mx=db.prepare('SELECT invoice_number FROM invoices WHERE invoice_number LIKE ?').all(`BC-${y}-%`).reduce((m,r)=>Math.max(m,Number(String(r.invoice_number).split('-')[2])||0),0);b.invoice_number=`BC-${y}-${String(mx+1).padStart(4,'0')}`}const vals=cfg.fields.map(f=>['value','amount','paid_amount','progress'].includes(f)?num(b[f]):clean(b[f],f==='scope'||f==='notes'?10000:1000));const cols=cfg.fields.join(',');const marks=cfg.fields.map(()=>'?').join(',');const info=db.prepare(`INSERT INTO ${cfg.table}(${cols},created_at) VALUES(${marks},?)`).run(...vals,new Date().toISOString());logAction(req,'created',key.slice(0,-1),info.lastInsertRowid);res.status(201).json({id:info.lastInsertRowid})});

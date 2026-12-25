@@ -648,18 +648,19 @@
   async function loadEstIns(id) {
     const box = $('#estIns'); if (!box) return;
     let req = { required: [], attached: [], missing: [] }, certs = [];
-    try { [req, certs] = await Promise.all([api('/api/admin/estimates/' + id + '/insurance'), api('/api/admin/insurance')]); } catch (err) { box.innerHTML = '<p class="muted">' + esc(err.message) + '</p>'; return; }
+    const role = state.me && state.me.role, canEdit = ['owner', 'manager'].includes(role), canAttach = canEdit || role === 'sales';
+    try { [req, certs] = await Promise.all([api('/api/admin/estimates/' + id + '/insurance'), canEdit ? api('/api/admin/insurance') : canAttach ? api('/api/admin/insurance/approved') : Promise.resolve([])]); } catch (err) { box.innerHTML = '<p class="muted">' + esc(err.message) + '</p>'; return; }
     const attachedIds = new Set(req.attached.map(c => c.id));
     box.innerHTML = '<h3 class="secth" style="margin-top:0">Client insurance requirements</h3>' +
       '<p class="muted">Tick what the client requires. Sending is blocked until a current certificate is attached for each.</p>' +
-      '<div style="margin:6px 0">' + Object.keys(INS_TYPES_UI).map(t => '<label style="display:inline-block;margin:0 14px 6px 0"><input type="checkbox" data-insreq="' + t + '"' + (req.required.includes(t) ? ' checked' : '') + '> ' + esc(INS_TYPES_UI[t]) + '</label>').join('') + '</div>' +
-      '<button class="btn ghost small" id="insReqSave">Save requirements</button>' +
+      '<div style="margin:6px 0">' + Object.keys(INS_TYPES_UI).map(t => '<label style="display:inline-block;margin:0 14px 6px 0"><input type="checkbox" data-insreq="' + t + '"' + (req.required.includes(t) ? ' checked' : '') + (canEdit ? '' : ' disabled') + '> ' + esc(INS_TYPES_UI[t]) + '</label>').join('') + '</div>' +
+      (canEdit ? '<button class="btn ghost small" id="insReqSave">Save requirements</button>' : '') +
       '<h3 class="secth">Attached certificates</h3>' +
-      (req.attached.length ? '<ul class="plain">' + req.attached.map(c => '<li style="margin:4px 0">' + esc(INS_TYPES_UI[c.kind] || c.kind) + ' · ' + esc(c.holder) + ' · ' + esc(c.status === 'expired' ? 'EXPIRED ' + (c.expires_on || '') : (c.expires_on ? 'until ' + c.expires_on : 'no expiry date')) + ' <button class="btn ghost small danger" data-insrem="' + c.id + '">Remove</button></li>').join('') + '</ul>' : '<p class="muted">No certificate attached yet.</p>') +
-      '<div class="f"><label for="insAdd">Attach a certificate</label><select id="insAdd"><option value="">Choose…</option>' + certs.filter(c => !attachedIds.has(c.id)).map(c => '<option value="' + c.id + '">' + esc(INS_TYPES_UI[c.kind] || c.kind) + ' · ' + esc(c.holder) + ' · ' + esc(c.expires_on || 'no expiry') + (c.status === 'expired' ? ' (expired)' : '') + '</option>').join('') + '</select> <button class="btn ghost small" id="insAttach">Attach</button></div>' +
+      (req.attached.length ? '<ul class="plain">' + req.attached.map(c => '<li style="margin:4px 0">' + esc(INS_TYPES_UI[c.kind] || c.kind) + ' · ' + esc(c.holder) + ' · ' + esc(c.status === 'expired' ? 'EXPIRED ' + (c.expires_on || '') : (c.expires_on ? 'until ' + c.expires_on : 'no expiry date')) + (canEdit ? ' <button class="btn ghost small danger" data-insrem="' + c.id + '">Remove</button>' : '') + '</li>').join('') + '</ul>' : '<p class="muted">No certificate attached yet.</p>') +
+      (canAttach ? '<div class="f"><label for="insAdd">Attach a certificate</label><select id="insAdd"><option value="">Choose…</option>' + certs.filter(c => !attachedIds.has(c.id)).map(c => '<option value="' + c.id + '">' + esc(INS_TYPES_UI[c.kind] || c.kind) + ' · ' + esc(c.holder) + ' · ' + esc(c.expires_on || 'no expiry') + (c.status === 'expired' ? ' (expired)' : '') + '</option>').join('') + '</select> <button class="btn ghost small" id="insAttach">Attach</button></div>' : '') +
       (req.missing.length ? '<p class="warn" style="display:block;padding:6px 10px;border-radius:8px">Sending is blocked until these are attached and current: ' + esc(req.missing.join(', ')) + '.</p>' : '');
-    $('#insReqSave').onclick = async () => { const required = [...box.querySelectorAll('[data-insreq]:checked')].map(x => x.dataset.insreq); try { await api('/api/admin/estimates/' + id + '/insurance', { method: 'PUT', json: { required } }); toast('Requirements saved'); loadEstIns(id); } catch (err) { toast(err.message, true); } };
-    $('#insAttach').onclick = async () => { const cid = $('#insAdd').value; if (!cid) return; try { await api('/api/admin/estimates/' + id + '/insurance/' + cid, { method: 'POST' }); toast('Certificate attached'); loadEstIns(id); } catch (err) { toast(err.message, true); } };
+    if ($('#insReqSave')) $('#insReqSave').onclick = async () => { const required = [...box.querySelectorAll('[data-insreq]:checked')].map(x => x.dataset.insreq); try { await api('/api/admin/estimates/' + id + '/insurance', { method: 'PUT', json: { required } }); toast('Requirements saved'); loadEstIns(id); } catch (err) { toast(err.message, true); } };
+    if ($('#insAttach')) $('#insAttach').onclick = async () => { const cid = $('#insAdd').value; if (!cid) return; try { await api('/api/admin/estimates/' + id + '/insurance/' + cid, { method: 'POST' }); toast('Certificate attached'); loadEstIns(id); } catch (err) { toast(err.message, true); } };
     box.querySelectorAll('[data-insrem]').forEach(b => b.onclick = async () => { try { await api('/api/admin/estimates/' + id + '/insurance/' + b.dataset.insrem, { method: 'DELETE' }); toast('Certificate removed'); loadEstIns(id); } catch (err) { toast(err.message, true); } });
   }
 
@@ -756,7 +757,9 @@
       if (view === 'leads') await loadLeads();
       if (view === 'customers') await loadCustomers();
       if (view === 'proposals') await loadEstimates();
-      if (['contracts', 'projects', 'invoices'].includes(view)) await loadRegister(view);
+      if (view === 'invoices' && state.me && state.me.role === 'staff') await loadStaffDrafts();
+      else if (view === 'invoices') { restoreInvoicesPage(); await loadRegister(view); }
+      else if (['contracts', 'projects'].includes(view)) await loadRegister(view);
       if (view === 'contracts') showContractRoute();
       if (view === 'subscriptions') loadSubscriptions();
       if (view === 'clientmsgs') loadClientMsgs();
@@ -4317,7 +4320,7 @@
       search: r => [r.invoice_number, r.customer_name, r.company, r.notes],
       row: r => {
         const tax = Number(r.tax_amount || 0); const bal = r.balance !== undefined ? Math.max(0, Number(r.balance)) : Math.max(0, Number(r.amount || 0) + tax - Number(r.paid_amount || 0));
-        return `<td><b>${esc(r.invoice_number)}</b>${r.project_id ? `<small>Project #${esc(r.project_id)}</small>` : ''}${r.status === 'Draft' && r.created_by ? `<small class="muted">Draft by ${esc(r.created_by)}, ${esc(new Date(r.created_at).toLocaleString())}</small>` : ''}</td><td>${custBtn(r, r.company || r.customer_name || '—')}</td><td>${fmtDate(r.due_date)}</td><td class="num">${money(Number(r.amount || 0) + tax)}${tax ? `<br><small class="muted">incl. ${money(tax)} sales tax</small>` : ''}</td><td class="num">${bal ? `<b>${money(bal)}</b>` : money(0)}</td><td>${badge(invoiceState(r) === 'Draft' ? (r.reviewed_at ? 'Reviewed, not sent' : 'Waiting for review') : invoiceState(r))}</td><td><div class="rowactions">${r.status === 'Draft' && !r.reviewed_at ? `<button class="btn small ghost" data-review="${r.id}">Mark reviewed</button>` : ''}<button class="btn small ghost" data-ihist="${r.id}">History</button>${bal && !['Void', 'Draft'].includes(r.status) ? `<button class="btn small ghost" data-pay="${r.id}">Record payment</button>` : ''}</div></td>`;
+        return `<td><b>${esc(r.invoice_number)}</b>${r.project_id ? `<small>Project #${esc(r.project_id)}</small>` : ''}${r.status === 'Draft' && r.created_by ? `<small class="muted">Draft by ${esc(r.created_by)}, ${esc(new Date(r.created_at).toLocaleString())}</small>` : ''}${r.status === 'Draft' && r.submitted_at && !r.reviewed_at ? `<small class="muted">Submitted by ${esc(r.submitted_by || '')}</small>` : ''}</td><td>${custBtn(r, r.company || r.customer_name || '—')}</td><td>${fmtDate(r.due_date)}</td><td class="num">${money(Number(r.amount || 0) + tax)}${tax ? `<br><small class="muted">incl. ${money(tax)} sales tax</small>` : ''}</td><td class="num">${bal ? `<b>${money(bal)}</b>` : money(0)}</td><td>${badge(r.status === 'Draft' ? draftWorkflow(r) : invoiceState(r))}</td><td><div class="rowactions">${r.status === 'Draft' && !r.reviewed_at && r.submitted_at && draftWorkflow(r) === 'Pending review' ? `<button class="btn small ghost" data-return="${r.id}">Return for correction</button>` : ''}${r.status === 'Draft' && !r.reviewed_at ? `<button class="btn small ghost" data-review="${r.id}">Mark reviewed</button>` : ''}<button class="btn small ghost" data-ihist="${r.id}">History</button>${bal && !['Void', 'Draft'].includes(r.status) ? `<button class="btn small ghost" data-pay="${r.id}">Record payment</button>` : ''}</div></td>`;
       },
       cols: 7
     }
@@ -4328,6 +4331,79 @@
     sel.addEventListener('change', () => renderRegister(sel.dataset.filter));
   });
   $$('[data-search]').forEach(inp => inp.addEventListener('input', () => renderRegister(inp.dataset.search)));
+
+  // ---------- Invoices for office staff: drafts only. Staff create, edit and submit their own drafts; a manager or owner reviews them. ----------
+  function draftWorkflow(r) {
+    if (r.status !== 'Draft') return r.status;
+    if (r.reviewed_at) return 'Approved';
+    if (r.returned_at && (!r.submitted_at || r.returned_at >= r.submitted_at)) return 'Returned for correction';
+    if (r.submitted_at) return 'Pending review';
+    return 'Not submitted';
+  }
+  let sdEditing = null;
+  // Managers and owners: put the company register back exactly as it was before a staff session showed the drafts page.
+  function restoreInvoicesPage() {
+    const sec = $('#v-invoices'); if (!sec) return;
+    [...sec.children].forEach(el => { if (el.dataset.stHid !== undefined) { el.hidden = el.dataset.stHid === '1'; delete el.dataset.stHid; } });
+    const box = $('#staffDrafts'); if (box) box.hidden = true;
+    const head = sec.querySelector('.pagehead');
+    if (head) { const nb = head.querySelector('[data-new="invoices"]'); if (nb && nb.dataset.stHid !== undefined) { nb.hidden = nb.dataset.stHid === '1'; delete nb.dataset.stHid; } const hp = head.querySelector('p'); if (hp && hp.dataset.orig !== undefined) { hp.textContent = hp.dataset.orig; delete hp.dataset.orig; } }
+  }
+  async function loadStaffDrafts() {
+    const sec = $('#v-invoices'), box = $('#staffDrafts'); if (!sec || !box) return;
+    // Hide the company register for staff, remembering each element's own hidden state so restoreInvoicesPage can put it back.
+    [...sec.children].forEach(el => { if (el !== box && !el.classList.contains('pagehead')) { if (el.dataset.stHid === undefined) el.dataset.stHid = el.hidden ? '1' : '0'; el.hidden = true; } });
+    const head = sec.querySelector('.pagehead');
+    if (head) { const nb = head.querySelector('[data-new="invoices"]'); if (nb) { if (nb.dataset.stHid === undefined) nb.dataset.stHid = nb.hidden ? '1' : '0'; nb.hidden = true; } const hp = head.querySelector('p'); if (hp) { if (hp.dataset.orig === undefined) hp.dataset.orig = hp.textContent; hp.textContent = 'Drafts you create. A manager or owner reviews each draft before anything is sent.'; } }
+    box.hidden = false;
+    let rows = [];
+    try { rows = (await api('/api/admin/invoices')).invoices || []; } catch (err) { box.innerHTML = '<p class="warn">' + esc(err.message) + '</p>'; return; }
+    const ed = sdEditing ? rows.find(r => r.id === sdEditing) : null;
+    box.innerHTML = '<div class="formbar" style="margin-bottom:10px"><button class="btn" id="sdNew" type="button">New draft</button></div>' +
+      '<form class="card" id="sdNewForm" hidden style="margin-bottom:12px">' +
+        '<div class="f"><label for="sdCust">Customer name</label><input id="sdCust" required></div>' +
+        '<div class="f" style="margin-top:10px"><label for="sdCo">Company</label><input id="sdCo"></div>' +
+        '<div class="f" style="margin-top:10px"><label for="sdAmt">Amount ($)</label><input id="sdAmt" type="number" min="0" step="0.01" required></div>' +
+        '<div class="formbar"><button class="btn">Save draft</button><button class="btn ghost" id="sdCancel" type="button">Cancel</button><span class="msg" id="sdMsg" role="status"></span></div>' +
+      '</form>' +
+      '<div class="tablewrap card" style="padding:0"><table class="t"><thead><tr><th>Draft</th><th>Customer</th><th class="num">Amount</th><th>Created</th><th>Review</th><th></th></tr></thead><tbody>' +
+      (rows.length ? rows.map(r => {
+        const wf = draftWorkflow(r);
+        if (ed && ed.id === r.id) return '<tr><td colspan="6"><form id="sdEdit" data-id="' + r.id + '"><div class="f"><label for="sdeCust">Customer name</label><input id="sdeCust" value="' + esc(r.customer_name || '') + '"></div><div class="f" style="margin-top:8px"><label for="sdeCo">Company</label><input id="sdeCo" value="' + esc(r.company || '') + '"></div><div class="formbar"><button class="btn">Save changes</button><button class="btn ghost" id="sdeCancel" type="button">Cancel</button><span class="msg" id="sdeMsg" role="status"></span></div></form></td></tr>';
+        return '<tr><td><b>' + esc(r.invoice_number) + '</b>' + (r.returned_at && (!r.submitted_at || r.returned_at >= r.submitted_at) && r.return_note ? '<br><small class="warn">Returned: ' + esc(r.return_note) + '</small>' : '') + '</td>' +
+          '<td>' + esc(r.company || r.customer_name || '—') + '</td>' +
+          '<td class="num">' + money(Number(r.amount || 0)) + '</td>' +
+          '<td>' + esc(r.created_by || '') + '<br><small class="muted">' + esc(new Date(r.created_at).toLocaleString()) + '</small></td>' +
+          '<td>' + badge(wf) + '</td>' +
+          '<td><div class="rowactions"><button class="btn small ghost" data-sdedit="' + r.id + '" type="button">Edit</button>' +
+          (wf === 'Not submitted' || wf === 'Returned for correction' ? '<button class="btn small" data-sdsubmit="' + r.id + '" type="button">Submit for review</button>' : '') + '</div></td></tr>';
+      }).join('') : '<tr><td colspan="6" class="emptyrow">No drafts yet. Create one with New draft.</td></tr>') +
+      '</tbody></table></div>';
+    $('#sdNew').onclick = () => { $('#sdNewForm').hidden = !$('#sdNewForm').hidden; };
+    $('#sdCancel').onclick = () => { $('#sdNewForm').hidden = true; };
+    $('#sdNewForm').onsubmit = async ev => {
+      ev.preventDefault();
+      const amount = Number($('#sdAmt').value);
+      try {
+        await api('/api/admin/invoices', { method: 'POST', json: { status: 'Draft', customer_name: $('#sdCust').value.trim(), company: $('#sdCo').value.trim(), amount } });
+        toast('Draft saved. It is not sent until a manager or owner approves it.');
+        loadStaffDrafts();
+      } catch (err) { $('#sdMsg').className = 'msg err'; $('#sdMsg').textContent = err.message; }
+    };
+    box.querySelectorAll('[data-sdedit]').forEach(b => b.onclick = () => { sdEditing = Number(b.dataset.sdedit); loadStaffDrafts(); });
+    box.querySelectorAll('[data-sdsubmit]').forEach(b => b.onclick = async () => {
+      try { await api('/api/admin/invoices/' + b.dataset.sdsubmit + '/submit', { method: 'POST' }); toast('Sent to a manager for review'); loadStaffDrafts(); }
+      catch (err) { toast(err.message, true); }
+    });
+    if ($('#sdeCancel')) $('#sdeCancel').onclick = () => { sdEditing = null; loadStaffDrafts(); };
+    if ($('#sdEdit')) $('#sdEdit').onsubmit = async ev => {
+      ev.preventDefault();
+      try {
+        await api('/api/admin/invoices/' + sdEditing, { method: 'PATCH', json: { customer_name: $('#sdeCust').value.trim(), company: $('#sdeCo').value.trim() } });
+        sdEditing = null; toast('Draft saved. Submit it again for review when it is ready.'); loadStaffDrafts();
+      } catch (err) { $('#sdeMsg').className = 'msg err'; $('#sdeMsg').textContent = err.message; }
+    };
+  }
 
   async function loadRegister(t) {
     if (t === 'projects') return loadProjects();
@@ -4352,6 +4428,8 @@
       if (pay) return recordPayment(Number(pay.dataset.pay));
       const hist = e.target.closest('[data-ihist]');
       if (hist) { e.stopPropagation(); return showInvoiceHistory(Number(hist.dataset.ihist)); }
+      const ret = e.target.closest('[data-return]');
+      if (ret) { e.stopPropagation(); askText('What needs correcting before this draft can be sent? The creator will see this note.').then(note => { if (!note) return; api(`/api/admin/invoices/${ret.dataset.return}/return`, { method: 'POST', json: { note } }).then(() => { toast('Returned to the creator for correction'); loadRegister('invoices'); }).catch(err => toast(err.message, true)); }); return; }
       const rev = e.target.closest('[data-review]');
       if (rev) { e.stopPropagation(); return api(`/api/admin/invoices/${rev.dataset.review}/review`, { method: 'POST' }).then(() => { toast('Invoice marked reviewed. It can be sent now.'); loadRegister('invoices'); }).catch(err => toast(err.message, true)); }
       openRecord(t, Number(el.dataset.rec.split(':')[1]));
