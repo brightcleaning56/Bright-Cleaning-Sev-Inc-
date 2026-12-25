@@ -38,6 +38,7 @@ module.exports = function mountIssues(app, ctx) {
   const now = () => new Date().toISOString();
   const today = () => require('./bizdate').today();
   const who = req => ((req.user && req.user.email) || '').toLowerCase() || null;
+  const P = require('./people');
   const users = () => [...new Set([...(adminEmail ? [adminEmail.toLowerCase()] : []), ...db.prepare('SELECT email FROM admin_users').all().map(r => r.email.toLowerCase())])];
   const roleOf = email => { const e = String(email || '').toLowerCase(); if (adminEmail && e === adminEmail.toLowerCase()) return 'owner'; const r = db.prepare('SELECT role FROM admin_users WHERE lower(email)=?').get(e); return (r && r.role) || 'staff'; };
   const isOpen = s => !DONE.includes(s);
@@ -61,7 +62,9 @@ module.exports = function mountIssues(app, ctx) {
     for (const k of ['work_order', 'reported_by']) if (k in b) out[k] = clean(b[k], 120);
     if ('due_date' in b) { const d = clean(b.due_date, 10); if (d && !isRealDate(d)) errs.push('Due date must be a date.'); else out.due_date = d || null; }
     if ('reminder_at' in b) { const d = clean(b.reminder_at, 25); if (d && isNaN(Date.parse(d))) errs.push('Reminder must be a date and time.'); else { out.reminder_at = d ? new Date(d).toISOString() : null; out.reminded_at = null; } }
-    if ('assigned_to' in b) { const a = clean(b.assigned_to, 254).toLowerCase(); if (a && !users().includes(a)) errs.push('Assign to someone who has access to Bright Clean.'); else out.assigned_to = a || null; }
+    // Assignee is a person (People list). Email is not accepted as an assignee on writes.
+    if ('assigned_to' in b && String(b.assigned_to || '').trim()) errs.push('Choose the person from the list. Assignment by email is no longer accepted.');
+    if ('assignee_person_id' in b) { const v = b.assignee_person_id; if (v === '' || v == null) out.assignee_person_id = null; else if (!P.activePerson(db, v)) errs.push('Assign to someone on the People list.'); else out.assignee_person_id = Number(v); }
     const ref = (k, table, label) => { if (k in b) { const id = b[k] === '' || b[k] == null ? null : Number(b[k]); if (id !== null && !db.prepare(`SELECT 1 FROM ${table} WHERE id=?`).get(id)) errs.push(`That ${label} was not found.`); else out[k] = id; } };
     ref('customer_id', 'customers', 'customer'); ref('contact_id', 'customer_contacts', 'contact'); ref('property_id', 'customer_properties', 'property'); ref('project_id', 'projects', 'project');
     const merged = { ...(cur || {}), ...out };
@@ -76,13 +79,13 @@ module.exports = function mountIssues(app, ctx) {
     return { out, errs, merged };
   }
 
-  const SELECT = `SELECT i.*, c.name customer_name, c.company customer_company, c.email customer_email, k.name contact_name, k.phone contact_phone, p.name property_name, p.address property_address, j.name project_name
-    FROM customer_issues i LEFT JOIN customers c ON c.id=i.customer_id LEFT JOIN customer_contacts k ON k.id=i.contact_id LEFT JOIN customer_properties p ON p.id=i.property_id LEFT JOIN projects j ON j.id=i.project_id`;
+  const SELECT = `SELECT i.*, c.name customer_name, c.company customer_company, c.email customer_email, k.name contact_name, k.phone contact_phone, p.name property_name, p.address property_address, j.name project_name, ap.display_name assignee_name
+    FROM customer_issues i LEFT JOIN customers c ON c.id=i.customer_id LEFT JOIN customer_contacts k ON k.id=i.contact_id LEFT JOIN customer_properties p ON p.id=i.property_id LEFT JOIN projects j ON j.id=i.project_id LEFT JOIN people ap ON ap.id=i.assignee_person_id`;
   // Rows written before the type keys were fixed can hold a label such as "Task". Map those to the key so every lookup works.
   const normType = t => hasType(t) ? t : (Object.keys(TYPES).find(k => TYPES[k].toLowerCase() === String(t || '').trim().toLowerCase()) || 'task');
   const decorate = r => r && ({ ...r, type: normType(r.type), number: number(r), overdue: isOpen(r.status) && !!r.due_date && r.due_date < today(), due_today: isOpen(r.status) && r.due_date === today() });
   const getOne = id => decorate(db.prepare(`${SELECT} WHERE i.id=?`).get(id));
-  const options = () => ({ types: TYPES, categories: categories(), priorities: PRIORITIES, statuses: STATUSES, sources: SOURCES, comms: COMMS, recurrence: RECUR, users: users() });
+  const options = () => ({ types: TYPES, categories: categories(), priorities: PRIORITIES, statuses: STATUSES, sources: SOURCES, comms: COMMS, recurrence: RECUR, people: P.assignableMembers(db) });
 
   app.get('/api/admin/issues', auth, (req, res) => {
     const where = [], args = [], q = req.query;
@@ -93,9 +96,11 @@ module.exports = function mountIssues(app, ctx) {
     else if (q.group === 'notes') where.push("i.type='note'"); else if (q.group === 'requests') where.push("i.type='service_request'"); else if (q.group === 'incidents') where.push("i.type='incident'");
     if (hasType(q.type)) { where.push('i.type=?'); args.push(q.type); }
     for (const [k, col] of [['category', 'category'], ['priority', 'priority'], ['source', 'source']]) if (q[k]) { where.push(`i.${col}=?`); args.push(q[k]); }
-    if (q.assigned === 'me' && who(req)) { where.push('lower(i.assigned_to)=?'); args.push(who(req)); }
-    else if (q.assigned === 'none') where.push("(i.assigned_to IS NULL OR i.assigned_to='')");
-    else if (q.assigned) { where.push('lower(i.assigned_to)=?'); args.push(String(q.assigned).toLowerCase()); }
+    // Filter by person: 'me' is the signed-in user's person, 'none' is unassigned, otherwise a person id (or a sign-in address, read-only).
+    if (q.assigned === 'me') { const me = P.personForSignInEmail(db, who(req) || ''); if (me) { where.push('i.assignee_person_id=?'); args.push(me); } else where.push('0'); }
+    else if (q.assigned === 'none') where.push('i.assignee_person_id IS NULL');
+    else if (q.assigned && /^\d+$/.test(String(q.assigned))) { where.push('i.assignee_person_id=?'); args.push(Number(q.assigned)); }
+    else if (q.assigned) { where.push('i.assignee_person_id=?'); args.push(P.personForSignInEmail(db, String(q.assigned)) || -1); }
     const st = q.status || 'open';
     if (st === 'open') where.push(`i.${OPEN_SQL}`);
     else if (st === 'overdue') { where.push(`i.${OPEN_SQL} AND i.due_date IS NOT NULL AND i.due_date<>'' AND i.due_date<?`); args.push(today()); }
@@ -123,10 +128,19 @@ module.exports = function mountIssues(app, ctx) {
   });
 
   async function afterChange(req, before, after) {
-    // Assignment / reassignment notification
-    if (after.assigned_to && after.assigned_to !== (before && before.assigned_to) && after.assigned_to !== who(req)) {
-      await notify(after.assigned_to, `Assigned to you: ${after.number} ${after.title}`, `${who(req) || 'Someone'} assigned you ${TYPES[after.type]} ${after.number}: ${after.title}\nPriority: ${after.priority}${after.due_date ? `\nDue: ${after.due_date}` : ''}\n\nOpen Bright Clean: https://brightclean.net/admin/#issues`);
-      logAction(req, before && before.assigned_to ? 'reassigned' : 'assigned', TYPES[after.type].toLowerCase(), after.id, `to ${after.assigned_to}${before && before.assigned_to ? ` (was ${before.assigned_to})` : ''}`);
+    // Assignment / reassignment: the change is recorded by person, then the person's sign-in address is told.
+    // A person without a sign-in account (crew only) cannot receive email, so that is logged instead.
+    const prevP = before ? (before.assignee_person_id ?? null) : null, nextP = after.assignee_person_id ?? null;
+    if (nextP !== prevP) {
+      const actorP = P.personForSignInEmail(db, who(req) || ''), reason = clean(req.body && req.body.assignment_reason, 300) || null;
+      P.recordAssignment(db, { record_type: 'issue', record_id: after.id, previous: prevP, next: nextP, actor: actorP, reason, at: now() });
+      const newName = P.displayName(db, nextP) || 'no one', prevName = prevP != null ? (P.displayName(db, prevP) || 'someone') : null;
+      if (nextP != null) {
+        const to = P.loginEmailFor(db, nextP);
+        if (to && to !== who(req)) { await notify(to, `Assigned to you: ${after.number} ${after.title}`, `${who(req) || 'Someone'} assigned you ${TYPES[after.type]} ${after.number}: ${after.title}\nPriority: ${after.priority}${after.due_date ? `\nDue: ${after.due_date}` : ''}\n\nOpen Bright Clean: https://brightclean.net/admin/#issues`); }
+        else if (!to) logAction(req, 'assignment notice not sent', TYPES[after.type].toLowerCase(), after.id, `${newName} has no sign-in account, so no email was sent`);
+      }
+      logAction(req, prevP != null ? 'reassigned' : 'assigned', TYPES[after.type].toLowerCase(), after.id, `to ${newName}${prevName ? ` (was ${prevName})` : ''}`);
     }
     // Escalation: email management once
     if (after.escalated && !(before && before.escalated)) {
@@ -142,7 +156,7 @@ module.exports = function mountIssues(app, ctx) {
     if (before && isOpen(before.status) && !isOpen(after.status) && after.recurrence && !after.recurred_to) {
       const d = new Date((after.due_date || today()) + 'T12:00:00Z');
       ({ daily: () => d.setUTCDate(d.getUTCDate() + 1), weekly: () => d.setUTCDate(d.getUTCDate() + 7), biweekly: () => d.setUTCDate(d.getUTCDate() + 14), monthly: () => { const day = d.getUTCDate(); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() + 1); d.setUTCDate(Math.min(day, new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate())); } })[after.recurrence]();
-      const t = now(), copy = ['customer_id', 'contact_id', 'property_id', 'project_id', 'type', 'category', 'title', 'description', 'property', 'priority', 'assigned_to', 'required_action', 'source', 'work_order', 'recurrence'];
+      const t = now(), copy = ['customer_id', 'contact_id', 'property_id', 'project_id', 'type', 'category', 'title', 'description', 'property', 'priority', 'assignee_person_id', 'required_action', 'source', 'work_order', 'recurrence'];
       const nid = db.prepare(`INSERT INTO customer_issues(${copy.join(',')},status,due_date,parent_id,customer_comms,created_by,created_at,updated_at) VALUES(${copy.map(() => '?').join(',')},'Open',?,?,'Not needed',?,?,?)`)
         .run(...copy.map(c => after[c] ?? null), d.toISOString().slice(0, 10), after.id, 'system (repeat)', t, t).lastInsertRowid;
       db.prepare('UPDATE customer_issues SET recurred_to=? WHERE id=?').run(nid, after.id);
@@ -182,7 +196,7 @@ module.exports = function mountIssues(app, ctx) {
     const b = { type: TYPES[r.type] ? r.type : 'complaint', status: 'Open', priority: r.priority || (call.purpose === 'Complaint' ? 'High' : 'Normal'), customer_id: r.customer_id || call.customer_id,
       title: clean(r.title, 200) || `Phone ${call.purpose === 'Complaint' ? 'complaint' : 'request'}: ${summary.slice(0, 70) || (call.company || call.contact_name || call.phone)}`,
       description: `${summary}\n\nFrom ${call.direction.toLowerCase()} call ${call.created_at.slice(0, 16).replace('T', ' ')} UTC${call.contact_name ? ' with ' + call.contact_name : ''}${call.phone ? ' (' + call.phone + ')' : ''}.`,
-      source: 'Phone call', reported_by: call.contact_name || null, assigned_to: r.assigned_to || null, category: r.category || null };
+      source: 'Phone call', reported_by: call.contact_name || null, assignee_person_id: P.personForSignInEmail(db, r.assigned_to || '') || null, category: r.category || null };
     if (b.type === 'complaint') b.customer_comms = 'Needs update';
     for (const k of Object.keys(b)) if (b[k] == null || b[k] === '') delete b[k];
     const { out, errs } = validate(b, null); if (errs.length) return res.status(400).json({ error: errs.join(' ') });
@@ -250,7 +264,7 @@ module.exports = function mountIssues(app, ctx) {
     if (b.verify) logAction(req, 'verified', label, cur.id, `${after.number}${b.verification_note ? ': ' + clean(b.verification_note, 200) : ''}`);
     else if (closing) logAction(req, 'resolved', label, cur.id, `${after.number} ${merged.title}: ${clean(merged.resolution, 200)}`);
     else if (reopening) logAction(req, 'reopened', label, cur.id, `${after.number} ${merged.title}`);
-    else { const ch = c3.filter(c => !['assigned_to', 'escalated', 'reminded_at'].includes(c) && String(out[c] ?? '') !== String(cur[c] ?? '')); if (ch.length) logAction(req, 'updated', label, cur.id, ch.map(c => `${c}: "${String(cur[c] ?? '').slice(0, 60)}" → "${String(out[c] ?? '').slice(0, 60)}"`).join('; ').slice(0, 1500)); }
+    else { const ch = c3.filter(c => !['assignee_person_id', 'escalated', 'reminded_at'].includes(c) && String(out[c] ?? '') !== String(cur[c] ?? '')); if (ch.length) logAction(req, 'updated', label, cur.id, ch.map(c => `${c}: "${String(cur[c] ?? '').slice(0, 60)}" → "${String(out[c] ?? '').slice(0, 60)}"`).join('; ').slice(0, 1500)); }
     // The change is already saved, so a failure in the follow-up steps (notices, repeats) must not leave the request hanging.
     try { await afterChange(req, cur, after); } catch (e) { console.error('issue follow-up failed for', cur.id, e.message); }
     res.json({ issue: getOne(cur.id) });
@@ -262,7 +276,7 @@ module.exports = function mountIssues(app, ctx) {
     const id = db.prepare('INSERT INTO issue_comments(issue_id,body,author,created_at) VALUES(?,?,?,?)').run(it.id, body, who(req), now()).lastInsertRowid;
     db.prepare('UPDATE customer_issues SET updated_at=? WHERE id=?').run(now(), it.id);
     logAction(req, 'commented on', TYPES[it.type].toLowerCase(), it.id, body.slice(0, 200));
-    if (it.assigned_to && it.assigned_to !== who(req)) await notify(it.assigned_to, `New comment on ${it.number}`, `${who(req)}: ${body}\n\nhttps://brightclean.net/admin/#issues`);
+    const _to = P.loginEmailFor(db, it.assignee_person_id); if (_to && _to !== who(req)) await notify(_to, `New comment on ${it.number}`, `${who(req)}: ${body}\n\nhttps://brightclean.net/admin/#issues`);
     res.status(201).json({ comment: db.prepare('SELECT * FROM issue_comments WHERE id=?').get(id) });
   });
 
@@ -297,7 +311,7 @@ module.exports = function mountIssues(app, ctx) {
     try {
       const due = db.prepare(`${SELECT} WHERE i.reminder_at IS NOT NULL AND i.reminder_at<=? AND i.reminded_at IS NULL AND i.${OPEN_SQL}`).all(now()).map(decorate);
       for (const it of due) {
-        const to = it.assigned_to || (adminEmail || '').toLowerCase();
+        const to = P.loginEmailFor(db, it.assignee_person_id) || (adminEmail || '').toLowerCase();
         const sent = await notify(to, `Reminder: ${it.number} ${it.title}`, `Reminder for ${TYPES[it.type]} ${it.number}: ${it.title}${it.due_date ? `\nDue: ${it.due_date}` : ''}\n\nhttps://brightclean.net/admin/#issues`);
         // Only a delivered reminder counts as sent. A failed one stays due and is tried again on the next sweep.
         if (!sent) { console.error(`Reminder for ${it.number} was not delivered to ${to || 'nobody'}; it will be retried.`); continue; }

@@ -501,7 +501,7 @@ const issueRow = (db, id) => db.prepare('SELECT * FROM customer_issues WHERE id=
 function issueNextItem(db, x, by) {
   const cur = issueActive(db, x.id);
   if (cur) return cur.id;
-  return create(db, { kind: 'issue', ref_type: 'issue', ref_id: x.id, title: String(x.title || 'Task').slice(0, 300), assigned_to: x.assigned_to || null, due_date: isDate(x.due_date) ? x.due_date : null, by }).id;
+  return create(db, { kind: 'issue', ref_type: 'issue', ref_id: x.id, title: String(x.title || 'Task').slice(0, 300), assigned_to: require('./people').loginEmailFor(db, x.assignee_person_id) || null, due_date: isDate(x.due_date) ? x.due_date : null, by }).id;
 }
 
 // The queue's view of a task's work item, or null when it has none.
@@ -560,10 +560,13 @@ function applyIssueAction(db, taskId, body = {}, by = null) {
   } else if (action === 'assign') {
     needOpen();
     const to = r(body.assigned_to) ? String(body.assigned_to).trim().toLowerCase() : null;
-    if (to === (x.assigned_to || null)) return get(db, issueNextItem(db, x, by));
+    const P = require('./people');
+    if (to === (P.loginEmailFor(db, x.assignee_person_id) || null)) return get(db, issueNextItem(db, x, by));
+    const pid = to ? P.personForSignInEmail(db, to) : null;
+    if (to && pid == null) throw new Error('Choose someone on the People list.');
     itemId = issueNextItem(db, x, by);
     act(db, itemId, 'reassign', { assigned_to: to }, by);
-    db.prepare('UPDATE customer_issues SET assigned_to=?, updated_at=? WHERE id=?').run(to, at, x.id);
+    db.prepare('UPDATE customer_issues SET assignee_person_id=?, updated_at=? WHERE id=?').run(pid, at, x.id);
   } else throw new Error('Unknown task action.');
   const latest = itemId ? itemId : (issueLatest(db, x.id) || {}).id;
   return latest ? get(db, latest) : null;
@@ -583,7 +586,8 @@ function syncIssueFromScreen(db, taskId, by) {
   if (last && (last.status === 'completed' || last.status === 'cancelled')) act(db, last.id, 'reopen', { reason: 'Reopened on the Issues screen' }, by);
   const now = issueActive(db, x.id);
   if (!now) return;
-  if ((now.assigned_to || null) !== (x.assigned_to || null)) act(db, now.id, 'reassign', { assigned_to: x.assigned_to || null }, by);
+  const xOwner = require('./people').loginEmailFor(db, x.assignee_person_id) || null;
+  if ((now.assigned_to || null) !== xOwner) act(db, now.id, 'reassign', { assigned_to: xOwner }, by);
   const due = isDate(x.due_date) ? x.due_date : null;
   if ((now.due_date || null) !== due) act(db, now.id, 'edit', { due_date: due }, by);
 }

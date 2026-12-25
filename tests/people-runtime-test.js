@@ -55,7 +55,8 @@ async function req(method, url, { token, json } = {}) {
       tok[role] = await signIn(email, PW);
     }
     // An open issue assigned to the manager by sign-in email (the current write path still stores the email).
-    const made = await req('POST', '/api/admin/issues', { token: OT, json: { type: 'task', title: 'Privacy probe', assigned_to: ADMINS.manager, priority: 'Normal' } });
+    const mgrPid = (await req('GET', '/api/admin/assignees', { token: OT })).data.people.find(p => p.display_name === 'manager person').person_id;
+    const made = await req('POST', '/api/admin/issues', { token: OT, json: { type: 'task', title: 'Privacy probe', assignee_person_id: mgrPid, priority: 'Normal' } });
     const issueOk = made.status === 201 || made.status === 200;
 
     for (const role of ['owner', 'manager', 'supervisor', 'staff', 'sales', 'inspector']) {
@@ -76,10 +77,11 @@ async function req(method, url, { token, json } = {}) {
         if (me.status === 200 && role !== 'manager') assert.ok(!me.text.includes(ADMINS.manager), `other user's email in /me for ${role}`);
       });
     }
-    await check('owner still sees the assignee sign-in email in the issue list (not masked for owner)', async () => {
+    await check('owner sees the assignee by name; the list carries no sign-in email', async () => {
       assert.ok(issueOk, 'issue create failed: ' + made.status + ' ' + made.text.slice(0, 200));
       const list = await req('GET', '/api/admin/issues?status=all', { token: OT });
-      assert.ok(list.text.includes(ADMINS.manager), 'owner view should keep the stored value');
+      assert.ok(list.data.issues.some(i => i.assignee_name === 'manager person'), 'owner view should show the assignee name');
+      assert.ok(!list.text.includes(ADMINS.manager), 'sign-in email appears in the issue list');
     });
   } catch (e) {
     console.log('FAIL  setup -> ' + e.message); exitCode = 1;

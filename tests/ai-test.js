@@ -403,7 +403,9 @@ async function check(name, fn) { try { const ev = await fn(); results.push({ nam
     await post('/api/webhooks/twilio/voice', { CallSid: r2, From: from, To: '+15153033024', Direction: 'inbound' }); await post('/api/webhooks/twilio/ai-turn', { CallSid: r2, From: from, SpeechResult: 'Calling back about my quote for an office' }); const c2 = await done(r2, from);
     const leads = (await api('GET', '/api/admin/leads', null, T)).data.leads.filter(l => String(l.phone || '').endsWith('5550777'));
     await api('PUT', '/api/admin/phone/settings', { ai_mode: 'off' }, T);
-    const chk = { task: task && task.type === 'follow_up' && task.assigned_to === OWNER && task.priority === 'High' && !!task.due_date && task.status === 'Open', once: dupTasks === 1, oneLead: leads.length === 1, calledAgain: leads[0] && /Called again/.test(leads[0].details || ''), linked: c2 && c2.lead_id === (leads[0] && leads[0].id) };
+    // The owner is a person now: compare the task's person id with the owner's sign-in person.
+    const ownerPid = (() => { const d = new (require('better-sqlite3'))(path.join(work, 'data', 'brightclean.db'), { readonly: true }); try { const r = d.prepare("SELECT person_id FROM people_email_links WHERE email=? AND kind='sign_in'").get(OWNER.toLowerCase()); return r ? r.person_id : null; } finally { d.close(); } })();
+    const chk = { task: task && task.type === 'follow_up' && ownerPid != null && task.assignee_person_id === ownerPid && task.priority === 'High' && !!task.due_date && task.status === 'Open', once: dupTasks === 1, oneLead: leads.length === 1, calledAgain: leads[0] && /Called again/.test(leads[0].details || ''), linked: c2 && c2.lead_id === (leads[0] && leads[0].id) };
     const failed = Object.entries(chk).filter(([, v]) => !v).map(([k]) => k);
     assert(!failed.length, 'failed: ' + failed.join(', ') + ' | ' + JSON.stringify({ task, dupTasks, leads: leads.map(l => [l.id, (l.details || '').slice(-80)]), c2: c2 && c2.lead_id }));
     return `hang-up → FUP task for ${task.assigned_to} due ${task.due_date} (created once); repeat caller → 1 lead, "Called again" noted`;

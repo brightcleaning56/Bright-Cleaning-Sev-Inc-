@@ -112,8 +112,8 @@ module.exports = function mountApprovals(app, ctx) {
     const e = db.prepare('SELECT * FROM estimates WHERE id=?').get(Number(req.params.id)); if (!e) return res.status(404).json({ error: 'Not found' });
     const v = evaluate(e); if (!v.required) return res.status(400).json({ error: 'This proposal does not need approval.' });
     const t = new Date().toISOString(), title = `Approve proposal #${e.id} – ${e.project_name || e.customer_name}`;
-    try { db.prepare(`INSERT INTO customer_issues(type,category,title,description,priority,status,assigned_to,required_action,customer_comms,created_by,created_at,updated_at) VALUES('task','Sales',?,?,'High','Open',?,?, 'Not needed',?,?,?)`)
-      .run(title, v.reasons.join('; '), adminEmail || null, 'Open Estimates & proposals, review and click Approve.', (req.user && req.user.email) || null, t, t); } catch { /* issues table optional */ }
+    try { db.prepare(`INSERT INTO customer_issues(type,category,title,description,priority,status,assignee_person_id,required_action,customer_comms,created_by,created_at,updated_at) VALUES('task','Sales',?,?,'High','Open',?,?, 'Not needed',?,?,?)`)
+      .run(title, v.reasons.join('; '), require('./people').personForSignInEmail(db, adminEmail || '') || null, 'Open Estimates & proposals, review and click Approve.', (req.user && req.user.email) || null, t, t); } catch { /* issues table optional */ }
     const m = ctx.getMailer && ctx.getMailer();
     if (m && adminEmail) { try { await m.sendMail({ from: process.env.FROM_EMAIL || adminEmail, to: adminEmail, subject: title, text: `${(req.user && req.user.email) || 'A team member'} asked you to approve proposal #${e.id} for ${e.customer_name}.\nReasons: ${v.reasons.join('; ')}\nTotal: $${Number(e.proposal_total).toLocaleString('en-US')}\n\nOpen Bright Clean admin → Estimates & proposals to approve it.` }); } catch { /* email optional */ } }
     logAction(req, 'requested approval', 'estimate', e.id, v.reasons.join('; '));

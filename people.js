@@ -72,11 +72,14 @@ function ensureSchema(db) {
       status TEXT NOT NULL,
       note TEXT,
       recorded_at TEXT NOT NULL);
-    CREATE INDEX IF NOT EXISTS ix_legacy_history_row ON legacy_assignee_history(table_name, row_id);`);
+    CREATE INDEX IF NOT EXISTS ix_legacy_history_row ON legacy_assignee_history(table_name, row_id);
+    CREATE TABLE IF NOT EXISTS assignment_history(id INTEGER PRIMARY KEY AUTOINCREMENT, record_type TEXT NOT NULL, record_id INTEGER NOT NULL,
+      previous_person_id INTEGER, new_person_id INTEGER, actor_person_id INTEGER, reason TEXT, changed_at TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS ix_assignment_history_record ON assignment_history(record_type, record_id);`);
   if (tableHas(db, 'admin_users')) addColumn(db, 'admin_users', 'person_id INTEGER');
   if (tableHas(db, 'employees')) addColumn(db, 'employees', 'person_id INTEGER');
-  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS ux_admin_users_person ON admin_users(person_id) WHERE person_id IS NOT NULL');
-  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS ux_employees_person ON employees(person_id) WHERE person_id IS NOT NULL');
+  if (tableHas(db, 'admin_users')) db.exec('CREATE UNIQUE INDEX IF NOT EXISTS ux_admin_users_person ON admin_users(person_id) WHERE person_id IS NOT NULL');
+  if (tableHas(db, 'employees')) db.exec('CREATE UNIQUE INDEX IF NOT EXISTS ux_employees_person ON employees(person_id) WHERE person_id IS NOT NULL');
   for (const [t, c] of ASSIGNEE_COLUMNS) if (tableHas(db, t)) addColumn(db, t, 'assignee_person_id INTEGER');
 }
 
@@ -118,7 +121,7 @@ function backfillLinks(db, { adminEmail, ownerName } = {}) {
 const displayName = (db, pid) => { const r = db.prepare('SELECT display_name FROM people WHERE id=?').get(pid); return r ? r.display_name : null; };
 
 // Sign-in or crew email -> person, for legacy values. Sign-in accounts win; crew records are not used for assignee emails.
-const personForSignInEmail = (db, email) => { const r = db.prepare("SELECT person_id FROM people_email_links WHERE email=? AND kind='sign_in'").get(lc(email)); return r ? r.person_id : null; };
+const personForSignInEmail = (db, email) => { ready(db); const r = db.prepare("SELECT person_id FROM people_email_links WHERE email=? AND kind='sign_in'").get(lc(email)); return r ? r.person_id : null; };
 
 // ---- Migration of legacy assignee values (dry-run by default) ---------------------------------------
 // For each legacy value: map it, or record it as unmatched. Original value is always kept (legacy column is not changed,
@@ -228,4 +231,36 @@ function mount(app, { db, auth }) {
   });
 }
 
-module.exports = { ASSIGNEE_COLUMNS, ensureSchema, backfillLinks, migrateAssignees, rollbackAssignees, assignableMembers, personForSignInEmail, displayName, maskBody, responseMask, mount, knownEmails };
+// ---- Workflow helpers (used by issues and the work engine) ----------------------------------------
+// Each helper makes sure the people tables exist on the handle it is given (idempotent, once per handle).
+const READY = new WeakSet();
+function ready(db) { if (!READY.has(db)) { ensureSchema(db); READY.add(db); } return db; }
+// Sign-in address for a person, when the person has an account. Crew-only people have none, so they cannot get email.
+function loginEmailFor(db, pid) {
+  if (pid == null) return null; ready(db);
+  const a = tableHas(db, 'admin_users') ? db.prepare('SELECT email FROM admin_users WHERE person_id=?').get(pid) : null;
+  if (a && a.email) return String(a.email).toLowerCase();
+  const l = db.prepare("SELECT email FROM people_email_links WHERE person_id=? AND kind='sign_in' LIMIT 1").get(pid);
+  return l ? String(l.email).toLowerCase() : null;
+}
+// A person who can be assigned work: must exist and be active. Returns { id, display_name } or null.
+function activePerson(db, pid) {
+  if (pid === '' || pid == null || !Number.isInteger(Number(pid))) return null; ready(db);
+  return db.prepare('SELECT id, display_name FROM people WHERE id=? AND active=1').get(Number(pid)) || null;
+}
+// One row per change of assignee on a record, including unassignment (previous or new is null then).
+function recordAssignment(db, { record_type, record_id, previous = null, next = null, actor = null, reason = null, at }) {
+  ready(db);
+  db.prepare('INSERT INTO assignment_history(record_type,record_id,previous_person_id,new_person_id,actor_person_id,reason,changed_at) VALUES(?,?,?,?,?,?,?)')
+    .run(record_type, Number(record_id), previous, next, actor, reason ? String(reason).slice(0, 300) : null, at);
+}
+function assignmentHistory(db, record_type, record_id) {
+  ready(db);
+  return db.prepare(`SELECT h.id, h.previous_person_id, h.new_person_id, h.actor_person_id, h.reason, h.changed_at,
+      p1.display_name AS previous_name, p2.display_name AS new_name, p3.display_name AS actor_name
+    FROM assignment_history h LEFT JOIN people p1 ON p1.id=h.previous_person_id LEFT JOIN people p2 ON p2.id=h.new_person_id LEFT JOIN people p3 ON p3.id=h.actor_person_id
+    WHERE h.record_type=? AND h.record_id=? ORDER BY h.id`).all(record_type, Number(record_id));
+}
+
+module.exports = { ASSIGNEE_COLUMNS, ensureSchema, backfillLinks, migrateAssignees, rollbackAssignees, assignableMembers, personForSignInEmail, displayName, maskBody, responseMask, mount, knownEmails,
+  loginEmailFor, activePerson, recordAssignment, assignmentHistory };

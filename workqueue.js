@@ -289,7 +289,7 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
     if (dept === 'tasks') {
       // Follow-up tasks that belong to a lead or call are shown on that record, not twice.
       const WE = require('./work-engine');
-      return db.prepare(`SELECT i.id, i.type, i.title, i.status, i.priority, i.assigned_to, i.due_date, i.customer_id, i.created_at
+      return db.prepare(`SELECT i.id, i.type, i.title, i.status, i.priority, i.assignee_person_id, i.due_date, i.customer_id, i.created_at
           FROM customer_issues i
           WHERE i.id NOT IN (SELECT follow_up_issue_id FROM leads WHERE follow_up_issue_id IS NOT NULL)
             AND i.id NOT IN (SELECT callback_issue_id FROM calls WHERE callback_issue_id IS NOT NULL)
@@ -297,7 +297,7 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
           ORDER BY COALESCE(NULLIF(i.due_date,''),'9999'), i.id DESC LIMIT 1000`).all().map(r => {
           // A task's queue state comes from its work item when it has one; the task's own status still decides when it is finished.
           const st = WE.issueState(db, r.id);
-          let bucket = taskBucket(r, t), due = r.due_date || null, owner = r.assigned_to;
+          let bucket = taskBucket(r, t), due = r.due_date || null, owner = require('./people').loginEmailFor(db, r.assignee_person_id);
           if (st && !ISSUE_CLOSED.includes(r.status)) {
             due = st.due || due; owner = st.assigned_to;
             if (st.item_status === 'waiting') bucket = 'waiting';
@@ -455,11 +455,11 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
     // Callbacks due today or earlier, from the call queue (engine state), so a finished or waiting call is not listed twice.
     const fuCalls = items('calls').filter(c => c.bucket !== 'completed' && validDate(c.due) && c.due <= day).sort((a, b) => String(a.due).localeCompare(String(b.due)) || a.id - b.id).slice(0, 200)
       .map(c => ({ id: c.id, company: null, contact_name: c.who, phone: null, follow_up_date: c.due, summary: c.note, assigned_to: c.assigned_to }));
-    const fuTasks = db.prepare("SELECT id, title, type, due_date, assigned_to, customer_id FROM customer_issues WHERE due_date IS NOT NULL AND due_date<>'' AND due_date<=? AND status NOT IN ('Resolved','Verified','Closed') ORDER BY due_date, id LIMIT 200").all(day);
+    const fuTasks = db.prepare("SELECT id, title, type, due_date, assignee_person_id, customer_id FROM customer_issues WHERE due_date IS NOT NULL AND due_date<>'' AND due_date<=? AND status NOT IN ('Resolved','Verified','Closed') ORDER BY due_date, id LIMIT 200").all(day);
     const follow_ups = [
       ...fuLeads.map(l => ({ kind: 'lead', id: l.id, date: l.follow_up_date, who: l.company || l.contact_name || 'Lead #' + l.id, what: l.follow_up_note || 'Lead follow-up', owner: l.assigned_to || null, overdue: l.follow_up_date < day })),
       ...fuCalls.map(c => ({ kind: 'callback', id: c.id, date: c.follow_up_date, who: c.company || c.contact_name || c.phone || 'Caller', what: (/^callback/i.test(c.summary || '') ? '' : 'Callback: ') + (c.summary || '').slice(0, 80), owner: c.assigned_to || null, overdue: c.follow_up_date < day })),
-      ...fuTasks.map(k => ({ kind: 'task', id: k.id, date: k.due_date, who: ({ follow_up: 'Follow-up', callback: 'Callback', task: 'Task' })[k.type] || String(k.type || 'Task').replace(/_/g, ' '), what: k.title, owner: k.assigned_to || null, overdue: k.due_date < day }))
+      ...fuTasks.map(k => ({ kind: 'task', id: k.id, date: k.due_date, who: ({ follow_up: 'Follow-up', callback: 'Callback', task: 'Task' })[k.type] || String(k.type || 'Task').replace(/_/g, ' '), what: k.title, owner: require('./people').loginEmailFor(db, k.assignee_person_id) || null, overdue: k.due_date < day }))
     ].sort((a, b) => String(a.date).localeCompare(String(b.date)));
     res.json({ date: day, appointments: visits, follow_ups });
   });
@@ -704,8 +704,8 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
     const routed = m.triage_role ? require('./mail-triage').suggestions(db)[m.triage_role] : null;
     const owner = clean(b.assigned_to, 120) || (routed ? routed.email : null) || null;
     const title = clean(`Reply: ${m.subject || m.from_name || m.from_addr}`, 200);
-    const tid = db.prepare("INSERT INTO customer_issues(type,title,description,priority,status,assigned_to,due_date,customer_comms,created_by,created_at,updated_at,customer_id) VALUES('task',?,?,?,?,?,?,?,?,?,?,?)")
-      .run(title, clean(`From email from ${m.from_name || ''} <${m.from_addr || ''}>\n${m.preview || ''}`, 1500), 'Normal', 'Open', owner, due, 'Not needed', who, t, t, m.customer_id || null).lastInsertRowid;
+    const tid = db.prepare("INSERT INTO customer_issues(type,title,description,priority,status,assignee_person_id,due_date,customer_comms,created_by,created_at,updated_at,customer_id) VALUES('task',?,?,?,?,?,?,?,?,?,?,?)")
+      .run(title, clean(`From email from ${m.from_name || ''} <${m.from_addr || ''}>\n${m.preview || ''}`, 1500), 'Normal', 'Open', owner ? require('./people').personForSignInEmail(db, owner) : null, due, 'Not needed', who, t, t, m.customer_id || null).lastInsertRowid;
     db.prepare(`INSERT INTO inbox_state(message_id,status,task_id,updated_by,updated_at) VALUES(?,'open',?,?,?)
       ON CONFLICT(message_id) DO UPDATE SET task_id=excluded.task_id, updated_by=excluded.updated_by, updated_at=excluded.updated_at`).run(id, tid, who, t);
     logAction(req, 'created task from email', 'inbox_message', id, `task #${tid}`);
@@ -747,7 +747,7 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
   // Tasks: assign, or set the due date (scheduling moves it out of Today).
   app.post('/api/admin/tasks/:id/work', auth, async (req, res) => {
     const id = Number(req.params.id);
-    const tk = db.prepare('SELECT id, title, assigned_to FROM customer_issues WHERE id=?').get(id);
+    const tk = db.prepare('SELECT id, title, assignee_person_id FROM customer_issues WHERE id=?').get(id);
     if (!tk) return res.status(404).json({ error: 'Task not found.' });
     const b = { ...(req.body || {}) };
     // Old bulk shape: assigned_to and/or due_date in one request. Each part is one queue action; the date is checked first.
@@ -772,7 +772,7 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
     } catch (e) { return res.status(400).json({ error: e.message }); }
     // Tell the new assignee, as the issue route does (not when unassigned, or when they assign it to themselves).
     const by = String((req.user && req.user.email) || '').toLowerCase();
-    if (assignee && assignee !== String(tk.assigned_to || '').toLowerCase() && assignee !== by && typeof app.locals.issueNotify === 'function') {
+    if (assignee && assignee !== String(require('./people').loginEmailFor(db, tk.assignee_person_id) || '').toLowerCase() && assignee !== by && typeof app.locals.issueNotify === 'function') {
       await app.locals.issueNotify(assignee, `Assigned to you: ${tk.title}`, `${by || 'Someone'} assigned you a task: ${tk.title}\n\nOpen Bright Clean: https://brightclean.net/admin/#issues`);
     }
     res.json({ ok: true, item: res.locals.item });

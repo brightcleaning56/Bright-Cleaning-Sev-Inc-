@@ -153,8 +153,8 @@ module.exports = function mountCalls(app, ctx) {
     try {
       const c = db.prepare('SELECT * FROM calls WHERE id=?').get(callId); if (!c || c.callback_issue_id) return c && c.callback_issue_id;
       const t = now(), who = c.company || c.contact_name || c.phone || 'caller', owner = callbackOwner();
-      const id = db.prepare(`INSERT INTO customer_issues(customer_id,type,title,description,priority,status,assigned_to,due_date,customer_comms,created_by,created_at,updated_at) VALUES(?,?,?,?,?,'Open',?,?,'Not needed',?,?,?)`)
-        .run(c.customer_id || null, 'follow_up', `Call back ${who}`.slice(0, 200), `${String(reason || 'Call back').slice(0, 1500)}\n\nPhone: ${c.phone || 'unknown'} · Call #${c.id}${c.provider_sid ? ' (' + c.provider_sid + ')' : ''}`, 'High', owner || null, today(), 'phone system', t, t).lastInsertRowid;
+      const id = db.prepare(`INSERT INTO customer_issues(customer_id,type,title,description,priority,status,assignee_person_id,due_date,customer_comms,created_by,created_at,updated_at) VALUES(?,?,?,?,?,'Open',?,?,'Not needed',?,?,?)`)
+        .run(c.customer_id || null, 'follow_up', `Call back ${who}`.slice(0, 200), `${String(reason || 'Call back').slice(0, 1500)}\n\nPhone: ${c.phone || 'unknown'} · Call #${c.id}${c.provider_sid ? ' (' + c.provider_sid + ')' : ''}`, 'High', owner ? require('./people').personForSignInEmail(db, owner) : null, today(), 'phone system', t, t).lastInsertRowid;
       db.prepare('UPDATE calls SET callback_issue_id=?, follow_up_date=COALESCE(follow_up_date,?) WHERE id=?').run(id, today(), c.id);
       // The caller asked for a callback: a matching lead joins the daily automatic callback sweep (which dials only marked leads).
       const lead = leadForPhone(c.phone); if (lead) { db.prepare('UPDATE leads SET callback_requested=1 WHERE id=?').run(lead.id); db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run('phone system', 'queued for automatic callback', 'lead', lead.id, `from call #${c.id}`, t); }

@@ -142,10 +142,10 @@ module.exports = function mountQC(app, ctx) {
     for (const i of failed) {
       const key = `${cur.id}:${i.n}`;
       if (db.prepare('SELECT 1 FROM customer_issues WHERE inspection_id=? AND inspection_item=?').get(cur.id, String(i.n))) continue;
-      ids.push(db.prepare(`INSERT INTO customer_issues(customer_id,project_id,property_id,type,category,title,description,required_action,priority,status,assigned_to,due_date,source,customer_comms,inspection_id,inspection_item,created_by,created_at,updated_at)
+      ids.push(db.prepare(`INSERT INTO customer_issues(customer_id,project_id,property_id,type,category,title,description,required_action,priority,status,assignee_person_id,due_date,source,customer_comms,inspection_id,inspection_item,created_by,created_at,updated_at)
         VALUES(?,?,?,'task','Cleaning quality',?,?,?,?,'Open',?,?,'Inspection','Not needed',?,?,?,?,?)`).run(cur.customer_id || null, cur.project_id || null, cur.property_id || null, `Corrective: ${i.label} – ${i.room}`.slice(0, 200),
         `Failed in ${number(cur)} (${cur.area}, ${cur.date}). Inspector note: ${i.note}`, clean(b.required_action, 500) || `Re-clean: ${i.label}. Take before and after photos.`, i.weight >= 3 ? 'High' : (['Low', 'Normal', 'High', 'Urgent'].includes(b.priority) ? b.priority : 'Normal'),
-        clean(b.assigned_to, 200) || null, due, cur.id, String(i.n), who(req), now(), now()).lastInsertRowid);
+        (require('./people').activePerson(db, b.assignee_person_id) ? Number(b.assignee_person_id) : null), due, cur.id, String(i.n), who(req), now(), now()).lastInsertRowid);
       void key;
     }
     db.prepare("UPDATE inspections SET status='Corrective action', updated_at=? WHERE id=?").run(now(), cur.id);
@@ -212,7 +212,7 @@ module.exports = function mountQC(app, ctx) {
   app.get('/api/admin/qc/inspections/:id', auth, (req, res) => {
     const r = get(req.params.id); if (!r) return res.status(404).json({ error: 'Inspection not found.' });
     let photos = []; try { photos = db.prepare('SELECT id,title,file_name,file_url,created_at FROM documents WHERE inspection_id=? ORDER BY id').all(r.id); } catch { /* */ }
-    res.json({ inspection: r, photos, corrective: db.prepare('SELECT id,title,status,assigned_to,due_date,resolved_at,verified_by FROM customer_issues WHERE inspection_id=? ORDER BY id').all(r.id),
+    res.json({ inspection: r, photos, corrective: db.prepare('SELECT id,title,status,assignee_person_id,due_date,resolved_at,verified_by FROM customer_issues WHERE inspection_id=? ORDER BY id').all(r.id),
       reinspections: db.prepare('SELECT id,date,score,passed,status FROM inspections WHERE parent_id=? ORDER BY id').all(r.id), history: db.prepare("SELECT * FROM audit_log WHERE entity='inspection' AND entity_id=? ORDER BY id DESC").all(r.id) });
   });
   app.get('/api/admin/qc/inspections/:id/pdf', auth, (req, res) => {

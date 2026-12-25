@@ -54,8 +54,12 @@ assert.strictEqual(row.resolved_at, null);
 assert.strictEqual(W.issueState(db, 1).item_status, 'open');
 
 // Assign (including to nobody) and schedule update the task and the item
+// Issues store the assignee as a person (People Directory): Ben is a person with a sign-in address.
+const PE = require('../people'); PE.ensureSchema(db);
+const benId = Number(db.prepare("INSERT INTO people(display_name, created_at, updated_at) VALUES('Ben', 'x', 'x')").run().lastInsertRowid);
+db.prepare("INSERT INTO people_email_links(email, person_id, kind) VALUES('ben@bc.test', ?, 'sign_in')").run(benId);
 W.applyIssueAction(db, 2, { action: 'assign', assigned_to: 'ben@bc.test' }, 'ana@bc.test');
-assert.strictEqual(db.prepare('SELECT assigned_to FROM customer_issues WHERE id=2').get().assigned_to, 'ben@bc.test');
+assert.strictEqual(db.prepare('SELECT assignee_person_id FROM customer_issues WHERE id=2').get().assignee_person_id, benId);
 assert.strictEqual(W.issueState(db, 2).assigned_to, 'ben@bc.test');
 W.applyIssueAction(db, 2, { action: 'assign', assigned_to: null }, 'ana@bc.test');
 assert.strictEqual(W.issueState(db, 2).assigned_to, null, 'a task can be left with no owner');
@@ -74,7 +78,9 @@ assert.strictEqual(W.issueState(db, 2), null, 'a cancelled task leaves the queue
 db.prepare("UPDATE customer_issues SET status='Open', resolved_at=NULL WHERE id=2").run();
 W.syncIssueFromScreen(db, 2, 'owner@bc.test');
 assert.ok(W.issueState(db, 2) && W.issueState(db, 2).item_status === 'open', 'reopened on the screen: the cancelled item is reopened and open again');
-db.prepare("UPDATE customer_issues SET assigned_to='cy@bc.test', due_date='2026-12-12' WHERE id=1").run();
+const cyId = Number(db.prepare("INSERT INTO people(display_name, created_at, updated_at) VALUES('Cy', 'x', 'x')").run().lastInsertRowid);
+db.prepare("INSERT INTO people_email_links(email, person_id, kind) VALUES('cy@bc.test', ?, 'sign_in')").run(cyId);
+db.prepare("UPDATE customer_issues SET assignee_person_id=?, due_date='2026-12-12' WHERE id=1").run(cyId);
 W.syncIssueFromScreen(db, 1, 'owner@bc.test');
 assert.strictEqual(W.issueState(db, 1).assigned_to, 'cy@bc.test', 'owner change on the screen moves the item');
 assert.strictEqual(W.issueState(db, 1).due, '2026-12-12', 'date change on the screen moves the item');

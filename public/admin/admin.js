@@ -8256,7 +8256,7 @@
     $('#navIssues').hidden = !n; $('#navIssues').textContent = n;
     const fill = (sel, items, label) => { const cur = $(sel).value; $(sel).innerHTML = `<option value="">${label}</option>` + items.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join(''); $(sel).value = cur; };
     fill('#issCat', r.options.categories.map(c => [c, c]), 'Category: All'); fill('#issSource', r.options.sources.map(c => [c, c]), 'Source: All');
-    { const cur = $('#issAssigned').value; $('#issAssigned').innerHTML = '<option value="">Assigned: All</option><option value="me">Assigned to me</option><option value="none">Unassigned</option>' + r.options.users.map(u => `<option>${esc(u)}</option>`).join(''); $('#issAssigned').value = cur; }
+    { const cur = $('#issAssigned').value; $('#issAssigned').innerHTML = '<option value="">Assigned: All</option><option value="me">Assigned to me</option><option value="none">Unassigned</option>' + (r.options.people || []).map(p => `<option value="${esc(p.person_id)}">${esc(p.display_name)}</option>`).join(''); $('#issAssigned').value = cur; }
     if (!state.customers || !state.customers.length) { try { state.customers = (await api('/api/admin/customers')).customers; } catch { state.customers = []; } }
     fill('#issCust', state.customers.map(c => [c.id, c.company || c.name || c.email]), 'Customer: All');
     const k = r.counts;
@@ -8279,7 +8279,7 @@
       <td>${esc(i.property_name || i.property || '—')}<small>${esc(i.project_name || i.work_order || '')}</small></td>
       <td><span class="pill t-${i.type}">${esc((ITYPE[i.type] || [])[2] || o.types[i.type])}</span></td><td>${esc(i.category || '—')}</td>
       <td><span class="pill p-${i.priority}">${esc(i.priority)}</span></td>
-      <td>${i.assigned_to ? `<span class="avs"><i>${esc(personInitials(i.assigned_to))}</i>${esc(who(i.assigned_to))}</span>` : '<span class="muted">—</span>'}</td>
+      <td>${i.assignee_name ? `<span class="avs"><i>${esc(personInitials(i.assignee_name))}</i>${esc(i.assignee_name)}</span>` : '<span class="muted">—</span>'}</td>
       <td class="${i.overdue ? 'due-late' : ''}">${i.due_date ? fmtDate(i.due_date) : '—'}${i.overdue ? '<small style="color:#d1382f">overdue</small>' : ''}</td>
       <td><span class="pill s-${pillCls(i.status)}">${esc(i.status)}</span></td></tr>`; }).join('')
       : `<tr><td class="emptyrow" colspan="9">${$('#issStatus').value === 'open' ? 'No open items. Nice.' : 'Nothing matches.'}</td></tr>`;
@@ -8318,7 +8318,7 @@
         ${t === 'incident' ? '<div><label for="i_rep">Reported by</label><input id="i_rep" name="reported_by" value="' + v('reported_by') + '"></div>' : ''}
         <div class="wide"><label for="i_title">Title *</label><input id="i_title" name="title" maxlength="200" value="${v('title')}" required></div>
         <div class="wide"><label for="i_desc">${note ? 'Note' : 'Details'} *</label><textarea id="i_desc" name="description" rows="3">${v('description')}</textarea></div>
-        ${note ? '' : `<div><label for="i_asg">Assigned to</label><select id="i_asg" name="assigned_to"><option value="">Unassigned</option>${opt(o.users, it.assigned_to)}</select></div>
+        ${note ? '' : `<div><label for="i_asg">Assigned to</label><select id="i_asg" name="assignee_person_id"><option value="">Unassigned</option>${opt((o.people || []).map(p => p.person_id), it.assignee_person_id, Object.fromEntries((o.people || []).map(p => [p.person_id, p.display_name])))}</select></div>
         <div><label for="i_due">Due date</label><input id="i_due" type="date" name="due_date" value="${v('due_date')}"></div>
         <div><label for="i_rem">Reminder</label><input id="i_rem" type="datetime-local" name="reminder_at" value="${it.reminder_at ? new Date(new Date(it.reminder_at).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : ''}"></div>
         <div><label for="i_wo">Work order</label><input id="i_wo" name="work_order" value="${v('work_order')}" placeholder="e.g. WO-1042"></div>

@@ -13,6 +13,8 @@ const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const { SMTPServer } = require('smtp-server');
 const Database = require('better-sqlite3');
+// Assignees are people (People Directory). A signed-in user's person id comes from their sign-in address.
+const personIdOf = email => { const d = new Database(require('path').join(globalThis.__dataDir, 'brightclean.db'), { readonly: true }); try { const r = d.prepare("SELECT person_id FROM people_email_links WHERE email=? AND kind='sign_in'").get(String(email).toLowerCase()); return r ? r.person_id : null; } finally { d.close(); } };
 
 const ROOT = path.join(__dirname, '..');
 const PORT = 6200 + Math.floor(Math.random() * 200); // wide range so a stale server from another test is unlikely to share it
@@ -1313,7 +1315,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
   let complaintId;
   await check('Issues', 'Complaint linked to a customer, assigned, due date; shows on the customer and in the attention count', async () => {
     const before = (await req('GET', '/api/admin/command-center', { token: T })).data.kpis.attention;
-    const r = await req('POST', '/api/admin/issues', { token: T, json: { type: 'complaint', category: 'Quality', title: 'Level 2 restrooms missed', description: 'Mirrors streaked', customer_id: cust0.id, property: 'Ridge Office', priority: 'High', assigned_to: OWNER, due_date: '2020-01-01', customer_comms: 'Needs update' } });
+    const r = await req('POST', '/api/admin/issues', { token: T, json: { type: 'complaint', category: 'Quality', title: 'Level 2 restrooms missed', description: 'Mirrors streaked', customer_id: cust0.id, property: 'Ridge Office', priority: 'High', assignee_person_id: personIdOf(OWNER), due_date: '2020-01-01', customer_comms: 'Needs update' } });
     complaintId = r.data.issue.id;
     const list = (await req('GET', '/api/admin/issues?customer_id=' + cust0.id, { token: T })).data;
     const after = (await req('GET', '/api/admin/command-center', { token: T })).data.kpis.attention;
@@ -1334,7 +1336,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
   await check('Issues', 'Validation: title, type, real assignee, real customer, valid date', async () => {
     const bad = async j => (await req('POST', '/api/admin/issues', { token: T, json: j })).data.error;
     const errs = [await bad({ type: 'task' }), await bad({ type: 'nope', title: 'x' }), await bad({ type: 'task', title: 'x', assigned_to: 'stranger@x.test' }), await bad({ type: 'task', title: 'x', customer_id: 999999 }), await bad({ type: 'task', title: 'x', due_date: 'tomorrow' })];
-    assert(errs.every(Boolean) && /title/.test(errs[0]) && /type/.test(errs[1]) && /access/.test(errs[2]) && /not found/.test(errs[3]) && /date/.test(errs[4]), errs.join(' | '));
+    assert(errs.every(Boolean) && /title/.test(errs[0]) && /type/.test(errs[1]) && /person list|by email/.test(errs[2]) && /not found/.test(errs[3]) && /date/.test(errs[4]), errs.join(' | '));
     return errs.join(' | ');
   });
   await check('Issues', 'A complaint cannot close without a resolution and a customer update', async () => {
@@ -1382,7 +1384,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     return 'reopened (resolved date cleared); note saved as Closed and deleted; complaint delete refused (400)';
   });
   await check('Issues', 'Filters: overdue, type, assigned to me; never exposed to signed-out or public routes', async () => {
-    const t = await req('POST', '/api/admin/issues', { token: T, json: { type: 'task', title: 'Send COI to Ridge', assigned_to: OWNER, due_date: '2099-01-01' } });
+    const t = await req('POST', '/api/admin/issues', { token: T, json: { type: 'task', title: 'Send COI to Ridge', assignee_person_id: personIdOf(OWNER), due_date: '2099-01-01' } });
     const overdue = (await req('GET', '/api/admin/issues?status=overdue', { token: T })).data.issues.map(i => i.id);
     const tasks = (await req('GET', '/api/admin/issues?type=task', { token: T })).data.issues.map(i => i.type);
     const mine = (await req('GET', '/api/admin/issues?assigned=me', { token: T })).data.issues;
@@ -2562,7 +2564,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     const task = (await req('GET', '/api/admin/issues?type=task', { token: T })).data.issues.find(i => i.title.includes(`#${e1.id}`));
     const mgrApprove = await req('POST', `/api/admin/estimates/${e1.id}/approve`, { token: mgrT });
     const after = (await req('GET', '/api/admin/users', { token: mgrT })).data;
-    assert(byStaff.status === 403 && staffApprove.status === 403 && staffSees.can_approve === false && staffSees.role === 'staff' && reqApp.status === 200 && task && task.assigned_to === OWNER && mgrApprove.status === 200 && after.me.role === 'manager' && after.can_manage_roles === false, JSON.stringify({ byStaff: byStaff.status, staffApprove: staffApprove.status, task: !!task, mgr: mgrApprove.status }));
+    assert(byStaff.status === 403 && staffApprove.status === 403 && staffSees.can_approve === false && staffSees.role === 'staff' && reqApp.status === 200 && task && task.assignee_person_id === personIdOf(OWNER) && mgrApprove.status === 200 && after.me.role === 'manager' && after.can_manage_roles === false, JSON.stringify({ byStaff: byStaff.status, staffApprove: staffApprove.status, task: !!task, mgr: mgrApprove.status }));
     // Approving the proposal closes the "approve this proposal" task it raised.
     const taskAfter = (await req('GET', '/api/admin/issues/' + task.id, { token: T })).data.issue;
     assert(taskAfter && taskAfter.status === 'Resolved', 'approval task still open: ' + (taskAfter && taskAfter.status));
@@ -2749,12 +2751,12 @@ await check('Proposals', 'Customer view carries every line item (description, qu
   let tid;
   await check('Issues', 'Comments, attachments, reassignment notification, escalation to management, reminders, recurring tasks, filters and KPI counts', async () => {
     await req('POST', '/api/admin/users', { token: T, json: { email: 'crew1@brightclean.test', name: 'Crew One', password: 'a-long-password-123' } }).catch(() => {});
-    const t = (await req('POST', '/api/admin/issues', { token: T, json: { type: 'task', title: 'Restock supply closet', assigned_to: 'crew1@brightclean.test', due_date: require('../bizdate').today(), recurrence: 'weekly', priority: 'High' } })).data.issue; tid = t.id;
+    const t = (await req('POST', '/api/admin/issues', { token: T, json: { type: 'task', title: 'Restock supply closet', assignee_person_id: personIdOf('crew1@brightclean.test'), due_date: require('../bizdate').today(), recurrence: 'weekly', priority: 'High' } })).data.issue; tid = t.id;
     const cm = await req('POST', `/api/admin/issues/${t.id}/comments`, { token: T, json: { body: 'Use the blue bins' } });
     const fd = new FormData(); fd.append('issue_id', String(t.id)); fd.append('kind', 'Photos'); fd.append('files', new Blob([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3])], { type: 'image/png' }), 'before.png');
     const up = await fetch(B + '/api/admin/documents', { method: 'POST', headers: { Authorization: 'Bearer ' + T }, body: fd });
-    await req('PATCH', '/api/admin/issues/' + t.id, { token: T, json: { assigned_to: OWNER } });
-    await req('PATCH', '/api/admin/issues/' + t.id, { token: T, json: { assigned_to: 'crew1@brightclean.test', escalate: true, reminder_at: new Date(Date.now() - 1000).toISOString() } });
+    await req('PATCH', '/api/admin/issues/' + t.id, { token: T, json: { assignee_person_id: personIdOf(OWNER) } });
+    await req('PATCH', '/api/admin/issues/' + t.id, { token: T, json: { assignee_person_id: personIdOf('crew1@brightclean.test'), escalate: true, reminder_at: new Date(Date.now() - 1000).toISOString() } });
     await req('POST', '/api/admin/issues/run-reminders', { token: T });
     const kpi = (await req('GET', '/api/admin/issues', { token: T })).data.counts;
     const dueToday = (await req('GET', '/api/admin/issues?status=today', { token: T })).data.issues.some(i => i.id === t.id);
@@ -2769,7 +2771,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
   await check('Issues', 'Reminder sends once when its time passes; categories configurable by owner only; staff cannot delete others\u2019 notes', async () => {
     // An earlier check closes the mail mock. This check needs mail to deliver, so bring it up for its own duration and close it again after.
     smtp = await startSmtp(); await sleep(300);
-    const t = (await req('POST', '/api/admin/issues', { token: T, json: { type: 'follow_up', title: 'Call back about quote', reminder_at: new Date(Date.now() - 5000).toISOString(), assigned_to: OWNER } })).data.issue;
+    const t = (await req('POST', '/api/admin/issues', { token: T, json: { type: 'follow_up', title: 'Call back about quote', reminder_at: new Date(Date.now() - 5000).toISOString(), assignee_person_id: personIdOf(OWNER) } })).data.issue;
     await req('POST', '/api/admin/issues/run-reminders', { token: T }); await req('POST', '/api/admin/issues/run-reminders', { token: T });
     const rem = (await req('GET', '/api/admin/emails', { token: T })).data.emails.filter(e => e.subject === `Reminder: ${t.number} ${t.title}`).length;
     await new Promise(r => { smtp.close(() => r()); setTimeout(r, 1000); }); // restore the mail-down state the later checks expect
@@ -4296,7 +4298,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     const staffOwner = await req('PUT', '/api/admin/phone/callback-owner', { token: globalThis.__st, json: { email: 'staff@x.test' } });
     const badOwner = await req('PUT', '/api/admin/phone/callback-owner', { token: T, json: { email: 'stranger@nowhere.test' } });
     const chk = { auth: by.twilio_auth && by.twilio_auth.status === 'pass', routing: by.number_routing && by.number_routing.status === 'pass', ai: by.ai_model && by.ai_model.status === 'fail' && /missing/.test(by.ai_model.detail), owner: by.callback_owner && by.callback_owner.status === 'pass',
-      vmTask: iss && iss.type === 'follow_up' && iss.assigned_to === OWNER && /voicemail/i.test(iss.description) && iss.due_date, staff: staffOwner.status === 403, bad: badOwner.status === 400 };
+      vmTask: iss && iss.type === 'follow_up' && iss.assignee_person_id === personIdOf(OWNER) && /voicemail/i.test(iss.description) && iss.due_date, staff: staffOwner.status === 403, bad: badOwner.status === 400 };
     const failed = Object.entries(chk).filter(([, v]) => !v).map(([k]) => k);
     assert(!failed.length, 'failed: ' + failed.join(', ') + ' | ' + JSON.stringify({ checks: h.checks, iss, staff: staffOwner.status, bad: badOwner.status }));
     return `health: ${h.checks.map(x => x.key + '=' + x.status).join(', ')}; voicemail → FUP-${1000 + iss.id} for ${iss.assigned_to}`;
@@ -6462,15 +6464,15 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     const good = await req('POST', '/api/admin/tasks/' + made.id + '/work', { token: T, json: { assigned_to: 'assignee.check@t.test' } });
     await sleep(400);
     const row = (await req('GET', '/api/admin/issues/' + made.id, { token: T })).data.issue;
-    const chk = { badRefused: bad.status === 400, unchangedAfterBad: !mid.assigned_to, realAssigned: good.status === 200 && row.assigned_to === 'assignee.check@t.test', assigneeEmailed: mailsTo('assignee.check@t.test', before).some(m => m.subject === 'Assigned to you: Assign rule test') };
+    const chk = { badRefused: bad.status === 400, unchangedAfterBad: !mid.assignee_person_id, realAssigned: good.status === 200 && row.assignee_person_id === personIdOf('assignee.check@t.test'), assigneeEmailed: mailsTo('assignee.check@t.test', before).some(m => m.subject === 'Assigned to you: Assign rule test') };
     const failed = Object.entries(chk).filter(([, v]) => !v).map(([k]) => k);
-    assert(!failed.length, 'failed: ' + failed.join(', ') + ' | ' + JSON.stringify({ bad: bad.status, good: good.status, assigned: row.assigned_to }));
+    assert(!failed.length, 'failed: ' + failed.join(', ') + ' | ' + JSON.stringify({ bad: bad.status, good: good.status, assigned: row.assignee_person_id }));
     return 'unknown name refused (400) and the task stayed unassigned; a real user was assigned and emailed';
   });
 
   await check('Issues', 'A reminder is marked sent only when its email was delivered; an undelivered one stays due', async () => {
     await req('POST', '/api/admin/users', { token: T, json: { email: 'rejectme@t.test', name: 'Reject Me', password: 'a-long-password-123', role: 'staff' } });
-    const t = (await req('POST', '/api/admin/issues', { token: T, json: { type: 'follow_up', title: 'Undelivered reminder test', reminder_at: new Date(Date.now() - 5000).toISOString(), assigned_to: 'rejectme@t.test' } })).data.issue;
+    const t = (await req('POST', '/api/admin/issues', { token: T, json: { type: 'follow_up', title: 'Undelivered reminder test', reminder_at: new Date(Date.now() - 5000).toISOString(), assignee_person_id: personIdOf('rejectme@t.test') } })).data.issue;
     await req('POST', '/api/admin/issues/run-reminders', { token: T });
     await req('POST', '/api/admin/issues/run-reminders', { token: T });
     const row = (await req('GET', '/api/admin/issues/' + t.id, { token: T })).data.issue;
