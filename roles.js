@@ -58,7 +58,6 @@ const SALES_DENY = [
   // The pricebook: sales cannot change prices or items (proposals are priced from it).
   [/^(POST|PATCH|DELETE)$/, /^\/api\/admin\/scopes(\/|$)/],
   [/^PUT$/, /^\/api\/admin\/estimates\/\d+\/insurance$/],
-  [/^DELETE$/, /^\/api\/admin\/estimates\/\d+\/insurance(\/\d+)?$/],
   /^\/api\/admin\/(invoices|next-invoice-number|financial-summary|reports|audit-log|backups|users|system-health|automation|ai-receptionist|approval-rules|dashboard)(\/|$)/,
   /^\/api\/admin\/pm\/.*cost/, /^\/api\/admin\/customers\/\d+\/(invoices|billing|statement)/,
   /^\/api\/admin\/settings(\/|$)/, /^\/api\/admin\/ai\/reports(\/|$)/, /^\/api\/admin\/(ai\/settings|automation\/ai-settings)(\/|$)/,
@@ -108,6 +107,8 @@ function check(role, method, path) {
   // Clearing a lead's follow-up is not deleting a record. The roles that can set one (leadstage.js FOLLOW_ROLES) can clear it too.
   if (method === 'DELETE' && /^\/api\/admin\/leads\/\d+\/follow-up$/.test(path) && ['owner', 'manager', 'staff', 'sales'].includes(role)) return null;
   // Deleting records is for owners and managers only, on every delete route.
+  // Sales may detach a certificate from an estimate (the route refuses once the estimate is final).
+  if (method === 'DELETE' && role === 'sales' && /^\/api\/admin\/estimates\/\d+\/insurance\/\d+$/.test(path)) return null;
   if (method === 'DELETE' && !['owner', 'manager'].includes(role)) return 'Only an owner or manager can delete records.';
   // Invoice notes and issue date (the issue date sets the business day revenue is reported in): owner only, every other role refused.
   if (method === 'PATCH' && role !== 'owner' && /^\/api\/admin\/extra\/invoices\/\d+$/.test(path)) return 'Only the owner can change an invoice note or issue date.';
@@ -161,6 +162,7 @@ const ROLE_RULES=[
   {m:/^POST$/,p:/^\/api\/admin\/invoices\/\d+\/payment$/,roles:['owner','manager'],why:'Only an owner or manager can record payments.'},
   {m:/^GET$/,p:/^\/api\/admin\/reports\/(finance|aging|labor|pdf|tax|monthly)$/,roles:['owner','manager'],why:'Financial reports are limited to owners and managers.'},
   {m:/^(GET|POST)$/,p:/^\/api\/admin\/reports\/schedules(\/.*)?$/,roles:['owner','manager'],why:'Report schedules are limited to owners and managers.'},
+  {m:/^POST$/,p:/^\/api\/admin\/insurance\/\d+\/(approve|reject)$/,roles:['owner','manager'],why:'Only an owner or manager can approve or reject an insurance certificate.'},
   {m:/^GET$/,p:/^\/api\/admin\/insurance\/approved$/,roles:['owner','manager','sales'],why:'Only current certificates are listed for attaching to a job. Company insurance records stay with owners and managers.'},
   {m:/^POST$/,p:/^\/api\/admin\/invoices\/\d+\/return$/,roles:['owner','manager'],why:'Only an owner or manager can return a draft for correction.'},
   {m:/^GET$/,p:/^\/api\/admin\/exports\/(accounting|payroll)(\/|$)/,roles:['owner','manager'],why:'Accounting and payroll exports are limited to owners and managers.'},

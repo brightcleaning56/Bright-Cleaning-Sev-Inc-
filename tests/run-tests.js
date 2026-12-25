@@ -4873,6 +4873,8 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     const set = await req('PUT', '/api/admin/estimates/' + est.id + '/insurance', { token: T, json: { required: ['general_liability'] } });
     const blocked = await req('POST', '/api/admin/estimates/' + est.id + '/send', { token: T });
     const cert = await req('POST', '/api/admin/insurance', { token: T, json: { holder: 'Attach Test Co', kind: 'general_liability', carrier: 'Attach Carrier', policy_no: 'ATT-1', expires_on: '2099-01-01' } });
+    // Round 6: a new certificate waits for an owner or manager decision before it can be attached.
+    await req('POST', '/api/admin/insurance/' + cert.data.id + '/approve', { token: T });
     const attach = await req('POST', '/api/admin/estimates/' + est.id + '/insurance/' + cert.data.id, { token: T });
     await req('POST', '/api/admin/estimates/' + est.id + '/approve', { token: T, json: { note: 'Owner approved: no costs entered' } });
     const sent = await req('POST', '/api/admin/estimates/' + est.id + '/send', { token: T }); await sleep(300);

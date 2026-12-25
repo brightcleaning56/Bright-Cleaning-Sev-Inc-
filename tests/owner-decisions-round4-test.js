@@ -107,9 +107,11 @@ const USERS = { manager: 'manager.r4@brightclean.test', supervisor: 'supervisor.
       const r = await api('PATCH', '/api/admin/invoices/' + draftId, { customer_name: 'R4 Customer (updated)', company: 'R4 Co (updated)' }, TK.staff);
       assert(r.status === 200, r.status + ' ' + r.text.slice(0, 120));
     });
-    await check('Staff cannot change a draft amount, lines, due date or status', async () => {
-      const cases = [{ amount: 1 }, { line_items: [] }, { due_date: '2030-01-01' }, { status: 'Sent' }, { status: 'Void' }, { status: 'Paid' }];
-      const out = [];
+    await check('Staff can change a draft amount and due date while it is not submitted; lines and status stay refused', async () => {
+      const ok = await api('PATCH', '/api/admin/invoices/' + draftId, { amount: 85, due_date: '2030-01-01' }, TK.staff);
+      assert(ok.status === 200, 'amount/due date ' + ok.status + ' ' + ok.text.slice(0, 120));
+      const cases = [{ line_items: [] }, { status: 'Sent' }, { status: 'Void' }, { status: 'Paid' }];
+      const out = [ok.status];
       for (const b of cases) { const r = await api('PATCH', '/api/admin/invoices/' + draftId, b, TK.staff); out.push(r.status); assert(r.status === 403, JSON.stringify(b) + ' -> ' + r.status); }
       return out.join(',');
     });
@@ -188,6 +190,7 @@ const USERS = { manager: 'manager.r4@brightclean.test', supervisor: 'supervisor.
     assert(cert.status === 200, 'cert: ' + cert.status + ' ' + cert.text.slice(0, 120));
     const certId = cert.data.id;
     assert((await api('PUT', '/api/admin/estimates/' + estA + '/insurance', { required: ['general_liability'] }, TK.manager)).status === 200, 'set requirement A');
+    assert((await api('POST', '/api/admin/insurance/' + certId + '/approve', {}, TK.manager)).status === 200, 'approve the certificate');
     assert((await api('POST', '/api/admin/estimates/' + estA + '/insurance/' + certId, {}, TK.manager)).status === 200, 'attach to A');
     await check('Staff read certificates attached to their assigned job', async () => {
       const r = await api('GET', '/api/admin/estimates/' + estA + '/insurance', undefined, TK.staff);

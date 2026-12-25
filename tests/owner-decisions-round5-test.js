@@ -107,9 +107,11 @@ const USERS = { manager: 'manager.r4@brightclean.test', supervisor: 'supervisor.
       const r = await api('PATCH', '/api/admin/invoices/' + draftId, { customer_name: 'R4 Customer (updated)', company: 'R4 Co (updated)' }, TK.staff);
       assert(r.status === 200, r.status + ' ' + r.text.slice(0, 120));
     });
-    await check('Staff cannot change a draft amount, lines, due date or status', async () => {
-      const cases = [{ amount: 1 }, { line_items: [] }, { due_date: '2030-01-01' }, { status: 'Sent' }, { status: 'Void' }, { status: 'Paid' }];
-      const out = [];
+    await check('Staff can change a draft amount and due date while it is not submitted; lines and status stay refused', async () => {
+      const ok = await api('PATCH', '/api/admin/invoices/' + draftId, { amount: 85, due_date: '2030-01-01' }, TK.staff);
+      assert(ok.status === 200, 'amount/due date ' + ok.status + ' ' + ok.text.slice(0, 120));
+      const cases = [{ line_items: [] }, { status: 'Sent' }, { status: 'Void' }, { status: 'Paid' }];
+      const out = [ok.status];
       for (const b of cases) { const r = await api('PATCH', '/api/admin/invoices/' + draftId, b, TK.staff); out.push(r.status); assert(r.status === 403, JSON.stringify(b) + ' -> ' + r.status); }
       return out.join(',');
     });
@@ -188,6 +190,7 @@ const USERS = { manager: 'manager.r4@brightclean.test', supervisor: 'supervisor.
     assert(cert.status === 200, 'cert: ' + cert.status + ' ' + cert.text.slice(0, 120));
     const certId = cert.data.id;
     assert((await api('PUT', '/api/admin/estimates/' + estA + '/insurance', { required: ['general_liability'] }, TK.manager)).status === 200, 'set requirement A');
+    assert((await api('POST', '/api/admin/insurance/' + certId + '/approve', {}, TK.manager)).status === 200, 'approve the certificate');
     assert((await api('POST', '/api/admin/estimates/' + estA + '/insurance/' + certId, {}, TK.manager)).status === 200, 'attach to A');
     await check('Staff read certificates attached to their assigned job', async () => {
       const r = await api('GET', '/api/admin/estimates/' + estA + '/insurance', undefined, TK.staff);
@@ -296,16 +299,16 @@ const USERS = { manager: 'manager.r4@brightclean.test', supervisor: 'supervisor.
       const row = dbq('SELECT submitted_at, returned_at, return_note FROM invoices WHERE id=?', sDraft)[0];
       assert(row.submitted_at > row.returned_at && !row.return_note, JSON.stringify(row));
     });
-    await check('Manager approves; a staff edit after approval sends the draft back for review', async () => {
+    await check('Manager approves; staff cannot edit the approved draft', async () => {
       const rv = await api('POST', '/api/admin/invoices/' + sDraft + '/review', { note: 'R5 ok' }, TK.manager);
       assert(rv.status === 200, 'review ' + rv.status + ' ' + rv.text.slice(0, 120));
       const list = await api('GET', '/api/admin/invoices', undefined, TK.staff);
       const row = (list.data.invoices || []).find(i => i.id === sDraft);
       assert(row && row.reviewed_at, 'approval not visible to staff');
       const ed = await api('PATCH', '/api/admin/invoices/' + sDraft, { company: 'R5 Co (edited)' }, TK.staff);
-      assert(ed.status === 200, 'edit after approval ' + ed.status);
-      const after = dbq('SELECT reviewed_at, submitted_at FROM invoices WHERE id=?', sDraft)[0];
-      assert(!after.reviewed_at && !after.submitted_at, 'approval survived a staff edit: ' + JSON.stringify(after));
+      assert(ed.status === 403, 'edit after approval ' + ed.status);
+      const after = dbq('SELECT reviewed_at, company FROM invoices WHERE id=?', sDraft)[0];
+      assert(after.reviewed_at && after.company === 'R5 Co', 'approved draft changed: ' + JSON.stringify(after));
     });
     await check('Submit, return, approval and refusals are all audited', async () => {
       const rows = dbq("SELECT action, entity_id, actor FROM audit_log WHERE entity='invoice' ORDER BY id");
@@ -344,7 +347,7 @@ const USERS = { manager: 'manager.r4@brightclean.test', supervisor: 'supervisor.
       const r = await api('POST', '/api/admin/estimates/' + estB + '/insurance/' + expiredId, {}, TK.sales);
       assert(r.status === 409, 'expired attach ' + r.status);
     });
-    await check('Sales cannot upload, edit, delete, read the company list, change requirements, or detach a certificate', async () => {
+    await check('Sales cannot upload, edit, delete, read the company list, change requirements, or delete the underlying certificate', async () => {
       const cases = [
         ['GET', '/api/admin/insurance', undefined],
         ['POST', '/api/admin/insurance', { holder: 'Sales Co', kind: 'other', expires_on: '2031-01-01' }],
@@ -352,7 +355,6 @@ const USERS = { manager: 'manager.r4@brightclean.test', supervisor: 'supervisor.
         ['DELETE', '/api/admin/insurance/' + certId, undefined],
         ['POST', '/api/admin/insurance/check-expiry', {}],
         ['PUT', '/api/admin/estimates/' + estB + '/insurance', { required: ['general_liability'] }],
-        ['DELETE', '/api/admin/estimates/' + estB + '/insurance/' + certId, undefined],
       ];
       for (const [m, p, b] of cases) { const r = await api(m, p, b, TK.sales); assert(r.status === 403 || r.status === 404, m + ' ' + p + ' -> ' + r.status); }
       assert(dbq('SELECT COUNT(*) n FROM insurance_certificates')[0].n === 2, 'certificate list changed');
@@ -363,6 +365,93 @@ const USERS = { manager: 'manager.r4@brightclean.test', supervisor: 'supervisor.
       for (const t of [TK.staff, TK.supervisor, TK.inspector]) { const r = await api('GET', '/api/admin/insurance/approved', undefined, t); assert(r.status === 403, 'picker for other role ' + r.status); }
       const mg = await api('GET', '/api/admin/insurance/approved', undefined, TK.manager);
       assert(mg.status === 200, 'manager picker ' + mg.status);
+    });
+
+    // ---- 3d. Round 6: staff draft edits while not submitted; certificate approval; sales detach until final ----
+    let eDraft;
+    await check('Staff edit the amount, due date, billing emails and description of their own draft while it is not submitted', async () => {
+      const c = await api('POST', '/api/admin/invoices', { customer_id: custId, customer_name: 'R6 draft', company: 'R6 Co', amount: 40, notes: 'first description' }, TK.staff);
+      assert(c.status === 201, 'create ' + c.status + ' ' + c.text.slice(0, 140));
+      eDraft = c.data.id || c.data.invoice.id;
+      assert(dbq('SELECT notes FROM invoices WHERE id=?', eDraft)[0].notes === 'first description', 'description not saved on create');
+      const e = await api('PATCH', '/api/admin/invoices/' + eDraft, { amount: 75, due_date: '2030-02-15', email: 'r6.billing@localhost.test', recipients: 'ap@localhost.test', notes: 'Deep clean, two bathrooms' }, TK.staff);
+      assert(e.status === 200, 'edit ' + e.status + ' ' + e.text.slice(0, 160));
+      const row = dbq('SELECT amount, due_date, email, recipients, notes FROM invoices WHERE id=?', eDraft)[0];
+      assert(Number(row.amount) === 75 && row.due_date === '2030-02-15' && row.email === 'r6.billing@localhost.test' && row.recipients && row.notes === 'Deep clean, two bathrooms', JSON.stringify(row));
+      const li = await api('PATCH', '/api/admin/invoices/' + eDraft, { line_items: [{ description: 'x', amount: 1 }] }, TK.staff);
+      assert(li.status === 403, 'line items ' + li.status);
+      return 'amount, due date, billing emails, description saved; lines refused';
+    });
+    await check('Staff cannot change a draft that is pending review or approved; a manager return reopens it for correction', async () => {
+      assert((await api('POST', '/api/admin/invoices/' + eDraft + '/submit', {}, TK.staff)).status === 200, 'submit');
+      const blocked = await api('PATCH', '/api/admin/invoices/' + eDraft, { amount: 80 }, TK.staff);
+      assert(blocked.status === 403, 'edit while pending ' + blocked.status);
+      assert(Number(dbq('SELECT amount FROM invoices WHERE id=?', eDraft)[0].amount) === 75, 'amount changed while pending');
+      assert((await api('POST', '/api/admin/invoices/' + eDraft + '/return', { note: 'Check the amount' }, TK.manager)).status === 200, 'return');
+      const ok = await api('PATCH', '/api/admin/invoices/' + eDraft, { amount: 80 }, TK.staff);
+      assert(ok.status === 200, 'edit after return ' + ok.status);
+      assert((await api('POST', '/api/admin/invoices/' + eDraft + '/submit', {}, TK.staff)).status === 200, 'resubmit');
+      assert((await api('POST', '/api/admin/invoices/' + eDraft + '/review', { note: 'ok' }, TK.manager)).status === 200, 'approve');
+      const approvedEdit = await api('PATCH', '/api/admin/invoices/' + eDraft, { customer_name: 'changed after approval' }, TK.staff);
+      assert(approvedEdit.status === 403, 'edit approved ' + approvedEdit.status);
+      return 'pending and approved refused; returned edit accepted';
+    });
+    const pend = await api('POST', '/api/admin/insurance', { holder: 'R6 Subcontractor', kind: 'subcontractor', carrier: 'R6 Carrier', policy_no: 'POL-R6', expires_on: '2031-03-01' }, TK.manager);
+    assert(pend.status === 200, 'pending certificate ' + pend.status);
+    const pendId = pend.data.id;
+    await check('A new certificate waits for approval: sales cannot attach it or see it in their picker', async () => {
+      const r = await api('POST', '/api/admin/estimates/' + estB + '/insurance/' + pendId, {}, TK.sales);
+      assert(r.status === 409, 'sales attach pending ' + r.status);
+      const list = await api('GET', '/api/admin/insurance/approved', undefined, TK.sales);
+      assert(!list.data.some(c => c.id === pendId), 'pending certificate listed for sales');
+    });
+    await check('Only owners and managers approve or reject a certificate', async () => {
+      for (const t of [TK.staff, TK.sales, TK.supervisor, TK.inspector]) {
+        const a = await api('POST', '/api/admin/insurance/' + pendId + '/approve', {}, t);
+        assert(a.status === 403, 'approve by other role ' + a.status);
+        const j = await api('POST', '/api/admin/insurance/' + pendId + '/reject', { note: 'no' }, t);
+        assert(j.status === 403, 'reject by other role ' + j.status);
+      }
+      return '4 roles refused both ways';
+    });
+    await check('A rejection needs a reason; a rejected certificate cannot be attached', async () => {
+      const noNote = await api('POST', '/api/admin/insurance/' + pendId + '/reject', {}, TK.manager);
+      assert(noNote.status === 400, 'reject without reason ' + noNote.status);
+      const rj = await api('POST', '/api/admin/insurance/' + pendId + '/reject', { note: 'Certificate lists the wrong holder' }, TK.manager);
+      assert(rj.status === 200, 'reject ' + rj.status);
+      const row = dbq('SELECT approval_status, approval_note, approval_by FROM insurance_certificates WHERE id=?', pendId)[0];
+      assert(row.approval_status === 'Rejected' && row.approval_note && row.approval_by === USERS.manager, JSON.stringify(row));
+      const at = await api('POST', '/api/admin/estimates/' + estB + '/insurance/' + pendId, {}, TK.manager);
+      assert(at.status === 409, 'attach rejected ' + at.status);
+    });
+    await check('A manager approves the certificate (approval recorded); sales can then attach it', async () => {
+      const ap = await api('POST', '/api/admin/insurance/' + pendId + '/approve', {}, TK.manager);
+      assert(ap.status === 200, 'approve ' + ap.status);
+      const row = dbq('SELECT approval_status, approval_by, approval_note FROM insurance_certificates WHERE id=?', pendId)[0];
+      assert(row.approval_status === 'Approved' && row.approval_by === USERS.manager && !row.approval_note, JSON.stringify(row));
+      const at = await api('POST', '/api/admin/estimates/' + estB + '/insurance/' + pendId, {}, TK.sales);
+      assert(at.status === 200, 'sales attach approved ' + at.status);
+    });
+    await check('An expired certificate cannot be approved', async () => {
+      const r = await api('POST', '/api/admin/insurance/' + expiredId + '/approve', {}, TK.manager);
+      assert(r.status === 409, 'approve expired ' + r.status);
+    });
+    await check('Sales detach a certificate from an estimate before it is final; the removal is logged with who and when', async () => {
+      dbw("UPDATE estimates SET status='Draft' WHERE id=?", estB);
+      const r = await api('DELETE', '/api/admin/estimates/' + estB + '/insurance/' + certId, undefined, TK.sales);
+      assert(r.status === 200, 'sales detach ' + r.status + ' ' + r.text.slice(0, 120));
+      const log = dbq("SELECT actor, created_at, details FROM audit_log WHERE action='removed certificate' AND entity_id=? AND actor=?", estB, USERS.sales);
+      assert(log.length >= 1 && log[0].created_at && /certificate #/.test(log[0].details), JSON.stringify(log.slice(0, 1)));
+      assert((await api('POST', '/api/admin/estimates/' + estB + '/insurance/' + certId, {}, TK.sales)).status === 200, 're-attach');
+    });
+    await check('Sales cannot detach once the estimate is final; a manager still can', async () => {
+      dbw("UPDATE estimates SET status='Sent' WHERE id=?", estB);
+      const r = await api('DELETE', '/api/admin/estimates/' + estB + '/insurance/' + certId, undefined, TK.sales);
+      assert(r.status === 409, 'sales detach final ' + r.status);
+      const m = await api('DELETE', '/api/admin/estimates/' + estB + '/insurance/' + certId, undefined, TK.manager);
+      assert(m.status === 200, 'manager detach final ' + m.status);
+      assert((await api('POST', '/api/admin/estimates/' + estB + '/insurance/' + certId, {}, TK.manager)).status === 200, 're-attach by manager');
+      dbw("UPDATE estimates SET status='Draft' WHERE id=?", estB);
     });
 
     // ---- 4. Inspector My account ----

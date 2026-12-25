@@ -517,12 +517,16 @@
 
   // ---------- Insurance certificates ----------
   const INS_KINDS = { general_liability: 'General liability', workers_comp: 'Workers’ comp', auto: 'Auto', umbrella: 'Umbrella', bond: 'Bond', subcontractor: 'Subcontractor', other: 'Other' };
+  const APPR = { Pending: ['Awaiting approval', 'amber'], Approved: ['Approved', 'green'], Rejected: ['Rejected', 'red'] };
   const INS_BADGE = { expired: ['Expired', 'red'], expiring: ['Expires within 30 days', 'amber'], ok: ['Current', 'green'], no_date: ['No expiry date', 'blue'] };
   function insRow(r) {
     const [label, tone] = INS_BADGE[r.status] || INS_BADGE.no_date;
     const detail = [INS_KINDS[r.kind] || r.kind, r.carrier, r.policy_no ? 'policy ' + r.policy_no : ''].filter(Boolean).map(esc).join(' · ');
     return `<div class="insrow"><div><strong>${esc(r.holder)}</strong><div class="hint">${detail}</div>${r.notes ? `<div class="hint">${esc(r.notes)}</div>` : ''}</div>` +
       `<div class="insright"><span class="badge ${tone}">${label}</span> <span class="hint">${r.expires_on ? 'until ' + esc(r.expires_on) : ''}</span> ` +
+      `<span class="badge ${APPR[r.approval_status || 'Pending'][1]}">${APPR[r.approval_status || 'Pending'][0]}</span> ` +
+      (r.approval_status !== 'Approved' && r.status !== 'expired' ? `<button class="btn ghost small" data-insapprove="${r.id}">Approve</button> ` : '') +
+      (r.approval_status !== 'Rejected' ? `<button class="btn ghost small" data-insreject="${r.id}">Reject</button> ` : '') +
       `<button class="btn ghost small danger" data-insdel="${r.id}">Remove</button></div></div>`;
   }
   async function loadInsurance() {
@@ -538,6 +542,16 @@
     const order = { expired: 0, expiring: 1, no_date: 2, ok: 3 };
     rows.sort((a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9));
     $('#insRows').innerHTML = rows.length ? rows.map(insRow).join('') : '<p class="empty">No certificates yet. Add the company policies first, then subcontractor certificates.</p>';
+    $$('#insRows [data-insapprove]').forEach(btn => btn.onclick = async () => {
+      try { await api('/api/admin/insurance/' + btn.dataset.insapprove + '/approve', { method: 'POST' }); toast('Certificate approved'); loadInsurance(); }
+      catch (err) { toast(err.message, true); }
+    });
+    $$('#insRows [data-insreject]').forEach(btn => btn.onclick = async () => {
+      const note = await askText('Why is this certificate rejected? Sales will see the reason.');
+      if (!note) return;
+      try { await api('/api/admin/insurance/' + btn.dataset.insreject + '/reject', { method: 'POST', json: { note } }); toast('Certificate rejected'); loadInsurance(); }
+      catch (err) { toast(err.message, true); }
+    });
     $$('#insRows [data-insdel]').forEach(btn => btn.onclick = async () => {
       if (!confirm('Remove this certificate?')) return;
       try { await api('/api/admin/insurance/' + btn.dataset.insdel, { method: 'DELETE' }); toast('Certificate removed'); loadInsurance(); }
@@ -649,14 +663,15 @@
     const box = $('#estIns'); if (!box) return;
     let req = { required: [], attached: [], missing: [] }, certs = [];
     const role = state.me && state.me.role, canEdit = ['owner', 'manager'].includes(role), canAttach = canEdit || role === 'sales';
-    try { [req, certs] = await Promise.all([api('/api/admin/estimates/' + id + '/insurance'), canEdit ? api('/api/admin/insurance') : canAttach ? api('/api/admin/insurance/approved') : Promise.resolve([])]); } catch (err) { box.innerHTML = '<p class="muted">' + esc(err.message) + '</p>'; return; }
+    try { [req, certs] = await Promise.all([api('/api/admin/estimates/' + id + '/insurance'), canAttach ? api('/api/admin/insurance/approved') : Promise.resolve([])]); } catch (err) { box.innerHTML = '<p class="muted">' + esc(err.message) + '</p>'; return; }
     const attachedIds = new Set(req.attached.map(c => c.id));
+    const finalEst = ['Sent', 'Viewed', 'Approved', 'Declined', 'Expired', 'Withdrawn'].includes(req.estimate_status);
     box.innerHTML = '<h3 class="secth" style="margin-top:0">Client insurance requirements</h3>' +
       '<p class="muted">Tick what the client requires. Sending is blocked until a current certificate is attached for each.</p>' +
       '<div style="margin:6px 0">' + Object.keys(INS_TYPES_UI).map(t => '<label style="display:inline-block;margin:0 14px 6px 0"><input type="checkbox" data-insreq="' + t + '"' + (req.required.includes(t) ? ' checked' : '') + (canEdit ? '' : ' disabled') + '> ' + esc(INS_TYPES_UI[t]) + '</label>').join('') + '</div>' +
       (canEdit ? '<button class="btn ghost small" id="insReqSave">Save requirements</button>' : '') +
       '<h3 class="secth">Attached certificates</h3>' +
-      (req.attached.length ? '<ul class="plain">' + req.attached.map(c => '<li style="margin:4px 0">' + esc(INS_TYPES_UI[c.kind] || c.kind) + ' · ' + esc(c.holder) + ' · ' + esc(c.status === 'expired' ? 'EXPIRED ' + (c.expires_on || '') : (c.expires_on ? 'until ' + c.expires_on : 'no expiry date')) + (canEdit ? ' <button class="btn ghost small danger" data-insrem="' + c.id + '">Remove</button>' : '') + '</li>').join('') + '</ul>' : '<p class="muted">No certificate attached yet.</p>') +
+      (req.attached.length ? '<ul class="plain">' + req.attached.map(c => '<li style="margin:4px 0">' + esc(INS_TYPES_UI[c.kind] || c.kind) + ' · ' + esc(c.holder) + ' · ' + esc(c.status === 'expired' ? 'EXPIRED ' + (c.expires_on || '') : (c.expires_on ? 'until ' + c.expires_on : 'no expiry date')) + ((canEdit || (role === 'sales' && !finalEst)) ? ' <button class="btn ghost small danger" data-insrem="' + c.id + '">Remove</button>' : '') + '</li>').join('') + '</ul>' : '<p class="muted">No certificate attached yet.</p>') +
       (canAttach ? '<div class="f"><label for="insAdd">Attach a certificate</label><select id="insAdd"><option value="">Choose…</option>' + certs.filter(c => !attachedIds.has(c.id)).map(c => '<option value="' + c.id + '">' + esc(INS_TYPES_UI[c.kind] || c.kind) + ' · ' + esc(c.holder) + ' · ' + esc(c.expires_on || 'no expiry') + (c.status === 'expired' ? ' (expired)' : '') + '</option>').join('') + '</select> <button class="btn ghost small" id="insAttach">Attach</button></div>' : '') +
       (req.missing.length ? '<p class="warn" style="display:block;padding:6px 10px;border-radius:8px">Sending is blocked until these are attached and current: ' + esc(req.missing.join(', ')) + '.</p>' : '');
     if ($('#insReqSave')) $('#insReqSave').onclick = async () => { const required = [...box.querySelectorAll('[data-insreq]:checked')].map(x => x.dataset.insreq); try { await api('/api/admin/estimates/' + id + '/insurance', { method: 'PUT', json: { required } }); toast('Requirements saved'); loadEstIns(id); } catch (err) { toast(err.message, true); } };
@@ -4341,6 +4356,13 @@
     return 'Not submitted';
   }
   let sdEditing = null;
+  function sdeFields(r) {
+    return '<div class="f" style="margin-top:8px"><label for="sdeAmt">Amount ($)</label><input id="sdeAmt" type="number" min="0" step="0.01" value="' + Number(r.amount || 0) + '"></div>' +
+      '<div class="f" style="margin-top:8px"><label for="sdeDue">Due date</label><input id="sdeDue" type="date" value="' + esc(r.due_date || '') + '"></div>' +
+      '<div class="f" style="margin-top:8px"><label for="sdeEmail">Billing email</label><input id="sdeEmail" type="email" value="' + esc(r.email || '') + '"></div>' +
+      '<div class="f" style="margin-top:8px"><label for="sdeRecip">Other billing emails (one per line)</label><textarea id="sdeRecip" rows="2">' + esc(r.recipients || '') + '</textarea></div>' +
+      '<div class="f" style="margin-top:8px"><label for="sdeNotes">Description (shown on the invoice)</label><textarea id="sdeNotes" rows="3">' + esc(r.notes || '') + '</textarea></div>';
+  }
   // Managers and owners: put the company register back exactly as it was before a staff session showed the drafts page.
   function restoreInvoicesPage() {
     const sec = $('#v-invoices'); if (!sec) return;
@@ -4364,18 +4386,19 @@
         '<div class="f"><label for="sdCust">Customer name</label><input id="sdCust" required></div>' +
         '<div class="f" style="margin-top:10px"><label for="sdCo">Company</label><input id="sdCo"></div>' +
         '<div class="f" style="margin-top:10px"><label for="sdAmt">Amount ($)</label><input id="sdAmt" type="number" min="0" step="0.01" required></div>' +
+        '<div class="f" style="margin-top:10px"><label for="sdNotes">Description (shown on the invoice)</label><textarea id="sdNotes" rows="3"></textarea></div>' +
         '<div class="formbar"><button class="btn">Save draft</button><button class="btn ghost" id="sdCancel" type="button">Cancel</button><span class="msg" id="sdMsg" role="status"></span></div>' +
       '</form>' +
       '<div class="tablewrap card" style="padding:0"><table class="t"><thead><tr><th>Draft</th><th>Customer</th><th class="num">Amount</th><th>Created</th><th>Review</th><th></th></tr></thead><tbody>' +
       (rows.length ? rows.map(r => {
         const wf = draftWorkflow(r);
-        if (ed && ed.id === r.id) return '<tr><td colspan="6"><form id="sdEdit" data-id="' + r.id + '"><div class="f"><label for="sdeCust">Customer name</label><input id="sdeCust" value="' + esc(r.customer_name || '') + '"></div><div class="f" style="margin-top:8px"><label for="sdeCo">Company</label><input id="sdeCo" value="' + esc(r.company || '') + '"></div><div class="formbar"><button class="btn">Save changes</button><button class="btn ghost" id="sdeCancel" type="button">Cancel</button><span class="msg" id="sdeMsg" role="status"></span></div></form></td></tr>';
+        if (ed && ed.id === r.id) return '<tr><td colspan="6"><form id="sdEdit" data-id="' + r.id + '"><div class="f"><label for="sdeCust">Customer name</label><input id="sdeCust" value="' + esc(r.customer_name || '') + '"></div><div class="f" style="margin-top:8px"><label for="sdeCo">Company</label><input id="sdeCo" value="' + esc(r.company || '') + '"></div>' + sdeFields(r) + '<div class="formbar"><button class="btn">Save changes</button><button class="btn ghost" id="sdeCancel" type="button">Cancel</button><span class="msg" id="sdeMsg" role="status"></span></div></form></td></tr>';
         return '<tr><td><b>' + esc(r.invoice_number) + '</b>' + (r.returned_at && (!r.submitted_at || r.returned_at >= r.submitted_at) && r.return_note ? '<br><small class="warn">Returned: ' + esc(r.return_note) + '</small>' : '') + '</td>' +
           '<td>' + esc(r.company || r.customer_name || '—') + '</td>' +
           '<td class="num">' + money(Number(r.amount || 0)) + '</td>' +
           '<td>' + esc(r.created_by || '') + '<br><small class="muted">' + esc(new Date(r.created_at).toLocaleString()) + '</small></td>' +
           '<td>' + badge(wf) + '</td>' +
-          '<td><div class="rowactions"><button class="btn small ghost" data-sdedit="' + r.id + '" type="button">Edit</button>' +
+          '<td><div class="rowactions">' + (wf === 'Not submitted' || wf === 'Returned for correction' ? '<button class="btn small ghost" data-sdedit="' + r.id + '" type="button">Edit</button>' : '<span class="hint">With a manager</span>') +
           (wf === 'Not submitted' || wf === 'Returned for correction' ? '<button class="btn small" data-sdsubmit="' + r.id + '" type="button">Submit for review</button>' : '') + '</div></td></tr>';
       }).join('') : '<tr><td colspan="6" class="emptyrow">No drafts yet. Create one with New draft.</td></tr>') +
       '</tbody></table></div>';
@@ -4383,9 +4406,9 @@
     $('#sdCancel').onclick = () => { $('#sdNewForm').hidden = true; };
     $('#sdNewForm').onsubmit = async ev => {
       ev.preventDefault();
-      const amount = Number($('#sdAmt').value);
+      const amount = Number($('#sdAmt').value), desc = $('#sdNotes').value.trim();
       try {
-        await api('/api/admin/invoices', { method: 'POST', json: { status: 'Draft', customer_name: $('#sdCust').value.trim(), company: $('#sdCo').value.trim(), amount } });
+        await api('/api/admin/invoices', { method: 'POST', json: { status: 'Draft', customer_name: $('#sdCust').value.trim(), company: $('#sdCo').value.trim(), amount, notes: desc } });
         toast('Draft saved. It is not sent until a manager or owner approves it.');
         loadStaffDrafts();
       } catch (err) { $('#sdMsg').className = 'msg err'; $('#sdMsg').textContent = err.message; }
@@ -4399,7 +4422,7 @@
     if ($('#sdEdit')) $('#sdEdit').onsubmit = async ev => {
       ev.preventDefault();
       try {
-        await api('/api/admin/invoices/' + sdEditing, { method: 'PATCH', json: { customer_name: $('#sdeCust').value.trim(), company: $('#sdeCo').value.trim() } });
+        await api('/api/admin/invoices/' + sdEditing, { method: 'PATCH', json: { customer_name: $('#sdeCust').value.trim(), company: $('#sdeCo').value.trim(), email: $('#sdeEmail').value.trim(), amount: Number($('#sdeAmt').value), due_date: $('#sdeDue').value || null, recipients: $('#sdeRecip').value.trim(), notes: $('#sdeNotes').value.trim() } });
         sdEditing = null; toast('Draft saved. Submit it again for review when it is ready.'); loadStaffDrafts();
       } catch (err) { $('#sdeMsg').className = 'msg err'; $('#sdeMsg').textContent = err.message; }
     };

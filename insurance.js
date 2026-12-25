@@ -29,6 +29,10 @@ module.exports = (app, { db, auth, logAction, clean, adminEmail, getMailer }) =>
     id INTEGER PRIMARY KEY AUTOINCREMENT, holder TEXT NOT NULL, kind TEXT NOT NULL, carrier TEXT,
     policy_no TEXT, expires_on TEXT, notes TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);`);
   try { db.exec('ALTER TABLE insurance_certificates ADD COLUMN alerted_status TEXT'); } catch (e) { /* column already exists */ }
+  // Approval: a certificate counts for attaching and for sending only once an owner or manager has approved it.
+  for (const col of ["approval_status TEXT NOT NULL DEFAULT 'Pending'", 'approval_at TEXT', 'approval_by TEXT', 'approval_note TEXT']) { try { db.exec('ALTER TABLE insurance_certificates ADD COLUMN ' + col); } catch (e) { /* column already exists */ } }
+  // An estimate is final once it has gone to the customer (any status after Ready).
+  const FINAL_ESTIMATE = ['Sent', 'Viewed', 'Approved', 'Declined', 'Expired', 'Withdrawn'];
 
   // Emails the owner once for each certificate that becomes expiring or expired (not again until the status changes).
   async function checkExpiry() {
@@ -73,7 +77,7 @@ module.exports = (app, { db, auth, logAction, clean, adminEmail, getMailer }) =>
   const gapsFor = id => {
     const est = db.prepare('SELECT required_insurance FROM estimates WHERE id=?').get(id);
     if (!est) return [];
-    const good = attachedOf(id).filter(c => c.status === 'ok' || c.status === 'expiring');
+    const good = attachedOf(id).filter(c => c.approval_status === 'Approved' && (c.status === 'ok' || c.status === 'expiring'));
     return requiredOf(est).filter(t => !good.some(c => c.kind === t)).map(t => KIND_LABEL[t] || t);
   };
   module.exports.requirementGaps = id => gapsFor(Number(id));
@@ -84,11 +88,11 @@ module.exports = (app, { db, auth, logAction, clean, adminEmail, getMailer }) =>
   const staffAssignedTo = (estId, email) => !!db.prepare('SELECT 1 FROM estimates e JOIN contracts c ON c.estimate_id=e.id JOIN projects p ON p.contract_id=c.id JOIN visits v ON v.project_id=p.id JOIN visit_crew vc ON vc.visit_id=v.id JOIN employees em ON em.id=vc.employee_id WHERE e.id=? AND lower(em.email)=? LIMIT 1').get(estId, String(email || '').toLowerCase());
   app.get('/api/admin/estimates/:id/insurance', auth, (req, res) => {
     const id = Number(req.params.id);
-    const est = db.prepare('SELECT id, required_insurance FROM estimates WHERE id=?').get(id);
+    const est = db.prepare('SELECT id, status, required_insurance FROM estimates WHERE id=?').get(id);
     if (!est) return res.status(404).json({ error: 'Estimate not found.' });
     if (req.bcRole === 'staff' && !staffAssignedTo(id, req.user && req.user.email)) return res.status(403).json({ error: 'Certificates are shown only for jobs you are assigned to.' });
     const attached = attachedOf(id);
-    res.json({ required: requiredOf(est), attached: req.bcRole === 'sales' ? attached.map(c => ({ id: c.id, holder: c.holder, kind: c.kind, expires_on: c.expires_on, status: c.status })) : attached, missing: gapsFor(id) });
+    res.json({ required: requiredOf(est), estimate_status: est.status, attached: req.bcRole === 'sales' ? attached.map(c => ({ id: c.id, holder: c.holder, kind: c.kind, expires_on: c.expires_on, status: c.status, approval_status: c.approval_status })) : attached, missing: gapsFor(id) });
   });
   app.put('/api/admin/estimates/:id/insurance', auth, (req, res) => {
     const id = Number(req.params.id);
@@ -105,21 +109,26 @@ module.exports = (app, { db, auth, logAction, clean, adminEmail, getMailer }) =>
     if (!db.prepare('SELECT id FROM estimates WHERE id=?').get(id)) return res.status(404).json({ error: 'Estimate not found.' });
     const cert = db.prepare('SELECT * FROM insurance_certificates WHERE id=?').get(cid);
     if (!cert) return res.status(404).json({ error: 'Certificate not found.' });
-    if (req.bcRole === 'sales' && !['ok', 'expiring'].includes(status(cert.expires_on))) return res.status(409).json({ error: 'Only a current certificate can be attached: one with an expiry date that has not passed.' });
+    if (cert.approval_status !== 'Approved') return res.status(409).json({ error: cert.approval_status === 'Rejected' ? 'This certificate was rejected. Only an approved, current certificate can be attached.' : 'Only an approved certificate can be attached. A manager or owner approves certificates first.' });
+    if (!['ok', 'expiring'].includes(status(cert.expires_on))) return res.status(409).json({ error: 'Only a current certificate can be attached: one with an expiry date that has not passed.' });
     db.prepare('INSERT OR IGNORE INTO estimate_certificates(estimate_id, certificate_id) VALUES(?,?)').run(id, cid);
     logAction(req, 'attached certificate', 'estimate', id, 'certificate #' + cid);
     res.json({ ok: true, missing: gapsFor(id) });
   });
   app.delete('/api/admin/estimates/:id/insurance/:certId', auth, (req, res) => {
     const id = Number(req.params.id), cid = Number(req.params.certId);
+    const est = db.prepare('SELECT id, status FROM estimates WHERE id=?').get(id);
+    if (!est) return res.status(404).json({ error: 'Estimate not found.' });
+    // Sales may detach a certificate only before the estimate is final. Managers and owners can always detach.
+    if (req.bcRole === 'sales' && FINAL_ESTIMATE.includes(est.status)) return res.status(409).json({ error: 'This estimate is final, so its certificates cannot be changed. Ask a manager.' });
     db.prepare('DELETE FROM estimate_certificates WHERE estimate_id=? AND certificate_id=?').run(id, cid);
-    logAction(req, 'removed certificate', 'estimate', id, 'certificate #' + cid);
+    logAction(req, 'removed certificate', 'estimate', id, 'certificate #' + cid + ' from estimate #' + id + ' (' + est.status + ')');
     res.json({ ok: true, missing: gapsFor(id) });
   });
 
   app.get('/api/admin/insurance/approved', auth, (req, res) => {
     const rows = db.prepare('SELECT * FROM insurance_certificates WHERE expires_on IS NOT NULL ORDER BY expires_on, holder').all().map(r => ({ ...r, status: status(r.expires_on) }));
-    res.json(rows.filter(r => r.status === 'ok' || r.status === 'expiring').map(r => ({ id: r.id, holder: r.holder, kind: r.kind, expires_on: r.expires_on, status: r.status })));
+    res.json(rows.filter(r => r.approval_status === 'Approved' && (r.status === 'ok' || r.status === 'expiring')).map(r => ({ id: r.id, holder: r.holder, kind: r.kind, expires_on: r.expires_on, status: r.status, approval_status: r.approval_status })));
   });
   app.get('/api/admin/insurance', auth, (req, res) => {
     const rows = db.prepare('SELECT * FROM insurance_certificates ORDER BY expires_on IS NULL, expires_on, holder').all();
@@ -142,6 +151,28 @@ module.exports = (app, { db, auth, logAction, clean, adminEmail, getMailer }) =>
     res.json({ ok: true, id: info.lastInsertRowid });
   });
 
+  // Owners and managers approve or reject a certificate. An expired one cannot be approved; a rejection needs a reason.
+  const decide = (req, res, next) => {
+    const r = db.prepare('SELECT * FROM insurance_certificates WHERE id=?').get(Number(req.params.id));
+    if (!r) return res.status(404).json({ error: 'Certificate not found.' });
+    req.cert = r; req.decidedAt = new Date().toISOString(); req.decidedBy = String((req.user && req.user.email) || '');
+    return next();
+  };
+  app.post('/api/admin/insurance/:id/approve', auth, decide, (req, res) => {
+    const r = req.cert, now = req.decidedAt, by = req.decidedBy;
+    if (status(r.expires_on) === 'expired') return res.status(409).json({ error: 'An expired certificate cannot be approved. Ask for a renewed certificate.' });
+    db.prepare("UPDATE insurance_certificates SET approval_status='Approved', approval_at=?, approval_by=?, approval_note=NULL, updated_at=? WHERE id=?").run(now, by, now, r.id);
+    logAction(req, 'approved certificate', 'insurance', r.id, `${r.holder} ${r.kind}`);
+    res.json({ ok: true });
+  });
+  app.post('/api/admin/insurance/:id/reject', auth, decide, (req, res) => {
+    const r = req.cert, now = req.decidedAt, by = req.decidedBy;
+    const note = clean((req.body || {}).note, 500);
+    if (!note) return res.status(400).json({ error: 'Say why the certificate is rejected.' });
+    db.prepare("UPDATE insurance_certificates SET approval_status='Rejected', approval_at=?, approval_by=?, approval_note=?, updated_at=? WHERE id=?").run(now, by, note, now, r.id);
+    logAction(req, 'rejected certificate', 'insurance', r.id, `${r.holder} ${r.kind}: ${note}`);
+    res.json({ ok: true });
+  });
   app.delete('/api/admin/insurance/:id', auth, (req, res) => {
     const r = db.prepare('SELECT * FROM insurance_certificates WHERE id=?').get(Number(req.params.id));
     if (!r) return res.status(404).json({ error: 'Certificate not found.' });
