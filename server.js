@@ -81,6 +81,12 @@ const monitoring={};require('./monitoring')(app,Object.assign(monitoring,{db,aut
 // Route-level role rules now live in roles.js (ROLE_RULES), with the rest of the authorization policy.
 const roleFor=email=>ROLESDEF.roleForEmail(db,adminEmail,email);
 const ROLESDEF=require('./roles');
+// Call transcript text (owner decision, 2026-12-25): only owner and manager receive it, and every read of it is audited.
+const TRANSCRIPT_KEYS=['transcript','excerpt'], CALL_TRANSCRIPT_KEYS=['recent','messages'];
+const stripTranscripts=(v,keys)=>Array.isArray(v)?v.map(x=>stripTranscripts(x,keys)):(v&&typeof v==='object')?Object.fromEntries(Object.entries(v).filter(([k])=>!keys.includes(k)).map(([k,x])=>[k,stripTranscripts(x,keys)])):v;
+const hasTranscriptText=v=>Array.isArray(v)?v.some(hasTranscriptText):(v&&typeof v==='object')?Object.entries(v).some(([k,x])=>(TRANSCRIPT_KEYS.includes(k)&&typeof x==='string'&&x.trim()!=='')||(CALL_TRANSCRIPT_KEYS.includes(k)&&Array.isArray(x)&&x.length>0)||hasTranscriptText(x)):false;
+const transcriptReads=new Map();
+function noteTranscriptRead(email,full,body){try{if(!hasTranscriptText(body))return;const m=/\/calls\/(\d+)/.exec(full),key=email+'|'+full;const t=Date.now();if(transcriptReads.has(key)&&t-transcriptReads.get(key)<5*60e3)return;transcriptReads.set(key,t);db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run(email,'viewed transcript','call',m?Number(m[1]):null,full,new Date().toISOString());}catch{}}
 app.use('/api/admin',(req,res,next)=>{
   let dp; try{dp=decodeURIComponent(req.path)}catch{return res.status(400).json({error:'Bad request.'})}
   const full=('/api/admin'+dp).toLowerCase().replace(/\/$/,'');
@@ -94,7 +100,11 @@ app.use('/api/admin',(req,res,next)=>{
   const denied=ROLESDEF.authorize(role,M,full);
   // Office staff reach only the invoices they created (drafts). Other staff invoices and sent invoices are refused on every route, including PDF and reads.
   if(!denied&&role==='staff'){const mi=/^\/api\/admin\/invoices\/(\d+)(\/|$)/.exec(full);if(mi){const oi=db.prepare('SELECT created_by FROM invoices WHERE id=?').get(Number(mi[1]));if(oi&&String(oi.created_by||'').toLowerCase()!==String(pp.email).toLowerCase())return res.status(403).json({error:'Office staff can open only the invoices they created.'});}}
-  if(!denied)return next();
+  if(!denied){
+    const top=role==='owner'||role==='manager', callsPath=/^\/api\/admin\/calls(\/|$|-)/.test(full);
+    if(!top||callsPath){const orig=res.json.bind(res);res.json=body=>{if(!top)body=stripTranscripts(body,callsPath?[...TRANSCRIPT_KEYS,...CALL_TRANSCRIPT_KEYS]:TRANSCRIPT_KEYS);else noteTranscriptRead(pp.email,full,body);return orig(body);};}
+    return next();
+  }
   return res.status(denied.code).json({error:denied.why});
 });
 function logLead(kind,id,name){try{db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run('website','received',kind,id,clean(name,200),new Date().toISOString())}catch(e){console.error('Audit log failed:',e.message)}}

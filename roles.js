@@ -171,6 +171,9 @@ const ROLE_RULES=[
   {m:/^DELETE$/,p:/^\/api\/admin\/customers\/\d+$/,roles:['owner'],why:'Only an owner can permanently delete a customer. A manager can archive the customer instead, with a reason.'},
   {m:/^POST$/,p:/^\/api\/admin\/customers\/\d+\/archive$/,roles:['owner','manager'],why:'Only an owner or manager can archive a customer.'},
   {m:/^POST$/,p:/^\/api\/admin\/customers\/\d+\/restore$/,roles:['owner'],why:'Only an owner can restore an archived customer.'},
+  // Call transcripts (owner decision, 2026-12-25): owner and manager only. Other roles get no transcript content from these routes.
+  {m:/^(POST|PATCH)$/,p:/^\/api\/admin\/calls\/\d+\/(ai-notes|transcribe|transcript)$/,roles:['owner','manager'],why:'Only an owner or manager can work with call transcripts.'},
+  {m:/^GET$/,p:/^\/api\/admin\/(calls\/live\/[^/]+\/log|calls\/\d+\/transcribe-status|calls-intel)$/,roles:['owner','manager'],why:'Only an owner or manager can read call transcripts.'},
   {m:/^GET$/,p:/^\/api\/admin\/insurance\/approved$/,roles:['owner','manager','sales'],why:'Only current certificates are listed for attaching to a job. Company insurance records stay with owners and managers.'},
   {m:/^POST$/,p:/^\/api\/admin\/invoices\/\d+\/return$/,roles:['owner','manager'],why:'Only an owner or manager can return a draft for correction.'},
   {m:/^GET$/,p:/^\/api\/admin\/exports\/(accounting|payroll)(\/|$)/,roles:['owner','manager'],why:'Accounting and payroll exports are limited to owners and managers.'},

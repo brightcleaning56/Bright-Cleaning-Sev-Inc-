@@ -79,12 +79,43 @@ async function runCallReview(db, { date, aiKey, fetchImpl, apiUrl, model } = {})
   return { date: day, sessions: sessions.length, items: stored, ai_used: ai.used };
 }
 
-// Clears transcript text older than the retention limit. Suggestions stay, without their caller excerpts.
+// Transcript retention (owner decision, 2026-12-25). Clears transcript TEXT older than the retention limit, wherever it is stored.
+// Runs on every scheduler tick, whether or not call review is on: the switch must never disable retention enforcement.
+// Keeps the call records, summaries, suggestions and audit trail. Never writes transcript text into the audit log: counts, cut-off and outcome only.
+const PURGE_TARGETS = [
+  { table: 'ai_call_sessions', col: 'messages', dateCol: 'started_at', where: "messages<>'[]'", clear: "'[]'" },
+  { table: 'call_review_items', col: 'excerpt', dateCol: 'created_at', where: 'excerpt IS NOT NULL', clear: 'NULL' },
+  { table: 'calls', col: 'transcript', dateCol: 'created_at', where: "transcript IS NOT NULL AND transcript<>''", clear: 'NULL' },
+  { table: 'quality_complaints', col: 'transcript', dateCol: 'reported_at', where: "transcript IS NOT NULL AND transcript<>''", clear: 'NULL' },
+];
+const hasTable = (db, t) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(t);
+function writePurgeAudit(db, actor, details) {
+  try { db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run(actor, 'transcript purge', 'transcript', null, JSON.stringify(details), new Date().toISOString()); } catch { /* the audit write must not stop the purge itself */ }
+}
+function purgeTranscripts(db, { retentionDays = DEFAULT_RETENTION, now = new Date(), actor = 'system:transcript-retention' } = {}) {
+  const cutoff = new Date(now.getTime() - retentionDays * 864e5).toISOString();
+  const counts = {};
+  try {
+    for (const t of PURGE_TARGETS) {
+      if (!hasTable(db, t.table)) { counts[t.table + '.' + t.col] = 0; continue; }
+      counts[t.table + '.' + t.col] = db.prepare(`UPDATE ${t.table} SET ${t.col}=${t.clear} WHERE ${t.dateCol}<? AND ${t.where}`).run(cutoff).changes;
+    }
+    if (hasTable(db, 'call_transcript_parts')) counts['call_transcript_parts'] = db.prepare('DELETE FROM call_transcript_parts WHERE at<?').run(cutoff).changes;
+    const total = Object.values(counts).reduce((a, b) => a + b, 0);
+    // A quiet day gets one success row; a day with purges, or any failure, always gets a row.
+    const last = (() => { try { return db.prepare("SELECT created_at FROM audit_log WHERE action='transcript purge' ORDER BY id DESC LIMIT 1").get(); } catch { return null; } })();
+    const recent = last && now.getTime() - Date.parse(last.created_at) < 23 * 3600e3;
+    if (total > 0 || !recent) writePurgeAudit(db, actor, { outcome: 'success', retention_days: retentionDays, cutoff, purged_at: now.toISOString(), process: actor, counts, total });
+    return { ok: true, cutoff, counts, total };
+  } catch (e) {
+    writePurgeAudit(db, actor, { outcome: 'failed', retention_days: retentionDays, cutoff, purged_at: now.toISOString(), process: actor, error: String(e.message || e).slice(0, 200) });
+    return { ok: false, error: String(e.message || e), cutoff };
+  }
+}
+// Kept for callers and tests: same cut-off rule, reports the two original counts plus the rest.
 function purgeOld(db, retentionDays) {
-  const cutoff = new Date(Date.now() - retentionDays * 864e5).toISOString();
-  const a = db.prepare("UPDATE ai_call_sessions SET messages='[]' WHERE started_at<? AND messages<>'[]'").run(cutoff).changes;
-  const b = db.prepare('UPDATE call_review_items SET excerpt=NULL WHERE created_at<? AND excerpt IS NOT NULL').run(cutoff).changes;
-  return { sessions_cleared: a, excerpts_cleared: b };
+  const r = purgeTranscripts(db, { retentionDays });
+  return { sessions_cleared: r.counts['ai_call_sessions.messages'] || 0, excerpts_cleared: r.counts['call_review_items.excerpt'] || 0, ...r };
 }
 
 function mount(app, { db, auth, roleOf, logAction }) {
@@ -127,16 +158,19 @@ function mount(app, { db, auth, roleOf, logAction }) {
 }
 
 // Hourly check: when the switch is on, review yesterday once and purge old transcript text. Never touches live settings.
+// One scheduler pass. Retention purge first, always. The nightly review runs only when its switch is on.
+async function tickOnce(db, { aiKey, now = new Date() } = {}) {
+  const s = getSettings(db);
+  const purge = purgeTranscripts(db, { retentionDays: s.retention_days, now });
+  if (!s.enabled) return { skipped: 'off', purge };
+  const day = bizdate.today(new Date(now.getTime() - 86400000));
+  if (db.prepare('SELECT 1 FROM call_review_runs WHERE review_date=?').get(day)) return { skipped: 'already ran', purge };
+  return { ...(await runCallReview(db, { date: day, aiKey })), purge };
+}
 function startScheduler(db, { aiKey }) {
-  const tick = async () => {
-    const s = getSettings(db);
-    if (!s.enabled) return { skipped: 'off' };
-    purgeOld(db, s.retention_days);
-    const day = bizdate.today(new Date(Date.now() - 86400000));
-    if (db.prepare('SELECT 1 FROM call_review_runs WHERE review_date=?').get(day)) return { skipped: 'already ran' };
-    return runCallReview(db, { date: day, aiKey });
-  };
+  const tick = () => tickOnce(db, { aiKey });
+  tick().catch(e => console.error('call review failed:', e.message));
   return schedInterval(() => { tick().catch(e => console.error('call review failed:', e.message)); }, 60 * 60 * 1000).unref?.();
 }
 
-module.exports = { mount, runCallReview, flagSession, purgeOld, getSettings, startScheduler, DEFAULT_RETENTION };
+module.exports = { mount, runCallReview, flagSession, purgeOld, purgeTranscripts, tickOnce, getSettings, startScheduler, DEFAULT_RETENTION, PURGE_TARGETS };
