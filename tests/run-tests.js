@@ -3844,9 +3844,9 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     const st = globalThis.__st, out = {};
     const deny = [['POST', '/api/admin/users', { email: 'x@y.test', password: 'a-long-password-123' }], ['DELETE', '/api/admin/users/999', null], ['PUT', '/api/admin/settings', { auto_handoff: true }], ['PUT', '/api/admin/ai/settings', { auto_triage: true }],
       ['PUT', '/api/admin/automation/ai-settings', {}], ['POST', '/api/admin/backups', {}], ['GET', '/api/admin/backups', null], ['GET', '/api/admin/backups/anything.db', null], ['POST', '/api/admin/invoices/1/payment', { amount: 1 }],
-      ['GET', '/api/admin/users', null], ['GET', '/api/admin/reports/finance', null], ['GET', '/api/admin/reports/aging', null], ['GET', '/api/admin/audit-log', null], ['POST', '/api/admin/estimates/1/approve', { note: 'x' }], ['PUT', '/api/admin/approval-rules', { max_total: 0 }]];
+      ['GET', '/api/admin/users', null], ['GET', '/api/admin/reports/finance', null], ['GET', '/api/admin/reports/aging', null], ['POST', '/api/admin/estimates/1/approve', { note: 'x' }], ['PUT', '/api/admin/approval-rules', { max_total: 0 }]];
     for (const [m, u, j] of deny) { const r = await req(m, u, { token: st, json: j || undefined }); out[m + ' ' + u] = r.status; }
-    const allowedStaff = [['GET', '/api/admin/leads'], ['GET', '/api/admin/customers'], ['GET', '/api/admin/issues']];
+    const allowedStaff = [['GET', '/api/admin/leads'], ['GET', '/api/admin/customers'], ['GET', '/api/admin/issues'], ['GET', '/api/admin/audit-log']]; // audit-log: staff get their own scoped entries
     for (const [m, u] of allowedStaff) { const r = await req(m, u, { token: st }); out['staff ' + m + ' ' + u] = r.status; }
     const own = await req('GET', '/api/admin/users', { token: T }), ownFin = await req('GET', '/api/admin/reports/finance', { token: T });
     const logged = (await req('GET', '/api/admin/audit-log', { token: T })).data.events.filter(e => e.action === 'permission denied').length;
@@ -5314,7 +5314,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     return 'supervisor link rotation refused (403); owner link rotation allowed; supervisor pricebook has no prices; owner has them';
   });
 
-  await check('Website', 'Website photos & video: the public gallery shows the shipped photos and page video; admin uploads, hide/show, reorder, replace and delete work; only registered files are served; upload content is checked; only owner, manager and office staff can change it', async () => {
+  await check('Website', 'Website photos & video: the public gallery shows the shipped photos and page video; admin uploads, hide/show, reorder, replace and delete work; only registered files are served; upload content is checked; only owner and manager can change it (office staff are refused)', async () => {
     const jwt = require('../node_modules/jsonwebtoken'), mint = em => jwt.sign({ role: 'admin', email: em, tv: 0, mfa: true }, globalThis.__jwtSecret, { expiresIn: '1h' });
     const up = async (tok, method, path, parts) => { const fd = new FormData(); for (const [k, v] of Object.entries(parts || {})) { if (v && v.blob) fd.append(k, new Blob([v.bytes], { type: v.type || 'application/octet-stream' }), v.name); else fd.append(k, v); } const r = await fetch(B + path, { method, headers: tok ? { Authorization: 'Bearer ' + tok } : {}, body: fd }); let j = {}; try { j = await r.json(); } catch { /* none */ } return { status: r.status, data: j }; };
     const jpg = (n) => ({ blob: true, name: n, type: 'image/jpeg', bytes: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(600, 7)]) });
@@ -5361,7 +5361,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
       upload: up1.status === 201 && !!added && added.url.startsWith('/site-media/') && served && served.status === 200 && (served.headers.get('content-type') || '').startsWith('image/'),
       unregistered: notReg === 404,
       refused: exeRefused === 400 && txtRefused === 400 && heroJpgRefused === 400,
-      staff: staffAdd.status === 201,
+      staff: staffAdd.status === 403, // website is hidden from office staff (owner decision, round 3)
       roles: roleBlocks.every(x => x === 403),
       hideShow: hid.status === 200 && hiddenCount === beforeHide - 1 && shown.status === 200,
       reorder: reord.status === 200 && firstAfter && firstAfter.id === rev[0],

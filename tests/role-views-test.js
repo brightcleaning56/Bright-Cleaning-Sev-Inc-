@@ -389,6 +389,38 @@ const USERS = { manager: 'manager.rv@brightclean.test', supervisor: 'supervisor.
       return 'owner inspection detail full; owner not refused';
     });
 
+    // ---- 8. Round 3: Website and Subscriptions hidden from staff; Activity scoped; Settings hidden from inspectors ----
+    await check('Staff navigation: Website and Subscriptions hidden; their API refused', async () => {
+      const me = await api('GET', '/api/admin/me', undefined, TK.staff);
+      assert(!me.data.views.includes('website') && !me.data.views.includes('subscriptions'), 'staff still see a hidden page');
+      const site = await api('GET', '/api/admin/site-media', undefined, TK.staff);
+      const subs = await api('GET', '/api/admin/subscriptions', undefined, TK.staff);
+      assert(site.status === 403 && subs.status === 403, 'website ' + site.status + ' subscriptions ' + subs.status);
+      const o = await api('GET', '/api/admin/subscriptions', undefined, TK.owner);
+      assert(o.status === 200, 'owner lost subscriptions: ' + o.status);
+      return 'staff 403 on both; owner 200';
+    });
+    await check('Staff Activity: own actions and assigned-job entries only', async () => {
+      const r = await api('GET', '/api/admin/audit-log', undefined, TK.staff);
+      assert(r.status === 200 && r.data.scope === 'staff', 'staff activity: ' + r.status);
+      const staffEmail = USERS.staff.toLowerCase();
+      const bad = r.data.events.filter(e => !(String(e.actor || '').toLowerCase() === staffEmail || (e.entity === 'visit' && e.entity_id === aId) || (e.entity === 'inspection' && e.entity_id === inspA)));
+      assert(bad.length === 0, 'staff saw ' + bad.length + ' unrelated entries, e.g. ' + String(JSON.stringify(bad[0] || {})).slice(0, 120));
+      assert(!r.text.includes('INTERNAL-VISIT-NOTE') && !r.text.includes('Other Crew'), 'unrelated job text in staff activity');
+      const owner = await api('GET', '/api/admin/audit-log', undefined, TK.owner);
+      assert(owner.status === 200 && owner.data.events.length >= r.data.events.length && !owner.data.scope, 'owner activity scope');
+      return r.data.events.length + ' entries for staff; owner sees the full log';
+    });
+    await check('Inspector: Settings hidden from navigation; settings API refused; own password route still allowed by policy', async () => {
+      const me = await api('GET', '/api/admin/me', undefined, TK.inspector);
+      assert(!me.data.views.includes('settings'), 'inspector still sees settings');
+      const s = await api('GET', '/api/admin/settings', undefined, TK.inspector);
+      assert(s.status === 403, 'inspector settings API: ' + s.status);
+      const { authorize } = require(path.join(ROOT, 'roles.js'));
+      assert(authorize('inspector', 'POST', '/api/admin/account/password') === null, 'inspector password route refused by policy');
+      return 'nav hidden; settings 403; own password route allowed';
+    });
+
     await check('No session cannot reach any role view', async () => {
       for (const p of ['/api/admin/dispatch/board', '/api/admin/qc/dashboard', '/api/admin/quality/complaints', '/api/admin/employees']) {
         const r = await api('GET', p, undefined, null);

@@ -13,9 +13,11 @@ const ALL_VIEWS = null; // null = every page
 const VIEWS = {
   owner: ALL_VIEWS, manager: ALL_VIEWS,
   // Office staff: every page except Invoices, Reports and Settings (owner decision). The API refuses those areas too.
-  staff: ['overview', 'workqueue', 'leads', 'customers', 'issues', 'calls', 'emails', 'clientmsgs', 'proposals', 'contracts', 'projects', 'subscriptions', 'schedule', 'quality', 'documents', 'scopes', 'takeoffs', 'accounting', 'activity', 'crewfacts', 'insurance', 'website', 'units', 'estimator'],
+  // Hidden from staff (owner decision): Website and Subscriptions. Invoices, Reports and Settings were already hidden.
+  staff: ['overview', 'workqueue', 'leads', 'customers', 'issues', 'calls', 'emails', 'clientmsgs', 'proposals', 'contracts', 'projects', 'schedule', 'quality', 'documents', 'scopes', 'takeoffs', 'accounting', 'activity', 'crewfacts', 'insurance', 'units', 'estimator'],
   supervisor: ['overview', 'workqueue', 'issues', 'calls', 'customers', 'schedule', 'units', 'quality', 'projects', 'documents', 'scopes', 'settings'],
-  inspector: ['quality', 'schedule', 'customers', 'documents', 'settings'],
+  // Settings are hidden from inspectors (owner decision). Their own password and MFA still work through the API.
+  inspector: ['quality', 'schedule', 'customers', 'documents'],
   // 'estimator' is the estimate builder that Build Estimate and New estimate open; without it sales were sent back to Leads.
   sales: ['overview', 'workqueue', 'leads', 'customers', 'proposals', 'estimator', 'contracts', 'projects', 'calls', 'emails', 'issues', 'documents', 'scopes', 'takeoffs']
 };
@@ -66,6 +68,8 @@ const STAFF_DENY = [
   // Quality is read-only for office staff (owner decision): no inspection create, edit, score, note, sign, approve, reinspect, waive or work-queue change.
   // The one exception is the correction submission for their own assigned work (checked in check() before this list).
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/admin\/(qc|inspections)(\/|$)/],
+  // Website photos and subscriptions are hidden from office staff (owner decision).
+  /^\/api\/admin\/(site-media|subscriptions)(\/|$)/,
   // Staff see their own assignments and assigned-work quality only: no crew availability for other jobs, no management report, no full inspection PDF.
   [/^GET$/, /^\/api\/admin\/dispatch\/visits\/\d+\/candidates$/],
   [/^GET$/, /^\/api\/admin\/qc\/report$/],
@@ -103,6 +107,8 @@ function check(role, method, path) {
   if (method === 'POST' && SCHEDULE_WRITE.test(path) && !canRunOperations(role)) return 'Only an owner, manager or supervisor can assign, move, skip or dispatch crew work.';
   // Sales: the dispatch board and quality dashboard as restricted read-only summaries (projected in sales-view.js).
   if (role === 'sales' && method === 'GET' && /^\/api\/admin\/(dispatch\/board|qc\/dashboard)$/.test(path)) return null;
+  // Office staff read the activity log for their own actions and their assigned jobs only (server.js filters the rows).
+  if (role === 'staff' && method === 'GET' && /^\/api\/admin\/audit-log$/.test(path)) return null;
   // Office staff may submit a correction for a failed item on their own assigned job (qc.js checks the assignment).
   if (role === 'staff' && method === 'POST' && STAFF_CORRECTION.test(path)) return null;
   if (role === 'supervisor') {
@@ -148,7 +154,7 @@ const ROLE_RULES=[
   {m:/^POST$/,p:/^\/api\/admin\/invoices\/\d+\/payment$/,roles:['owner','manager'],why:'Only an owner or manager can record payments.'},
   {m:/^GET$/,p:/^\/api\/admin\/reports\/(finance|aging|labor|pdf|tax|monthly)$/,roles:['owner','manager'],why:'Financial reports are limited to owners and managers.'},
   {m:/^(GET|POST)$/,p:/^\/api\/admin\/reports\/schedules(\/.*)?$/,roles:['owner','manager'],why:'Report schedules are limited to owners and managers.'},
-  {m:/^GET$/,p:/^\/api\/admin\/audit-log$/,roles:['owner','manager'],why:'The full activity log is limited to owners and managers.'},
+  {m:/^GET$/,p:/^\/api\/admin\/audit-log$/,roles:['owner','manager','staff'],why:'The activity log is limited to owners, managers and office staff (staff see only their own and assigned-job entries).'},
   {m:/^GET$/,p:/^\/api\/admin\/financial-summary$/,roles:['owner','manager'],why:'Financial totals are limited to owners and managers.'},
   {m:/^GET$/,p:/^\/api\/admin\/(ledger(\/.*)?|contract-value|projects\/\d+\/job-cost|blocked-intake)$/,roles:['owner','manager'],why:'Accounting, job-cost and intake-screen records are limited to owners and managers.'},
   {m:/^POST$/,p:/^\/api\/admin\/ledger\/sync$/,roles:['owner','manager'],why:'Only an owner or manager can run the ledger sync.'},

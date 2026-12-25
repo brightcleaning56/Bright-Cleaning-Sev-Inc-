@@ -22,16 +22,16 @@ const TEMP_PW = 'role-policy-temp-password-1234';
 const ROWS = [
   ['List of users', 'GET', '/api/admin/users', { owner: 'ok', manager: 'ok', supervisor: 403, inspector: 403, sales: 403, staff: 403 }],
   ['Backups list', 'GET', '/api/admin/backups', { owner: 'ok', manager: 403, supervisor: 403, inspector: 403, sales: 403, staff: 403 }],
-  ['Audit log', 'GET', '/api/admin/audit-log', { owner: 'ok', manager: 'ok', supervisor: 403, inspector: 403, sales: 403, staff: 403 }],
+  ['Audit log', 'GET', '/api/admin/audit-log', { owner: 'ok', manager: 'ok', supervisor: 403, inspector: 403, sales: 403, staff: 'ok' }], // staff: own and assigned-job entries only (server filters)
   ['Financial summary', 'GET', '/api/admin/financial-summary', { owner: 'ok', manager: 'ok', supervisor: 403, inspector: 403, sales: 403, staff: 403 }],
   ['Settings', 'GET', '/api/admin/settings', { owner: 'ok', manager: 'ok', supervisor: 403, inspector: 403, sales: 403, staff: 403 }],
   ['Expenses (bills)', 'GET', '/api/admin/expenses', { owner: 'ok', manager: 'ok', supervisor: 403, inspector: 403, sales: 403, staff: 403 }],
   ['Leads', 'GET', '/api/admin/leads', { owner: 'ok', manager: 'ok', supervisor: 403, inspector: 403, sales: 'ok', staff: 'ok' }],
   ['Quality dashboard', 'GET', '/api/admin/qc/dashboard', { owner: 'ok', manager: 'ok', supervisor: 'ok', inspector: 'ok', sales: 'ok', staff: 'ok' }],
   ['Dispatch board (sales: limited summary)', 'GET', '/api/admin/dispatch/board', { owner: 'ok', manager: 'ok', supervisor: 'ok', inspector: 'ok', sales: 'ok', staff: 'ok' }],
-  ['Crew candidates for a job (sales and staff refused)', 'GET', '/api/admin/dispatch/visits/999999/candidates', { owner: 'ok', manager: 'ok', supervisor: 'ok', inspector: 403, sales: 403, staff: 403 }],
+  ['Crew candidates for a job (sales and staff refused; inspector read-only)', 'GET', '/api/admin/dispatch/visits/999999/candidates', { owner: 'ok', manager: 'ok', supervisor: 'ok', inspector: 'ok', sales: 403, staff: 403 }],
   ['Inspection detail (sales refused)', 'GET', '/api/admin/qc/inspections/999999', { owner: 'ok', manager: 'ok', supervisor: 'ok', inspector: 'ok', sales: 403, staff: 'ok' }],
-  ['Start an inspection (sales refused)', 'POST', '/api/admin/qc/inspections', { owner: 'ok', manager: 'ok', supervisor: 'ok', inspector: 'ok', sales: 403, staff: 'ok' }],
+  ['Start an inspection (sales and staff refused; staff quality is read-only)', 'POST', '/api/admin/qc/inspections', { owner: 'ok', manager: 'ok', supervisor: 'ok', inspector: 'ok', sales: 403, staff: 403 }],
   ['Edit a job (sales refused)', 'PATCH', '/api/admin/visits/999999', { owner: 'ok', manager: 'ok', supervisor: 'ok', inspector: 403, sales: 403, staff: 'ok' }],
   ['Labor assumptions', 'GET', '/api/admin/labor-assumptions', { owner: 'ok', manager: 'ok', supervisor: 403, inspector: 403, sales: 403, staff: 'ok' }],
   ['Dispatch a visit (write)', 'POST', '/api/admin/dispatch/visits/999999/dispatch', { owner: 'ok', manager: 'ok', supervisor: 'ok', inspector: 403, sales: 403, staff: 403 }],
@@ -117,7 +117,7 @@ const ROLE_KEYS = ['owner', 'manager', 'supervisor', 'inspector', 'sales', 'staf
 
     // ---- 2. Direct API bypass: path tricks must not reach a route the role is refused ----
     await check('Direct API bypass: path case, trailing slash, encoding and dot segments are refused the same way', async () => {
-      const tricks = ['/api/admin/Settings', '/api/admin/settings/', '/api/admin/%73ettings', '/api/admin/SETTINGS/', '/api/admin/audit-log/', '/api/admin/%61udit-log', '/api/admin/users/'];
+      const tricks = ['/api/admin/Settings', '/api/admin/settings/', '/api/admin/%73ettings', '/api/admin/SETTINGS/', '/api/admin/backups/', '/api/admin/%62ackups', '/api/admin/users/'];
       const out = {};
       for (const t of tricks) {
         const s = await api('GET', t, undefined, T.staff);
