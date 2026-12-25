@@ -17,7 +17,7 @@ Choices made while implementing (for the owner to confirm):
 - **Max weekly hours** (`max_week_hours`) is treated as pay information (owner and manager), because it sets overtime.
 - **Crew link** (the crew page URL, which carries the crew sign-in token) is unchanged: owner, manager and supervisor. It is not in the table above. A supervisor can therefore still see the crew link of any crew member. This needs an owner decision.
 - **Crew, skills, active status** are treated as job information (all roles).
-- **Pay rate writes** are now owner and manager (previously owner only), as the table requires. Managers can now change pay rates.
+- **Pay rate writes** are owner only. Managers view pay rates but cannot change them (owner decision 2026-12-25, reinstating the earlier restriction).
 - **Office staff lose pay visibility.** Staff could previously read pay rates on time entries and the directory.
 
 ## How it is enforced
@@ -43,13 +43,13 @@ Measured by `tests/employee-privacy-test.js`, which reads the response body for 
 | `GET /api/admin/customers/:id/profile` | no employee or sign-in data | same | same | same | same | refused (403, role gate) |
 | `GET /api/admin/exports/payroll/time` (CSV) | names, hours, pay rate | same | refused (403) | refused (403) | refused (403) | refused (403) |
 | `GET /api/admin/exports/payroll/summary` (CSV) | names, pay rate, **payroll file number** | refused (403) | refused (403) | refused (403) | refused (403) | refused (403) |
-| `POST/PATCH /api/admin/employees` (write, response) | as directory (owner) | as directory (manager) | refused on identity and pay (403) | refused on identity and pay (403) | refused (403) | refused (403) |
+| `POST/PATCH /api/admin/employees` (write, response) | as directory (owner) | as directory (manager); pay-rate writes refused (403) | refused on identity and pay (403) | refused on identity and pay (403) | refused (403) | refused (403) |
 | `GET /api/admin/employees/:id/link` | crew link | crew link | crew link (unchanged; see choices) | refused (403) | refused (403) | refused (403) |
 | `GET /api/admin/employees/:id/onboarding` | name, checklist | same | same | refused (403) | refused (403) | refused (403) |
 
 Writes (enforced on the API, not only the UI):
 - Name, phone, email, job role: owner and manager (`sched.js` `identityRefusal`).
-- Pay rate and max weekly hours: owner and manager (`roles.js` `PAY_FIELD_ROLES`).
+- Pay rate and max weekly hours: owner only (`roles.js` `PAY_FIELD_ROLES`). Managers view them, but cannot change them.
 - Payroll file number: owner only.
 - A refused write changes nothing, and is audited.
 

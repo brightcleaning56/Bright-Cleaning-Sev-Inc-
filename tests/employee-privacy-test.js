@@ -203,10 +203,17 @@ const catsIn = text => { const out = []; if (text.includes(S.phone)) out.push('p
     }
 
     // ---- 7. Writes: pay rate owner and manager; payroll file number owner only; denied writes change nothing.
-    await check('manager can set a pay rate; response has no payroll number', async () => {
+    await check('manager cannot change a pay rate (view only); owner can', async () => {
       const r = await req('PATCH', `/api/admin/employees/${EID}`, { token: tok.manager, json: { hourly_rate: 38.5 } });
-      assert.strictEqual(r.status, 200, `status ${r.status} ${JSON.stringify(r.data)}`);
-      assert.ok(!r.text.includes(S.payroll), 'payroll number in manager response');
+      assert.strictEqual(r.status, 403, `manager pay-rate write: ${r.status}`);
+      const o = await req('PATCH', `/api/admin/employees/${EID}`, { token: OT, json: { hourly_rate: 38.5 } });
+      assert.strictEqual(o.status, 200, `owner pay-rate write: ${o.status}`);
+      const g = await req('GET', `/api/admin/employees?date=${today}`, { token: tok.manager });
+      assert.strictEqual(g.data.employees.find(x => x.id === EID).hourly_rate, 38.5, 'manager cannot read the owner-set rate');
+    });
+    await check('manager cannot change max weekly hours', async () => {
+      const r = await req('PATCH', `/api/admin/employees/${EID}`, { token: tok.manager, json: { max_week_hours: 50 } });
+      assert.strictEqual(r.status, 403, `status ${r.status}`);
     });
     await check('manager cannot change payroll file number (denied, not changed)', async () => {
       const r = await req('PATCH', `/api/admin/employees/${EID}`, { token: tok.manager, json: { payroll_id: 'HIJACK-1' } });
