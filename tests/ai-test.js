@@ -426,7 +426,7 @@ async function check(name, fn) { try { const ev = await fn(); results.push({ nam
     const cases = (await api('GET', '/api/admin/quality/complaints', null, T)).data.complaints.filter(c => c.customer_id === cu);
     const det = cases[0] && (await api('GET', `/api/admin/quality/complaints/${cases[0].id}`, null, T)).data;
     await api('PUT', '/api/admin/phone/settings', { ai_mode: 'off' }, T);
-    const chk = { one: cases.length === 1, source: cases[0] && cases[0].source_type === 'AI phone call', call: det && det.call && det.call.id === call.id, transcript: det && /lobby was not cleaned/.test(det.complaint.transcript || ''), callStays: call && call.handling === 'AI', manager: det && !!det.complaint.assigned_manager };
+    const chk = { one: cases.length === 1, source: cases[0] && cases[0].source_type === 'AI phone call', call: det && det.call && det.call.id === call.id, transcript: det && /lobby was not cleaned/.test(det.complaint.transcript || ''), callStays: call && call.handling === 'AI', manager: det && Number.isInteger(det.complaint.assignee_person_id) && !!det.complaint.assignee_name };
     const failed = Object.entries(chk).filter(([, v]) => !v).map(([k]) => k);
     assert(!failed.length, 'failed: ' + failed.join(', ') + ' | ' + JSON.stringify({ n: cases.length, c: cases[0], call: call && [call.id, call.issue_id, call.handling], det: det && { call: det.call, tr: (det.complaint.transcript || '').slice(0, 120) } }).slice(0, 1200));
     return `${cases[0].number} from the AI call; call #${call.id} stays in Calls (Handled by AI) and is linked; transcript attached; retry did not duplicate`;

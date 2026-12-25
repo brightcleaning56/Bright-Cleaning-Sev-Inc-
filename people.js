@@ -11,7 +11,7 @@ const ASSIGNEE_COLUMNS = [
   // [table, column, what the value is]
   ['customer_issues', 'assigned_to', 'email'],
   ['quality_complaints', 'assigned_manager', 'email'],
-  ['quality_complaints', 'supervisor', 'email'],
+  ['quality_complaints', 'supervisor', 'email', 'supervisor_person_id'],
   ['quality_complaint_actions', 'assigned_to', 'email'],
   ['ops_actions', 'owner', 'email'],
   ['conversations', 'assigned_to', 'email'],
@@ -80,7 +80,7 @@ function ensureSchema(db) {
   if (tableHas(db, 'employees')) addColumn(db, 'employees', 'person_id INTEGER');
   if (tableHas(db, 'admin_users')) db.exec('CREATE UNIQUE INDEX IF NOT EXISTS ux_admin_users_person ON admin_users(person_id) WHERE person_id IS NOT NULL');
   if (tableHas(db, 'employees')) db.exec('CREATE UNIQUE INDEX IF NOT EXISTS ux_employees_person ON employees(person_id) WHERE person_id IS NOT NULL');
-  for (const [t, c] of ASSIGNEE_COLUMNS) if (tableHas(db, t)) addColumn(db, t, 'assignee_person_id INTEGER');
+  for (const [t, , , target] of ASSIGNEE_COLUMNS) if (tableHas(db, t)) addColumn(db, t, `${target || 'assignee_person_id'} INTEGER`);
 }
 
 // ---- Backfill: link existing login and crew records to people (idempotent) -------------------------
@@ -131,9 +131,11 @@ function migrateAssignees(db, { apply = false } = {}) {
   const names = new Map(db.prepare("SELECT lower(display_name) n, id FROM people WHERE active=1").all().map(r => [r.n, r.id]));
   const nameCount = new Map();
   for (const r of db.prepare("SELECT lower(display_name) n FROM people WHERE active=1").all()) nameCount.set(r.n, (nameCount.get(r.n) || 0) + 1);
-  for (const [table, column, kind] of ASSIGNEE_COLUMNS) {
-    if (!colHas(db, table, column) || !colHas(db, table, 'assignee_person_id')) { report.push({ table, column, skipped: 'not present' }); continue; }
-    const rows = db.prepare(`SELECT id, ${column} v, assignee_person_id p FROM ${table} WHERE ${column} IS NOT NULL AND trim(${column})<>''`).all();
+  for (const [table, column, kind, target] of ASSIGNEE_COLUMNS) {
+    // Each legacy field maps to its own person column (one table can hold two assignee fields, e.g. a manager and a supervisor).
+    const tc = target || 'assignee_person_id';
+    if (!colHas(db, table, column) || !colHas(db, table, tc)) { report.push({ table, column, skipped: 'not present' }); continue; }
+    const rows = db.prepare(`SELECT id, ${column} v, ${tc} p FROM ${table} WHERE ${column} IS NOT NULL AND trim(${column})<>''`).all();
     const out = { table, column, rows: rows.length, mapped: 0, already: 0, unmatched: 0, unmatched_values: [] };
     const tx = db.transaction(() => {
       for (const r of rows) {
@@ -152,7 +154,7 @@ function migrateAssignees(db, { apply = false } = {}) {
         if (apply) {
           // One history row per legacy value: a re-run never duplicates it.
           if (!db.prepare('SELECT 1 FROM legacy_assignee_history WHERE table_name=? AND column_name=? AND row_id=?').get(table, column, r.id)) db.prepare('INSERT INTO legacy_assignee_history(table_name,column_name,row_id,legacy_value,person_id,status,note,recorded_at) VALUES(?,?,?,?,?,?,?,?)').run(table, column, r.id, raw, pid, status, note, now());
-          if (pid) db.prepare(`UPDATE ${table} SET assignee_person_id=? WHERE id=? AND assignee_person_id IS NULL`).run(pid, r.id);
+          if (pid) db.prepare(`UPDATE ${table} SET ${tc}=? WHERE id=? AND ${tc} IS NULL`).run(pid, r.id);
         }
         if (pid) out.mapped++;
         else { out.unmatched++; if (out.unmatched_values.length < 50) out.unmatched_values.push({ id: r.id, value: raw, note }); }

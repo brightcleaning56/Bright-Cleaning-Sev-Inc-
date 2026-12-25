@@ -861,6 +861,8 @@ module.exports = function mountCalls(app, ctx) {
     recordingConsent.purgeExpired(db, { cfg: { fetch, api: twBase(), sid: acctSid(), token: token() }, deleteRemote: deleteRecording })
       .catch(e => console.error('recording purge:', e.message));
   }, 24 * 60 * 60 * 1000).unref?.();
+  // Columns the automatic-callback cleanup below reads. Must exist before that cleanup runs (a fresh database has none yet).
+  { const lc = db.prepare('PRAGMA table_info(leads)').all().map(c => c.name); for (const [c, t] of [['callback_requested', 'INTEGER NOT NULL DEFAULT 0'], ['last_callback_at', 'TEXT'], ['callback_calls', 'INTEGER NOT NULL DEFAULT 0']]) if (!lc.includes(c)) db.exec(`ALTER TABLE leads ADD COLUMN ${c} ${t}`); }
   // AI RECEPTIONIST — answers calls, talks with the caller (Twilio speech recognition + Claude + neural voice),
   // and acts only through the validated tools below. Falls back to ringing the office / voicemail on any failure.
   // =====================================================================================================
@@ -1164,7 +1166,6 @@ Do not read back their details.\n` : ''}Business hours: ${isOpen() ? 'open now' 
     setS('callback_owner', e); logAction(req, 'set callback owner', 'phone settings', 0, e); res.json({ ok: true, owner: e });
   });
   // Columns for automatic callbacks on leads.
-  { const lc = db.prepare('PRAGMA table_info(leads)').all().map(c => c.name); for (const [c, t] of [['callback_requested', 'INTEGER NOT NULL DEFAULT 0'], ['last_callback_at', 'TEXT'], ['callback_calls', 'INTEGER NOT NULL DEFAULT 0']]) if (!lc.includes(c)) db.exec(`ALTER TABLE leads ADD COLUMN ${c} ${t}`); }
   const roleOfEmail = e => { const em = String(e || '').toLowerCase(); if (process.env.ADMIN_EMAIL && em === String(process.env.ADMIN_EMAIL).toLowerCase()) return 'owner'; const r = db.prepare('SELECT role FROM admin_users WHERE lower(email)=?').get(em); return r ? r.role : 'staff'; };
   // ---- Automatic callbacks for leads who asked for one. OFF until the owner enables it AND confirms the legal review. ----
   // A lead is only called when someone has marked it "Call back requested". The caller hears a disclosure (automated assistant,

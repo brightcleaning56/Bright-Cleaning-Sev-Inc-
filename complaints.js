@@ -4,6 +4,7 @@ const { schedInterval, schedulerDisabled } = require('./sched-guard');
 // keyed by its source so retries never duplicate. The AI/system coordinates; people own corrective work, approvals and closure.
 module.exports = function mountComplaints(app, ctx) {
   const { db, auth, logAction, clean, adminEmail, getMailer } = ctx;
+  const P = require('./people'); P.ensureSchema(db);
   const now = () => new Date().toISOString(), today = () => require('./bizdate').today();
   db.exec(`CREATE TABLE IF NOT EXISTS quality_complaints(id INTEGER PRIMARY KEY AUTOINCREMENT, source_type TEXT NOT NULL, source_key TEXT UNIQUE NOT NULL,
       source_call_id INTEGER, source_issue_id INTEGER, customer_id INTEGER, project_id INTEGER, visit_id INTEGER, property TEXT, service_type TEXT, service_date TEXT,
@@ -25,15 +26,26 @@ module.exports = function mountComplaints(app, ctx) {
   const OPEN = "status NOT IN ('RESOLVED','CLOSED')";
   const RESPONSE_HOURS = { Urgent: 4, High: 24, Normal: 48, Low: 72 };
   const setting = (k, d) => { try { const r = db.prepare('SELECT value FROM settings WHERE key=?').get(k); return r ? r.value : d; } catch { return d; } };
-  const qualityManager = () => (setting('quality_manager', '') || adminEmail || '').toLowerCase();
+  // The default responsible person is a person (People Directory), not an email. Legacy email setting is read as a fallback.
+  const qualityManagerPid = () => { const v = setting('quality_manager_person_id', ''); if (v && P.activePerson(db, v)) return Number(v); return P.personForSignInEmail(db, setting('quality_manager', '') || adminEmail || ''); };
   const roleOf = req => { const e = String((req.user && req.user.email) || '').toLowerCase(), ow = String(adminEmail || '').toLowerCase(); if (ow && e === ow) return 'owner'; const r = db.prepare('SELECT role FROM admin_users WHERE lower(email)=?').get(e); return (r && r.role) || 'staff'; };
   const manager = req => require('./roles').canRunOperations(roleOf(req)); const inspector = req => require('./roles').canInspect(roleOf(req));
   const who = req => (req && req.user && req.user.email) || 'Autopilot';
   const hist = (id, actor, action, prev, next) => db.prepare('INSERT INTO quality_complaint_history(complaint_id,actor,action,prev,next,created_at) VALUES(?,?,?,?,?,?)').run(id, actor, action, prev == null ? null : String(prev), next == null ? null : String(next), now());
-  const op = (refId, step, decided_by, status, evidence, owner, due) => db.prepare('INSERT INTO ops_actions(workflow,ref_type,ref_id,step,decided_by,status,owner,due_at,evidence,created_at,resolved_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
-    .run('complaint-to-resolution', 'complaint', refId, step, decided_by, status, owner || null, due || null, evidence ? String(evidence).slice(0, 1000) : null, now(), status === 'done' ? now() : null);
-  const mail = async (to, subject, text, refId) => { const m = getMailer && getMailer(); if (!m || !to) { op(refId, 'Notify ' + (to || 'nobody'), 'policy', 'failed', !to ? 'no recipient configured' : 'email not configured'); return false; }
-    try { await m.sendMail({ from: process.env.FROM_EMAIL || process.env.SMTP_USER || adminEmail, to, subject, text }); op(refId, `Notified ${to}`, 'policy', 'done', subject); return true; } catch (e) { op(refId, `Notify ${to}`, 'policy', 'failed', e.message); return false; } };
+  // owner is a person id (assignee_person_id on the autopilot step), never an email.
+  const op = (refId, step, decided_by, status, evidence, ownerPid, due) => db.prepare('INSERT INTO ops_actions(workflow,ref_type,ref_id,step,decided_by,status,assignee_person_id,due_at,evidence,created_at,resolved_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
+    .run('complaint-to-resolution', 'complaint', refId, step, decided_by, status, ownerPid == null ? null : Number(ownerPid), due || null, evidence ? String(evidence).slice(0, 1000) : null, now(), status === 'done' ? now() : null);
+  const pname = pid => (pid == null ? null : P.displayName(db, pid));
+  // Email goes to the person's sign-in address. A person with no sign-in (crew only) is not emailed; that is recorded on the case.
+  const notifyPerson = async (pid, subject, text, refId) => {
+    if (pid == null) { op(refId, 'Notify nobody', 'policy', 'blocked', 'no one is assigned'); return false; }
+    const to = P.loginEmailFor(db, pid);
+    if (!to) { op(refId, `Notify ${pname(pid) || 'assignee'}`, 'policy', 'blocked', 'no sign-in account: not emailed (assignment kept)', pid); return false; }
+    return mail(to, subject, text, refId, pname(pid));
+  };
+  // label is the person's name for the case record (no email address is written to the case)
+  const mail = async (to, subject, text, refId, label) => { const m = getMailer && getMailer(); const L = label || 'recipient'; if (!m || !to) { op(refId, 'Notify ' + (to ? L : 'nobody'), 'policy', 'failed', !to ? 'no recipient configured' : 'email not configured'); return false; }
+    try { await m.sendMail({ from: process.env.FROM_EMAIL || process.env.SMTP_USER || adminEmail, to, subject, text }); op(refId, `Notified ${L}`, 'policy', 'done', subject); return true; } catch (e) { op(refId, `Notify ${L}`, 'policy', 'failed', e.message); return false; } };
   const getC = id => db.prepare('SELECT * FROM quality_complaints WHERE id=?').get(id);
 
   // ---------------- create (idempotent by source) ----------------
@@ -67,13 +79,13 @@ module.exports = function mountComplaints(app, ctx) {
     if (!c2.property) { const cu = c2.customer_id ? db.prepare('SELECT address FROM customers WHERE id=?').get(c2.customer_id) : null; if (cu && cu.address) db.prepare('UPDATE quality_complaints SET property=? WHERE id=?').run(cu.address, id); else missing.push('property / service location'); }
     if (c2.customer_id) { const insp = db.prepare("SELECT id, area, date, score FROM inspections WHERE customer_id=? AND passed=0 AND COALESCE(date,created_at)>=? ORDER BY id DESC LIMIT 1").get(c2.customer_id, new Date(Date.now() - 14 * 864e5).toISOString().slice(0, 10));
       op(id, insp ? `Found a failed inspection in the last 14 days (#${insp.id}, ${insp.area})` : 'No failed inspection in the last 14 days', 'AI/system', 'done', insp ? `score ${insp.score}` : ''); }
-    const mgr = qualityManager(), due = new Date(Date.now() + (RESPONSE_HOURS[c.severity] || 24) * 3600e3).toISOString();
-    db.prepare("UPDATE quality_complaints SET assigned_manager=?, response_due=?, info_needed=?, status=?, updated_at=? WHERE id=?").run(mgr || null, due, missing.length ? missing.join('; ') : null, missing.length ? 'INFO_NEEDED' : (mgr ? 'ASSIGNED' : 'TRIAGE'), now(), id);
+    const mgr = qualityManagerPid(), due = new Date(Date.now() + (RESPONSE_HOURS[c.severity] || 24) * 3600e3).toISOString();
+    db.prepare("UPDATE quality_complaints SET assignee_person_id=?, response_due=?, info_needed=?, status=?, updated_at=? WHERE id=?").run(mgr || null, due, missing.length ? missing.join('; ') : null, missing.length ? 'INFO_NEEDED' : (mgr ? 'ASSIGNED' : 'TRIAGE'), now(), id);
     hist(id, 'Autopilot', 'status', 'NEW', missing.length ? 'INFO_NEEDED' : (mgr ? 'ASSIGNED' : 'TRIAGE'));
     op(id, mgr ? `Assigned to quality manager ${mgr}` : 'No quality manager configured', 'policy', mgr ? 'done' : 'blocked', `response due ${due.slice(0, 16).replace('T', ' ')} UTC (${c.severity})`, mgr, due);
     if (missing.length) op(id, `Information needed: ${missing.join('; ')}`, 'AI/system', 'blocked', 'Manager to confirm; nothing was guessed', mgr, due);
     op(id, 'Schedule corrective cleaning', 'policy', 'needs_approval', 'Corrective work requires a manager decision (policy). No refund or credit is created automatically.', mgr, due);
-    mail(mgr, `New complaint ${number({ id })}: ${String(c.description || '').slice(0, 60)}`, `${c.description}\n\nSeverity: ${c.severity}. Respond by ${due.slice(0, 16).replace('T', ' ')} UTC.${missing.length ? '\nInformation needed: ' + missing.join('; ') : ''}\nOpen Quality & Inspections → Customer complaints → ${number({ id })}.`, id);
+    notifyPerson(mgr, `New complaint ${number({ id })}: ${String(c.description || '').slice(0, 60)}`, `${c.description}\n\nSeverity: ${c.severity}. Respond by ${due.slice(0, 16).replace('T', ' ')} UTC.${missing.length ? '\nInformation needed: ' + missing.join('; ') : ''}\nOpen Quality & Inspections → Customer complaints → ${number({ id })}.`, id);
   }
   app.locals.createComplaintCase = createCase;
   // Every complaint issue (any source) gets a case; runs often and on demand, idempotent by source key.
@@ -89,8 +101,9 @@ module.exports = function mountComplaints(app, ctx) {
       // escalation: overdue response
       for (const c of db.prepare(`SELECT * FROM quality_complaints WHERE ${OPEN} AND escalated_at IS NULL AND response_due<? AND status IN ('NEW','TRIAGE','ASSIGNED','INFO_NEEDED')`).all(now())) {
         db.prepare("UPDATE quality_complaints SET status='ESCALATED', escalated_at=?, updated_at=? WHERE id=?").run(now(), now(), c.id); hist(c.id, 'Autopilot', 'status', c.status, 'ESCALATED');
-        op(c.id, 'Escalated: response deadline passed', 'policy', 'done', `was ${LABEL[c.status]}, due ${c.response_due}`, adminEmail);
-        mail(String(process.env.NOTIFY_EMAIL || adminEmail || ''), `Escalated complaint ${number(c)} (response overdue)`, `${c.description}\n\nAssigned to ${c.assigned_manager || 'nobody'}; response was due ${c.response_due}.`, c.id);
+        op(c.id, 'Escalated: response deadline passed', 'policy', 'done', `was ${LABEL[c.status]}, due ${c.response_due}`, c.assignee_person_id);
+        mail(String(process.env.NOTIFY_EMAIL || adminEmail || ''), `Escalated complaint ${number(c)} (response overdue)`, `${c.description}\n\nAssigned to ${pname(c.assignee_person_id) || 'nobody'}; response was due ${c.response_due}.`, c.id);
+        notifyPerson(c.assignee_person_id, `Overdue: ${number(c)} needs a response`, `Your response on ${number(c)} was due ${c.response_due}. Open Quality & Inspections → Customer complaints.`, c.id);
       }
     } catch (e) { console.error('complaint sync:', e.message); }
   }
@@ -103,7 +116,7 @@ module.exports = function mountComplaints(app, ctx) {
       db.prepare("UPDATE quality_complaint_actions SET status='Completed', completed_at=?, notes=? WHERE id=?").run(a.completed_at || t, `completed${by ? ' by ' + by : ''}; ${photos} photo(s)`, a.id);
       op(c.id, `Corrective cleaning completed (visit #${a.ref_id}${by ? ', ' + by : ''}, ${photos} photo(s))`, 'AI/system', 'done', 'crew completion verified: checklist done' + (photos ? ', photos attached' : ''));
       if (c.status === 'CORRECTIVE_ACTION') { db.prepare("UPDATE quality_complaints SET status='REINSPECTION', updated_at=? WHERE id=?").run(t, c.id); hist(c.id, 'Autopilot', 'status', c.status, 'REINSPECTION'); }
-      mail(c.assigned_manager, `Reinspect now: ${number(c)} corrective cleaning is done`, `The crew completed the corrective cleaning (visit #${a.ref_id}) with ${photos} photo(s).\nPlease inspect the area and record the reinspection on ${number(c)}.`, c.id);
+      notifyPerson(c.assignee_person_id, `Reinspect now: ${number(c)} corrective cleaning is done`, `The crew completed the corrective cleaning (visit #${a.ref_id}) with ${photos} photo(s).\nPlease inspect the area and record the reinspection on ${number(c)}.`, c.id);
     }
   }
   app.locals.onVisitDone = (vid, by) => reconcileCorrective(by);
@@ -112,13 +125,19 @@ module.exports = function mountComplaints(app, ctx) {
   ctx.syncComplaints = sync;
 
   // ---------------- read ----------------
-  const view = c => c && ({ ...c, number: number(c), status_label: LABEL[c.status] || c.status, overdue: !!(c.response_due && c.response_due < now() && !['RESOLVED', 'CLOSED'].includes(c.status)) });
+  // Responses never carry the legacy email columns (kept in the table for the migration history only).
+  const LEGACY_EMAIL_COLS = ['assigned_manager', 'supervisor'];
+  const view = c => { if (!c) return c; const o = { ...c }; for (const k of LEGACY_EMAIL_COLS) delete o[k]; return { ...o, number: number(c), status_label: LABEL[c.status] || c.status, overdue: !!(c.response_due && c.response_due < now() && !['RESOLVED', 'CLOSED'].includes(c.status)) }; };
   app.get('/api/admin/quality/complaints', auth, (req, res) => {
     sync(); const w = [], a = [], q = req.query;
     if (q.status === 'open') w.push("q.status NOT IN ('RESOLVED','CLOSED')"); else if (q.status && (STAGES.includes(q.status) || SIDE.includes(q.status))) { w.push('q.status=?'); a.push(q.status); }
     if (q.customer_id) { w.push('q.customer_id=?'); a.push(Number(q.customer_id)); }
     if (q.call_id) { w.push('q.source_call_id=?'); a.push(Number(q.call_id)); }
-    const rows = db.prepare(`SELECT q.*, cu.company customer_company, cu.name customer_name FROM quality_complaints q LEFT JOIN customers cu ON cu.id=q.customer_id ${w.length ? 'WHERE ' + w.join(' AND ') : ''} ORDER BY q.id DESC LIMIT 500`).all(...a);
+    // Assignee filter by person: me (the signed-in user's person), none, or a person id.
+    if (q.assigned === 'me') { const me = P.personForSignInEmail(db, who(req) || ''); if (me) { w.push('q.assignee_person_id=?'); a.push(me); } else w.push('0'); }
+    else if (q.assigned === 'none') w.push('q.assignee_person_id IS NULL');
+    else if (q.assigned && /^\d+$/.test(String(q.assigned))) { w.push('q.assignee_person_id=?'); a.push(Number(q.assigned)); }
+    const rows = db.prepare(`SELECT q.*, cu.company customer_company, cu.name customer_name, ap.display_name assignee_name, sp.display_name supervisor_name FROM quality_complaints q LEFT JOIN customers cu ON cu.id=q.customer_id LEFT JOIN people ap ON ap.id=q.assignee_person_id LEFT JOIN people sp ON sp.id=q.supervisor_person_id ${w.length ? 'WHERE ' + w.join(' AND ') : ''} ORDER BY q.id DESC LIMIT 500`).all(...a);
     res.json({ complaints: rows.map(view), stages: STAGES, side: SIDE, labels: LABEL });
   });
   app.get('/api/admin/quality/complaints/:id', auth, (req, res) => {
@@ -128,7 +147,7 @@ module.exports = function mountComplaints(app, ctx) {
     const visit = c.visit_id ? db.prepare('SELECT id, title, date, address, status FROM visits WHERE id=?').get(c.visit_id) : null;
     const repeat = c.customer_id ? db.prepare('SELECT COUNT(*) n FROM quality_complaints WHERE customer_id=? AND id<>?').get(c.customer_id, c.id).n : 0;
     const inspections = c.customer_id ? db.prepare('SELECT id, area, date, passed, score FROM inspections WHERE customer_id=? ORDER BY id DESC LIMIT 10').all(c.customer_id) : [];
-    res.json({ complaint: view(c), customer: cu, call, original_visit: visit, repeat_complaints: repeat, inspections,
+    res.json({ complaint: { ...view(c), assignee_name: pname(c.assignee_person_id), supervisor_name: pname(c.supervisor_person_id) }, customer: cu, call, original_visit: visit, repeat_complaints: repeat, inspections, assignment_history: P.assignmentHistory(db, 'complaint', c.id),
       actions: db.prepare('SELECT * FROM quality_complaint_actions WHERE complaint_id=? ORDER BY id').all(c.id),
       comms: db.prepare('SELECT * FROM quality_complaint_comms WHERE complaint_id=? ORDER BY id').all(c.id),
       history: db.prepare('SELECT * FROM quality_complaint_history WHERE complaint_id=? ORDER BY id').all(c.id),
@@ -142,10 +161,13 @@ module.exports = function mountComplaints(app, ctx) {
     if (!manager(req)) return res.status(403).json({ error: 'Only a supervisor, manager or owner can move a complaint between stages.' });
     const b = req.body || {}, to = String(b.to || ''); if (!STAGES.includes(to) && !SIDE.includes(to)) return res.status(400).json({ error: 'Unknown stage.' });
     const set = {};
-    if (b.assigned_manager !== undefined) { const m = clean(b.assigned_manager, 254).toLowerCase(); if (m && m !== String(adminEmail).toLowerCase() && !db.prepare('SELECT 1 FROM admin_users WHERE lower(email)=?').get(m)) return res.status(400).json({ error: 'Assign someone who has access to the admin.' }); set.assigned_manager = m || null; }
-    for (const f of ['investigation_notes', 'root_cause', 'resolution_summary', 'supervisor', 'property', 'service_date', 'category', 'severity', 'info_needed']) if (b[f] !== undefined) set[f] = clean(b[f], 4000) || null;
+    if (b.assigned_manager !== undefined && String(b.assigned_manager || '').trim()) return res.status(400).json({ error: 'Choose the person from the list. Assignment by email is no longer accepted.' });
+    const pidIn = v => (v === '' || v == null) ? null : (P.activePerson(db, v) ? Number(v) : undefined);
+    if (b.assignee_person_id !== undefined) { const p = pidIn(b.assignee_person_id); if (p === undefined) return res.status(400).json({ error: 'Assign to someone on the People list.' }); set.assignee_person_id = p; }
+    if (b.supervisor_person_id !== undefined) { const p = pidIn(b.supervisor_person_id); if (p === undefined) return res.status(400).json({ error: 'Choose a supervisor on the People list.' }); set.supervisor_person_id = p; }
+    for (const f of ['investigation_notes', 'root_cause', 'resolution_summary', 'property', 'service_date', 'category', 'severity', 'info_needed']) if (b[f] !== undefined) set[f] = clean(b[f], 4000) || null;
     const nc = { ...c, ...set };
-    if (to === 'ASSIGNED' && !nc.assigned_manager) return block(res, 'Choose the manager responsible before assigning.');
+    if (to === 'ASSIGNED' && !nc.assignee_person_id) return block(res, 'Choose the person responsible before assigning.');
     if (to === 'CORRECTIVE_ACTION' && !String(nc.root_cause || '').trim()) return block(res, 'Record the root cause (what went wrong) before corrective action.');
     if (to === 'REINSPECTION' && !db.prepare("SELECT 1 FROM quality_complaint_actions WHERE complaint_id=? AND action_type='corrective_visit'").get(c.id)) return block(res, 'Schedule the corrective cleaning before reinspection.');
     if (to === 'CUSTOMER_CONFIRMATION' && nc.category === 'Cleaning quality' && !db.prepare("SELECT 1 FROM quality_complaint_actions qa JOIN inspections i ON i.id=qa.ref_id WHERE qa.complaint_id=? AND qa.action_type='reinspection' AND i.passed=1").get(c.id)) return block(res, 'A passed reinspection is required before customer confirmation.');
@@ -155,7 +177,11 @@ module.exports = function mountComplaints(app, ctx) {
     const t = now(); set.status = to; set.updated_at = t; if (to === 'RESOLVED') set.resolved_at = t; if (to === 'CLOSED') set.closed_at = t; if (to === 'ESCALATED') set.escalated_at = c.escalated_at || t;
     db.prepare(`UPDATE quality_complaints SET ${Object.keys(set).map(k => k + '=?').join(',')} WHERE id=?`).run(...Object.values(set), c.id);
     hist(c.id, who(req), 'status', c.status, to); if (b.note) hist(c.id, who(req), 'note', null, clean(b.note, 1000)); if (b.override_reason) hist(c.id, who(req), 'resolved without customer confirmation', null, clean(b.override_reason, 500));
-    for (const f of Object.keys(set)) if (!['status', 'updated_at', 'resolved_at', 'closed_at', 'escalated_at'].includes(f) && String(c[f] || '') !== String(set[f] || '')) hist(c.id, who(req), f, c[f], set[f]);
+    for (const f of Object.keys(set)) if (!['status', 'updated_at', 'resolved_at', 'closed_at', 'escalated_at'].includes(f) && String(c[f] ?? '') !== String(set[f] ?? '')) hist(c.id, who(req), f, c[f], set[f]);
+    if ('assignee_person_id' in set && (c.assignee_person_id ?? null) !== (set.assignee_person_id ?? null)) {
+      P.recordAssignment(db, { record_type: 'complaint', record_id: c.id, previous: c.assignee_person_id ?? null, next: set.assignee_person_id ?? null, actor: P.personForSignInEmail(db, who(req)), reason: clean(b.note, 300) || null, at: t });
+      if (set.assignee_person_id != null) notifyPerson(set.assignee_person_id, `Assigned to you: ${number(c)}`, `${who(req)} assigned you ${number(c)}: ${String(c.description || '').slice(0, 200)}\n\nOpen Quality & Inspections → Customer complaints → ${number(c)}.`, c.id);
+    }
     if (to === 'ESCALATED') mail(String(process.env.NOTIFY_EMAIL || adminEmail || ''), `Escalated complaint ${number(c)}`, `${who(req)} escalated: ${clean(b.note, 1000)}`, c.id);
     if (c.source_issue_id && ['RESOLVED', 'CLOSED'].includes(to)) { try { db.prepare("UPDATE customer_issues SET status=?, resolution=COALESCE(resolution,?), updated_at=? WHERE id=?").run(to === 'CLOSED' ? 'Closed' : 'Resolved', nc.resolution_summary, t, c.source_issue_id); } catch { /* */ } }
     logAction(req, `complaint ${LABEL[to].toLowerCase()}`, 'complaint', c.id, `${number(c)}: ${LABEL[c.status]} → ${LABEL[to]}`);
@@ -198,7 +224,7 @@ module.exports = function mountComplaints(app, ctx) {
     if (!['CORRECTIVE_ACTION'].includes(c.status)) { db.prepare("UPDATE quality_complaints SET status='CORRECTIVE_ACTION', updated_at=? WHERE id=?").run(t, c.id); hist(c.id, who(req), 'status', c.status, 'CORRECTIVE_ACTION'); }
     db.prepare("UPDATE ops_actions SET status='done', resolved_at=?, evidence=COALESCE(evidence,'')||? WHERE ref_type='complaint' AND ref_id=? AND step='Schedule corrective cleaning' AND status='needs_approval'").run(t, ` → approved by ${who(req)}: visit #${vid}`, c.id);
     op(c.id, `Corrective cleaning scheduled: visit #${vid} on ${b.date}${ids.length ? ` with ${ids.length} crew, dispatched, ${notified} emailed` : ' (crew not yet assigned — not dispatched)'}`, 'person', ids.length ? 'done' : 'blocked', who(req), null, b.date);
-    op(c.id, 'Reinspection after corrective cleaning', 'policy', 'needs_approval', 'Supervisor inspects the affected area after the visit', c.assigned_manager, b.date);
+    op(c.id, 'Reinspection after corrective cleaning', 'policy', 'needs_approval', 'Supervisor inspects the affected area after the visit', c.assignee_person_id, b.date);
     hist(c.id, who(req), 'corrective visit', null, `visit #${vid} ${b.date}`); logAction(req, 'scheduled corrective cleaning', 'complaint', c.id, `${number(c)}: visit #${vid}`);
     res.status(201).json({ visit_id: vid, notified, complaint: view(getC(c.id)) });
   });
@@ -239,12 +265,35 @@ module.exports = function mountComplaints(app, ctx) {
       awaiting: db.prepare("SELECT * FROM ops_actions WHERE status='needs_approval' ORDER BY id DESC LIMIT 50").all().map(a => ({ ...a, ref_number: `QC-${1000 + a.ref_id}` })),
       exceptions: db.prepare("SELECT * FROM ops_actions WHERE status IN ('blocked','failed') AND resolved_at IS NULL AND created_at>=? ORDER BY id DESC LIMIT 50").all(new Date(Date.now() - 14 * 864e5).toISOString()).map(a => ({ ...a, ref_number: `QC-${1000 + a.ref_id}` })) });
   });
+  // Responsible person for new complaints (a person id from the People list).
   app.put('/api/admin/quality/settings', auth, (req, res) => {
     if (roleOf(req) !== 'owner' && roleOf(req) !== 'manager') return res.status(403).json({ error: 'Only an owner or manager can change quality settings.' });
-    const m = clean((req.body || {}).quality_manager, 254).toLowerCase();
-    if (m && m !== String(adminEmail).toLowerCase() && !db.prepare('SELECT 1 FROM admin_users WHERE lower(email)=?').get(m)) return res.status(400).json({ error: 'Choose someone who has access to the admin.' });
-    db.prepare("INSERT INTO settings(key,value,updated_at) VALUES('quality_manager',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at").run(m, now());
-    logAction(req, 'set quality manager', 'settings', 0, m); res.json({ ok: true, quality_manager: m });
+    const b = req.body || {};
+    if (b.quality_manager !== undefined && String(b.quality_manager || '').trim()) return res.status(400).json({ error: 'Choose the person from the list. Assignment by email is no longer accepted.' });
+    const v = b.quality_manager_person_id;
+    if (v !== undefined && v !== '' && v !== null && !P.activePerson(db, v)) return res.status(400).json({ error: 'Choose someone on the People list.' });
+    const val = (v === '' || v == null) ? '' : String(Number(v));
+    db.prepare("INSERT INTO settings(key,value,updated_at) VALUES('quality_manager_person_id',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at").run(val, now());
+    logAction(req, 'set quality manager', 'settings', 0, P.displayName(db, val || null) || 'none');
+    res.json({ ok: true, quality_manager_person_id: val ? Number(val) : null });
   });
-  app.get('/api/admin/quality/settings', auth, (req, res) => res.json({ quality_manager: qualityManager() }));
+  app.get('/api/admin/quality/settings', auth, (req, res) => { const pid = qualityManagerPid(); res.json({ quality_manager_person_id: pid, quality_manager_name: pname(pid) }); });
+  // Set who is responsible for a complaint (person id). Manager, supervisor or owner. Recorded in the assignment history and the person is told.
+  app.post('/api/admin/quality/complaints/:id/assignee', auth, (req, res) => {
+    const c = getC(Number(req.params.id)); if (!c) return res.status(404).json({ error: 'Complaint not found.' });
+    if (!manager(req)) return res.status(403).json({ error: 'Only a supervisor, manager or owner can assign a complaint.' });
+    const b = req.body || {};
+    if (String(b.assigned_manager || '').trim()) return res.status(400).json({ error: 'Choose the person from the list. Assignment by email is no longer accepted.' });
+    if (b.assignee_person_id === undefined) return res.status(400).json({ error: 'Choose the person responsible.' });
+    const next = (b.assignee_person_id === '' || b.assignee_person_id == null) ? null : (P.activePerson(db, b.assignee_person_id) ? Number(b.assignee_person_id) : undefined);
+    if (next === undefined) return res.status(400).json({ error: 'Assign to someone on the People list.' });
+    if ((c.assignee_person_id ?? null) === next) return res.json({ complaint: { ...view(c), assignee_name: pname(next) } });
+    const t = now();
+    db.prepare('UPDATE quality_complaints SET assignee_person_id=?, updated_at=? WHERE id=?').run(next, t, c.id);
+    hist(c.id, who(req), 'assignee', pname(c.assignee_person_id) || 'nobody', pname(next) || 'nobody');
+    P.recordAssignment(db, { record_type: 'complaint', record_id: c.id, previous: c.assignee_person_id ?? null, next, actor: P.personForSignInEmail(db, who(req)), reason: clean(b.reason, 300) || null, at: t });
+    if (next != null) notifyPerson(next, `Assigned to you: ${number(c)}`, `${who(req)} assigned you ${number(c)}: ${String(c.description || '').slice(0, 200)}\n\nOpen Quality & Inspections → Customer complaints → ${number(c)}.`, c.id);
+    logAction(req, 'assigned complaint', 'complaint', c.id, `${number(c)}: ${pname(next) || 'nobody'}`);
+    res.json({ complaint: { ...view(getC(c.id)), assignee_name: pname(next) } });
+  });
 };
