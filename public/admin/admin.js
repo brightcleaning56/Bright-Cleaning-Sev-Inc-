@@ -6623,6 +6623,8 @@
     if ($('#jSendTrack')) $('#jSendTrack').onclick = async () => { try { const r = await api(`/api/admin/visits/${id}/send-tracking`, { method: 'POST' }); toast(r.sent ? 'Link emailed to the client' : 'Could not send the email'); } catch (e) { toast(e.message, true); } };
     const re = () => { loadSchedule(); openJob(id); };
     if (!['owner', 'manager', 'supervisor'].includes(state.me && state.me.role)) $$('#drawerRoot [data-as],#drawerRoot [data-un],#jMove,#jSkip,#jDispatch,#drawerRoot [data-unit-approve],#drawerRoot [data-unit-return],#drawerRoot [data-unit-remove],#jApprove,#jReturn').forEach(el => { el.style.display = 'none'; });
+    // Inspectors read schedules and visit details but do not change them (owner decision): hide Edit details and Save.
+    if (state.me && state.me.role === 'inspector') $$('#drawerRoot #jEdit,#drawerRoot #jSave').forEach(el => { el.style.display = 'none'; });
     if (closed) $$('#drawerRoot input, #drawerRoot textarea, #drawerRoot select, #drawerRoot button[data-un], #drawerRoot button[data-as], #drawerRoot button[data-unit-approve], #drawerRoot button[data-unit-return], #drawerRoot button[data-unit-remove], #drawerRoot button[data-unit-delphoto]').forEach(el => { el.disabled = true; if (el.tagName === 'BUTTON') el.style.display = 'none'; });
     $$('#drawerRoot [data-as]').forEach(b => b.onclick = async () => { let reason = ''; if (b.dataset.ot === '1') { reason = await askText('This assignment creates overtime. Reason for approving it:'); if (!reason) return; } try { const r = await api(`/api/admin/dispatch/visits/${id}/crew`, { method: 'POST', json: { employee_id: Number(b.dataset.as), override_reason: reason } }); toast(r.warnings && r.warnings.length ? 'Assigned (note: ' + r.warnings.join('; ') + ')' : 'Assigned'); re(); } catch (e) { toast(e.message, true); } });
     $$('#drawerRoot [data-un]').forEach(b => b.onclick = async () => { if (!confirm('Take this person off the visit?')) return; try { await api(`/api/admin/dispatch/visits/${id}/crew`, { method: 'POST', json: { employee_id: Number(b.dataset.un), remove: true } }); re(); } catch (e) { toast(e.message, true); } });
@@ -6823,6 +6825,8 @@
     loadComplaints();
     const [d, t] = await Promise.all([api('/api/admin/qc/dashboard?from=2000-01-01&to=2100-01-01'), api('/api/admin/qc/templates')]);
     qState.dash = d; qState.inspections = d.inspections; qState.templates = t.templates;
+    // Office staff: quality is read-only for them. The add and template buttons are hidden; the server refuses them anyway.
+    if (state.me && state.me.role === 'staff') { $('#qualityAdd').hidden = true; $('#qTplBtn').hidden = true; }
     const k = d.kpis;
     $('#qualityKpis').innerHTML = [kt('check', 'blue', 'Inspections completed', k.completed, ''), kt('scopes', 'blue', 'Average quality score', k.avg == null ? '—' : k.avg + '%', ''), kt('issues', 'red', 'Failed inspections', k.failed, ''), kt('clock', 'amber', 'Pending inspections', k.pending, k.acceptance_pending ? `${k.acceptance_pending} awaiting customer` : ''), kt('settings', 'amber', 'Corrective actions open', k.corrective_open, k.corrective_avg_days != null ? `avg ${k.corrective_avg_days} days to fix` : ''), kt('cal', 'teal', 'Reinspections due', k.reinspections_due, '')].join('');
     const tot = k.passed + k.failed, pp = tot ? k.passed / tot * 100 : 0;
@@ -6846,6 +6850,35 @@
     $('#qBody').innerHTML = `<div class="tablewrap card" style="padding:0"><table class="t isst"><thead><tr><th>Date</th><th>Inspection</th><th>Property / location</th><th>Customer</th><th>Service</th><th>Inspector</th><th>Score</th><th>Result</th><th>Status</th></tr></thead><tbody id="qualityRows">${rows.length ? rows.map(r => `<tr class="click" data-insp="${r.id}"><td>${fmtDate(r.date)}</td><td><b style="color:#1f6fd1">${esc(r.number)}</b><small>${esc(r.itype || 'Internal')}</small></td><td><b>${esc(r.area)}</b><small>${esc(r.property_name || r.project_name || '')}</small></td><td>${esc(r.customer_company || r.customer_name || '—')}</td><td>${esc(r.template || '—')}</td><td>${esc(r.signed_name || r.inspector || '—')}</td><td><b>${r.score == null ? '—' : r.score + '%'}</b></td><td>${r.passed == null ? '—' : r.passed ? '<span class="pill s-Resolved">✓ Passed</span>' : '<span class="pill p-High">✗ Failed</span>'}</td><td><span class="pill st-${r.status === 'Completed' || r.status === 'Closed' || /accepted/i.test(r.status || '') ? 'Approved' : r.status === 'In progress' ? 'Draft' : 'Expired'}">${esc(r.status || 'Completed')}</span></td></tr>`).join('') : '<tr><td class="emptyrow" colspan="9">No inspections here yet.</td></tr>'}</tbody></table></div>`;
     $$('#qBody [data-insp]').forEach(r => r.onclick = () => showInspection(Number(r.dataset.insp)));
   }
+  // Office staff view of an inspection: no write actions. Each open required correction gets a Submit correction button.
+  function staffQualityView(r, d) {
+    ['qInspect', 'qWo', 'qRe', 'qAcc', 'qSign', 'qPdf', 'qPhotos', 'qSave'].forEach(id => { const el = document.getElementById(id); if (el) el.hidden = true; });
+    document.querySelectorAll('#qSide details.lwmore').forEach(el => { el.hidden = true; });
+    document.querySelectorAll('#qSide [data-iss]').forEach(b => {
+      const c = (d.corrective || []).find(x => String(x.id) === b.dataset.iss);
+      if (!c || ['Resolved', 'Verified', 'Closed'].includes(c.status)) return;
+      const btn = document.createElement('button'); btn.className = 'btn small'; btn.textContent = 'Submit correction'; btn.style.marginLeft = '6px';
+      btn.onclick = () => openCorrection(r.id, c);
+      b.insertAdjacentElement('afterend', btn);
+    });
+  }
+  // Correction submission: a note and up to six photos. It moves the item to In progress; a manager verifies it.
+  function openCorrection(inspId, c) {
+    openDrawer({ title: 'Submit correction', sub: '', body: '<form id="corrForm" class="formgrid"><p><b>' + esc(c.title) + '</b></p>' +
+      '<label>What was corrected<textarea name="note" rows="4" maxlength="1000" required></textarea></label>' +
+      '<label>Photos after the correction (up to 6)<input type="file" name="photos" accept="image/*" multiple></label>' +
+      '<p class="muted">Submitting moves this correction to In progress. A manager verifies it before it is closed.</p><button class="btn" type="submit">Submit correction</button></form>' });
+    $('#corrForm').onsubmit = async ev => {
+      ev.preventDefault(); const f = ev.target, note = f.note.value.trim();
+      if (!note) return toast('Describe what was corrected.', true);
+      const fd = new FormData(); fd.append('note', note); for (const file of f.photos.files) fd.append('photos', file);
+      try {
+        const r = await fetch('/api/admin/qc/inspections/' + inspId + '/corrections/' + c.id + '/complete', { method: 'POST', headers: { 'X-BC-CSRF': '1' }, body: fd, credentials: 'same-origin' });
+        const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'The correction was not submitted.');
+        toast('Correction submitted for verification.'); showInspection(inspId);
+      } catch (e) { toast(e.message, true); }
+    };
+  }
   async function showInspection(id) {
     qState.sel = id; let d; try { d = await api('/api/admin/qc/inspections/' + id); } catch (e) { return toast(e.message, true); }
     const r = d.inspection, rooms = {}; r.items.forEach((x, n) => (rooms[x.room || 'General'] = rooms[x.room || 'General'] || []).push({ ...x, n }));
@@ -6866,6 +6899,7 @@
     const act = (sel, fn) => { const el = $(sel); if (el) el.onclick = fn; };
     act('#qInspect', () => inspectEditor(r));
     act('#qPdf', () => downloadFile({ name: r.number + '.pdf', url: `/api/admin/qc/inspections/${r.id}/pdf` }));
+    if (state.me && state.me.role === 'staff') staffQualityView(r, d);
     act('#qPhotos', () => { const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; inp.multiple = true; inp.onchange = async () => { const fd = new FormData(); fd.append('inspection_id', r.id); fd.append('kind', 'Photos'); if (r.project_id) fd.append('project_id', r.project_id); if (r.customer_id) fd.append('customer_id', r.customer_id); [...inp.files].forEach(f => fd.append('files', f)); const x = await fetch('/api/admin/documents', { method: 'POST', headers: { 'X-BC-CSRF': '1' }, body: fd }); if (x.ok) { toast('Photos added'); showInspection(r.id); } else toast((await x.json().catch(() => ({}))).error || 'Upload failed', true); }; inp.click(); });
     act('#qAi', async () => { $('#qAi').disabled = true; $('#qAi').textContent = 'Reading…'; try { await api(`/api/admin/ai/qc/${r.id}/summary`, { method: 'POST' }); showInspection(r.id); } catch (e) { toast(e.message, true); $('#qAi').disabled = false; $('#qAi').textContent = 'AI summary'; } });
     act('#qWo', () => openForm({ title: 'Create corrective work orders', sub: `${r.items.filter(x => x.result === 'Fail').length} failed item(s) become tasks in Issues & Tasks.`, defs: [{ name: 'assigned_to', label: 'Assign to (email)' }, { name: 'due_date', label: 'Due date', type: 'date' }, { name: 'required_action', label: 'Required action', wide: true, placeholder: 'Re-clean and take before/after photos' }], submit: b => api(`/api/admin/qc/inspections/${r.id}/corrective`, { method: 'POST', json: b }), after: x => { toast(`${x.created} work order(s) created`); loadQuality(); } }));

@@ -154,6 +154,33 @@ module.exports = function mountQC(app, ctx) {
     logAction(req, 'created corrective work orders', 'inspection', cur.id, `${number(cur)}: ${ids.length}`);
     res.status(201).json({ created: ids.length, ids });
   });
+  // Correction submission: whoever is on the job records that a failed item was corrected, with a note and photos.
+  // It does not close the deficiency; the item moves to In progress and a manager or quality reviewer verifies it.
+  // Office staff may submit only for inspections on their own assigned visits (roles.js allows the route; this checks the job).
+  const multerQ = require('multer'), pathQ = require('path'), fsQ = require('fs');
+  const uploadDirQ = ctx.uploadDir || process.env.UPLOAD_DIR || pathQ.join(process.cwd(), 'uploads');
+  const uploadQ = multerQ({ storage: multerQ.diskStorage({ destination: (r, f, cb) => { fsQ.mkdirSync(uploadDirQ, { recursive: true }); cb(null, uploadDirQ); }, filename: (r, f, cb) => cb(null, Date.now() + '-' + Math.random().toString(36).slice(2, 8) + pathQ.extname(f.originalname).slice(0, 10).toLowerCase()) }), limits: { fileSize: 15 * 1024 * 1024, files: 6 }, fileFilter: (r, f, cb) => cb(null, /^image\//.test(f.mimetype)) });
+  app.post('/api/admin/qc/inspections/:id/corrections/:issueId/complete', auth, uploadQ.array('photos', 6), (req, res) => {
+    const drop = () => (req.files || []).forEach(f => { try { fsQ.unlinkSync(f.path); } catch { /* ignore */ } });
+    const cur = get(req.params.id); if (!cur) { drop(); return res.status(404).json({ error: 'Inspection not found.' }); }
+    const iss = db.prepare('SELECT * FROM customer_issues WHERE id=? AND inspection_id=?').get(Number(req.params.issueId), cur.id);
+    if (!iss) { drop(); return res.status(404).json({ error: 'Correction not found on this inspection.' }); }
+    const em = String((req.user && req.user.email) || '').toLowerCase();
+    if (req.bcRole === 'staff') {
+      const SV = require('./sales-view'); const mine = SV.myVisitIds(db, SV.myEmployeeId(db, em));
+      if (!cur.visit_id || !mine.has(cur.visit_id)) { drop(); return res.status(403).json({ error: 'This correction is not on your assigned work.' }); }
+    }
+    if (['Resolved', 'Verified', 'Closed'].includes(iss.status)) { drop(); return res.status(409).json({ error: 'This correction is already closed.' }); }
+    const note = clean((req.body || {}).note, 1000);
+    if (!note) { drop(); return res.status(400).json({ error: 'Describe what was corrected.' }); }
+    const files = req.files || [], t = now(), by = who(req) || 'admin';
+    for (const f of files) db.prepare('INSERT INTO documents(project_id,customer_id,lead_id,issue_id,inspection_id,title,kind,revision,file_name,file_url,size,uploaded_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)')
+      .run(cur.project_id || null, cur.customer_id || null, null, iss.id, cur.id, ('Correction photo: ' + f.originalname).slice(0, 200), 'Photos', null, f.originalname, '/api/files/' + pathQ.basename(f.filename), f.size, by, t);
+    db.prepare("UPDATE customer_issues SET status='In progress', updated_at=? WHERE id=?").run(t, iss.id);
+    db.prepare('INSERT INTO issue_comments(issue_id,body,author,created_at) VALUES(?,?,?,?)').run(iss.id, `Correction submitted by ${by}${files.length ? ` with ${files.length} photo(s)` : ''}: ${note}. Awaiting verification.`, by, t);
+    logAction(req, 'submitted correction', 'inspection', cur.id, `${iss.title}: ${files.length} photo(s)`);
+    res.status(201).json({ ok: true, issue_id: iss.id, status: 'In progress', photos: files.length });
+  });
   // Reinspection: only the failed items, linked to the original.
   app.post('/api/admin/qc/inspections/:id/reinspect', auth, (req, res) => {
     const cur = get(req.params.id); if (!cur) return res.status(404).json({ error: 'Inspection not found.' });
@@ -213,7 +240,7 @@ module.exports = function mountQC(app, ctx) {
   app.get('/api/admin/qc/inspections/:id', auth, (req, res) => {
     const r = get(req.params.id); if (!r) return res.status(404).json({ error: 'Inspection not found.' });
     // Staff: only inspections on their own assigned visits, as the assigned-work view (no scores, inspector or signer names, notes or history).
-    if (req.bcRole === 'staff') { const SV = require('./sales-view'); const mine = SV.myVisitIds(db, SV.myEmployeeId(db, req.user && req.user.email)); if (!r.visit_id || !mine.has(r.visit_id)) return res.status(403).json({ error: 'This inspection is not on your assigned work.' }); return res.json(SV.staffInspectionDetail(r)); }
+    if (req.bcRole === 'staff') { const SV = require('./sales-view'); const mine = SV.myVisitIds(db, SV.myEmployeeId(db, req.user && req.user.email)); if (!r.visit_id || !mine.has(r.visit_id)) return res.status(403).json({ error: 'This inspection is not on your assigned work.' }); return res.json(SV.staffInspectionDetail(r, db.prepare('SELECT id,title,status,required_action,due_date,resolved_at FROM customer_issues WHERE inspection_id=? ORDER BY id').all(r.id))); }
     let photos = []; try { photos = db.prepare('SELECT id,title,file_name,file_url,created_at FROM documents WHERE inspection_id=? ORDER BY id').all(r.id); } catch { /* */ }
     res.json({ inspection: r, photos, corrective: db.prepare('SELECT id,title,status,assigned_to,due_date,resolved_at,verified_by FROM customer_issues WHERE inspection_id=? ORDER BY id').all(r.id),
       reinspections: db.prepare('SELECT id,date,score,passed,status FROM inspections WHERE parent_id=? ORDER BY id').all(r.id), history: db.prepare("SELECT * FROM audit_log WHERE entity='inspection' AND entity_id=? ORDER BY id DESC").all(r.id) });

@@ -492,6 +492,7 @@ module.exports = function mountSuite(app, ctx) {
     const pid = idOrNull(b.project_id), cid = idOrNull(b.customer_id), lid = idOrNull(b.lead_id), iid = idOrNull(b.issue_id), qid = idOrNull(b.inspection_id);
     const eid = idOrNull(b.estimate_id); if (!exists('estimates', eid)) errs.push('The linked proposal was not found.');
     let cidX = cid; if (eid && !cidX) { const e = db.prepare('SELECT company, email FROM estimates WHERE id=?').get(eid); const m = e && db.prepare("SELECT id FROM customers WHERE (?<>'' AND lower(company)=lower(?)) OR (?<>'' AND lower(email)=lower(?)) ORDER BY id LIMIT 1").get(e.company || '', e.company || '', e.email || '', e.email || ''); cidX = m ? m.id : null; }
+    if (req.bcRole === 'staff' && qid) { discard(); return res.status(403).json({ error: 'Office staff cannot attach files to an inspection. Submit the correction with its photos instead.' }); }
     if (!exists('projects', pid) || !exists('customers', cid) || !exists('leads', lid) || !exists('customer_issues', iid) || !exists('inspections', qid)) errs.push('The linked project, customer, lead or item was not found.');
     if (errs.length) { discard(); return res.status(400).json({ error: errs.join(' ') }); }
     const kind = pick(b.kind, KINDS, 'Drawings'), t = now(), ids = [];

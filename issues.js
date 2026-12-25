@@ -228,6 +228,8 @@ module.exports = function mountIssues(app, ctx) {
     const cur = getOne(Number(req.params.id));
     if (!cur) return res.status(404).json({ error: 'Item not found.' });
     const b = { ...(req.body || {}) };
+    // Office staff cannot close or verify a correction raised by an inspection (owner decision). A manager or quality reviewer does that.
+    if (req.bcRole === 'staff' && cur.inspection_id && (['Resolved', 'Verified', 'Closed'].includes(b.status) || b.verify)) return res.status(403).json({ error: 'Office staff cannot close or verify an inspection correction. Submit the correction for review instead.' });
     if (b.verify) { // verification records who verified and when
       if (!String(cur.resolution || b.resolution || '').trim()) return res.status(400).json({ error: 'Resolve the item before verifying it.' });
       if (cur.verified_by && who(req) === cur.verified_by) return res.json({ issue: cur });

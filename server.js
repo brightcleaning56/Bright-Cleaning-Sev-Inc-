@@ -194,7 +194,7 @@ require('./deal-state').mount(app,{db,auth,handle:(res,fn)=>{try{fn()}catch(e){r
 require('./outreach-learning')(app,{db,auth,handle:(res,fn)=>{try{fn()}catch(e){res.status(500).json({error:e.message})}}});
 require('./setup-gate').sync(db, process.env);
 require('./sched')(app,{db,auth,logAction,clean,adminEmail,uploadDir,getMailer:()=>mailer});
-require('./qc')(app,{db,auth,logAction,clean,adminEmail});
+require('./qc')(app,{db,auth,logAction,clean,adminEmail,uploadDir});
 require('./docs2')(app,{db,auth,logAction,clean,adminEmail,upload,uploadDir});
 require('./engine')(app,{db,auth,logAction,clean});
 require('./contracts2')(app,{db,auth,logAction,clean,adminEmail,getMailer:()=>mailer});

@@ -11,7 +11,9 @@ const ROLES = {
 };
 const ALL_VIEWS = null; // null = every page
 const VIEWS = {
-  owner: ALL_VIEWS, manager: ALL_VIEWS, staff: ALL_VIEWS,
+  owner: ALL_VIEWS, manager: ALL_VIEWS,
+  // Office staff: every page except Invoices, Reports and Settings (owner decision). The API refuses those areas too.
+  staff: ['overview', 'workqueue', 'leads', 'customers', 'issues', 'calls', 'emails', 'clientmsgs', 'proposals', 'contracts', 'projects', 'subscriptions', 'schedule', 'quality', 'documents', 'scopes', 'takeoffs', 'accounting', 'activity', 'crewfacts', 'insurance', 'website', 'units', 'estimator'],
   supervisor: ['overview', 'workqueue', 'issues', 'calls', 'customers', 'schedule', 'units', 'quality', 'projects', 'documents', 'scopes', 'settings'],
   inspector: ['quality', 'schedule', 'customers', 'documents', 'settings'],
   // 'estimator' is the estimate builder that Build Estimate and New estimate open; without it sales were sent back to Leads.
@@ -61,6 +63,9 @@ const SALES_DENY = [
 // Office staff: settings, people, backups, approval rules and automation stay with managers. Their own password and name stay available.
 const STAFF_DENY = [
   ...OFFICE_FIELD_DENY,
+  // Quality is read-only for office staff (owner decision): no inspection create, edit, score, note, sign, approve, reinspect, waive or work-queue change.
+  // The one exception is the correction submission for their own assigned work (checked in check() before this list).
+  [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/admin\/(qc|inspections)(\/|$)/],
   // Staff see their own assignments and assigned-work quality only: no crew availability for other jobs, no management report, no full inspection PDF.
   [/^GET$/, /^\/api\/admin\/dispatch\/visits\/\d+\/candidates$/],
   [/^GET$/, /^\/api\/admin\/qc\/report$/],
@@ -77,6 +82,8 @@ const STAFF_DENY = [
 // Inspector: an explicit allow-list; anything not listed is refused.
 const INSPECTOR_ALLOW = [
   [/^GET$/, /^\/api\/admin\/(me|prefs|qc|quality|inspections|visits|dispatch\/board|documents|docs|employees|holidays|scopes)(\/|$)/],
+  // Full read of schedules and crew assignments, including who is available for a job (read only; assigning is refused by SCHEDULE_WRITE).
+  [/^GET$/, /^\/api\/admin\/dispatch\/visits\/\d+\/candidates$/],
   [/^GET$/, /^\/api\/admin\/customers(\/\d+)?$/], [/^GET$/, /^\/api\/admin\/customers\/\d+\/links$/], [/^GET$/, /^\/api\/admin\/autopilot\/activity$/],
   [/^(POST|PATCH|PUT)$/, /^\/api\/admin\/(qc|inspections)(\/|$)/],
   [/^POST$/, /^\/api\/admin\/quality\/complaints\/\d+\/(reinspection|notes|customer-contact)$/],
@@ -96,6 +103,8 @@ function check(role, method, path) {
   if (method === 'POST' && SCHEDULE_WRITE.test(path) && !canRunOperations(role)) return 'Only an owner, manager or supervisor can assign, move, skip or dispatch crew work.';
   // Sales: the dispatch board and quality dashboard as restricted read-only summaries (projected in sales-view.js).
   if (role === 'sales' && method === 'GET' && /^\/api\/admin\/(dispatch\/board|qc\/dashboard)$/.test(path)) return null;
+  // Office staff may submit a correction for a failed item on their own assigned job (qc.js checks the assignment).
+  if (role === 'staff' && method === 'POST' && STAFF_CORRECTION.test(path)) return null;
   if (role === 'supervisor') {
     for (const r of SUPERVISOR_DENY) { const [m, p] = Array.isArray(r) ? r : [null, r]; if ((!m || m.test(method)) && p.test(path)) return 'Supervisors do not have access to this (pricing, sales, finance and system settings stay with managers).'; }
     return null;
@@ -105,7 +114,7 @@ function check(role, method, path) {
     return null;
   }
   if (role === 'staff') {
-    for (const r of STAFF_DENY) { const [m, p] = Array.isArray(r) ? r : [null, r]; if ((!m || m.test(method)) && p.test(path)) return 'Office staff do not have access to this (settings, users, backups and approval rules stay with managers).'; }
+    for (const r of STAFF_DENY) { const [m, p] = Array.isArray(r) ? r : [null, r]; if ((!m || m.test(method)) && p.test(path)) return /qc|inspections/.test(path) ? 'Office staff can view quality records but cannot change them.' : 'Office staff do not have access to this (settings, users, backups and approval rules stay with managers).'; }
     return null;
   }
   if (role === 'inspector') return INSPECTOR_ALLOW.some(([m, p]) => m.test(method) && p.test(path)) ? null : 'Inspectors only have access to quality and inspections.';
@@ -119,6 +128,7 @@ const PAY_FIELD_ROLES = { hourly_rate: ['owner'], payroll_id: ['owner', 'manager
 const canEditEmployeeField = (r, field) => !PAY_FIELD_ROLES[field] || PAY_FIELD_ROLES[field].includes(r);
 // Scheduling writes (assign crew, move, skip, dispatch) are for owners, managers and supervisors only.
 const SCHEDULE_WRITE = /^\/api\/admin\/dispatch\/visits\/\d+\/(crew|move|skip|dispatch)$/;
+const STAFF_CORRECTION = /^\/api\/admin\/qc\/inspections\/\d+\/corrections\/\d+\/complete$/;
 const canInspect = r => ['owner', 'manager', 'supervisor', 'inspector'].includes(r);
 const seesMoney = r => ['owner', 'manager', 'staff'].includes(r); // sales figures (Command Center money) stay with managers and office staff
 

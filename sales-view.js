@@ -200,11 +200,12 @@ function staffInspection(r) {
     items,
   };
 }
-function staffInspectionDetail(r) {
+function staffInspectionDetail(r, corrective = []) {
   return {
     scope: 'staff',
     inspection: staffInspection(r),
-    corrective: [],
+    // Required corrections on this job: title, status and the action required. Inspector notes and the internal description stay out.
+    corrective: corrective.map(c => ({ id: c.id, title: c.title, status: c.status, required_action: c.required_action, due_date: c.due_date, resolved_at: c.resolved_at })),
     reinspections: [],
     photos: [],
     history: [],

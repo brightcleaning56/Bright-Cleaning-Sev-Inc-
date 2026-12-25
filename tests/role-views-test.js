@@ -261,6 +261,134 @@ const USERS = { manager: 'manager.rv@brightclean.test', supervisor: 'supervisor.
       assert(auditCount() === before + 1, 'handler refusal not audited');
       return '+1 row';
     });
+    // ---- 7. Quality read-only for staff, correction submission, inspector scheduling, navigation ----
+    const formPost = async (p, token, fields, files) => {
+      const fd = new FormData();
+      for (const [k, v] of Object.entries(fields)) fd.append(k, v);
+      for (const f of files || []) fd.append(f.name, new Blob([f.bytes], { type: f.type }), f.file);
+      const r = await fetch(B + p, { method: 'POST', headers: { 'X-BC-CSRF': '1', Authorization: 'Bearer ' + token }, body: fd });
+      let data = {}; try { data = await r.json(); } catch { }
+      return { status: r.status, data, text: JSON.stringify(data) };
+    };
+    // Sign both inspections and create corrective work for the failed item, so staff have real corrections to submit.
+    await api('POST', '/api/admin/qc/inspections/' + inspA + '/sign', { name: 'Owner Check' }, T);
+    const corrA = await api('POST', '/api/admin/qc/inspections/' + inspA + '/corrective', {}, T);
+    assert(corrA.status === 201 && corrA.data.ids.length === 1, 'corrective for A: ' + corrA.status + ' ' + corrA.text.slice(0, 100));
+    const issueA = corrA.data.ids[0];
+    const corrB = await api('POST', '/api/admin/qc/inspections/' + inspB + '/corrective', {}, T);
+    assert(corrB.status === 201, 'corrective for B: ' + corrB.status);
+    const issueB = corrB.data.ids[0];
+
+    await check('Staff navigation: Invoices, Reports and Settings are not in their view list; their own quality and schedule are', async () => {
+      const me = await api('GET', '/api/admin/me', undefined, TK.staff);
+      assert(Array.isArray(me.data.views), 'staff views not restricted');
+      for (const v of ['invoices', 'reports', 'settings']) assert(!me.data.views.includes(v), 'staff still see ' + v);
+      for (const v of ['quality', 'schedule', 'workqueue']) assert(me.data.views.includes(v), 'staff lost ' + v);
+      const o = await api('GET', '/api/admin/me', undefined, TK.owner);
+      assert(o.data.views === null && o.data.role === 'owner', 'owner view list changed');
+      const m = await api('GET', '/api/admin/me', undefined, TK.manager);
+      assert(m.data.views === null, 'manager view list changed');
+      return 'staff: 3 hidden, quality/schedule kept; owner and manager unrestricted';
+    });
+    await check('Direct URL and API denial for hidden areas: staff reports and settings refused', async () => {
+      const rep = await api('GET', '/api/admin/reports', undefined, TK.staff);
+      const set = await api('GET', '/api/admin/settings', undefined, TK.staff);
+      assert(rep.status === 403 && set.status === 403, 'reports ' + rep.status + ' settings ' + set.status);
+      return 'both 403';
+    });
+    await check('Staff inspection writes refused by the API (score, notes, sign, approve, reinspect, waive, corrective, work, template)', async () => {
+      const before = auditCount();
+      const attempts = [
+        ['PATCH', '/api/admin/qc/inspections/' + inspA, { items: [], notes: 'x' }],
+        ['POST', '/api/admin/qc/inspections/' + inspA + '/sign', { name: 'Staff Member' }],
+        ['POST', '/api/admin/qc/inspections/' + inspA + '/accept', { name: 'x' }],
+        ['POST', '/api/admin/qc/inspections/' + inspA + '/corrective', {}],
+        ['POST', '/api/admin/qc/inspections/' + inspA + '/reinspect', {}],
+        ['POST', '/api/admin/qc/inspections/' + inspA + '/exception-waiver', {}],
+        ['POST', '/api/admin/qc/inspections/' + inspA + '/work', { action: 'assign' }],
+        ['POST', '/api/admin/qc/templates', { name: 'x', items: [] }],
+        ['POST', '/api/admin/qc/inspections', { template_id: 1, area: 'x' }],
+      ];
+      for (const [M, p, b] of attempts) {
+        const r = await api(M, p, b, TK.staff);
+        assert(r.status === 403, M + ' ' + p + ' expected 403, got ' + r.status + ' ' + r.text.slice(0, 90));
+      }
+      assert(auditCount() >= before + attempts.length, 'refusals not all audited');
+      return attempts.length + ' writes: all 403, all audited';
+    });
+    await check('Staff uploading photos straight to an inspection (general document route) is refused', async () => {
+      const r = await formPost('/api/admin/documents', TK.staff, { inspection_id: String(inspA), title: 'x' }, [{ name: 'files', bytes: Buffer.from('89504e470d0a1a0a', 'hex'), type: 'image/png', file: 'p.png' }]);
+      assert(r.status === 403, 'documents with inspection: ' + r.status);
+      return '403';
+    });
+    await check('Staff correction submission: own job accepted with note and photo; item moves to In progress, not closed', async () => {
+      const png = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8ffff3f0005fe02fea7b5d8c50000000049454e44ae426082', 'hex');
+      const r = await formPost('/api/admin/qc/inspections/' + inspA + '/corrections/' + issueA + '/complete', TK.staff, { note: 'Re-cleaned the grout and sealed it' }, [{ name: 'photos', bytes: png, type: 'image/png', file: 'after.png' }]);
+      assert(r.status === 201 && r.data.status === 'In progress' && r.data.photos === 1, 'submit: ' + r.status + ' ' + r.text.slice(0, 120));
+      const d = dbRead();
+      const iss = d.prepare('SELECT status FROM customer_issues WHERE id=?').get(issueA).status;
+      const photo = d.prepare("SELECT COUNT(*) n FROM documents WHERE issue_id=? AND inspection_id=?").get(issueA, inspA).n;
+      const com = d.prepare('SELECT COUNT(*) n FROM issue_comments WHERE issue_id=? AND body LIKE ?').get(issueA, '%Correction submitted%').n;
+      d.close();
+      assert(iss === 'In progress' && photo === 1 && com === 1, 'status ' + iss + ' photo ' + photo + ' comment ' + com);
+      return 'In progress, 1 photo linked, 1 comment written';
+    });
+    await check('Staff correction submission refused: another crew\'s job, empty note, and a closed correction', async () => {
+      const png = Buffer.from('89504e470d0a1a0a', 'hex');
+      const other = await formPost('/api/admin/qc/inspections/' + inspB + '/corrections/' + issueB + '/complete', TK.staff, { note: 'nope' }, [{ name: 'photos', bytes: png, type: 'image/png', file: 'x.png' }]);
+      assert(other.status === 403, 'other job: ' + other.status);
+      const empty = await formPost('/api/admin/qc/inspections/' + inspA + '/corrections/' + issueA + '/complete', TK.staff, { note: '  ' }, []);
+      assert(empty.status === 400, 'empty note: ' + empty.status);
+      const closeA = await api('PATCH', '/api/admin/issues/' + issueA, { status: 'Closed', resolution: 'Verified in test' }, T);
+      assert(closeA.status === 200, 'owner could not close the correction for the test: ' + closeA.status + ' ' + closeA.text.slice(0, 100));
+      const closed = await formPost('/api/admin/qc/inspections/' + inspA + '/corrections/' + issueA + '/complete', TK.staff, { note: 'again' }, []);
+      assert(closed.status === 409, 'closed correction: ' + closed.status);
+      return 'other job 403; empty note 400; closed 409';
+    });
+    await check('Staff cannot close a correction themselves (issue status change)', async () => {
+      const r = await api('PATCH', '/api/admin/issues/' + issueB, { status: 'Closed' }, TK.staff);
+      assert(r.status === 403, 'staff closed a correction: ' + r.status + ' ' + r.text.slice(0, 80));
+      return '403';
+    });
+    await check('Staff inspection detail lists required corrections without inspector notes', async () => {
+      const r = await api('GET', '/api/admin/qc/inspections/' + inspA, undefined, TK.staff);
+      assert(r.status === 200 && r.data.corrective.length >= 1, 'corrective missing: ' + r.status);
+      assert(r.data.corrective[0].required_action !== undefined && !('description' in r.data.corrective[0]), 'corrective fields');
+      assert(!r.text.includes('Inspector Secret Name') && !r.text.includes('CONFIDENTIAL-NOTE'), 'inspector name or internal note leaked');
+      return r.data.corrective.length + ' correction(s), no inspector detail';
+    });
+    await check('Inspector: full schedule, visit detail and crew read; every scheduling or crew write refused', async () => {
+      const board = await api('GET', '/api/admin/dispatch/board?date=' + today, undefined, TK.inspector);
+      const visits = await api('GET', '/api/admin/visits?from=2000-01-01&to=2100-01-01', undefined, TK.inspector);
+      const cand = await api('GET', '/api/admin/dispatch/visits/' + bId + '/candidates', undefined, TK.inspector);
+      assert(board.status === 200 && board.text.includes('Other Crew') && visits.status === 200 && visits.text.includes('INTERNAL-VISIT-NOTE'), 'inspector read lost');
+      assert(cand.status === 200, 'inspector cannot read candidates: ' + cand.status);
+      const writes = [
+        ['POST', '/api/admin/dispatch/visits/' + bId + '/crew', { employee_id: sid }],
+        ['POST', '/api/admin/dispatch/visits/' + bId + '/move', { date: today, start_time: '13:00' }],
+        ['POST', '/api/admin/dispatch/visits/' + bId + '/skip', {}],
+        ['POST', '/api/admin/dispatch/visits/' + bId + '/dispatch', {}],
+        ['PATCH', '/api/admin/visits/' + bId, { start_time: '13:00' }],
+        ['POST', '/api/admin/visits', { customer_id: custId, title: 'x', date: today, start_time: '09:00' }],
+        ['PATCH', '/api/admin/employees/' + sid, { name: 'Changed' }],
+        ['POST', '/api/admin/employees/' + sid + '/timeoff', { start: today, end: today }],
+      ];
+      for (const [M, p, b] of writes) {
+        const r = await api(M, p, b, TK.inspector);
+        assert(r.status === 403, 'inspector ' + M + ' ' + p + ' got ' + r.status);
+      }
+      const still = dbRead(); const v = still.prepare('SELECT start_time FROM visits WHERE id=?').get(bId).start_time; const c = still.prepare('SELECT COUNT(*) n FROM visit_crew WHERE visit_id=?').get(bId).n; still.close();
+      assert(v === '10:00' && c === 1, 'inspector changed the job: time ' + v + ' crew ' + c);
+      return 'read 200 (board, visits, candidates); ' + writes.length + ' scheduling writes 403, job unchanged';
+    });
+    await check('Owner API: full quality and schedule access (control)', async () => {
+      const s = await api('GET', '/api/admin/qc/inspections/' + inspA, undefined, TK.owner);
+      const c = await api('GET', '/api/admin/dispatch/visits/' + bId + '/candidates', undefined, TK.owner);
+      assert(s.status === 200 && s.text.includes('CONFIDENTIAL-NOTE'), 'owner inspection detail: ' + s.status);
+      assert(c.status !== 403, 'owner refused: ' + c.status);
+      return 'owner inspection detail full; owner not refused';
+    });
+
     await check('No session cannot reach any role view', async () => {
       for (const p of ['/api/admin/dispatch/board', '/api/admin/qc/dashboard', '/api/admin/quality/complaints', '/api/admin/employees']) {
         const r = await api('GET', p, undefined, null);
