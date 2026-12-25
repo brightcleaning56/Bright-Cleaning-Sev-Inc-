@@ -118,6 +118,8 @@ module.exports = function mountCRM(app, ctx) {
     const c = getCust(req.params.id); if (!c) return res.status(404).json({ error: 'Customer not found.' });
     const b = req.body || {}, set = {}, errs = [];
     if ('status' in b) { if (!STATUSES.includes(b.status)) errs.push('Choose a valid status.'); else set.status = b.status; }
+    // An archived customer changes status only through Restore (owner only), so a status edit cannot undo an archive.
+    if (c.archived_at && 'status' in b) errs.push('This customer is archived. Restore it before changing its status.');
     for (const k of ['account_owner', 'customer_type', 'industry', 'tax_id', 'name', 'company', 'phone', 'address']) if (k in b) set[k] = clean(b[k], 300);
     if ('email' in b) { if (b.email && !isEmail(b.email)) errs.push('Enter a valid email address.'); else set.email = clean(b.email, 254); }
     if (set.company !== undefined && set.company) { const d = db.prepare('SELECT id FROM customers WHERE lower(company)=lower(?) AND id<>?').get(set.company, c.id); if (d) errs.push(`Another customer (#${d.id}) already uses that company name.`); }

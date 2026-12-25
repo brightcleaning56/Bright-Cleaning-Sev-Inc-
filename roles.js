@@ -3,7 +3,7 @@
 // proposal/contract/invoice links — neither has an admin login.
 const ROLES = {
   owner: { label: 'Owner', desc: 'Everything, including users, roles, backups and company settings.' },
-  manager: { label: 'Manager', desc: 'All operations, approvals and finance. Cannot manage users, roles or backups.' },
+  manager: { label: 'Manager', desc: 'All operations, approvals and finance. Can archive customers (with a reason) and see employee pay rates. Cannot permanently delete customers, change pay rates, manage users, roles or backups.' },
   supervisor: { label: 'Supervisor', desc: 'Field operations: schedule and dispatch, quality and complaints (corrective work, reinspections), issues, calls, projects, customers and documents. No pricing, proposals, contracts, invoices or financial reports.' },
   inspector: { label: 'Inspector', desc: 'Quality only: inspections, reinspections and complaint notes, with read-only schedule, customers and documents.' },
   sales: { label: 'Sales', desc: 'Leads, customers, estimates and proposals, contracts, calls, email and documents. No invoices, payments, financial reports, settings or user management.' },
@@ -138,7 +138,11 @@ const isRole = r => Object.prototype.hasOwnProperty.call(ROLES, r);
 // Operational authority (dispatch crews, move complaint cases, schedule corrective work).
 const canRunOperations = r => ['owner', 'manager', 'supervisor'].includes(r);
 // Crew pay and payroll fields on an employee record. Changing one is limited to the roles listed here.
-const PAY_FIELD_ROLES = { hourly_rate: ['owner'], payroll_id: ['owner', 'manager'], max_week_hours: ['owner', 'manager'] };
+const PAY_FIELD_ROLES = { hourly_rate: ['owner'], payroll_id: ['owner'], max_week_hours: ['owner', 'manager'] };
+// Who may SEE a pay field on an employee record (round 7, owner decision R7-02). Managers see pay rates and hours limits for labor-cost
+// planning. The payroll file number stays owner-only. Supervisors, office staff, inspectors and sales see none of these fields.
+const PAY_VIEW_ROLES = { hourly_rate: ['owner', 'manager'], max_week_hours: ['owner', 'manager'], payroll_id: ['owner'] };
+const canViewPayField = (r, field) => !PAY_VIEW_ROLES[field] || PAY_VIEW_ROLES[field].includes(r);
 const canEditEmployeeField = (r, field) => !PAY_FIELD_ROLES[field] || PAY_FIELD_ROLES[field].includes(r);
 // Scheduling writes (assign crew, move, skip, dispatch) are for owners, managers and supervisors only.
 const SCHEDULE_WRITE = /^\/api\/admin\/dispatch\/visits\/\d+\/(crew|move|skip|dispatch)$/;
@@ -163,6 +167,10 @@ const ROLE_RULES=[
   {m:/^GET$/,p:/^\/api\/admin\/reports\/(finance|aging|labor|pdf|tax|monthly)$/,roles:['owner','manager'],why:'Financial reports are limited to owners and managers.'},
   {m:/^(GET|POST)$/,p:/^\/api\/admin\/reports\/schedules(\/.*)?$/,roles:['owner','manager'],why:'Report schedules are limited to owners and managers.'},
   {m:/^POST$/,p:/^\/api\/admin\/insurance\/\d+\/(approve|reject)$/,roles:['owner','manager'],why:'Only an owner or manager can approve or reject an insurance certificate.'},
+  // Customers (round 7, owner decision R7-01): managers archive with a reason; only the owner restores or permanently deletes.
+  {m:/^DELETE$/,p:/^\/api\/admin\/customers\/\d+$/,roles:['owner'],why:'Only an owner can permanently delete a customer. A manager can archive the customer instead, with a reason.'},
+  {m:/^POST$/,p:/^\/api\/admin\/customers\/\d+\/archive$/,roles:['owner','manager'],why:'Only an owner or manager can archive a customer.'},
+  {m:/^POST$/,p:/^\/api\/admin\/customers\/\d+\/restore$/,roles:['owner'],why:'Only an owner can restore an archived customer.'},
   {m:/^GET$/,p:/^\/api\/admin\/insurance\/approved$/,roles:['owner','manager','sales'],why:'Only current certificates are listed for attaching to a job. Company insurance records stay with owners and managers.'},
   {m:/^POST$/,p:/^\/api\/admin\/invoices\/\d+\/return$/,roles:['owner','manager'],why:'Only an owner or manager can return a draft for correction.'},
   {m:/^GET$/,p:/^\/api\/admin\/exports\/(accounting|payroll)(\/|$)/,roles:['owner','manager'],why:'Accounting and payroll exports are limited to owners and managers.'},
@@ -219,4 +227,4 @@ function authorize(role, method, path){
   if(rule.roles.includes(role)) return null;
   return { code: 403, why: rule.why };
 }
-module.exports = { ROLES, VIEWS, HOME, check, authorize, ROLE_RULES, roleForEmail, isRole, canRunOperations, canInspect, seesMoney, PAY_FIELD_ROLES, canEditEmployeeField };
+module.exports = { ROLES, VIEWS, HOME, check, authorize, ROLE_RULES, roleForEmail, isRole, canRunOperations, canInspect, seesMoney, PAY_FIELD_ROLES, PAY_VIEW_ROLES, canViewPayField, canEditEmployeeField };

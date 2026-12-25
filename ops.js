@@ -40,6 +40,8 @@ module.exports = function mountOps(app, ctx) {
   // Other billing emails for a customer (accounting, a second contact). Copied onto each new invoice for that customer.
   // Added after the table exists, so a fresh database starts cleanly.
   if (!db.prepare('PRAGMA table_info(customers)').all().some(c => c.name === 'billing_emails')) db.exec('ALTER TABLE customers ADD COLUMN billing_emails TEXT');
+  // Archive record (round 7): who archived a customer, when, and why. Archived customers have status Inactive.
+  for (const col of ['archived_at', 'archived_by', 'archive_reason']) if (!db.prepare('PRAGMA table_info(customers)').all().some(c => c.name === col)) db.exec(`ALTER TABLE customers ADD COLUMN ${col} TEXT`);
   const invCols = db.prepare('PRAGMA table_info(invoices)').all().map(c => c.name);
   if (!invCols.includes('email')) db.exec('ALTER TABLE invoices ADD COLUMN email TEXT');
   for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) db.prepare('INSERT OR IGNORE INTO settings(key,value,updated_at) VALUES(?,?,?)').run(k, v, now());
@@ -163,15 +165,51 @@ module.exports = function mountOps(app, ctx) {
     logAction(req, 'updated', 'customer', id);
     res.json({ ok: true });
   });
+  // Live work that blocks archiving and deleting a customer (round 7, owner decision R7-01).
+  const CLOSED_PROJECT = ['Completed', 'Closed', 'Cancelled', 'Canceled'], CLOSED_CONTRACT = ['Completed', 'Cancelled', 'Canceled', 'Void', 'Declined', 'Expired'];
+  function liveWork(c) {
+    const r = related(c), out = [];
+    const unpaid = r.invoices.filter(i => !['Void', 'Draft'].includes(i.status) && Number(i.amount || 0) - Number(i.paid_amount || 0) > 0.004);
+    if (unpaid.length) out.push(unpaid.length + ' unpaid invoice(s)');
+    const active = r.projects.filter(p => !CLOSED_PROJECT.includes(p.status));
+    if (active.length) out.push(active.length + ' active project(s)');
+    const open = r.contracts.filter(k => !CLOSED_CONTRACT.includes(k.status));
+    if (open.length) out.push(open.length + ' open contract(s)');
+    let issues = 0; try { issues = db.prepare("SELECT COUNT(*) n FROM customer_issues WHERE customer_id=? AND status NOT IN ('Closed','Resolved')").get(c.id).n; } catch { /* no issues table */ }
+    if (issues) out.push(issues + ' unresolved issue(s)');
+    return out;
+  }
+  app.post('/api/admin/customers/:id/archive', auth, (req, res) => {
+    const c = db.prepare('SELECT * FROM customers WHERE id=?').get(Number(req.params.id));
+    if (!c) return res.status(404).json({ error: 'Not found' });
+    if (c.archived_at) return res.status(409).json({ error: 'This customer is already archived.' });
+    const reason = clean((req.body || {}).reason, 500);
+    if (reason.length < 5) return res.status(400).json({ error: 'Enter a reason for archiving this customer (at least 5 characters).' });
+    const blockers = liveWork(c);
+    if (blockers.length) return res.status(409).json({ error: 'This customer cannot be archived yet: ' + blockers.join(', ') + '. Finish or close that work first.' });
+    const t = now();
+    db.prepare("UPDATE customers SET status='Inactive', archived_at=?, archived_by=?, archive_reason=?, updated_at=? WHERE id=?").run(t, String(req.user.email || '').toLowerCase(), reason, t, c.id);
+    logAction(req, 'archived', 'customer', c.id, 'Reason: ' + reason);
+    res.json({ ok: true });
+  });
+  app.post('/api/admin/customers/:id/restore', auth, (req, res) => {
+    if (req.bcRole !== 'owner') return res.status(403).json({ error: 'Only an owner can restore an archived customer.' });
+    const c = db.prepare('SELECT * FROM customers WHERE id=?').get(Number(req.params.id));
+    if (!c) return res.status(404).json({ error: 'Not found' });
+    if (!c.archived_at) return res.status(409).json({ error: 'This customer is not archived.' });
+    db.prepare("UPDATE customers SET status='Active', archived_at=NULL, archived_by=NULL, archive_reason=NULL, updated_at=? WHERE id=?").run(now(), c.id);
+    logAction(req, 'restored', 'customer', c.id, 'Was archived by ' + (c.archived_by || 'unknown') + ' on ' + (c.archived_at || '') + '. Reason: ' + (c.archive_reason || ''));
+    res.json({ ok: true });
+  });
   app.delete('/api/admin/customers/:id', auth, (req, res) => {
     const c = db.prepare('SELECT * FROM customers WHERE id=?').get(Number(req.params.id));
     if (!c) return res.status(404).json({ error: 'Not found' });
-    const me = String((req.user && req.user.email) || '').toLowerCase(), owner = process.env.ADMIN_EMAIL || '';
-    let role = me === owner.toLowerCase() ? 'owner' : 'staff'; try { const r = db.prepare('SELECT role FROM admin_users WHERE lower(email)=?').get(me); if (r && role !== 'owner') role = r.role; } catch { /* */ }
-    if (role !== 'owner') return res.status(403).json({ error: 'Only an owner can remove a customer.' });
+    if (req.bcRole !== 'owner') return res.status(403).json({ error: 'Only an owner can permanently delete a customer. A manager can archive the customer instead, with a reason.' });
     const label = c.company || c.name || c.email || '';
     if (String((req.body || {}).confirm || '').trim().toLowerCase() !== String(label).trim().toLowerCase()) return res.status(400).json({ error: `To confirm, type the customer name exactly: ${label}` });
     const r = related(c);
+    const blockers = liveWork(c);
+    if (blockers.length) return res.status(409).json({ error: 'This customer cannot be deleted while work is open: ' + blockers.join(', ') + '. Archive the customer instead: it is set to Inactive and its history is kept.' });
     const linked = r.proposals.length + r.contracts.length + r.projects.length + r.invoices.length;
     if (linked) return res.status(409).json({ error: `This customer has ${linked} linked proposal, contract, project or invoice record(s). Set the status to Inactive instead, so history is preserved.` });
     try { db.prepare('DELETE FROM customer_contacts WHERE customer_id=?').run(c.id); db.prepare('DELETE FROM customer_properties WHERE customer_id=?').run(c.id); } catch { /* */ }

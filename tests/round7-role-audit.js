@@ -123,7 +123,8 @@ function record(section, id, desc, verdict, note) { checks.push({ section, id, d
       { id: 'W10', desc: 'Attach approved certificate to estimate', m: 'POST', p: () => '/api/admin/estimates/' + estId + '/insurance/' + apprCert, exp: ['owner', 'manager', 'sales'], table: 'estimate_certificates' },
       { id: 'W11', desc: 'Change estimate insurance requirements', m: 'PUT', p: () => '/api/admin/estimates/' + estId + '/insurance', b: () => ({ required: ['general_liability'] }), exp: ['owner', 'manager'], table: 'estimates' },
       { id: 'W12', desc: 'Create customer', m: 'POST', p: () => '/api/admin/customers', b: () => ({ name: 'R7 made', company: 'R7', email: 'r7.made@localhost.test' }), exp: ['owner', 'manager', 'supervisor', 'sales', 'staff'], table: 'customers' },
-      { id: 'W13', desc: 'Delete a customer', m: 'DELETE', pf: async () => ({ id: await freshCustomer() }), p: f => '/api/admin/customers/' + f.id, exp: ['owner', 'manager'], table: 'customers' },
+      { id: 'W13', desc: 'Permanently delete a customer (owner only; managers archive instead)', m: 'DELETE', pf: async () => ({ id: await freshCustomer() }), p: f => '/api/admin/customers/' + f.id, b: () => ({ confirm: 'R7 deletable' }), exp: ['owner'], table: 'customers' },
+      { id: 'W26', desc: 'Archive a customer with a reason', m: 'POST', pf: async () => ({ id: await freshCustomer() }), p: f => '/api/admin/customers/' + f.id + '/archive', b: () => ({ reason: 'R7 audit archive' }), exp: ['owner', 'manager'], table: 'customers' },
       { id: 'W14', desc: 'Change crew hourly rate (pay field)', m: 'PATCH', p: () => '/api/admin/employees/' + empId, b: () => ({ hourly_rate: 55 }), exp: ['owner'], table: 'employees' },
       { id: 'W15', desc: 'Assign crew to a job', m: 'POST', p: () => '/api/admin/dispatch/visits/' + visitId + '/crew', b: () => ({ employee_id: empId }), exp: ['owner', 'manager', 'supervisor'], table: 'visit_crew' },
       { id: 'W16', desc: 'Change pricebook (add scope item)', m: 'POST', p: () => '/api/admin/scopes', b: () => ({ name: 'R7 item', category: 'R7', price: 10 }), exp: ['owner', 'manager'], table: 'scopes' },
@@ -178,7 +179,7 @@ function record(section, id, desc, verdict, note) { checks.push({ section, id, d
     record('exposure', 'E01', 'Supervisor cannot read crew pay rate in the crew list', empRows.some(r => r.hourly_rate !== undefined) ? 'FAIL' : 'PASS', empRows.some(r => r.hourly_rate !== undefined) ? 'hourly_rate visible to supervisor' : '');
     const emps4 = await api('GET', '/api/admin/employees', undefined, TK.manager);
     const empRows4 = Array.isArray(emps4.data) ? emps4.data : (emps4.data.employees || []);
-    record('exposure', 'E07', 'Manager view of crew pay rate (policy wording is ambiguous; owner to confirm)', empRows4.some(r => r.hourly_rate !== undefined) ? 'PARTIAL' : 'PASS', empRows4.some(r => r.hourly_rate !== undefined) ? 'manager can read hourly_rate' : 'not visible to manager');
+    const e7 = empRows4.some(r => r.hourly_rate !== undefined) && empRows4.every(r => r.payroll_id === undefined); record('exposure', 'E07', 'Manager sees pay rate and hours limit, not the payroll number (round 7, R7-02)', e7 ? 'PASS' : 'FAIL', e7 ? '' : 'manager pay view does not match R7-02');
     const emps2 = await api('GET', '/api/admin/employees', undefined, TK.staff);
     const empRows2 = Array.isArray(emps2.data) ? emps2.data : (emps2.data.employees || []);
     record('exposure', 'E02', 'Office staff cannot read crew pay rate in the crew list', empRows2.some(r => r.hourly_rate !== undefined) ? 'FAIL' : 'PASS', empRows2.some(r => r.hourly_rate !== undefined) ? 'hourly_rate visible to staff' : '');
@@ -238,5 +239,6 @@ function record(section, id, desc, verdict, note) { checks.push({ section, id, d
   report.summary = { cells: tally(cells.map(c => c.verdict)), checks: tally(checks.map(c => c.verdict)) };
   if (out) fs.writeFileSync(out, JSON.stringify(report, null, 2));
   console.log('\nround-7 summary: cells ' + JSON.stringify(report.summary.cells) + ', checks ' + JSON.stringify(report.summary.checks) + (fatal ? ', FATAL' : ''));
-  process.exit(fatal ? 1 : 0);
+  const failed = cells.some(c => c.verdict === 'FAIL') || checks.some(c => c.verdict === 'FAIL');
+  process.exit(fatal || failed ? 1 : 0);
 })();

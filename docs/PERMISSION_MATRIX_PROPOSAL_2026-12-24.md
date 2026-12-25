@@ -104,3 +104,36 @@ Recommendation: staff keep read access to a job's certificate status and the cer
 5. Accounting page for staff: hide entirely, or keep only the Accounting pages that show no money (none identified yet)? (Recommended: hide.)
 
 Once these are answered, the change is small and the audit can be re-run to prove it.
+
+
+## Round 7 decisions (applied on stabilize-candidate)
+
+Owner decisions, 2026-12-24. Route and policy now match these. Source of truth in code: `roles.js` (ROLE_RULES, PAY_VIEW_ROLES, PAY_FIELD_ROLES).
+
+### R7-01 Customers: archive, restore, permanent delete
+| Action | Owner | Manager | Supervisor, Staff, Inspector, Sales |
+|---|---|---|---|
+| Archive a customer (reason required, at least 5 characters) | Yes | Yes | No (403) |
+| Restore an archived customer | Yes | No (403) | No (403) |
+| Permanently delete a customer (confirm by name) | Yes | No (403) | No (403) |
+| Change status of an archived customer | Restore first (400) | Restore first | No |
+
+- Archive sets status Inactive, and records who, when and the reason. The audit log records the action and reason; restore records the previous reason.
+- Blocked (409, nothing changes) for archive and for permanent delete while the customer has: unpaid invoices (not Void or Draft), active projects, open contracts, or unresolved customer issues. Permanent delete is also blocked by any linked proposal, contract, project or invoice (existing rule: keep history).
+- Retention: permanent delete is refused while any linked history exists. The retention period for archived records is not set in code; the owner must confirm it before any purge.
+
+### R7-02 Employee pay rates
+| Field | Owner | Manager | Supervisor, Staff, Inspector, Sales |
+|---|---|---|---|
+| Hourly pay rate: view | Yes | Yes | No |
+| Hourly pay rate: change | Yes | No (403) | No (403) |
+| Weekly hour limit: view | Yes | Yes | No |
+| Weekly hour limit: change | Yes | Yes | No (403) |
+| Payroll file number: view and change | Yes | No | No |
+
+- Every view of pay fields is logged as "viewed pay rates" with the actor, time and number of crew records. Views that show no pay fields are not logged.
+- Payroll banking details and tax identifiers are not stored on the employee record and are not returned by the crew list. The onboarding tax record stays with its own routes.
+
+### Documentation of the change from the Round 7 audit
+- R7-01: the earlier finding (manager customer delete refused by the route while the policy text allowed it) is resolved by the decision above: managers archive; the owner alone deletes.
+- R7-02: the earlier owner question (manager pay-rate visibility) is resolved: managers view pay rates; change stays owner-only.

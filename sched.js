@@ -86,10 +86,12 @@ module.exports = function mountSched(app, ctx) {
       const ws = weekStart(d), hrs = db.prepare("SELECT v.start_time, v.end_time FROM visit_crew c JOIN visits v ON v.id=c.visit_id WHERE c.employee_id=? AND v.date BETWEEN ? AND ? AND v.status NOT IN ('Cancelled','Skipped')").all(e.id, ws, addDays(ws, 6)).reduce((t, x) => t + visitMins(x), 0) / 60;
       const dow = new Date(d + 'T12:00:00Z').getUTCDay() || 7;
       // Pay is hidden from staff as well as from roles without the money view. Staff see other people's phone and email only through their own record: no.
-      const pub = { ...empPublic(e, canLink) }; if (!money || req.bcRole === 'staff') for (const k of Object.keys(PAY_DEFAULTS)) delete pub[k];
+      const pub = { ...empPublic(e, canLink) }; for (const k of Object.keys(PAY_DEFAULTS)) if (!require('./roles').canViewPayField(roleOf(req), k)) delete pub[k];
       if (req.bcRole === 'staff' && e.id !== myEmpId) { delete pub.phone; delete pub.email; }
       return { ...pub, off: off ? off.reason || 'Time off' : null, jobs_on_date: jobs, week_hours: Math.round(hrs * 10) / 10, available: !!e.active && !off && String(e.work_days || '').split(',').map(Number).includes(dow) };
     });
+    // Access to compensation is logged (round 7): who looked at pay rates, when, and how many crew records they saw.
+    if (list.some(e => e.hourly_rate !== undefined)) { try { db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run(req.user?.email || 'admin', 'viewed pay rates', 'employee', null, list.length + ' crew records', new Date().toISOString()); } catch { /* logging must not block the list */ } }
     res.json({ employees: list, roles: ROLES, timeoff: db.prepare('SELECT t.*, e.name FROM employee_timeoff t JOIN employees e ON e.id=t.employee_id WHERE t.end_date>=? ORDER BY t.start_date').all(addDays(d, -30)), holidays: db.prepare('SELECT * FROM company_holidays WHERE date>=? ORDER BY date').all(addDays(d, -30)) });
   });
   try { db.exec('ALTER TABLE employees ADD COLUMN payroll_id TEXT'); } catch { /* already added */ }
