@@ -14,12 +14,12 @@ const VIEWS = {
   owner: ALL_VIEWS, manager: ALL_VIEWS,
   // Office staff: every page except Invoices, Reports and Settings (owner decision). The API refuses those areas too.
   // Hidden from staff (owner decision): Website and Subscriptions. Invoices, Reports and Settings were already hidden.
-  staff: ['overview', 'workqueue', 'leads', 'customers', 'issues', 'calls', 'emails', 'clientmsgs', 'proposals', 'contracts', 'projects', 'schedule', 'quality', 'documents', 'scopes', 'takeoffs', 'accounting', 'activity', 'crewfacts', 'insurance', 'units', 'estimator'],
-  supervisor: ['overview', 'workqueue', 'issues', 'calls', 'customers', 'schedule', 'units', 'quality', 'projects', 'documents', 'scopes', 'settings'],
+  staff: ['overview', 'workqueue', 'leads', 'customers', 'issues', 'calls', 'emails', 'clientmsgs', 'proposals', 'contracts', 'projects', 'schedule', 'quality', 'documents', 'scopes', 'takeoffs', 'activity', 'crewfacts', 'units', 'estimator', 'account'],
+  supervisor: ['overview', 'workqueue', 'issues', 'calls', 'customers', 'schedule', 'units', 'quality', 'projects', 'documents', 'scopes', 'settings', 'account'],
   // Settings are hidden from inspectors (owner decision). Their own password and MFA still work through the API.
-  inspector: ['quality', 'schedule', 'customers', 'documents'],
+  inspector: ['quality', 'schedule', 'customers', 'documents', 'account'],
   // 'estimator' is the estimate builder that Build Estimate and New estimate open; without it sales were sent back to Leads.
-  sales: ['overview', 'workqueue', 'leads', 'customers', 'proposals', 'estimator', 'contracts', 'projects', 'calls', 'emails', 'issues', 'documents', 'scopes', 'takeoffs']
+  sales: ['overview', 'workqueue', 'leads', 'customers', 'proposals', 'estimator', 'contracts', 'projects', 'calls', 'emails', 'issues', 'documents', 'scopes', 'takeoffs', 'account']
 };
 const HOME = { inspector: 'quality', sales: 'leads' };
 // Field and people writes that sales and office staff must not make (supervisors, managers and owners keep them).
@@ -78,6 +78,9 @@ const STAFF_DENY = [
   /^\/api\/admin\/call-learning(\/|$)/, [/^POST$/, /^\/api\/admin\/calls\/\d+\/learn$/],
   // The pricebook: pricing stays with managers, so office staff can read it but not change it.
   [/^(POST|PATCH|DELETE)$/, /^\/api\/admin\/scopes(\/|$)/],
+  // Office staff save drafts only (owner decision). Approving (review), sending, overriding, voiding and changing billing recipients or the project are for managers and owners.
+  [/^POST$/, /^\/api\/admin\/invoices\/\d+\/(send|review|override|void-reason|recipients|move-project)$/],
+  [/^(POST|PUT|DELETE)$/, /^\/api\/admin\/estimates\/\d+\/insurance(\/\d+)?$/],
   // Invoice tax and credit notes change what a customer owes: owner or manager only (refunds already are).
   [/^POST$/, /^\/api\/admin\/invoices\/\d+\/(tax|credit-note)$/],
   /^\/api\/admin\/(settings|backups|audit-log|system-health|reports)(\/|$)/,
@@ -95,7 +98,9 @@ const INSPECTOR_ALLOW = [
   // Own display name: every role can change its own name (same as office staff).
   [/^PUT$/, /^\/api\/admin\/account\/name$/],
   // Sign-in itself: two-step set-up, confirmation, cancel and sign-out must work for every role, or an inspector can never get in.
-  [/^GET$/, /^\/api\/admin\/mfa$/], [/^POST$/, /^\/api\/admin\/(mfa\/setup|mfa\/enable|mfa\/cancel|logout)$/]
+  [/^GET$/, /^\/api\/admin\/mfa$/], [/^POST$/, /^\/api\/admin\/(mfa\/setup|mfa\/enable|mfa\/cancel|mfa\/disable|mfa\/recovery-codes|logout)$/],
+  // Own sessions: list and sign out one device (the current device is signed out with Sign out).
+  [/^GET$/, /^\/api\/admin\/account\/sessions$/], [/^POST$/, /^\/api\/admin\/account\/sessions\/[a-f0-9-]{36}\/revoke$/]
 ];
 function check(role, method, path) {
   // Clearing a lead's follow-up is not deleting a record. The roles that can set one (leadstage.js FOLLOW_ROLES) can clear it too.
@@ -154,6 +159,7 @@ const ROLE_RULES=[
   {m:/^POST$/,p:/^\/api\/admin\/invoices\/\d+\/payment$/,roles:['owner','manager'],why:'Only an owner or manager can record payments.'},
   {m:/^GET$/,p:/^\/api\/admin\/reports\/(finance|aging|labor|pdf|tax|monthly)$/,roles:['owner','manager'],why:'Financial reports are limited to owners and managers.'},
   {m:/^(GET|POST)$/,p:/^\/api\/admin\/reports\/schedules(\/.*)?$/,roles:['owner','manager'],why:'Report schedules are limited to owners and managers.'},
+  {m:/^GET$/,p:/^\/api\/admin\/exports\/(accounting|payroll)(\/|$)/,roles:['owner','manager'],why:'Accounting and payroll exports are limited to owners and managers.'},
   {m:/^GET$/,p:/^\/api\/admin\/audit-log$/,roles:['owner','manager','staff'],why:'The activity log is limited to owners, managers and office staff (staff see only their own and assigned-job entries).'},
   {m:/^GET$/,p:/^\/api\/admin\/financial-summary$/,roles:['owner','manager'],why:'Financial totals are limited to owners and managers.'},
   {m:/^GET$/,p:/^\/api\/admin\/(ledger(\/.*)?|contract-value|projects\/\d+\/job-cost|blocked-intake)$/,roles:['owner','manager'],why:'Accounting, job-cost and intake-screen records are limited to owners and managers.'},

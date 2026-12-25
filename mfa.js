@@ -12,9 +12,22 @@ function mountMfa(app, ctx) {
   if (!db.prepare('PRAGMA table_info(mfa_factors)').all().some(c => c.name === 'last_step')) db.exec('ALTER TABLE mfa_factors ADD COLUMN last_step INTEGER');
   // F-14.3b: each second-step challenge is single-use. Its id is recorded here when it completes sign-in.
   db.exec(`CREATE TABLE IF NOT EXISTS mfa_challenges_used(jti TEXT PRIMARY KEY, used_at TEXT NOT NULL)`);
+  // Recovery codes: ten single-use codes, shown once when two-step sign-in is turned on or replaced. Only hashes are stored.
+  db.exec('CREATE TABLE IF NOT EXISTS mfa_recovery_codes(email TEXT NOT NULL, code_hash TEXT NOT NULL, used_at TEXT, PRIMARY KEY(email, code_hash))');
   const lower = e => String(e || '').toLowerCase();
   const factor = email => db.prepare('SELECT * FROM mfa_factors WHERE email=?').get(lower(email));
   const who = req => lower(req.user && req.user.email);
+  const RECOVERY_ALPHA = 'abcdefghjkmnpqrstuvwxyz23456789';
+  const recHash = c => require('crypto').createHash('sha256').update(String(c).toLowerCase().replace(/[^a-z0-9]/g, '')).digest('hex');
+  const newRecoveryCodes = email => {
+    const codes = [];
+    for (let i = 0; i < 10; i++) { let s = ''; for (const x of require('crypto').randomBytes(10)) s += RECOVERY_ALPHA[x % RECOVERY_ALPHA.length]; codes.push(s.slice(0, 5) + '-' + s.slice(5)); }
+    db.prepare('DELETE FROM mfa_recovery_codes WHERE email=?').run(email);
+    const ins = db.prepare('INSERT INTO mfa_recovery_codes(email,code_hash,used_at) VALUES(?,?,NULL)');
+    for (const c of codes) ins.run(email, recHash(c));
+    return codes;
+  };
+  const recoveryLeft = email => db.prepare('SELECT COUNT(*) n FROM mfa_recovery_codes WHERE email=? AND used_at IS NULL').get(email).n;
   const audit = (email, action, details) => {
     try { db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run(email, action, 'account', 0, details || '', new Date().toISOString()); } catch { /* best effort */ }
   };
@@ -22,7 +35,7 @@ function mountMfa(app, ctx) {
   // Signed-in user: see status, set up, confirm, turn off.
   app.get('/api/admin/mfa', auth, (req, res) => {
     const email = who(req), f = factor(email);
-    res.json({ enabled: !!(f && f.enabled), setup_pending: !!(f && !f.enabled), enabled_at: f && f.enabled ? f.enabled_at : null, required: !!(ctx.required && ctx.required(email)) });
+    res.json({ enabled: !!(f && f.enabled), setup_pending: !!(f && !f.enabled), enabled_at: f && f.enabled ? f.enabled_at : null, required: !!(ctx.required && ctx.required(email)), recovery_codes_left: f && f.enabled ? recoveryLeft(email) : 0 });
   });
   app.post('/api/admin/mfa/setup', auth, (req, res) => {
     const email = who(req), f = factor(email);
@@ -48,8 +61,19 @@ function mountMfa(app, ctx) {
     // The code that turns the factor on is spent, so it cannot also be used for the first sign-in.
     db.prepare('UPDATE mfa_factors SET enabled=1, enabled_at=?, last_step=? WHERE email=?').run(new Date().toISOString(), step, email);
     audit(email, 'two-step sign-in turned on', '');
-    // A fresh token that has passed the code check, so the session can use the whole app now.
-    { const t = signToken(email, true); require('./admin-session').setCookie(req, res, t); res.json({ ok: true, token: t }); }
+    const codes = newRecoveryCodes(email);
+    // A fresh token that has passed the code check, so the session can use the whole app now. The recovery codes are shown once.
+    { const t = signToken(email, true); require('./admin-session').setCookie(req, res, t); res.json({ ok: true, token: t, recovery_codes: codes }); }
+  });
+  app.post('/api/admin/mfa/recovery-codes', auth, (req, res) => {
+    const email = who(req), f = factor(email);
+    if (!f || !f.enabled) return res.status(409).json({ error: 'Two-step sign-in is not on.' });
+    const step = totp.matchStep(f.secret, (req.body || {}).code);
+    if (step === null || (f.last_step != null && step <= f.last_step)) return res.status(400).json({ error: 'Enter a current code from your app to make new recovery codes.' });
+    db.prepare('UPDATE mfa_factors SET last_step=? WHERE email=?').run(step, email);
+    const codes = newRecoveryCodes(email);
+    audit(email, 'recovery codes replaced', '');
+    res.json({ ok: true, recovery_codes: codes });
   });
   app.post('/api/admin/mfa/disable', auth, (req, res) => {
     const email = who(req), f = factor(email);
@@ -57,6 +81,7 @@ function mountMfa(app, ctx) {
     if (!f || !f.enabled) return res.status(409).json({ error: 'Two-step sign-in is not on.' });
     if (!totp.verify(f.secret, (req.body || {}).code)) return res.status(400).json({ error: 'Enter a current code from your app to turn two-step sign-in off.' });
     db.prepare('DELETE FROM mfa_factors WHERE email=?').run(email);
+    db.prepare('DELETE FROM mfa_recovery_codes WHERE email=?').run(email);
     audit(email, 'two-step sign-in turned off', '');
     res.json({ ok: true });
   });
@@ -79,13 +104,15 @@ function mountMfa(app, ctx) {
     if (!p.jti) return bad();
     if (acctLocked(lower(p.email))) return res.status(429).json({ error: 'Too many wrong codes for this account. Wait 15 minutes and start sign-in again.' });
     const step = totp.matchStep(f.secret, (req.body || {}).code);
-    if (step === null) { failAcct(lower(p.email)); audit(lower(p.email), 'two-step sign-in failed', 'wrong code'); return res.status(401).json({ error: 'That code is not right. Check the time on your phone and try again.' }); }
+    const typed = String((req.body || {}).code || '');
+    const recHit = step === null && /^[a-z0-9]{5}-?[a-z0-9]{5}$/i.test(typed.trim()) && !!db.prepare('SELECT 1 FROM mfa_recovery_codes WHERE email=? AND code_hash=? AND used_at IS NULL').get(lower(p.email), recHash(typed));
+    if (step === null && !recHit) { failAcct(lower(p.email)); audit(lower(p.email), 'two-step sign-in failed', 'wrong code'); return res.status(401).json({ error: 'That code is not right. Check the time on your phone and try again.' }); }
     const email = lower(p.email), row = db.prepare('SELECT * FROM admin_users WHERE email=?').get(email), now = new Date().toISOString();
     // Spend the code and the challenge together. A code whose time step is not newer than the last one accepted is a
     // replay (F-14.3a); a challenge id that is already recorded was used before (F-14.3b). Either way nothing is granted.
     const spend = db.transaction(() => {
-      const used = db.prepare('UPDATE mfa_factors SET last_step=? WHERE email=? AND (last_step IS NULL OR last_step < ?)').run(step, email, step);
-      if (used.changes !== 1) return false;
+      if (recHit) { const u = db.prepare('UPDATE mfa_recovery_codes SET used_at=? WHERE email=? AND code_hash=? AND used_at IS NULL').run(now, email, recHash(typed)); if (u.changes !== 1) return false; }
+      else { const used = db.prepare('UPDATE mfa_factors SET last_step=? WHERE email=? AND (last_step IS NULL OR last_step < ?)').run(step, email, step); if (used.changes !== 1) return false; }
       db.prepare('INSERT INTO mfa_challenges_used(jti, used_at) VALUES(?, ?)').run(String(p.jti), now);
       return true;
     });
@@ -96,7 +123,7 @@ function mountMfa(app, ctx) {
       return res.status(401).json({ error: 'That code was already used. Wait for the next code in your app, then try again.' });
     }
     if (row) db.prepare('UPDATE admin_users SET last_login_at=? WHERE id=?').run(now, row.id);
-    audit(email, 'signed in', 'with two-step code');
+    audit(email, 'signed in', recHit ? 'with a recovery code (that code is now used up)' : 'with two-step code');
     { const t = signToken(email, true); require('./admin-session').setCookie(req, res, t); res.json({ token: t, email }); }
   });
 }

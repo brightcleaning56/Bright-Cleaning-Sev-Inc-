@@ -384,7 +384,7 @@ module.exports = function mountAdminExt(app, ctx) {
   const csvCell = v => { let s = String(v ?? ''); if (/^([=+@\t\r]|-(?![0-9.]))/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
   const sendCsv = (res, name, header, rows) => { res.setHeader('Content-Type', 'text/csv; charset=utf-8'); res.setHeader('Content-Disposition', `attachment; filename="${name}"`); res.send('﻿' + [header, ...rows].map(r => r.map(csvCell).join(',')).join('\r\n') + '\r\n'); };
   const isDay = d => /^\d{4}-\d{2}-\d{2}$/.test(String(d || ''));
-  const moneyGuard = (req, res) => { if (!require('./roles').seesMoney(roleOf(req.user && req.user.email))) { res.status(403).json({ error: 'Only managers and office staff can export money records.' }); return false; } return true; };
+  const moneyGuard = (req, res) => { if (!['owner', 'manager'].includes(roleOf(req.user && req.user.email))) { res.status(403).json({ error: 'Only owners and managers can export accounting or payroll records.' }); return false; } return true; };
   app.get('/api/admin/exports/accounting/:kind', auth, (req, res) => {
     if (!moneyGuard(req, res)) return;
     const from = String(req.query.from || '0000-01-01'), to = String(req.query.to || '9999-12-31');
@@ -443,6 +443,20 @@ module.exports = function mountAdminExt(app, ctx) {
     }
     logAction(req, 'signed out this device', 'account', 0);
     require('./admin-session').clearCookie(req, res);
+    res.json({ ok: true });
+  });
+  app.get('/api/admin/account/sessions', auth, (req, res) => {
+    const email = String((req.user && req.user.email) || '').toLowerCase(), now = Math.floor(Date.now() / 1000);
+    const rows = db.prepare('SELECT jti, created_at, exp FROM admin_sessions WHERE lower(email)=? AND exp>? AND jti NOT IN (SELECT jti FROM revoked_tokens) ORDER BY created_at DESC').all(email, now);
+    res.json({ sessions: rows.map(r => ({ id: r.jti, signed_in_at: r.created_at, expires_at: new Date(r.exp * 1000).toISOString(), current: r.jti === (req.user && req.user.jti) })) });
+  });
+  app.post('/api/admin/account/sessions/:jti/revoke', auth, (req, res) => {
+    const email = String((req.user && req.user.email) || '').toLowerCase(), jti = String(req.params.jti || '');
+    const row = db.prepare('SELECT jti, exp FROM admin_sessions WHERE jti=? AND lower(email)=?').get(jti, email);
+    if (!row) return res.status(404).json({ error: 'That session was not found on this account.' });
+    if (jti === (req.user && req.user.jti)) return res.status(409).json({ error: 'This is the device you are using. Use Sign out to end it.' });
+    db.prepare('INSERT OR IGNORE INTO revoked_tokens(jti,exp) VALUES(?,?)').run(jti, row.exp);
+    logAction(req, 'signed out one session', 'account', 0, 'another device');
     res.json({ ok: true });
   });
   app.post('/api/admin/account/sign-out-everywhere', auth, (req, res) => {

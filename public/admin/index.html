@@ -1061,6 +1061,7 @@
           <button type="button" id="navMarketing" hidden>Marketing &amp; growth</button>
         </div>
       </div>
+      <button data-view="account">My account</button>
       <button data-view="settings">System Settings</button>
     </nav>
     <div class="who"><span id="whoEmail"></span><button id="logout">Sign out</button></div>
@@ -1553,6 +1554,50 @@
       <div class="card" id="insRows"></div>
     </section>
 
+    <section class="view" id="v-account">
+      <div class="pagehead"><div><h1>My account</h1><p>Your password, two-step sign-in, recovery codes and the devices signed in to your account.</p></div></div>
+      <div id="accountBody">
+        <div id="spPassword">
+          <form class="card" id="pwForm">
+            <h2><span class="cico"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>Change your password</h2>
+            <div class="f"><label for="s1">Current password</label><input id="s1" name="current" type="password" autocomplete="current-password" required></div>
+            <div class="f" style="margin-top:12px"><label for="s2">New password</label><input id="s2" name="next" type="password" autocomplete="new-password" minlength="14" required><span class="hint">At least 14 characters.</span></div>
+            <div class="f" style="margin-top:12px"><label for="s3">Type it again</label><input id="s3" name="confirm" type="password" autocomplete="new-password" required></div>
+            <div class="formbar"><button class="btn">Change password</button><span class="msg" id="pwMsg" role="status"></span></div>
+          </form>
+          <section class="card" id="mfaCard" aria-labelledby="mfaTitle">
+            <h2 id="mfaTitle">Two-step sign-in</h2>
+            <p class="hint">Adds a 6-digit code from an authenticator app (Google Authenticator, Microsoft Authenticator or 1Password) to your password. We recommend it for owners and managers.</p>
+            <div id="mfaStatus" class="msg" role="status"></div>
+            <div id="mfaSetup" hidden>
+              <p class="hint">In your app, add an account and enter this setup key:</p>
+              <p><code id="mfaSecret" style="word-break:break-all;user-select:all"></code></p>
+              <div class="f"><label for="mfaConfirm">Code from the app</label><input id="mfaConfirm" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></div>
+              <div class="formbar"><button class="btn" id="mfaEnable" type="button">Turn on</button><button class="btn ghost" id="mfaCancel" type="button">Cancel</button></div>
+            </div>
+            <div id="mfaOn" hidden>
+              <div class="f"><label for="mfaOffCode">Code from the app, to turn off</label><input id="mfaOffCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></div>
+              <div class="formbar"><button class="btn ghost" id="mfaDisable" type="button">Turn off two-step sign-in</button></div>
+            </div>
+            <div class="formbar" id="mfaStartBar" hidden><button class="btn" id="mfaStart" type="button">Set up two-step sign-in</button></div>
+          </section>
+        </div>
+
+        <section class="card" id="recCard" aria-labelledby="recTitle">
+          <h2 id="recTitle">Recovery codes</h2>
+          <p class="hint">Each code signs you in once if you cannot get a code from your app. Keep them somewhere safe. Using one leaves the others valid. Making new codes makes the old ones stop working.</p>
+          <div id="recStatus" class="msg" role="status"></div>
+          <div id="recCodes" hidden></div>
+          <div class="formbar" style="flex-wrap:wrap"><div class="f"><label for="recCode">Code from your app, to make new recovery codes</label><input id="recCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></div><button class="btn ghost" id="recMake" type="button">Make new recovery codes</button></div>
+        </section>
+        <section class="card" id="sessCard" aria-labelledby="sessTitle">
+          <h2 id="sessTitle">Signed-in devices</h2>
+          <p class="hint">Devices signed in to your account. Signing out a device ends its session at once. Sign out of this device with the Sign out button at the bottom of the menu.</p>
+          <div id="sessMsg" class="msg" role="status"></div>
+          <div id="sessList"></div>
+        </section>
+      </div>
+    </section>
     <section class="view" id="v-settings">
       <div class="pagehead"><div><h1>Settings</h1><p>Control how Bright Clean connects, communicates, and operates.</p></div></div>
       <div class="sbanner" id="sBanner">
@@ -1576,7 +1621,6 @@
         <button class="stab" role="tab" type="button" data-stab="integrations" data-tabicon="integrations"><span class="tic"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22v-5"/><path d="M9 8V2M15 8V2"/><path d="M18 8v4a6 6 0 0 1-12 0V8z"/></svg></span>Integrations (API)</button>
         <button class="stab" role="tab" type="button" data-stab="backups" data-tabicon="backups"><span class="tic"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.7-4 3-9 3s-9-1.3-9-3"/><path d="M3 5v14c0 1.7 4 3 9 3s9-1.3 9-3V5"/></svg></span>Backups &amp; Data</button>
         <button class="stab" role="tab" type="button" data-stab="health" data-tabicon="security"><span class="tic"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg></span>System health</button>
-        <button class="stab" role="tab" type="button" data-stab="security" data-tabicon="security"><span class="tic"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>Security</button>
       </nav>
       <div class="sgrid">
         <div class="sp" data-panels="general" id="spBusiness">
@@ -1620,31 +1664,6 @@
           </div>
         </div>
         <div class="sp" data-panels="health" id="spHealth"><div class="card"><h3 class="secth">System health and where people get stuck</h3><div id="healthBody"><p class="muted">Loading…</p></div></div></div>
-        <div class="sp" data-panels="security" id="spPassword">
-          <form class="card" id="pwForm">
-            <h2><span class="cico"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>Change your password</h2>
-            <div class="f"><label for="s1">Current password</label><input id="s1" name="current" type="password" autocomplete="current-password" required></div>
-            <div class="f" style="margin-top:12px"><label for="s2">New password</label><input id="s2" name="next" type="password" autocomplete="new-password" minlength="14" required><span class="hint">At least 14 characters.</span></div>
-            <div class="f" style="margin-top:12px"><label for="s3">Type it again</label><input id="s3" name="confirm" type="password" autocomplete="new-password" required></div>
-            <div class="formbar"><button class="btn">Change password</button><span class="msg" id="pwMsg" role="status"></span></div>
-          </form>
-          <section class="card" id="mfaCard" aria-labelledby="mfaTitle">
-            <h2 id="mfaTitle">Two-step sign-in</h2>
-            <p class="hint">Adds a 6-digit code from an authenticator app (Google Authenticator, Microsoft Authenticator or 1Password) to your password. We recommend it for owners and managers.</p>
-            <div id="mfaStatus" class="msg" role="status"></div>
-            <div id="mfaSetup" hidden>
-              <p class="hint">In your app, add an account and enter this setup key:</p>
-              <p><code id="mfaSecret" style="word-break:break-all;user-select:all"></code></p>
-              <div class="f"><label for="mfaConfirm">Code from the app</label><input id="mfaConfirm" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></div>
-              <div class="formbar"><button class="btn" id="mfaEnable" type="button">Turn on</button><button class="btn ghost" id="mfaCancel" type="button">Cancel</button></div>
-            </div>
-            <div id="mfaOn" hidden>
-              <div class="f"><label for="mfaOffCode">Code from the app, to turn off</label><input id="mfaOffCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></div>
-              <div class="formbar"><button class="btn ghost" id="mfaDisable" type="button">Turn off two-step sign-in</button></div>
-            </div>
-            <div class="formbar" id="mfaStartBar" hidden><button class="btn" id="mfaStart" type="button">Set up two-step sign-in</button></div>
-          </section>
-        </div>
         <div class="sp" data-panels="general users" id="spUsers">
           <div class="card">
             <h2><span class="cico"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/></svg></span>People with access</h2>

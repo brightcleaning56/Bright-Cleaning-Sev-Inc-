@@ -405,12 +405,11 @@
   function routeToMfaSetup() {
     if (Date.now() < mfaRouteUntil) return;
     mfaRouteUntil = Date.now() + 4000;
-    $$('#nav [data-view]').forEach(b => { b.hidden = b.dataset.view !== 'settings'; });
+    $$('#nav [data-view]').forEach(b => { b.hidden = b.dataset.view !== 'account'; });
     { const g = $('#navAccGroup'); if (g) g.hidden = true; }
-    const nav = document.querySelector('#nav [data-view="settings"]');
+    const nav = document.querySelector('#nav [data-view="account"]');
     if (nav) nav.click();
-    try { setSettingsTab('security'); } catch { /* settings not built yet */ }
-    if (typeof toast === 'function') toast('Set up two-step sign-in to continue (Settings → Security).', true);
+    if (typeof toast === 'function') toast('Set up two-step sign-in to continue (My account).', true);
   }
   // Settings → Security: turn two-step sign-in on or off for the signed-in account.
   const mfaMsg = (text, bad) => { const s = $('#mfaStatus'); s.className = bad ? 'msg err' : 'msg'; s.textContent = text; };
@@ -423,6 +422,46 @@
       mfaMsg(x.enabled ? (x.required ? 'On, and required for your role. Signing in asks for a code from your app.' : 'On. Signing in asks for a code from your app.') : (x.required ? 'Required for your role. Set it up now to use Bright Clean.' : 'Off. Your password alone signs you in.'));
     } catch (err) { mfaMsg(err.message, true); }
   }
+  // ---- My account (every role, own account only): password, two-step sign-in, recovery codes, signed-in devices ----
+  const showRecoveryCodes = (codes, done) => {
+    const box = $('#recCodes'); if (!box) return;
+    box.hidden = false;
+    box.innerHTML = `<p><b>Save these recovery codes now.</b> They are shown once. Each one signs you in one time if you cannot get a code from your app.</p><ul class="reccodes">${(codes || []).map(c => `<li><code>${esc(c)}</code></li>`).join('')}</ul>${done ? '<div class="formbar"><button class="btn" id="recDone" type="button">I have saved them</button></div>' : ''}`;
+    if (done) $('#recDone').onclick = done;
+  };
+  async function loadRecovery() {
+    if (!$('#recCard')) return;
+    try {
+      const x = await api('/api/admin/mfa');
+      $('#recStatus').className = 'msg';
+      $('#recStatus').textContent = x.enabled ? `${x.recovery_codes_left} recovery code${x.recovery_codes_left === 1 ? '' : 's'} left.` : 'Turn on two-step sign-in to get recovery codes.';
+      $('#recMake').disabled = !x.enabled;
+    } catch (err) { $('#recStatus').className = 'msg err'; $('#recStatus').textContent = err.message; }
+  }
+  async function loadSessions() {
+    if (!$('#sessList')) return;
+    try {
+      const x = await api('/api/admin/account/sessions');
+      const when = v => new Date(v).toLocaleString();
+      $('#sessList').innerHTML = x.sessions.length ? `<table class="t"><thead><tr><th>Signed in</th><th>Expires</th><th></th></tr></thead><tbody>${x.sessions.map(s => `<tr><td>${esc(when(s.signed_in_at))}${s.current ? ' <span class="badge">This device</span>' : ''}</td><td>${esc(when(s.expires_at))}</td><td>${s.current ? '' : `<button class="btn small ghost" data-revoke="${esc(s.id)}" type="button">Sign out this device</button>`}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">No other signed-in devices.</p>';
+    } catch (err) { $('#sessMsg').className = 'msg err'; $('#sessMsg').textContent = err.message; }
+  }
+  function wireAccount() {
+    if (!$('#recCard') || $('#recCard').dataset.wired) return;
+    $('#recCard').dataset.wired = '1';
+    $('#recMake').addEventListener('click', async () => {
+      try {
+        const x = await api('/api/admin/mfa/recovery-codes', { method: 'POST', json: { code: $('#recCode').value } });
+        $('#recCode').value = ''; showRecoveryCodes(x.recovery_codes); loadRecovery(); toast('New recovery codes made. The old ones no longer work.');
+      } catch (err) { $('#recStatus').className = 'msg err'; $('#recStatus').textContent = err.message; }
+    });
+    $('#sessList').addEventListener('click', async e => {
+      const b = e.target.closest('[data-revoke]'); if (!b) return;
+      try { await api('/api/admin/account/sessions/' + encodeURIComponent(b.dataset.revoke) + '/revoke', { method: 'POST' }); toast('That device is signed out.'); loadSessions(); }
+      catch (err) { $('#sessMsg').className = 'msg err'; $('#sessMsg').textContent = err.message; }
+    });
+  }
+  async function loadAccount() { addSignOutEverywhere(); wireAccount(); loadMfa(); loadRecovery(); loadSessions(); }
   function wireMfa() {
     if (!$('#mfaCard')) return;
     $('#mfaStart').addEventListener('click', async () => {
@@ -442,8 +481,8 @@
         const x = await api('/api/admin/mfa/enable', { method: 'POST', json: { code: $('#mfaConfirm').value } });
         // The server issues a session that has passed the code check; keep it and reload into the full app.
         token = 'session';
-        mfaMsg('Two-step sign-in is on. Reloading…'); toast('Two-step sign-in is on');
-        setTimeout(() => location.reload(), 700);
+        mfaMsg('Two-step sign-in is on. Save your recovery codes below, then continue.'); toast('Two-step sign-in is on');
+        showRecoveryCodes(x.recovery_codes, () => location.reload());
       } catch (err) { mfaMsg(err.message, true); }
     });
     $('#mfaDisable').addEventListener('click', async () => {
@@ -627,7 +666,7 @@
   // ---------- Navigation ----------
   // The Accounting page's current tab (set from the sidebar drop-down or the tab bar on the page).
   let accTab = 'overview';
-  const VIEWS = ['website','overview', 'workqueue', 'leads', 'customers', 'issues', 'calls', 'emails', 'proposals', 'estimator', 'contracts', 'projects', 'invoices', 'subscriptions', 'clientmsgs', 'schedule', 'units', 'quality', 'documents', 'takeoffs', 'reports', 'crewfacts', 'accounting', 'scopes', 'activity', 'settings', 'insurance'];
+  const VIEWS = ['account','website','overview', 'workqueue', 'leads', 'customers', 'issues', 'calls', 'emails', 'proposals', 'estimator', 'contracts', 'projects', 'invoices', 'subscriptions', 'clientmsgs', 'schedule', 'units', 'quality', 'documents', 'takeoffs', 'reports', 'crewfacts', 'accounting', 'scopes', 'activity', 'settings', 'insurance'];
   // ---------- Collapsible cards ----------
   // A tall card on a page gets a header that opens and closes it. Closing only hides the card's contents (they stay in the
   // page, so forms and charts keep their values). A card that is taller than about 300px starts closed unless the user has
@@ -736,6 +775,7 @@
       if (view === 'website') await loadWebsite();
       if (view === 'activity') await loadActivity();
       if (view === 'settings') await loadSettings();
+      if (view === 'account') await loadAccount();
       if (view === 'insurance') await loadInsurance();
     } catch (err) { if (err.message !== 'Signed out') toast(err.message, true); }
     refreshNewCount();
@@ -4277,7 +4317,7 @@
       search: r => [r.invoice_number, r.customer_name, r.company, r.notes],
       row: r => {
         const tax = Number(r.tax_amount || 0); const bal = r.balance !== undefined ? Math.max(0, Number(r.balance)) : Math.max(0, Number(r.amount || 0) + tax - Number(r.paid_amount || 0));
-        return `<td><b>${esc(r.invoice_number)}</b>${r.project_id ? `<small>Project #${esc(r.project_id)}</small>` : ''}</td><td>${custBtn(r, r.company || r.customer_name || '—')}</td><td>${fmtDate(r.due_date)}</td><td class="num">${money(Number(r.amount || 0) + tax)}${tax ? `<br><small class="muted">incl. ${money(tax)} sales tax</small>` : ''}</td><td class="num">${bal ? `<b>${money(bal)}</b>` : money(0)}</td><td>${badge(invoiceState(r) === 'Draft' ? (r.reviewed_at ? 'Reviewed, not sent' : 'Waiting for review') : invoiceState(r))}</td><td><div class="rowactions">${r.status === 'Draft' && !r.reviewed_at ? `<button class="btn small ghost" data-review="${r.id}">Mark reviewed</button>` : ''}<button class="btn small ghost" data-ihist="${r.id}">History</button>${bal && !['Void', 'Draft'].includes(r.status) ? `<button class="btn small ghost" data-pay="${r.id}">Record payment</button>` : ''}</div></td>`;
+        return `<td><b>${esc(r.invoice_number)}</b>${r.project_id ? `<small>Project #${esc(r.project_id)}</small>` : ''}${r.status === 'Draft' && r.created_by ? `<small class="muted">Draft by ${esc(r.created_by)}, ${esc(new Date(r.created_at).toLocaleString())}</small>` : ''}</td><td>${custBtn(r, r.company || r.customer_name || '—')}</td><td>${fmtDate(r.due_date)}</td><td class="num">${money(Number(r.amount || 0) + tax)}${tax ? `<br><small class="muted">incl. ${money(tax)} sales tax</small>` : ''}</td><td class="num">${bal ? `<b>${money(bal)}</b>` : money(0)}</td><td>${badge(invoiceState(r) === 'Draft' ? (r.reviewed_at ? 'Reviewed, not sent' : 'Waiting for review') : invoiceState(r))}</td><td><div class="rowactions">${r.status === 'Draft' && !r.reviewed_at ? `<button class="btn small ghost" data-review="${r.id}">Mark reviewed</button>` : ''}<button class="btn small ghost" data-ihist="${r.id}">History</button>${bal && !['Void', 'Draft'].includes(r.status) ? `<button class="btn small ghost" data-pay="${r.id}">Record payment</button>` : ''}</div></td>`;
       },
       cols: 7
     }
@@ -4793,7 +4833,7 @@
   });
 
   // ---- Settings layout: tabs, status banner, business profile, receptionist mode, security shortcuts ----
-  const SETTINGS_TABS = ['general', 'phone', 'ai', 'users', 'automation', 'approvals', 'integrations', 'backups', 'health', 'security'];
+  const SETTINGS_TABS = ['general', 'phone', 'ai', 'users', 'automation', 'approvals', 'integrations', 'backups', 'health'];
   function setSettingsTab(name) {
     if (!SETTINGS_TABS.includes(name)) name = 'general';
     document.querySelectorAll('#sTabs .stab').forEach(b => { const on = b.dataset.stab === name; b.setAttribute('aria-selected', on ? 'true' : 'false'); b.tabIndex = on ? 0 : -1; });

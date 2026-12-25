@@ -80,10 +80,13 @@ module.exports = (app, { db, auth, logAction, clean, adminEmail, getMailer }) =>
   module.exports.attachedFor = id => attachedOf(Number(id));
   module.exports.KIND_LABEL = KIND_LABEL;
 
+  // Office staff see certificates only for an estimate whose job they are assigned to (crew on a visit for that job).
+  const staffAssignedTo = (estId, email) => !!db.prepare('SELECT 1 FROM estimates e JOIN contracts c ON c.estimate_id=e.id JOIN projects p ON p.contract_id=c.id JOIN visits v ON v.project_id=p.id JOIN visit_crew vc ON vc.visit_id=v.id JOIN employees em ON em.id=vc.employee_id WHERE e.id=? AND lower(em.email)=? LIMIT 1').get(estId, String(email || '').toLowerCase());
   app.get('/api/admin/estimates/:id/insurance', auth, (req, res) => {
     const id = Number(req.params.id);
     const est = db.prepare('SELECT id, required_insurance FROM estimates WHERE id=?').get(id);
     if (!est) return res.status(404).json({ error: 'Estimate not found.' });
+    if (req.bcRole === 'staff' && !staffAssignedTo(id, req.user && req.user.email)) return res.status(403).json({ error: 'Certificates are shown only for jobs you are assigned to.' });
     res.json({ required: requiredOf(est), attached: attachedOf(id), missing: gapsFor(id) });
   });
   app.put('/api/admin/estimates/:id/insurance', auth, (req, res) => {
