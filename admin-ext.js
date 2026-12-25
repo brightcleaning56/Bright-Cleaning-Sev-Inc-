@@ -275,7 +275,7 @@ module.exports = function mountAdminExt(app, ctx) {
   // ---------- Account & users ----------
   app.get('/api/admin/me', auth, (req, res) => { const R = require('./roles'), e = req.user && req.user.email, ow = String(adminEmail || '').toLowerCase(); const role = ow && String(e || '').toLowerCase() === ow ? 'owner' : ((db.prepare('SELECT role FROM admin_users WHERE lower(email)=?').get(String(e || '').toLowerCase()) || {}).role || 'staff');
     const nm = role === 'owner' && String(e || '').toLowerCase() === ow ? ownerName() : ((db.prepare('SELECT name FROM admin_users WHERE lower(email)=?').get(String(e || '').toLowerCase()) || {}).name || '');
-    res.json({ email: e, name: nm, role, label: (R.ROLES[role] || {}).label || role, views: R.VIEWS[role] || null, home: R.HOME[role] || 'overview', sees_money: R.seesMoney(role), mfa_setup_required: !!(req.user && req.user.mfa !== true && ['owner', 'manager'].includes(role)) }); });
+    res.json({ person_id: require('./people').personForSignInEmail(db, String(e || '')) || null, email: e, name: nm, role, label: (R.ROLES[role] || {}).label || role, views: R.VIEWS[role] || null, home: R.HOME[role] || 'overview', sees_money: R.seesMoney(role), mfa_setup_required: !!(req.user && req.user.mfa !== true && ['owner', 'manager'].includes(role)) }); });
   const ownerName = () => { try { const r = db.prepare("SELECT value FROM settings WHERE key='owner_name'").get(); return (r && r.value) || process.env.ADMIN_NAME || 'Owner'; } catch { return process.env.ADMIN_NAME || 'Owner'; } };
   // Each person sets their own display name (owner account from the environment is stored in settings).
   app.put('/api/admin/account/name', auth, (req, res) => {
@@ -457,11 +457,12 @@ module.exports = function mountAdminExt(app, ctx) {
   // Roles: owner (approves, manages roles and rules), manager (approves proposals), staff (prepares, requests approval).
   if (!db.prepare('PRAGMA table_info(admin_users)').all().some(c => c.name === 'role')) db.exec("ALTER TABLE admin_users ADD COLUMN role TEXT NOT NULL DEFAULT 'staff'");
   const roleOf = email => { const e = String(email || '').toLowerCase(); if (adminEmail && e === adminEmail.toLowerCase()) return 'owner'; const r = db.prepare('SELECT role FROM admin_users WHERE lower(email)=?').get(e); return r ? r.role : 'staff'; };
+  const withPersonIds = body => { const P = require('./people'); body.users = (body.users || []).map(u => ({ ...u, person_id: u.email ? P.personForSignInEmail(db, u.email) : null })); return body; };
   app.get('/api/admin/users', auth, (req, res) => {
     const rows = db.prepare('SELECT id,email,name,role,created_at,last_login_at FROM admin_users ORDER BY id').all();
     const envListed = adminEmail && !rows.some(r => r.email === adminEmail);
-    res.json({ me: { email: req.user && req.user.email, role: roleOf(req.user && req.user.email) }, can_manage_roles: roleOf(req.user && req.user.email) === 'owner',
-      users: [...(envListed ? [{ id: 0, email: adminEmail, name: ownerName(), role: 'owner', env_owner: true, created_at: '', last_login_at: '', owner: true }] : []), ...rows.map(r => ({ ...r, role: r.email === adminEmail ? 'owner' : r.role, env_owner: r.email === adminEmail, owner: r.email === adminEmail }))] });
+    res.json(withPersonIds({ me: { email: req.user && req.user.email, role: roleOf(req.user && req.user.email) }, can_manage_roles: roleOf(req.user && req.user.email) === 'owner',
+      users: [...(envListed ? [{ id: 0, email: adminEmail, name: ownerName(), role: 'owner', env_owner: true, created_at: '', last_login_at: '', owner: true }] : []), ...rows.map(r => ({ ...r, role: r.email === adminEmail ? 'owner' : r.role, env_owner: r.email === adminEmail, owner: r.email === adminEmail }))] }));
   });
   app.patch('/api/admin/users/:id/role', auth, (req, res) => {
     if (roleOf(req.user && req.user.email) !== 'owner') return res.status(403).json({ error: 'Only an owner can change roles.' });

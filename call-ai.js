@@ -60,7 +60,7 @@ function classify({ call, lead, customer }) {
   if (lead && lead.callback_requested) return 'callback';
   if (lead && ['Proposal Sent', 'Proposal in Progress'].includes(lead.stage)) return 'proposal';
   if (customer) return 'customer';
-  if (lead && !lead.assigned_to && call && call.handling === 'AI') return 'unassigned';
+  if (lead && lead.assignee_person_id == null && call && call.handling === 'AI') return 'unassigned';
   if (call && call.direction === 'Outbound' && lead && !/web|form|inquiry/i.test(String(lead.source || ''))) return 'outbound';
   return 'inquiry';
 }

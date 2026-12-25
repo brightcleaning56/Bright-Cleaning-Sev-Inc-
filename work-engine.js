@@ -35,6 +35,8 @@ const nowIso = () => new Date().toISOString();
 const today = () => require('./bizdate').today();
 
 function ensureSchema(db) {
+  // The lead owner column (People Directory). Additive; a database that predates it gets it here.
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='leads'").get() && !db.prepare('PRAGMA table_info(leads)').all().some(c => c.name === 'assignee_person_id')) db.exec('ALTER TABLE leads ADD COLUMN assignee_person_id INTEGER');
   db.exec(`CREATE TABLE IF NOT EXISTS work_items(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     kind TEXT NOT NULL, ref_type TEXT, ref_id INTEGER,
@@ -98,14 +100,19 @@ function create(db, { kind, ref_type = null, ref_id = null, title, detail = null
 // A lead with no owner takes the owner of the step that is attached to it. A reassigned step moves the lead to the new owner.
 function syncLeadOwner(db, item, toOwner, reassigned, by) {
   if (!item || item.kind !== 'lead' || item.ref_type !== 'lead' || item.ref_id == null) return;
-  const lead = db.prepare('SELECT id, assigned_to FROM leads WHERE id=?').get(Number(item.ref_id));
+  const P = require('./people');
+  const lead = db.prepare('SELECT id, assignee_person_id FROM leads WHERE id=?').get(Number(item.ref_id));
   if (!lead) return;
   const next = r(toOwner);
   if (!next) return;
-  if (!reassigned && lead.assigned_to) return;
-  if (lead.assigned_to === next) return;
-  db.prepare('UPDATE leads SET assigned_to=?, updated_at=? WHERE id=?').run(next, nowIso(), lead.id);
-  require('./leadlog').record(db, lead.id, 'assigned', 'Owner ' + (lead.assigned_to ? lead.assigned_to + ' → ' : 'set to ') + next + ' (from next step #' + item.id + ')', by || 'system');
+  const nextPid = P.personForSignInEmail(db, next);
+  if (nextPid == null) return;
+  if (!reassigned && lead.assignee_person_id != null) return;
+  if (lead.assignee_person_id === nextPid) return;
+  const prev = lead.assignee_person_id, t = nowIso();
+  db.prepare('UPDATE leads SET assignee_person_id=?, updated_at=? WHERE id=?').run(nextPid, t, lead.id);
+  P.recordAssignment(db, { record_type: 'lead', record_id: lead.id, previous: prev ?? null, next: nextPid, actor: P.personForSignInEmail(db, by || ''), reason: 'from next step #' + item.id, at: t });
+  require('./leadlog').record(db, lead.id, 'assigned', 'Owner ' + (prev != null ? P.displayName(db, prev) + ' → ' : 'set to ') + P.displayName(db, nextPid) + ' (from next step #' + item.id + ')', by || 'system');
 }
 
 // Moves an item along the lifecycle. Returns the updated item. Throws an Error with a plain message when the move is not allowed.
@@ -423,9 +430,9 @@ function leadNextStep(db, leadId, by) {
   ensureSchema(db);
   const cur = activeLeadItem(db, leadId);
   if (cur) return cur.id;
-  const l = db.prepare('SELECT id, contact_name, company, assigned_to FROM leads WHERE id=?').get(Number(leadId));
+  const l = db.prepare('SELECT id, contact_name, company, assignee_person_id FROM leads WHERE id=?').get(Number(leadId));
   if (!l) throw new Error('Lead not found.');
-  return create(db, { kind: 'lead', ref_type: 'lead', ref_id: l.id, title: `Next step: ${l.company || l.contact_name || 'lead #' + l.id}`.slice(0, 300), assigned_to: l.assigned_to || null, by }).id;
+  return create(db, { kind: 'lead', ref_type: 'lead', ref_id: l.id, title: `Next step: ${l.company || l.contact_name || 'lead #' + l.id}`.slice(0, 300), assigned_to: l.assignee_person_id != null ? require('./people').loginEmailFor(db, l.assignee_person_id) : null, by }).id;
 }
 
 // Sets the next step's date (a new step if the last one is finished). Called by every follow-up setter on the lead.
@@ -480,7 +487,7 @@ function leadState(db, leadId) {
 function migrateLeadState(db) {
   ensureSchema(db);
   if (!hasTable(db, 'leads')) return 0;
-  const rows = db.prepare(`SELECT id, follow_up_date, stage, assigned_to FROM leads WHERE follow_up_date IS NOT NULL AND follow_up_date<>'' AND status NOT IN ('Won','Lost','Archived')
+  const rows = db.prepare(`SELECT id, follow_up_date, stage, assignee_person_id FROM leads WHERE follow_up_date IS NOT NULL AND follow_up_date<>'' AND status NOT IN ('Won','Lost','Archived')
     AND id NOT IN (SELECT ref_id FROM work_items WHERE kind='lead' AND ref_type='lead' AND ref_id IS NOT NULL AND status IN ('open','in_progress','waiting'))`).all();
   for (const l of rows) {
     if (!isDate(l.follow_up_date)) continue;

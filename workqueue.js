@@ -200,7 +200,7 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
         });
     }
     if (dept === 'leads') {
-      return db.prepare(`SELECT id, kind, contact_name, company, email, phone, status, stage, follow_up_date, follow_up_note, customer_id, assigned_to, created_at,
+      return db.prepare(`SELECT id, kind, contact_name, company, email, phone, status, stage, follow_up_date, follow_up_note, customer_id, assignee_person_id, created_at,
           (SELECT COUNT(*) FROM lead_conversions c WHERE c.lead_id = leads.id AND c.status <> 'done') AS conv_open
           FROM leads WHERE status <> 'Archived' ORDER BY COALESCE(follow_up_date,'9999'), id DESC LIMIT 1000`).all().map(r => {
           // A lead's next step comes from the work engine when it has one. Converted and closed leads keep their own state.
@@ -213,7 +213,7 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
           }
           return {
             dept, id: r.id, stage: r.status, title: r.company || r.contact_name || `Lead #${r.id}`, who: r.contact_name || r.email || r.phone || '', when: r.created_at,
-            assigned_to: r.assigned_to, lead_id: r.id, customer_id: r.customer_id, due: due || null,
+            assigned_to: r.assignee_person_id != null ? require('./people').loginEmailFor(db, r.assignee_person_id) : null, assignee_person_id: r.assignee_person_id ?? null, lead_id: r.id, customer_id: r.customer_id, due: due || null,
             bucket, note: r.follow_up_note || '', needs_next_action: leadNeedsNextStep(r, bucket, !!st || validDate(r.follow_up_date))
           };
         });
@@ -451,13 +451,13 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
   app.get('/api/admin/work-queue/schedule', auth, (req, res) => {
     const day = validDate(req.query.date) ? String(req.query.date) : today();
     const visits = db.prepare("SELECT id, title, type, date, start_time, end_time, address, customer_id, lead_id, assigned_to, status FROM visits WHERE date=? AND status NOT IN ('Cancelled') ORDER BY COALESCE(start_time,'99:99'), id").all(day);
-    const fuLeads = db.prepare("SELECT id, contact_name, company, follow_up_date, follow_up_note, assigned_to FROM leads WHERE follow_up_date IS NOT NULL AND follow_up_date<>'' AND follow_up_date<=? AND status NOT IN ('Won','Lost','Archived') ORDER BY follow_up_date, id LIMIT 200").all(day);
+    const fuLeads = db.prepare("SELECT id, contact_name, company, follow_up_date, follow_up_note, assignee_person_id FROM leads WHERE follow_up_date IS NOT NULL AND follow_up_date<>'' AND follow_up_date<=? AND status NOT IN ('Won','Lost','Archived') ORDER BY follow_up_date, id LIMIT 200").all(day);
     // Callbacks due today or earlier, from the call queue (engine state), so a finished or waiting call is not listed twice.
     const fuCalls = items('calls').filter(c => c.bucket !== 'completed' && validDate(c.due) && c.due <= day).sort((a, b) => String(a.due).localeCompare(String(b.due)) || a.id - b.id).slice(0, 200)
       .map(c => ({ id: c.id, company: null, contact_name: c.who, phone: null, follow_up_date: c.due, summary: c.note, assigned_to: c.assigned_to }));
     const fuTasks = db.prepare("SELECT id, title, type, due_date, assignee_person_id, customer_id FROM customer_issues WHERE due_date IS NOT NULL AND due_date<>'' AND due_date<=? AND status NOT IN ('Resolved','Verified','Closed') ORDER BY due_date, id LIMIT 200").all(day);
     const follow_ups = [
-      ...fuLeads.map(l => ({ kind: 'lead', id: l.id, date: l.follow_up_date, who: l.company || l.contact_name || 'Lead #' + l.id, what: l.follow_up_note || 'Lead follow-up', owner: l.assigned_to || null, overdue: l.follow_up_date < day })),
+      ...fuLeads.map(l => ({ kind: 'lead', id: l.id, date: l.follow_up_date, who: l.company || l.contact_name || 'Lead #' + l.id, what: l.follow_up_note || 'Lead follow-up', owner: l.assignee_person_id != null ? require('./people').loginEmailFor(db, l.assignee_person_id) : null, overdue: l.follow_up_date < day })),
       ...fuCalls.map(c => ({ kind: 'callback', id: c.id, date: c.follow_up_date, who: c.company || c.contact_name || c.phone || 'Caller', what: (/^callback/i.test(c.summary || '') ? '' : 'Callback: ') + (c.summary || '').slice(0, 80), owner: c.assigned_to || null, overdue: c.follow_up_date < day })),
       ...fuTasks.map(k => ({ kind: 'task', id: k.id, date: k.due_date, who: ({ follow_up: 'Follow-up', callback: 'Callback', task: 'Task' })[k.type] || String(k.type || 'Task').replace(/_/g, ' '), what: k.title, owner: require('./people').loginEmailFor(db, k.assignee_person_id) || null, overdue: k.due_date < day }))
     ].sort((a, b) => String(a.date).localeCompare(String(b.date)));
@@ -725,23 +725,36 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
     } catch (e) { res.status(400).json({ error: e.message }); }
   });
 
-  // Leads: assign an owner. Scheduling a lead's next action stays on the existing lead follow-up.
+  // Leads: assign an owner, chosen from the People list (assignee_person_id). Email is refused. The open next step
+  // moves with the owner, and it needs an owner with a sign-in account, so a crew-only person cannot take an open step.
   app.post('/api/admin/leads/:id/assign', auth, (req, res) => {
-    const id = Number(req.params.id);
-    const l = db.prepare('SELECT id FROM leads WHERE id=?').get(id);
+    const P = require('./people');
+    const id = Number(req.params.id), b = req.body || {};
+    const l = db.prepare('SELECT id, assignee_person_id FROM leads WHERE id=?').get(id);
     if (!l) return res.status(404).json({ error: 'Lead not found.' });
-    const who = clean((req.body || {}).assigned_to, 120) || null;
+    if (String(b.assigned_to || '').trim()) return res.status(400).json({ error: 'Choose the person from the list. Assignment by email is no longer accepted.' });
+    if (b.assignee_person_id === undefined) return res.status(400).json({ error: 'Choose the person responsible.' });
+    const next = (b.assignee_person_id === '' || b.assignee_person_id == null) ? null : (P.activePerson(db, b.assignee_person_id) ? Number(b.assignee_person_id) : undefined);
+    if (next === undefined) return res.status(400).json({ error: 'Assign to someone on the People list.' });
     const by = (req.user && req.user.email) || 'admin';
-    // The lead's next step moves with it. Checked first, so a refused change leaves the lead as it was.
-    const before = db.prepare('SELECT assigned_to FROM leads WHERE id=?').get(id).assigned_to || null;
-    try { require('./work-engine').leadReassign(db, id, who, by); }
-    catch (e) { return res.status(400).json({ error: 'This lead has an open next step, so it needs an owner. ' + e.message }); }
-    // The next step's move already wrote its own history line; only record here when it did not.
-    const after = db.prepare('SELECT assigned_to FROM leads WHERE id=?').get(id).assigned_to || null;
-    if (before !== (who || null) && after !== (who || null)) require('./leadlog').record(db, id, 'assigned', 'Assigned to ' + (who || 'nobody'), by);
-    db.prepare('UPDATE leads SET assigned_to=?, updated_at=? WHERE id=?').run(who, nowIso(), id);
-    logAction(req, 'assigned lead', 'lead', id, who || 'unassigned');
-    res.json({ ok: true });
+    const prev = l.assignee_person_id ?? null;
+    if (prev === next) return res.json({ ok: true, assignee_person_id: next });
+    const nextEmail = next == null ? null : P.loginEmailFor(db, next);
+    // An open next step always has an owner with a sign-in account. Refused before anything moves.
+    const openStep = db.prepare("SELECT id FROM work_items WHERE kind='lead' AND ref_type='lead' AND ref_id=? AND status IN ('open','in_progress','waiting') LIMIT 1").get(id);
+    if (openStep && !nextEmail) return res.status(400).json({ error: 'This lead has an open next step, so it needs an owner with a sign-in account.' });
+    try { require('./work-engine').leadReassign(db, id, nextEmail, by); }
+    catch (e) { return res.status(400).json({ error: 'This lead has an open next step, so it needs an owner with a sign-in account. ' + e.message }); }
+    // When the open step moved the lead, its history line is already written. Otherwise (no open step) record it here.
+    const after = db.prepare('SELECT assignee_person_id FROM leads WHERE id=?').get(id).assignee_person_id ?? null;
+    if (after !== next) {
+      const t = nowIso();
+      db.prepare('UPDATE leads SET assignee_person_id=?, updated_at=? WHERE id=?').run(next, t, id);
+      P.recordAssignment(db, { record_type: 'lead', record_id: id, previous: after, next, actor: P.personForSignInEmail(db, by), reason: clean(b.reason, 300) || null, at: t });
+      require('./leadlog').record(db, id, 'assigned', 'Assigned to ' + (next == null ? 'nobody' : P.displayName(db, next)), by);
+    }
+    logAction(req, 'assigned lead', 'lead', id, next == null ? 'unassigned' : P.displayName(db, next));
+    res.json({ ok: true, assignee_person_id: next });
   });
 
   // Tasks: assign, or set the due date (scheduling moves it out of Today).

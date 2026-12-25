@@ -1462,7 +1462,7 @@
         $$('#leadPipe [data-pipe]').forEach(b => b.onclick = () => { state.leadKind = 'bid'; leadStatusSel.value = leadStatusSel.value === b.dataset.pipe ? 'open' : b.dataset.pipe; renderLeads(); });
       } }
     // Counts match the list: converted leads (now customers) are not counted here.
-    { const live = state.leads.filter(l => !l.customer_id); const counts = { all: live.filter(leadIsOpenStatus).length, mine: state.me ? live.filter(l => l.assigned_to === state.me.email).length : 0, overdue: live.filter(l => leadIsOpenStatus(l) && l.follow_up_date && l.follow_up_date < todayISO()).length, uncontacted: live.filter(isUncontacted).length, follow: live.filter(l => l.stage === 'followup').length };
+    { const live = state.leads.filter(l => !l.customer_id); const counts = { all: live.filter(leadIsOpenStatus).length, mine: state.me ? live.filter(l => l.assignee_person_id === state.me.person_id).length : 0, overdue: live.filter(l => leadIsOpenStatus(l) && l.follow_up_date && l.follow_up_date < todayISO()).length, uncontacted: live.filter(isUncontacted).length, follow: live.filter(l => l.stage === 'followup').length };
       if ($('#leadTabs')) {
         $('#leadTabs').innerHTML = LEAD_TABS.map(([k, t]) => `<button type="button" data-ltab-list="${k}" class="${tab === k ? 'active' : ''}">${t} <b>${counts[k]}</b></button>`).join('');
         $$('#leadTabs [data-ltab-list]').forEach(b => b.onclick = () => { state.leadTab = b.dataset.ltabList; state.leadPage = 1; renderLeads(); });
@@ -1481,9 +1481,9 @@
     const rows = state.leads.filter(l => inKind(l, k))
       .filter(l => st === 'converted' ? !!l.customer_id : !l.customer_id)
       .filter(l => st === 'open' ? (leadIsOpenStatus(l) && (!l.follow_up_date || l.follow_up_date <= todayISO())) : st === 'review' ? (l.review || 'unreviewed') === 'unreviewed' : st.startsWith('stage:') ? l.stage === st.slice(6) : st === 'converted' ? true : !st || l.status === st)
-      .filter(l => tab === 'all' ? (st ? true : leadIsOpenStatus(l)) : tab === 'mine' ? !!state.me && l.assigned_to === state.me.email : tab === 'overdue' ? (leadIsOpenStatus(l) && !!l.follow_up_date && l.follow_up_date < todayISO()) : tab === 'uncontacted' ? isUncontacted(l) : l.stage === 'followup')
+      .filter(l => tab === 'all' ? (st ? true : leadIsOpenStatus(l)) : tab === 'mine' ? !!state.me && l.assignee_person_id === state.me.person_id : tab === 'overdue' ? (leadIsOpenStatus(l) && !!l.follow_up_date && l.follow_up_date < todayISO()) : tab === 'uncontacted' ? isUncontacted(l) : l.stage === 'followup')
       .filter(l => !state.leadOrigin || (l.origin || 'website') === state.leadOrigin)
-      .filter(l => !state.leadOwner || (state.leadOwner === 'mine' ? (!!state.me && l.assigned_to === state.me.email) : !l.assigned_to))
+      .filter(l => !state.leadOwner || (state.leadOwner === 'mine' ? (!!state.me && l.assignee_person_id === state.me.person_id) : l.assignee_person_id == null))
       .filter(l => !q || [l.contact_name, l.company, l.email, l.phone, l.project_name, l.address, l.service, l.details].join(' ').toLowerCase().includes(q));
     const pkey = [k, st, tab, q].join('|');
     if (state.leadPageKey !== pkey) { state.leadPageKey = pkey; state.leadPage = 1; }
@@ -1660,7 +1660,7 @@
     const overdue = L.follow_up_overdue ? `<p style="color:#a46a00;margin:6px 0">⚠ Follow-up was due ${esc(fmtDate(L.follow_up_date))} and is overdue.</p>` : (L.follow_up_date ? `<p class="muted" style="margin:6px 0">Next follow-up: ${esc(fmtDate(L.follow_up_date))}</p>` : '');
     box.innerHTML = `
       <div class="formsection">Log activity</div>
-      <p style="margin:4px 0">${worked} <span class="muted">Assigned to: ${esc(L.assigned_to || 'nobody')}</span></p>
+      <p style="margin:4px 0">${worked} <span class="muted">Assigned to: ${esc(L.assigned_name || 'nobody')}</span></p>
       ${overdue}
       <p class="muted" style="margin:6px 0 0;font-size:12px">Entries appear in the activity timeline above.</p>
       <div class="f"><label for="lhKind">What did you do?</label><select id="lhKind"><option value="call_attempt">Call attempt, no answer</option><option value="voicemail">Voicemail left</option><option value="conversation">Conversation, spoke with the customer</option><option value="email">Email sent</option><option value="meeting">Meeting</option><option value="text_out">Text sent</option><option value="note">Note</option></select></div>
@@ -1722,7 +1722,7 @@
     const title = l.contact_name || 'Lead #' + l.id;
     // Recommended actions: the open steps for this lead, checked off as they are done (read from the record).
     const flagsOpen = !!intake && !!intake.flags && intake.flags.length > 0;
-    const checks = [[!!l.follow_up_date, 'Set a follow-up date'], [!!l.assigned_to, 'Assign a responsible person'], [(state.leadEsts || []).some(e => e.lead_id === l.id), 'Build an estimate'], [!!intake && !flagsOpen, 'Answer the pricing questions']];
+    const checks = [[!!l.follow_up_date, 'Set a follow-up date'], [l.assignee_person_id != null, 'Assign a responsible person'], [(state.leadEsts || []).some(e => e.lead_id === l.id), 'Build an estimate'], [!!intake && !flagsOpen, 'Answer the pricing questions']];
     const sub = `${KIND_LABEL[l.kind] || 'Lead'} #${l.id}${l.company ? ' · ' + l.company : ''}`;
     const initials = leadInitials(l.contact_name || l.company);
     const estVal = (state.leadEsts || []).filter(e => e.lead_id === l.id).reduce((m, e) => Math.max(m, Number(e.proposal_total) || 0), 0);
@@ -1732,7 +1732,7 @@
       ['Service Interest', l.service],
       ['Project / Property', [l.project_name, l.project_type].filter(Boolean).join(' · ')],
       ['Estimated Value', leadMoney(estVal)],
-      ['Assigned To', l.assigned_to || 'Unassigned'],
+      ['Assigned To', l.assigned_name || 'Unassigned'],
       ['Received', fmtWhen(l.created_at)],
     ].filter(([k, v]) => v || k === 'Estimated Value' || k === 'Assigned To');
     const insightRows = [['Bid due', l.bid_due_date && fmtDate(l.bid_due_date)], ['Start date', l.start_date && fmtDate(l.start_date)], ['Frequency', l.frequency], ['Square footage', l.square_footage], ['Walkthrough', l.walkthrough]].filter(([, v]) => v);
@@ -1782,7 +1782,7 @@
                 ${l.follow_up_date ? '<div class="lpfu2"><button type="button" class="btn ghost" id="lFuClear">Clear</button><button type="button" class="btn ghost" id="lFuDone">Complete next step</button></div>' : ''}
               </div>
               <div class="card lpcard lpownercard"><h3 class="secth" style="margin-top:0">Responsible</h3>
-                <div class="lpowner"><input id="lOwner" list="lOwnerList" value="${esc(l.assigned_to || '')}" placeholder="Unassigned" aria-label="Responsible employee"><datalist id="lOwnerList"></datalist><button type="button" class="btn ghost" id="lOwnerSave">Assign</button></div>
+                <div class="lpowner"><select id="lOwner" aria-label="Responsible person"><option value="">Unassigned</option></select><button type="button" class="btn ghost" id="lOwnerSave">Assign</button></div>
               </div>
             </div>
           </div>
@@ -1832,8 +1832,8 @@
     const goIssues = $('#lGoIssues'); if (goIssues) goIssues.onclick = () => { closeLeadWorkspace(); go('issues'); };
     $$('[data-file]').forEach(b => b.onclick = () => downloadFile(files[b.dataset.file]));
     renderLeadAI(l);
-    api('/api/admin/users').then(j => { const dl = $('#lOwnerList'); if (dl) dl.innerHTML = (j.users || []).map(u => `<option value="${esc(u.email)}"></option>`).join(''); }).catch(() => {});
-    if ($('#lOwnerSave')) $('#lOwnerSave').onclick = async () => { try { await api(`/api/admin/leads/${l.id}/assign`, { method: 'POST', json: { assigned_to: $('#lOwner').value.trim() } }); toast('Responsible person saved'); openLead(l.id); } catch (e) { toast(e.message, true); } };
+    api('/api/admin/assignees').then(j => { const sel = $('#lOwner'); if (sel) sel.innerHTML = '<option value="">Unassigned</option>' + (j.people || []).map(p => `<option value="${p.person_id}"${String(p.person_id) === String(l.assignee_person_id) ? ' selected' : ''}>${esc(p.display_name)}</option>`).join(''); }).catch(() => {});
+    if ($('#lOwnerSave')) $('#lOwnerSave').onclick = async () => { try { await api(`/api/admin/leads/${l.id}/assign`, { method: 'POST', json: { assignee_person_id: $('#lOwner').value } }); toast('Responsible person saved'); openLead(l.id); } catch (e) { toast(e.message, true); } };
     if ($('#lNext')) $('#lNext').onclick = () => { const nx = leadNextId(l.id); if (nx) openLead(nx); else toast('That is the last lead in this list.'); };
     if ($('#lEditTop')) $('#lEditTop').onclick = () => { const e = $('#lEdit'); if (e) e.click(); };
     if ($('#lLog')) $('#lLog').onclick = () => { showTab('activity'); const f = $('#lhSummary'); if (f) { f.scrollIntoView({ block: 'center' }); f.focus(); } };
@@ -5922,7 +5922,7 @@
       if ($('#wcOwnerSave')) $('#wcOwnerSave').onclick = async () => {
         const v = ($('#wcOwner').value || '').trim();
         const dl = document.getElementById('wqOwners'); const o = dl ? [...dl.options].find(x => x.text === v || x.value === v) : null;
-        try { await api('/api/admin/leads/' + it.id + '/assign', { method: 'POST', json: { assigned_to: o ? o.value : v } }); toast('Owner saved'); wcReload(); }
+        try { if (v && (!o || !o.dataset.pid)) throw new Error('Choose someone with a sign-in account from the list.'); await api('/api/admin/leads/' + it.id + '/assign', { method: 'POST', json: { assignee_person_id: o ? (o.dataset.pid || '') : '' } }); toast('Owner saved'); wcReload(); }
         catch (err) { toast(err.message, true); }
       };
     };
@@ -6982,10 +6982,10 @@
 
   async function wqLoadUsers() {
     if (wq.users) return wq.users;
-    try { const j = await api('/api/admin/users'); wq.users = (j.users || []).filter(u => u.email).map(u => ({ email: u.email, name: u.name || u.email })); }
+    try { const j = await api('/api/admin/users'); wq.users = (j.users || []).filter(u => u.email).map(u => ({ email: u.email, name: u.name || u.email, person_id: u.person_id == null ? null : u.person_id })); }
     catch { wq.users = []; }
     // Staff show by name; the stored owner stays their email.
-    $('#wqOwners').innerHTML = wq.users.map(u => `<option value="${esc(u.email)}">${esc(u.name)}</option>`).join('');
+    $('#wqOwners').innerHTML = wq.users.map(u => `<option value="${esc(u.email)}" data-pid="${u.person_id == null ? '' : u.person_id}">${esc(u.name)}</option>`).join('');
     $('#wqOwnerFilter').innerHTML = '<option value="">Everyone</option><option value="unassigned">Unassigned</option>' + wq.users.map(u => `<option value="${esc(u.email)}">${esc(u.name)}</option>`).join('');
     $('#wqOwnerFilter').value = wq.owner;
     return wq.users;
@@ -7529,7 +7529,7 @@
     } else if (d === 'leads') {
       if (act === 'clear') { method = 'DELETE'; url = `/api/admin/leads/${id}/follow-up`; }
       else if (act === 'schedule') { url = `/api/admin/leads/${id}/follow-up`; json = { date, note: 'Next step from Today’s work' }; }
-      else { url = `/api/admin/leads/${id}/assign`; json = { assigned_to: owner }; }
+      else { url = `/api/admin/leads/${id}/assign`; const po = owner ? [...document.getElementById('wqOwners').options].find(x => x.value === owner) : null; if (owner && (!po || !po.dataset.pid)) throw new Error('Choose someone with a sign-in account from the list.'); json = { assignee_person_id: po ? po.dataset.pid : '' }; }
     } else if (d === 'invoices') {
       url = `/api/admin/work-queue/invoices/${id}/work`;
       json = act === 'schedule' ? { action: 'schedule', date } : { action: 'assign', assigned_to: owner };

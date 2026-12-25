@@ -159,7 +159,7 @@ function timeline(db, lead, today) {
   return {
     briefing,
     lead: {
-      id: lead.id, status: lead.status, assigned_to: lead.assigned_to || null,
+      id: lead.id, status: lead.status, assignee_person_id: lead.assignee_person_id ?? null, assigned_name: lead.assignee_person_id != null ? require('./people').displayName(db, lead.assignee_person_id) : null,
       follow_up_date: lead.follow_up_date || null, follow_up_overdue: overdue,
       last_activity_at: lastAt, last_worked_by: last ? last.actor : null, days_since_contact: days,
       no_work_yet: !last

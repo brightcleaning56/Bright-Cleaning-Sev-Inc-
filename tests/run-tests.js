@@ -1650,27 +1650,34 @@ await check('Proposals', 'Customer view carries every line item (description, qu
   await check('Lead keeps its owner', 'Completing, scheduling or waiting on a lead task never clears the lead owner; a lead with no owner takes the task owner; reassigning a lead task moves the lead, with history', () => {
     const D = require('better-sqlite3');
     const WE = require('../work-engine');
+    const P = require('../people');
     const db = new D(':memory:');
     WE.ensureSchema(db);
-    db.exec("CREATE TABLE leads(id INTEGER PRIMARY KEY, assigned_to TEXT, updated_at TEXT, status TEXT DEFAULT 'New')");
-    db.exec("INSERT INTO leads(id, assigned_to) VALUES (1, 'a@x.test'), (2, NULL)");
-    const owner = id => db.prepare('SELECT assigned_to FROM leads WHERE id=?').get(id).assigned_to;
+    db.exec("CREATE TABLE leads(id INTEGER PRIMARY KEY, assignee_person_id INTEGER, updated_at TEXT, status TEXT DEFAULT 'New')");
+    P.ensureSchema(db);
+    // The lead owner is a person (People Directory); the step's work item still carries the sign-in email (bridge).
+    db.exec("INSERT INTO people(id, display_name, active, source, created_at, updated_at) VALUES (1,'Ann Owner',1,'test',datetime('now'),datetime('now')),(2,'Ben Owner',1,'test',datetime('now'),datetime('now')),(3,'Cy Owner',1,'test',datetime('now'),datetime('now'))");
+    db.exec("INSERT INTO people_email_links(email, person_id, kind) VALUES ('a@x.test',1,'sign_in'),('b@x.test',2,'sign_in'),('c@x.test',3,'sign_in')");
+    db.exec("INSERT INTO leads(id, assignee_person_id) VALUES (1, 1), (2, NULL)");
+    const owner = id => db.prepare('SELECT assignee_person_id FROM leads WHERE id=?').get(id).assignee_person_id;
     const t1 = WE.create(db, { kind: 'lead', ref_type: 'lead', ref_id: 1, title: 'Call lead 1', due_date: '2026-12-23', by: 'x' }).id;
-    assert(owner(1) === 'a@x.test', 'a task with no owner cleared the lead owner');
-    const t2 = WE.create(db, { kind: 'lead', ref_type: 'lead', ref_id: 2, title: 'Call lead 2', assigned_to: 'b@x.test', due_date: '2026-12-23', by: 'x' }).id;
-    assert(owner(2) === 'b@x.test', 'a lead with no owner did not take the task owner');
+    assert(owner(1) === 1, 'a task with no owner cleared the lead owner');
+    WE.create(db, { kind: 'lead', ref_type: 'lead', ref_id: 2, title: 'Call lead 2', assigned_to: 'b@x.test', due_date: '2026-12-23', by: 'x' });
+    assert(owner(2) === 2, 'a lead with no owner did not take the task owner');
     WE.act(db, t1, 'complete', { note: 'Left voicemail' }, 'a@x.test');
-    assert(owner(1) === 'a@x.test', 'completing the task cleared the lead owner');
+    assert(owner(1) === 1, 'completing the task cleared the lead owner');
     WE.create(db, { kind: 'lead', ref_type: 'lead', ref_id: 1, title: 'Follow up lead 1', due_date: '2026-12-30', by: 'x' });
     const t3 = db.prepare("SELECT id FROM work_items WHERE title='Follow up lead 1'").get().id;
     WE.act(db, t3, 'wait', { waiting_on: 'quote', next_follow_up: '2026-12-31' }, 'a@x.test');
-    assert(owner(1) === 'a@x.test', 'waiting on the customer cleared the lead owner');
+    assert(owner(1) === 1, 'waiting on the customer cleared the lead owner');
     WE.act(db, t3, 'edit', { due_date: '2027-01-05' }, 'a@x.test');
-    assert(owner(1) === 'a@x.test', 'scheduling cleared the lead owner');
+    assert(owner(1) === 1, 'scheduling cleared the lead owner');
     WE.act(db, t3, 'reassign', { assigned_to: 'c@x.test' }, 'a@x.test');
-    assert(owner(1) === 'c@x.test', 'reassigning the lead task did not move the lead owner');
+    assert(owner(1) === 3, 'reassigning the lead task did not move the lead owner');
     const ev = db.prepare("SELECT summary FROM lead_activity WHERE lead_id=1 AND kind='assigned' ORDER BY id").all().map(x => x.summary);
-    assert(ev.length >= 1 && ev[ev.length - 1].includes('c@x.test'), 'the owner change was not recorded in the lead history');
+    assert(ev.length >= 1 && ev[ev.length - 1].includes('Cy Owner'), 'the owner change was not recorded in the lead history');
+    const hist = db.prepare("SELECT COUNT(*) n FROM assignment_history WHERE record_type='lead' AND record_id=1 AND new_person_id=3").get().n;
+    assert(hist === 1, 'the owner change was not recorded in the assignment history');
   });
 
   await check('Call reminders', 'Call next steps that are due or past due are counted in business time: a time that has passed counts, a later time does not, a done step does not, and a call with no time counts for the whole day', async () => {
@@ -5571,7 +5578,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
       noDuplicate: second.status === 200 && second.data.customer_id === first.data.customer_id && matches.length === 1
     };
     const failed = Object.entries(chk).filter(([, v]) => !v).map(([k]) => k);
-    assert(!failed.length, 'failed: ' + failed.join(', ') + ' | ' + JSON.stringify({ sup: supRefused.status, first: first.status, second: second.status, stage: l && l.stage, matches: matches.length }).slice(0, 500));
+    assert(!failed.length, 'failed: ' + failed.join(', ') + ' | ' + JSON.stringify({ sup: supRefused.status, first: first.status, second: second.status, stage: l && l.stage, matches: matches.length, cust: first.data && first.data.customer_id, lcust: l && l.customer_id, lstatus: l && l.status, conv: first.data && first.data.conversion && { status: first.data.conversion.status, reason: first.data.conversion.failure_reason } }).slice(0, 700));
     return 'lead converted to one linked customer; second convert does not duplicate; supervisor refused';
   });
 
@@ -5948,7 +5955,10 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     const crmStill = (await req('GET', '/api/admin/leads', { token: T })).data.leads.some(l => l.id === id);
     const taskItems = ((await req('GET', '/api/admin/work-queue?dept=tasks', { token: T })).data.items || []);
     const leadTaskShown = taskItems.some(t => t.id === (fut.data && fut.data.issue_id));
-    const asg = await req('POST', `/api/admin/leads/${id}/assign`, { token: T, json: { assigned_to: 'sales@brightclean.net' } });
+    // Assignment is by person: create the sales user (a sign-in account), then assign to that person.
+    await req('POST', '/api/admin/users', { token: T, json: { email: 'sales@brightclean.net', name: 'Sales Check', password: 'a-long-password-123', role: 'sales' } });
+    const salesPid = ((await req('GET', '/api/admin/assignees', { token: T })).data.people || []).find(p => p.display_name === 'Sales Check');
+    const asg = await req('POST', `/api/admin/leads/${id}/assign`, { token: T, json: { assignee_person_id: salesPid ? salesPid.person_id : null } });
     const assigned = ((await req('GET', '/api/admin/work-queue?dept=leads', { token: T })).data.items || []).find(i => i.id === id);
     const dueToday = await req('POST', `/api/admin/leads/${id}/follow-up`, { token: T, json: { date: bizToday, note: 'Call today' } });
     const today2 = await inLeads('today');
