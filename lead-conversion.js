@@ -30,6 +30,8 @@ function ensureSchema() {
   for (const [col, def] of [['notes', 'TEXT'], ['confirmed_by', 'TEXT']]) {
     try { db.exec(`ALTER TABLE lead_conversions ADD COLUMN ${col} ${def}`); } catch { /* already present */ }
   }
+  // The customer a website inquiry created for this lead (set at intake only when no customer matched).
+  try { db.exec('ALTER TABLE leads ADD COLUMN intake_customer_id INTEGER'); } catch { /* already present */ }
 }
 
 const openFor = leadId => db.prepare("SELECT * FROM lead_conversions WHERE lead_id=? AND status<>'done' ORDER BY id DESC LIMIT 1").get(Number(leadId));
@@ -49,6 +51,13 @@ function exception(conv, title, who) {
   WE.create(db, { kind: 'other', ref_type: 'lead', ref_id: conv.lead_id, title: 'Won lead not converted: ' + (lead.company || lead.contact_name || ('lead #' + conv.lead_id)), detail: title, priority: 'high', by: who });
 }
 
+// A step that needs an Owner or Manager decision. The conversion stays open and the lead stays on the review list.
+function review(conv, step, reason, who) {
+  setStep(conv.id, step, 'review', reason);
+  db.prepare("UPDATE lead_conversions SET status='open', failure_reason=?, updated_at=? WHERE id=?").run(reason, now(), conv.id);
+  exception(conv, reason, who);
+}
+
 function fail(conv, step, reason, who) {
   setStep(conv.id, step, 'failed', reason);
   db.prepare("UPDATE lead_conversions SET status='failed', failure_reason=?, updated_at=? WHERE id=?").run(reason, now(), conv.id);
@@ -59,6 +68,76 @@ function wait(conv, step, reason) {
   db.prepare("UPDATE lead_conversions SET status='open', failure_reason=?, updated_at=? WHERE id=?").run(reason, now(), conv.id);
 }
 
+const validCustomer = id => (id ? db.prepare('SELECT id FROM customers WHERE id=?').get(Number(id)) : null);
+
+// Automatic matching, in this order (all decided here, never silently):
+//   a unique customer with the same email AND company   -> linked ('matched')
+//   several such customers                               -> review
+//   email-only or company-only (or same phone) matches  -> review, nothing linked
+//   no match, but the website inquiry created a customer  -> that customer is linked ('inquiry')
+//   no match at all                                      -> a new customer is created and linked ('created')
+function resolveCustomer(lead) {
+  const m = ops.customerMatches(lead);
+  const intakeId = validCustomer(lead.intake_customer_id) ? Number(lead.intake_customer_id) : null;
+  if (m.both.length === 1) return { cid: m.both[0].id, decision: 'matched', reason: 'Same email and company as one customer.' };
+  if (m.both.length > 1) return { review: 'Several customers match this email and company (' + m.both.map(c => '#' + c.id).join(', ') + '). An Owner or Manager must choose one, or create a new customer.' };
+  const others = m.partial.filter(c => c.id !== intakeId);
+  if (others.length) return { review: 'Possible matches need Owner or Manager review, and nothing was linked: ' + others.map(c => '#' + c.id + ' ' + (c.company || c.name || c.email || '')).join('; ') + '. Choose one, or create a new customer.' };
+  if (intakeId) return { cid: intakeId, decision: 'inquiry', reason: 'Customer created from this website inquiry.' };
+  if (!(lead.email || lead.company || lead.phone)) return { cid: null };
+  const cid = ops.insertCustomer({ name: lead.contact_name, company: lead.company, email: lead.email, phone: lead.phone, address: lead.address }, 'won lead #' + lead.id);
+  if (!cid) return { review: 'A customer with this email or company already exists. An Owner or Manager must choose the customer.' };
+  return { cid, decision: 'created', reason: 'No matching customer; a new one was created.' };
+}
+
+// Records the link with the previous and new customer IDs, who made it, and when. The lead and the open or latest conversion both change.
+function linkCustomer(lead, cid, decision, who, reason, conv) {
+  const prev = lead.customer_id || null;
+  db.prepare('UPDATE leads SET customer_id=?, updated_at=? WHERE id=?').run(cid, now(), lead.id);
+  const detail = JSON.stringify({ previous_customer_id: prev, new_customer_id: cid, decision, reason: reason || null });
+  const target = conv || latestFor(lead.id);
+  if (target) { db.prepare('UPDATE lead_conversions SET customer_id=?, updated_at=? WHERE id=?').run(cid, now(), target.id); event(target.id, 'customer_link', detail, who); }
+  try { require('./leadlog').record(db, lead.id, 'customer_link', 'Customer link ' + (prev ? '#' + prev + ' to ' : 'set to ') + '#' + cid + ' (' + decision + ')', who, detail); } catch (e) { console.error('lead timeline for customer link:', e.message); }
+}
+
+// Owner or Manager: links an existing customer or creates one, with the decision recorded. Refuses an unknown customer.
+function setCustomer(leadId, body, who) {
+  const lead = db.prepare('SELECT * FROM leads WHERE id=?').get(Number(leadId));
+  if (!lead) throw new Error('Lead not found.');
+  const reason = String(body.reason || '').trim().slice(0, 500);
+  let cid, decision;
+  if (body.create_new) {
+    cid = ops.insertCustomer({ name: lead.contact_name, company: lead.company, email: lead.email, phone: lead.phone, address: lead.address }, 'lead #' + lead.id + ' (chosen by ' + who + ')');
+    if (!cid) throw new Error('A customer with this email or company already exists. Choose that customer instead.');
+    decision = 'manual_created';
+  } else {
+    cid = Number(body.customer_id);
+    if (!validCustomer(cid)) throw new Error('That customer was not found.');
+    decision = 'manual_linked';
+  }
+  if (lead.customer_id === cid) return;
+  const conv = openFor(lead.id);
+  linkCustomer(lead, cid, decision, who, reason, conv || latestFor(lead.id));
+  if (conv) { setStep(conv.id, 'verify_customer', 'done', 'Customer #' + cid + ' (' + decision + ')'); run(conv.id, who); }
+}
+
+// The customers a lead could match, for the Owner or Manager review.
+function matchesFor(leadId) {
+  const lead = db.prepare('SELECT * FROM leads WHERE id=?').get(Number(leadId));
+  if (!lead) throw new Error('Lead not found.');
+  const m = ops.customerMatches(lead);
+  const pick = c => ({ id: c.id, name: c.name, company: c.company, email: c.email, phone: c.phone, source: c.source });
+  // The customer-link history: every link or change recorded on this lead, with previous and new IDs, who and when.
+  const history = db.prepare("SELECT actor, detail, created_at FROM lead_activity WHERE lead_id=? AND kind='customer_link' ORDER BY id").all(lead.id)
+    .map(h => ({ ...JSON.parse(h.detail || '{}'), actor: h.actor, at: h.created_at }));
+  return {
+    lead: { id: lead.id, contact_name: lead.contact_name, company: lead.company, email: lead.email, phone: lead.phone, address: lead.address },
+    both: m.both.map(pick), partial: m.partial.map(pick),
+    linked_customer_id: lead.customer_id || null, inquiry_customer_id: validCustomer(lead.intake_customer_id) ? lead.intake_customer_id : null,
+    history
+  };
+}
+
 // Verifies each required step against the records, in order. Sets the conversion to 'ready' only when all four pass.
 function runSteps(convId, who) {
   db.prepare("UPDATE lead_conversions SET status='open', failure_reason=NULL, updated_at=? WHERE id=?").run(now(), convId);
@@ -67,22 +146,16 @@ function runSteps(convId, who) {
   if (!lead) return fail(conv, 'verify_customer', 'The lead is no longer on file.', who);
 
   if (!stepDone(conv.id, 'verify_customer')) {
-    let cid = lead.customer_id;
-    if (!cid) {
-      // Customers are unique by email, so a customer with this email is reused only when the company also matches.
-      // A different company on the same email is not merged: the conversion stops and management decides.
-      const norm = s => String(s || '').trim().toLowerCase();
-      const email = norm(lead.email);
-      const byEmail = email ? db.prepare('SELECT id, company FROM customers WHERE match_key=?').get('e:' + email) : null;
-      if (byEmail && norm(byEmail.company) !== norm(lead.company)) {
-        return fail(conv, 'verify_customer', `The email ${lead.email} already belongs to customer #${byEmail.id} (${byEmail.company || 'no company'}), which is a different company. Correct the lead or customer record, then retry.`, who);
-      }
-      cid = ops.upsertCustomer({ name: lead.contact_name, company: lead.company, email: lead.email, phone: lead.phone, address: lead.address }, 'won lead #' + lead.id);
+    // 1. A valid existing customer link is kept as it is.
+    if (validCustomer(lead.customer_id)) {
+      setStep(conv.id, 'verify_customer', 'done', 'Customer #' + lead.customer_id + ' (existing link kept)');
+    } else {
+      const pick = resolveCustomer(lead);
+      if (pick.review) return review(conv, 'verify_customer', pick.review, who);
+      if (!pick.cid) return fail(conv, 'verify_customer', 'Add a name, company, email or phone to the lead before it can be converted.', who);
+      linkCustomer(lead, pick.cid, pick.decision, who, pick.reason, conv);
+      setStep(conv.id, 'verify_customer', 'done', 'Customer #' + pick.cid + ' (' + pick.decision + ')');
     }
-    if (!cid) return fail(conv, 'verify_customer', 'Add a name, company, email or phone to the lead before it can be converted.', who);
-    db.prepare('UPDATE leads SET customer_id=? WHERE id=?').run(cid, lead.id);
-    db.prepare('UPDATE lead_conversions SET customer_id=? WHERE id=?').run(cid, conv.id);
-    setStep(conv.id, 'verify_customer', 'done', 'Customer #' + cid);
   }
   conv = db.prepare('SELECT * FROM lead_conversions WHERE id=?').get(convId);
 
@@ -204,7 +277,7 @@ function confirmFor(leadId, who) {
 }
 
 // Routes. Permission: the same roles that can change follow-ups (canWork).
-function mount(app, { auth, logAction: log, canWork }) {
+function mount(app, { auth, logAction: log, canWork, canLink }) {
   const who = req => (req.user && req.user.email) || 'admin';
   const wrap = fn => (req, res) => { if (!canWork(req)) return res.status(403).json({ error: 'Your role cannot change conversions.' }); try { res.json(fn(req)); } catch (e) { res.status(400).json({ error: e.message }); } };
   const view = id => ({ conversion: stateFor(id) });
@@ -214,6 +287,10 @@ function mount(app, { auth, logAction: log, canWork }) {
   app.post('/api/admin/leads/:id/conversion/notes', auth, wrap(req => { setNotes(req.params.id, (req.body || {}).notes, who(req)); return view(req.params.id); }));
   app.post('/api/admin/leads/:id/conversion/retry', auth, wrap(req => { retry(req.params.id, who(req)); log(req, 'retried conversion', 'lead', Number(req.params.id), ''); return view(req.params.id); }));
   app.post('/api/admin/leads/:id/conversion/confirm', auth, wrap(req => { confirmFor(req.params.id, who(req)); log(req, 'confirmed lead conversion', 'lead', Number(req.params.id), ''); return view(req.params.id); }));
+  // Owner and Manager only: the customer decision is recorded (previous and new customer IDs, who, when).
+  const linkOnly = (req, res, fn) => { if (!canLink(req)) return res.status(403).json({ error: 'Only the Owner or Manager can choose the customer for a lead.' }); try { res.json(fn()); } catch (e) { res.status(400).json({ error: e.message }); } };
+  app.get('/api/admin/leads/:id/customer-matches', auth, (req, res) => linkOnly(req, res, () => { if (!canLink(req)) throw new Error('forbidden'); return matchesFor(req.params.id); }));
+  app.post('/api/admin/leads/:id/customer', auth, (req, res) => linkOnly(req, res, () => { setCustomer(req.params.id, req.body || {}, who(req)); log(req, 'set lead customer', 'lead', Number(req.params.id), JSON.stringify({ customer_id: (req.body || {}).customer_id || null, create_new: !!(req.body || {}).create_new })); return view(req.params.id); }));
 }
 
-module.exports = { bind, mount, startFor, stateFor, setOwner, setNotes, retry, confirmFor, openFor, SIGNED, REQUIRED };
+module.exports = { bind, mount, startFor, stateFor, setOwner, setNotes, retry, confirmFor, openFor, setCustomer, matchesFor, resolveCustomer, SIGNED, REQUIRED };

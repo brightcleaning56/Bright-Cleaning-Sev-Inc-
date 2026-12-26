@@ -101,6 +101,34 @@ module.exports = function mountOps(app, ctx) {
         .run(key, clean(r.name, 180), clean(r.company, 200), clean(r.email, 254).toLowerCase(), clean(r.phone, 60), clean(r.address, 500), source, '', t, t).lastInsertRowid;
     } catch (e) { console.error('Customer upsert failed:', e.message); return null; }
   }
+  // Possible customer matches for a lead or inquiry, for lead conversion. "both" = same email AND same company (the only
+  // automatic link). "partial" = same email only, same company only, or (no email and no company) the same phone.
+  // Nothing here changes a record.
+  function customerMatches(r) {
+    const email = clean(r.email).toLowerCase(), company = clean(r.company).toLowerCase();
+    const byEmail = email ? db.prepare('SELECT * FROM customers WHERE match_key=?').all('e:' + email) : [];
+    const byCompany = company ? db.prepare('SELECT * FROM customers WHERE lower(company)=?').all(company) : [];
+    const byPhone = (!email && !company && phoneDigits(r.phone)) ? db.prepare("SELECT * FROM customers WHERE phone<>''").all().filter(c => phoneDigits(c.phone) === phoneDigits(r.phone)) : [];
+    const seen = new Map();
+    for (const c of [...byEmail, ...byCompany, ...byPhone]) seen.set(c.id, c);
+    const emailIds = new Set(byEmail.map(c => c.id));
+    const both = [], partial = [];
+    for (const c of seen.values()) {
+      const companyHit = !!company && clean(c.company).toLowerCase() === company;
+      if (emailIds.has(c.id) && companyHit) both.push(c); else partial.push(c);
+    }
+    return { both, partial };
+  }
+  // Creates a new customer only when no customer has this email or company key. Never merges into an existing record.
+  function insertCustomer(r, source) {
+    try {
+      const key = matchKey(r); if (!key) return null;
+      if (db.prepare('SELECT id FROM customers WHERE match_key=?').get(key)) return null;
+      const t = now();
+      return Number(db.prepare('INSERT INTO customers(match_key,name,company,email,phone,address,source,notes,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
+        .run(key, clean(r.name, 180), clean(r.company, 200), clean(r.email, 254).toLowerCase(), clean(r.phone, 60), clean(r.address, 500), source, '', t, t).lastInsertRowid);
+    } catch (e) { console.error('Customer insert failed:', e.message); return null; }
+  }
   // Backfill from existing records (safe to repeat).
   db.prepare(`SELECT contact_name name, company, email, phone, address, kind FROM leads WHERE kind<>'career' ORDER BY id`).all().forEach(r => upsertCustomer(r, r.kind === 'bid' ? 'bid request' : 'website inquiry'));
   db.prepare('SELECT customer_name name, company, email, site_address address FROM estimates ORDER BY id').all().forEach(r => upsertCustomer(r, 'estimate'));
@@ -408,6 +436,6 @@ module.exports = function mountOps(app, ctx) {
     schedInterval(() => runAutomations().catch(e => console.error('Automation error:', e.message)), 60 * 60 * 1000).unref();
   }
 
-  return { upsertCustomer, isOn, isEmail, baseUrl };
+  return { upsertCustomer, customerMatches, insertCustomer, isOn, isEmail, baseUrl };
 };
 module.exports.isEmail = v => EMAIL_RE.test(String(v || '').trim()) && String(v).trim().length <= 254;

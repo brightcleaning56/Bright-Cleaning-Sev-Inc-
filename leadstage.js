@@ -186,7 +186,7 @@ module.exports = function (app, { db, auth, logAction, clean, roleOf, ops }) {
   // Won-to-conversion (lead-conversion.js). Marking a lead Won starts a handoff; the sales responsibility closes only when the handoff is confirmed.
   const LC = require('./lead-conversion');
   LC.bind({ db, ops, logAction, recompute });
-  LC.mount(app, { auth, logAction, canWork: req => FOLLOW_ROLES.includes(roleOf(req.user && req.user.email)) });
+  LC.mount(app, { auth, logAction, canWork: req => FOLLOW_ROLES.includes(roleOf(req.user && req.user.email)), canLink: req => ['owner', 'manager'].includes(roleOf(req.user && req.user.email)) });
   app.post('/api/admin/leads/:id/convert', auth, (req, res) => {
     if (!FOLLOW_ROLES.includes(roleOf(req.user && req.user.email))) return res.status(403).json({ error: 'Your role cannot convert leads.' });
     try { LC.startFor(Number(req.params.id), (req.user && req.user.email) || 'admin'); logAction(req, 'started lead conversion', 'lead', Number(req.params.id), ''); const st = LC.stateFor(Number(req.params.id)); res.json({ ok: true, customer_id: st && st.customer_id || null, conversion: st }); }

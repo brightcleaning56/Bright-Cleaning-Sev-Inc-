@@ -14,7 +14,8 @@ db.exec(`
 const WE = require('../work-engine');
 WE.ensureSchema(db);
 let customers = 0;
-const ops = { upsertCustomer: () => { customers += 1; return 500 + customers; } };
+// Stub of ops.js: no customer exists yet, so each new lead gets a new customer (the matching rules are tested in lead-customer-matching-test.js).
+const ops = { upsertCustomer: () => { customers += 1; return 500 + customers; }, customerMatches: r => { const both = [], partial = []; for (const c of db.prepare('SELECT id, company FROM customers WHERE match_key=?').all('e:' + String(r.email || '').toLowerCase())) (c.company && r.company && c.company.toLowerCase() === String(r.company).toLowerCase() ? both : partial).push(c); return { both, partial }; }, insertCustomer: () => { customers += 1; return 500 + customers; } };
 const LC = require('../lead-conversion');
 LC.bind({ db, ops, logAction: () => {} });
 
@@ -93,8 +94,9 @@ const lead3 = db.prepare("INSERT INTO leads(contact_name, company, email, status
 const before3 = customers;
 LC.startFor(lead3, 'staff@example.test');
 const c3 = db.prepare('SELECT * FROM lead_conversions WHERE lead_id=? ORDER BY id DESC LIMIT 1').get(lead3);
-assert.strictEqual(c3.status, 'failed', 'a shared email with a different company does not convert');
-assert.ok(/customer #77/.test(c3.failure_reason) && /different company/.test(c3.failure_reason), 'the reason names the existing customer');
+assert.strictEqual(c3.status, 'open', 'a shared email with a different company is not converted automatically');
+assert.strictEqual(db.prepare("SELECT status FROM lead_conversion_steps WHERE conversion_id=? AND step='verify_customer'").get(c3.id).status, 'review', 'the customer step waits for review');
+assert.ok(/#77/.test(c3.failure_reason), 'the reason names the possible customer');
 assert.strictEqual(customers, before3, 'no customer is merged or created');
 assert.strictEqual(db.prepare("SELECT COUNT(*) n FROM work_items WHERE kind='other' AND ref_type='lead' AND ref_id=? AND status IN ('open','in_progress','waiting')").get(lead3).n, 1, 'one management exception is raised');
 

@@ -5787,6 +5787,37 @@
       act('confirm', {}, 'Handoff confirmed');
     };
   }
+  // Owner and Manager: customer-link review. Shows the lead, the candidate customers (email and company, email only,
+  // or company only) and the link history. The server returns 403 for other roles, so this section is not shown to them.
+  async function renderCustomerLink(body, leadId) {
+    let d; try { d = await api('/api/admin/leads/' + leadId + '/customer-matches'); } catch (e) { return; }
+    const box = document.createElement('div'); box.id = 'customerLink'; body.appendChild(box);
+    const L = d.lead || {};
+    const leadEmail = String(L.email || '').toLowerCase();
+    const cand = [...d.both.map(c => ({ ...c, kind: 'Email and company match' })), ...d.partial.map(c => ({ ...c, kind: leadEmail && String(c.email || '').toLowerCase() === leadEmail ? 'Email match only' : 'Company match only' }))];
+    const linked = d.linked_customer_id;
+    const hist = (d.history || []).map(h => `<li style="margin:4px 0">${esc(fmtWhen(h.at))} · <b>${esc(h.reason || h.decision || '')}</b><br><small class="muted">Customer ${h.previous_customer_id ? '#' + h.previous_customer_id : 'none'} to #${h.new_customer_id} · ${esc(h.decision || '')} · by ${esc(h.actor || '')}</small></li>`).join('');
+    box.innerHTML = `<div class="formsection">Customer link</div>
+      <p class="muted">Lead: ${esc(L.contact_name || '')} · ${esc(L.company || '')} · ${esc(L.email || '')} · ${esc(L.phone || '')}</p>
+      <p>${linked ? `Linked to customer #${esc(linked)}.` : 'Not linked to a customer yet.'}</p>
+      ${cand.length ? `<ul class="plain">${cand.map(c => `<li style="margin:6px 0"><label><input type="radio" name="custPick" value="${esc(c.id)}"> <b>#${esc(c.id)} ${esc(c.name || c.company || c.email || '')}</b> · ${esc(c.company || '')} · ${esc(c.email || '')}<br><small class="muted">${esc(c.kind)}</small></label></li>`).join('')}</ul>` : '<p class="muted">No matching customer was found.</p>'}
+      <div class="wc-actions"><button type="button" class="btn small" id="custLinkSel" ${cand.length ? '' : 'disabled'}>${linked ? 'Change to selected customer' : 'Link selected customer'}</button><button type="button" class="btn small ghost" id="custCreate">Create new customer</button></div>
+      <div class="formsection">Customer link history</div>
+      <ul class="plain">${hist || '<li class="muted">No customer decisions recorded.</li>'}</ul>`;
+    const send = async (json, msg) => { try { await api('/api/admin/leads/' + leadId + '/customer', { method: 'POST', json }); toast(msg); wcReload(); } catch (err) { toast(err.message, true); } };
+    $('#custLinkSel').onclick = () => {
+      const pick = box.querySelector('input[name="custPick"]:checked');
+      if (!pick) return toast('Choose a customer first.', true);
+      const c = cand.find(x => String(x.id) === pick.value) || { id: pick.value };
+      const change = linked ? `Change this lead's customer from #${linked} to #${c.id}` : `Link this lead to customer #${c.id}`;
+      if (!confirm(`${change}${c.name ? ' (' + c.name + ')' : ''}? This decision is recorded with your name and the time.`)) return;
+      send({ customer_id: Number(c.id) }, 'Customer link saved');
+    };
+    $('#custCreate').onclick = () => {
+      if (!confirm('Create a new customer from this lead and link it? This decision is recorded with your name and the time.')) return;
+      send({ create_new: true }, 'New customer created and linked');
+    };
+  }
   async function openCommForQueueItem(d, id, tabName) {
     let j; try { j = await api(`/api/admin/work-queue/detail?dept=${encodeURIComponent(d)}&id=${encodeURIComponent(id)}`); } catch (e) { return toast(e.message, true); }
     const it = j.item, c = j.contact || {};
@@ -5884,6 +5915,7 @@
       } else if (tab === 'conversion') {
         body.innerHTML = '<p class="muted">Loading…</p>';
         if (leadId) await renderLeadConversion(body, leadId, c.company || it.company || '', name);
+        if (leadId) await renderCustomerLink(body, leadId);
         else body.innerHTML = '<p class="muted">This item is not a lead.</p>';
       } else if (tab === 'history') {
         body.innerHTML = '<div class="formsection">History</div><div id="wcHist"><p class="muted">Loading…</p></div>';
