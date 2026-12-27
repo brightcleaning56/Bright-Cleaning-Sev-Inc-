@@ -68,7 +68,8 @@ const check = (what, ok, detail = '') => { results.push(ok); console.log(`${ok ?
 
     // 4. Two payments, then a refund. Overpayment is refused.
     const over = await api('POST', `/api/admin/invoices/${invId}/payment`, { amount: 500 }, T);
-    check('Payment larger than the balance is refused', over.s === 400, over.s + ' ' + (over.d.error || '').slice(0, 80));
+    // Owner decision: the excess is held as customer credit, which needs a customer record. This invoice has none, so the overpayment is refused.
+    check('Payment larger than the balance is refused when the invoice has no customer to hold credit for', over.s === 409, over.s + ' ' + (over.d.error || '').slice(0, 80));
     const p1 = await api('POST', `/api/admin/invoices/${invId}/payment`, { amount: 200, note: 'check 101' }, T);
     const p2 = await api('POST', `/api/admin/invoices/${invId}/payment`, { amount: 202.8, note: 'check 102' }, T);
     check('Two payments record; invoice is Paid in full (tax included)', p1.s === 200 && p2.s === 200 && p2.d.status === 'Paid', p2.d.status + ' paid ' + p2.d.paid_amount);

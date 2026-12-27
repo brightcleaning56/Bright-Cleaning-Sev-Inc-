@@ -55,7 +55,7 @@ assert.strictEqual(L.trialBalance(db).accounts.find(a => a.code === '4000').bala
 console.log('ok - void reverses the posted invoice (revenue back to 0)');
 
 // A payment against an invoice with no posted entry still posts once it exists; a zero or negative amount posts nothing.
-db.prepare("INSERT INTO payments VALUES(2,1,0,'2026-11-22T00:00:00Z')").run();
+db.prepare("INSERT INTO payments(id,invoice_id,amount,received_at) VALUES(2,1,0,'2026-11-22T00:00:00Z')").run(); // named columns: payments gained a source column for customer credit
 assert.deepStrictEqual([IL.syncAll(db).payments_posted], [0], 'a zero payment posts nothing');
 console.log('ok - zero payments post nothing');
 

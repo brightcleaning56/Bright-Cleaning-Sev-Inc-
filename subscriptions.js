@@ -2,6 +2,20 @@
 // A subscription is a monthly price for an ongoing service. The monthly billing run creates ONE draft invoice per active
 // subscription per month. Drafts are reviewed and sent from Invoices, so nothing reaches a customer without a person.
 // Owners and managers manage subscriptions and run billing; every change is logged.
+// Proration (owner decision): the first and last billing periods are charged for the days the subscription is active
+// in that month. The full monthly price is kept on the record; the prorated charge is what the invoice bills.
+function billingShare(s, period) {
+  const [y, m] = period.split('-').map(Number);
+  const daysIn = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const monthStart = period + '-01', monthEnd = period + '-' + String(daysIn).padStart(2, '0');
+  const from = s.start_date > monthStart ? s.start_date : monthStart;
+  const to = s.end_date && s.end_date < monthEnd ? s.end_date : monthEnd;
+  const activeDays = Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 864e5) + 1);
+  const full = activeDays >= daysIn;
+  const amount = full ? Math.round(Number(s.monthly_amount) * 100) / 100 : Math.round(Number(s.monthly_amount) * activeDays / daysIn * 100) / 100;
+  return { daysIn, activeDays, full, amount };
+}
+
 module.exports = function mountSubscriptions(app, ctx) {
   const { db, auth, logAction, clean, adminEmail } = ctx;
   db.exec(`CREATE TABLE IF NOT EXISTS subscriptions(
@@ -35,7 +49,10 @@ module.exports = function mountSubscriptions(app, ctx) {
 
   app.get('/api/admin/subscriptions', auth, (req, res) => {
     if (!canBill(req)) return res.status(403).json({ error: 'Only an owner or manager can see subscriptions.' });
-    res.json({ subscriptions: db.prepare('SELECT * FROM subscriptions ORDER BY status, customer_name').all() });
+    // The next normal billing: the 15th of the next month, at the full monthly price (plus any extra visits when they are billed).
+    const t = today(), [y, m] = t.slice(0, 7).split('-').map(Number);
+    const nextPeriod = new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 7);
+    res.json({ subscriptions: db.prepare('SELECT * FROM subscriptions ORDER BY status, customer_name').all().map(s => ({ ...s, full_monthly_price: Number(s.monthly_amount), next_billing_date: nextPeriod + '-15', next_billing_amount: Number(s.monthly_amount) })) });
   });
 
   app.post('/api/admin/subscriptions', auth, (req, res) => {
@@ -104,14 +121,18 @@ module.exports = function mountSubscriptions(app, ctx) {
         const visitsUsed = s.customer_id ? db.prepare("SELECT COUNT(*) n FROM visits WHERE customer_id=? AND date>=? AND date<=? AND COALESCE(status,'')<>'Cancelled'").get(s.customer_id, start, end).n : 0;
         const extra = s.visits_per_month ? Math.max(0, visitsUsed - Math.floor(s.visits_per_month)) : 0;
         const extraCharge = s.extra_visit_price > 0 ? Math.round(extra * s.extra_visit_price * 100) / 100 : 0;
-        const billed = Math.round((s.monthly_amount + extraCharge) * 100) / 100;
+        const share = billingShare(s, period);
+        const billed = Math.round((share.amount + extraCharge) * 100) / 100;
         const number = nextInvoiceNumber();
         const id = db.prepare(`INSERT INTO invoices(project_id,customer_name,company,email,invoice_number,amount,due_date,status,paid_amount,subscription_id,billing_period,created_at,terms)
           VALUES(?,?,?,?,?,?,?,'Draft',0,?,?,?,?)`).run(s.project_id, s.customer_name, s.company, s.email, number, billed, due, s.id, period, now(), `${s.plan_type ? s.plan_type + ' plan' : (s.service || 'Cleaning service')} · ${s.visits_per_month ? s.visits_per_month + ' visits a month' : s.frequency} · ${period}${extra ? ' · ' + extra + ' extra visit' + (extra === 1 ? '' : 's') + (extraCharge ? ' at ' + s.extra_visit_price + ' each' : ' (not billed)') : ''}`).lastInsertRowid;
+        db.prepare('UPDATE invoices SET customer_id=? WHERE id=?').run(s.customer_id || null, id);
+        if (!share.full) db.prepare("UPDATE invoices SET terms=COALESCE(terms,'')||? WHERE id=?").run(' · Prorated: ' + share.activeDays + ' of ' + share.daysIn + ' days of the $' + Number(s.monthly_amount).toFixed(2) + ' monthly price = $' + share.amount.toFixed(2), id);
         // Sales tax at the configured rate, added automatically unless the invoice is marked tax exempt later.
         const ledger = require('./invoice-ledger'); ledger.ensureTaxColumn(db);
         db.prepare('UPDATE invoices SET tax_amount=? WHERE id=?').run(Math.round(billed * ledger.taxRatePct(db)) / 100, id);
-        created.push({ subscription_id: s.id, invoice_id: id, invoice_number: number, customer: s.customer_name, amount: billed, extra_visits: extra, extra_charge: extraCharge });
+        created.push({ subscription_id: s.id, invoice_id: id, invoice_number: number, customer: s.customer_name, amount: billed, extra_visits: extra, extra_charge: extraCharge,
+          full_monthly_price: Number(s.monthly_amount), prorated: !share.full, prorated_charge: share.full ? null : share.amount, days_active: share.activeDays, days_in_period: share.daysIn });
       }
     })();
     logAction(req, 'ran billing', 'subscription', 0, `${period}: ${created.length} drafted, ${skipped.length} skipped`);

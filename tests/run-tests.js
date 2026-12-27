@@ -3458,7 +3458,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     return 'a $380 draft leaves outstanding, billed and executive invoiced unchanged; a $250 sent invoice adds exactly $250';
   });
 
-  await check('Invoices', 'An overpayment is refused with an honest message (no credit feature is claimed)', async () => {
+  await check('Invoices', 'An overpayment takes only the balance and holds the excess as customer credit', async () => {
     const cu = (await req('GET', '/api/admin/customers', { token: T })).data.customers.find(x => x.company === 'Ledger Test Co');
     const inv = await req('POST', '/api/admin/invoices', { token: T, json: { invoice_number: 'OVERPAY-' + Date.now(), customer_id: cu.id, customer_name: 'Ledger Test', company: 'Ledger Test Co', amount: 150, status: 'Draft', issue_date: '2026-11-01', due_date: '2026-12-01' } });
     await sendInvoice(T, inv.data.id);
@@ -3466,8 +3466,9 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     const msg = String((over.data && over.data.error) || '');
     const list = (await req('GET', '/api/admin/invoices', { token: T })).data.invoices || [];
     const stillOpen = list.find(x => x.id === inv.data.id);
-    assert(inv.status === 201 && over.status === 400 && /customer credits/.test(msg) && !/separate credit/.test(msg) && stillOpen && Number(stillOpen.paid_amount) === 0, JSON.stringify({ s: over.status, msg, paid: stillOpen && stillOpen.paid_amount }));
-    return 'a $500 payment on a $150 balance is refused (400) with a message that says no customer credit is held; nothing is recorded';
+    // Owner decision: the excess is held as customer credit. The invoice takes only its 150.00 balance; the 350.00 excess is credit.
+    assert(inv.status === 201 && over.status === 200 && over.data.customer_credit === 350 && stillOpen && Number(stillOpen.paid_amount) === 150 && stillOpen.status === 'Paid', JSON.stringify({ s: over.status, msg, credit: over.data && over.data.customer_credit, paid: stillOpen && stillOpen.paid_amount }));
+    return 'a $500 payment on a $150 balance is recorded in full: the invoice takes $150 and $350 is held as customer credit';
   });
 
   await check('Money fixes', 'A credit note on a draft invoice is refused; a repeated payment within a minute is refused', async () => {

@@ -17,6 +17,7 @@ const STARTER_CHART = [
   ['2200', 'Customer deposits (not yet earned)', 'liability'],
   ['2300', 'Accrued payroll', 'liability'],
   ['2400', 'Payroll taxes payable', 'liability'],
+  ['2500', 'Customer credits (unapplied)', 'liability'],
   ['3000', "Owner's equity", 'equity'],
   ['4000', 'Cleaning service revenue', 'revenue'],
   ['4900', 'Discounts and customer credits', 'revenue'],
