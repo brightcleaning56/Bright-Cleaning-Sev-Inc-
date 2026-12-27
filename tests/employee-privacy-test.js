@@ -131,7 +131,8 @@ const catsIn = text => { const out = []; if (text.includes(S.phone)) out.push('p
     for (const role of ROLES) {
       const r = await req('GET', `/api/admin/time?from=${weekAgo}&to=${weekAhead}`, { token: tok[role] });
       await check(`time entries (${role}): pay fields only for owner and manager`, async () => {
-        if (role === 'inspector') { assert.strictEqual(r.status, 403, 'inspector is not allowed time entries: ' + r.status); record('GET /api/admin/time', role, 'refused (403, role gate)'); return; }
+        // Decided 2026-12-27: sales, inspector and supervisor (team access BLOCKED, no assignment model) cannot read time entries. Staff see own entries only.
+        if (['inspector', 'sales', 'supervisor'].includes(role)) { assert.strictEqual(r.status, 403, role + ' is not allowed time entries: ' + r.status); record('GET /api/admin/time', role, 'refused (403, decided policy)'); return; }
         assert.strictEqual(r.status, 200, `status ${r.status}`);
         const present = catsIn(r.text);
         const rows = r.data.rows || r.data.entries || r.data.time || [];
