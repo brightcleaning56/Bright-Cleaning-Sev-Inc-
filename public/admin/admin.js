@@ -1421,7 +1421,7 @@
   }
   const LEAD_TABS = [['all', 'All Leads'], ['mine', 'My Leads'], ['overdue', 'Overdue'], ['uncontacted', 'Not contacted (2+ days)'], ['follow', 'Follow-Ups']];
   // Same rule as the Overview count (command.js): a new bid or inquiry, not converted, untouched for 2+ days.
-  const isUncontacted = l => ['bid', 'inquiry'].includes(l.kind || 'bid') && l.status === 'New' && !l.customer_id && Date.parse(l.created_at) < Date.now() - 2 * 864e5;
+  const isUncontacted = l => ['bid', 'inquiry'].includes(l.kind || 'bid') && l.status === 'New' && !l.customer_linked && Date.parse(l.created_at) < Date.now() - 2 * 864e5;
   const LEAD_PAGE = 25;
   const leadInitials = s => String(s || '?').trim().split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase() || '?';
   const leadMoney = n => n ? '$' + Math.round(n).toLocaleString('en-US') : '—';
@@ -1435,7 +1435,7 @@
     const vals = leadValues(), valOf = l => vals.get(l.id) || 0;
     const tab = state.leadTab || 'all';
     // Converted leads (now customers) are not counted in the pipeline cards or the lead figures.
-    const LB = state.leads.filter(l => (l.kind || 'bid') === 'bid' && !l.customer_id);
+    const LB = state.leads.filter(l => (l.kind || 'bid') === 'bid' && !l.customer_linked);
     // The figures cover the period picked above the cards (last 7 days, last 30 days, or all time).
     const days = state.leadPeriod === 'all' ? null : Number(state.leadPeriod || 30);
     const inWin = l => !days || (Date.now() - Date.parse(l.created_at)) <= days * 864e5;
@@ -1462,7 +1462,7 @@
         $$('#leadPipe [data-pipe]').forEach(b => b.onclick = () => { state.leadKind = 'bid'; leadStatusSel.value = leadStatusSel.value === b.dataset.pipe ? 'open' : b.dataset.pipe; renderLeads(); });
       } }
     // Counts match the list: converted leads (now customers) are not counted here.
-    { const live = state.leads.filter(l => !l.customer_id); const counts = { all: live.filter(leadIsOpenStatus).length, mine: state.me ? live.filter(l => l.assignee_person_id === state.me.person_id).length : 0, overdue: live.filter(l => leadIsOpenStatus(l) && l.follow_up_date && l.follow_up_date < todayISO()).length, uncontacted: live.filter(isUncontacted).length, follow: live.filter(l => l.stage === 'followup').length };
+    { const live = state.leads.filter(l => !l.customer_linked); const counts = { all: live.filter(leadIsOpenStatus).length, mine: state.me ? live.filter(l => l.assignee_person_id === state.me.person_id).length : 0, overdue: live.filter(l => leadIsOpenStatus(l) && l.follow_up_date && l.follow_up_date < todayISO()).length, uncontacted: live.filter(isUncontacted).length, follow: live.filter(l => l.stage === 'followup').length };
       if ($('#leadTabs')) {
         $('#leadTabs').innerHTML = LEAD_TABS.map(([k, t]) => `<button type="button" data-ltab-list="${k}" class="${tab === k ? 'active' : ''}">${t} <b>${counts[k]}</b></button>`).join('');
         $$('#leadTabs [data-ltab-list]').forEach(b => b.onclick = () => { state.leadTab = b.dataset.ltabList; state.leadPage = 1; renderLeads(); });
@@ -1479,7 +1479,7 @@
     // A lead that has been converted to a customer is no longer a lead: it leaves the Leads list (it stays on the customer's record).
     // It can still be found with the "Converted to customers" filter.
     const rows = state.leads.filter(l => inKind(l, k))
-      .filter(l => st === 'converted' ? !!l.customer_id : !l.customer_id)
+      .filter(l => st === 'converted' ? !!l.customer_linked : !l.customer_linked)
       .filter(l => st === 'open' ? (leadIsOpenStatus(l) && (!l.follow_up_date || l.follow_up_date <= todayISO())) : st === 'review' ? (l.review || 'unreviewed') === 'unreviewed' : st.startsWith('stage:') ? l.stage === st.slice(6) : st === 'converted' ? true : !st || l.status === st)
       .filter(l => tab === 'all' ? (st ? true : leadIsOpenStatus(l)) : tab === 'mine' ? !!state.me && l.assignee_person_id === state.me.person_id : tab === 'overdue' ? (leadIsOpenStatus(l) && !!l.follow_up_date && l.follow_up_date < todayISO()) : tab === 'uncontacted' ? isUncontacted(l) : l.stage === 'followup')
       .filter(l => !state.leadOrigin || (l.origin || 'website') === state.leadOrigin)
@@ -1764,7 +1764,7 @@
         <button type="button" class="btn ghost" id="lText">💬 Text</button>
         <button type="button" class="btn ghost" id="lSched">📅 Set follow-up</button>
         ${l.kind !== 'career' ? '<button class="btn ghost" id="lQuote" type="button">🧾 Build Estimate</button>' : ''}
-        <details class="lwmore"><summary class="btn ghost">More ▾</summary><div class="lwmorelist"><button class="btn ghost" id="lEdit" type="button">Edit lead</button>${l.customer_id ? '<button class="btn ghost" id="lOpenCust" type="button">Open customer</button>' : '<button class="btn ghost" id="lConvert" type="button">Convert to customer</button>'}<button class="btn danger" id="lDel" type="button">Delete lead</button></div></details>
+        <details class="lwmore"><summary class="btn ghost">More ▾</summary><div class="lwmorelist"><button class="btn ghost" id="lEdit" type="button">Edit lead</button>${l.customer_linked ? (l.customer_id ? '<button class="btn ghost" id="lOpenCust" type="button">Open customer</button>' : '<span class="muted">Customer record created</span>') : '<button class="btn ghost" id="lConvert" type="button">Convert to customer</button>'}<button class="btn danger" id="lDel" type="button">Delete lead</button></div></details>
       </div>`;
     const tabsHtml = `<nav class="lptabs" aria-label="Lead sections">${TABS.map(([key, t]) => `<button type="button" class="lptab" data-ltab="${key}">${t}</button>`).join('')}</nav>`;
     const origins = [['website', 'Filled in our website form'], ['inbound_call', 'Called us'], ['portal', 'Client portal request'], ['manual', 'Added by our team (we are reaching out)'], ['import', 'Bulk list for staff to call'], ['api', 'Partner or API']];
@@ -1855,7 +1855,7 @@
     if ($('#lCb')) $('#lCb').onchange = async () => { try { await api(`/api/admin/leads/${l.id}/callback-request`, { method: 'POST', json: { requested: $('#lCb').checked } }); toast($('#lCb').checked ? 'Marked: call back requested' : 'Cleared call back request'); } catch (err) { toast(err.message, true); } };
     if ($('#lConvert')) $('#lConvert').onclick = async () => {
       if (!confirm('Convert this lead into a customer? The customer keeps this lead’s details, and quotes can be built from it.')) return;
-      try { const r = await api(`/api/admin/leads/${l.id}/convert`, { method: 'POST' }); toast('Converted to a customer'); closeDrawer(); await refreshNewCount(); go('customers'); setTimeout(() => openCustomerPage(r.customer_id), 350); }
+      try { const r = await api(`/api/admin/leads/${l.id}/convert`, { method: 'POST' }); toast('Converted to a customer'); closeDrawer(); await refreshNewCount(); go('customers'); if (r.customer_id) setTimeout(() => openCustomerPage(r.customer_id), 350); }
       catch (err) { toast(err.message, true); }
     };
     if ($('#lOpenCust')) $('#lOpenCust').onclick = () => { closeDrawer(); go('customers'); setTimeout(() => openCustomerPage(l.customer_id), 350); };
@@ -5760,7 +5760,7 @@
       ? `<p class="badge red" style="white-space:normal">${esc(conv.failure_reason || 'Something needs attention before this can be confirmed.')}</p>` : '';
     const events = (conv.events || []).map(e => `<li style="margin:4px 0">${esc(fmtWhen(e.at))} · <b>${esc(e.detail || e.kind)}</b>${e.by_user ? `<br><small class="muted">${esc(e.by_user)}</small>` : ''}</li>`).join('');
     body.innerHTML = `<div class="formsection">Lead conversion · ${esc(headline)}</div>
-      <p class="muted">Sales outcome: Won. Customer #${esc(conv.customer_id || '—')} · Proposal #${esc(conv.estimate_id || '—')} · Contract #${esc(conv.contract_id || '—')} · Project #${esc(conv.project_id || '—')}</p>
+      <p class="muted">Sales outcome: Won.${conv.customer_id ? ' Customer #' + esc(conv.customer_id) + ' ·' : ''} Proposal #${esc(conv.estimate_id || '—')} · Contract #${esc(conv.contract_id || '—')} · Project #${esc(conv.project_id || '—')}</p>
       ${attention}
       <ol class="plain" style="padding-left:0;list-style:none">${rows.join('')}${confirmRow}</ol>
       ${confirmed ? '<p class="muted">The handoff is confirmed and the sales responsibility is closed.</p>' : `

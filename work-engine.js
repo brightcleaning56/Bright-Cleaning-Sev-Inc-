@@ -203,14 +203,17 @@ function mount(app, { db, auth }) {
   try { migrateLeadState(db); } catch (e) { console.error('work engine: lead next-step carry-over failed:', e.message); }
   try { migrateInspectionState(db); } catch (e) { console.error('work engine: inspection carry-over failed:', e.message); }
   const who = req => (req.user && req.user.email) || 'admin';
+  // A review item for a won lead stores only generic text. Owner and Manager see the full candidate detail, taken from the conversion record.
+  const ownerOrManager = req => { const em = String((req.user && req.user.email) || '').toLowerCase(); if (process.env.ADMIN_EMAIL && em === String(process.env.ADMIN_EMAIL).toLowerCase()) return true; const row = db.prepare('SELECT role FROM admin_users WHERE lower(email)=?').get(em); return !!row && row.role === 'manager'; };
+  const candidateDetail = (req, it) => { if (!it || it.kind !== 'other' || it.ref_type !== 'lead' || !/^Won lead not converted/.test(it.title || '') || !ownerOrManager(req)) return it; const c = db.prepare('SELECT failure_reason FROM lead_conversions WHERE lead_id=? ORDER BY id DESC LIMIT 1').get(Number(it.ref_id)); return c && c.failure_reason ? { ...it, detail: c.failure_reason } : it; };
   app.get('/api/admin/work-items', auth, (req, res) => {
     const assigned = r(req.query.assigned_to);
-    res.json({ items: queue(db, { assigned_to: assigned }), kinds: KINDS });
+    res.json({ items: queue(db, { assigned_to: assigned }).map(x => candidateDetail(req, x)), kinds: KINDS });
   });
   app.get('/api/admin/work-items/:id', auth, (req, res) => {
     const it = get(db, req.params.id);
     if (!it) return res.status(404).json({ error: 'Work item not found.' });
-    res.json({ item: it });
+    res.json({ item: candidateDetail(req, it) });
   });
   app.post('/api/admin/work-items', auth, (req, res) => {
     try { const x = create(db, { ...(req.body || {}), by: who(req) }); res.status(x.created ? 201 : 200).json({ ok: true, id: x.id, created: x.created, item: get(db, x.id) }); }

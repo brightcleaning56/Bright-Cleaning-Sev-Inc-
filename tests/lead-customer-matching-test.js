@@ -216,6 +216,200 @@ async function req(method, url, { token, json } = {}) {
       assert.match(r.data.error, /not found/);
     });
 
+    // Field-level read rule: Owner and Manager see customer identity, candidate matches and link decisions.
+    // Staff and sales see the lead workflow only: no customer IDs or names, no link events, generic review text.
+    const FOLLOW_READERS = ['staff', 'sales'];
+    const jsonHas = (obj, needle) => JSON.stringify(obj).includes(needle);
+    await check('Conversion read: staff and sales get no customer IDs, names or link events; owner and manager keep them', async () => {
+      const c = seedCustomer('leak.both@firm.test', 'Leak Firm Test', 'Leak Customer Name');
+      const matched = seedLead({ contact: 'Leak Both', company: 'Leak Firm Test', email: 'leak.both@firm.test' });
+      await convert(matched);
+      const rev = seedCustomer('leak.partial@other.test', 'Leak Partial Co');
+      const review = seedLead({ contact: 'Leak Partial', company: 'Other Leak Co', email: 'leak.partial@other.test' });
+      await convert(review);
+      const status = {};
+      for (const role of ['owner', 'manager', 'staff', 'sales', 'supervisor', 'inspector']) {
+        status[role] = (await req('GET', `/api/admin/leads/${matched}/conversion`, { token: tok[role] })).status;
+      }
+      console.log('      conversion GET status by role: ' + JSON.stringify(status));
+      assert.equal(status.owner, 200); assert.equal(status.manager, 200); assert.equal(status.staff, 200); assert.equal(status.sales, 200);
+      assert.equal(status.supervisor, 403); assert.equal(status.inspector, 403);
+      const full = (await req('GET', `/api/admin/leads/${matched}/conversion`, { token: OT })).data.conversion;
+      assert.equal(full.customer_id, c, 'owner sees the customer id');
+      assert.ok(full.events.some(e => e.kind === 'customer_link'), 'owner sees the link event');
+      for (const role of FOLLOW_READERS) {
+        const r = (await req('GET', `/api/admin/leads/${matched}/conversion`, { token: tok[role] })).data.conversion;
+        assert.equal(r.customer_id, undefined, role + ': no customer_id');
+        assert.ok(!r.events.some(e => e.kind === 'customer_link'), role + ': no customer_link events');
+        assert.ok(!jsonHas(r, 'Leak Customer Name') && !jsonHas(r, '#' + c), role + ': no customer name or id anywhere in the record');
+        assert.equal(r.status, full.status, role + ': status still shown');
+        assert.ok(r.steps.length >= 1 && r.steps.every(s => s.detail === undefined || !/#\d/.test(s.detail)), role + ': step details carry no customer ids');
+      }
+      const rv = (await req('GET', `/api/admin/leads/${review}/conversion`, { token: tok.sales })).data.conversion;
+      assert.equal(rv.failure_reason, 'Owner or Manager review is needed before this lead can be converted.', 'generic review text');
+      assert.ok(!jsonHas(rv, 'Leak Partial Co') && !jsonHas(rv, '#' + rev), 'no candidate name or id for sales');
+      const rvOwner = (await req('GET', `/api/admin/leads/${review}/conversion`, { token: OT })).data.conversion;
+      assert.ok(rvOwner.failure_reason.includes('#' + rev), 'owner keeps the candidate id in the review text');
+    });
+
+    await check('Lead timeline: customer_link entries are hidden from staff and sales, shown to owner and manager', async () => {
+      const id = seedLead({ contact: 'Timeline Lead', company: 'Timeline Co Test', email: 'timeline.lead@new.test', customer_id: null });
+      const c2 = seedCustomer('timeline.cust@new.test', 'Timeline Customer Co');
+      await req('POST', `/api/admin/leads/${id}/customer`, { token: OT, json: { customer_id: c2, reason: 'Timeline check' } });
+      for (const role of ['owner', 'manager']) {
+        const t = await req('GET', `/api/admin/leads/${id}/activity`, { token: tok[role] });
+        assert.equal(t.status, 200, role + ' activity ' + t.status);
+        assert.ok(t.data.entries.some(e => e.kind === 'customer_link'), role + ' sees the customer link entry');
+      }
+      for (const role of FOLLOW_READERS) {
+        const t = await req('GET', `/api/admin/leads/${id}/activity`, { token: tok[role] });
+        assert.equal(t.status, 200, role + ' activity ' + t.status);
+        assert.ok(!t.data.entries.some(e => e.kind === 'customer_link'), role + ' sees no customer link entry');
+        assert.ok(!jsonHas(t.data.entries, '#' + c2) && !jsonHas(t.data.entries, 'Timeline Customer Co'), role + ': no customer id or name in the timeline');
+      }
+    });
+
+    await check('Work items for a review lead carry no candidate customer names or IDs', async () => {
+      const rv = db.prepare("SELECT ref_id FROM work_items WHERE kind='other' AND ref_type='lead' AND title LIKE 'Won lead not converted%' ORDER BY id DESC LIMIT 1").get();
+      assert.ok(rv, 'a review work item exists');
+      const wi = db.prepare("SELECT detail FROM work_items WHERE kind='other' AND ref_type='lead' AND ref_id=? AND title LIKE 'Won lead not converted%' ORDER BY id DESC LIMIT 1").get(rv.ref_id);
+      assert.ok(!/#\d|Leak Partial Co|Dup Firm/.test(wi.detail || ''), 'work item detail has no customer id or name: ' + wi.detail);
+    });
+
+    await check('Work item detail: staff and sales get generic text; owner keeps the candidate detail', async () => {
+      const rv = db.prepare("SELECT id FROM work_items WHERE kind='other' AND ref_type='lead' AND title LIKE 'Won lead not converted%' ORDER BY id DESC LIMIT 1").get();
+      assert.ok(rv, 'a review work item exists');
+      const own = await req('GET', `/api/admin/work-items/${rv.id}`, { token: OT });
+      assert.equal(own.status, 200);
+      assert.ok(/#\d|Leak|Dup/.test(own.data.item.detail || ''), 'owner sees candidate detail: ' + own.data.item.detail);
+      for (const role of ['staff', 'sales']) {
+        const r1 = await req('GET', `/api/admin/work-items/${rv.id}`, { token: tok[role] });
+        assert.equal(r1.status, 200, role + ' can open the item');
+        assert.ok(!/#\d|Leak|Dup/.test(r1.data.item.detail || ''), role + ' item detail: ' + r1.data.item.detail);
+        const l1 = await req('GET', '/api/admin/work-items', { token: tok[role] });
+        const it = (l1.data.items || []).find(x => x.id === rv.id);
+        if (it) assert.ok(!/#\d|Leak|Dup/.test(it.detail || ''), role + ' list detail: ' + it.detail);
+      }
+    });
+
+    await check('Conversion write errors: staff and sales get no customer detail in error text; owner keeps it', async () => {
+      const ecid = seedCustomer('err.cust@elsewhere.test', 'Err Partial Co', 'Err Name');
+      const eid = seedLead({ contact: 'Err Review', company: 'Err Partial Co', email: 'err.new@lead.test' });
+      await convert(eid);
+      for (const role of FOLLOW_READERS) {
+        const r = await req('POST', `/api/admin/leads/${eid}/conversion/confirm`, { token: tok[role] });
+        assert.equal(r.status, 400, role + ' confirm status ' + r.status);
+        assert.ok(!r.text.includes('#' + ecid) && !r.text.includes('Err Partial Co') && !r.text.includes('Err Name'), role + ' error reveals no customer: ' + r.text.slice(0, 160));
+      }
+      const o = await req('POST', `/api/admin/leads/${eid}/conversion/confirm`, { token: OT });
+      assert.equal(o.status, 400);
+      assert.ok(o.data.error.includes('#' + ecid), 'owner keeps the candidate in the error');
+    });
+
+    await check('Customer profile: lead history hides customer_link entries from staff and sales', async () => {
+      const cid = db.prepare("SELECT id FROM customers WHERE email='leak.both@firm.test'").get().id;
+      const owner = await req('GET', `/api/admin/customers/${cid}/profile`, { token: OT });
+      assert.equal(owner.status, 200);
+      assert.ok(owner.data.lead_history.some(h => h.entries.some(e => e.kind === 'customer_link')), 'owner sees link history on the customer');
+      for (const role of FOLLOW_READERS) {
+        const p = await req('GET', `/api/admin/customers/${cid}/profile`, { token: tok[role] });
+        if (p.status !== 200) continue;
+        assert.ok(!p.data.lead_history.some(h => h.entries.some(e => e.kind === 'customer_link')), role + ': no customer_link history on the customer page');
+      }
+    });
+
+    await check('Customer directory and profile: match_key is owner and manager only; names and IDs stay for operational roles', async () => {
+      const cid = db.prepare("SELECT id FROM customers WHERE email='leak.both@firm.test'").get().id;
+      const od = await req('GET', '/api/admin/customers', { token: OT });
+      assert.equal(od.status, 200);
+      assert.ok(od.data.customers.find(c => c.id === cid).match_key, 'owner keeps match_key');
+      let checked = 0;
+      for (const role of Object.keys(tok)) {
+        if (role === 'owner' || role === 'manager') continue;
+        const d = await req('GET', '/api/admin/customers', { token: tok[role] });
+        if (d.status !== 200) continue;
+        const c = d.data.customers.find(x => x.id === cid);
+        assert.ok(c, role + ': customer still in directory');
+        assert.equal(c.match_key, undefined, role + ': no match_key in directory');
+        assert.ok(c.name || c.company, role + ': customer name still visible');
+        const p = await req('GET', `/api/admin/customers/${cid}/profile`, { token: tok[role] });
+        if (p.status === 200) assert.equal(p.data.customer.match_key, undefined, role + ': no match_key in profile');
+        checked++;
+      }
+      assert.ok(checked >= 1, 'at least one operational role was checked');
+    });
+
+    // Customer ID on lead records, the work queue and the activity timeline: Owner and Manager only.
+    // Other roles get customer_linked (yes or no) so the list, filters, drawer and work queue still work without the ID.
+    await check('Lead records: staff and sales get customer_linked but no customer_id; owner and manager keep the ID', async () => {
+      const c = seedCustomer('lr.both@firm.test', 'Lead Record Firm Test', 'Lead Record Customer');
+      const id = seedLead({ contact: 'Lead Record', company: 'Lead Record Firm Test', email: 'lr.both@firm.test' });
+      const plain = seedLead({ contact: 'Lead Plain', company: 'Plain Lead Co Test', email: 'lr.plain@nowhere.test' });
+      await convert(id);
+      for (const role of ['owner', 'manager']) {
+        const l = (await req('GET', `/api/admin/leads/${id}`, { token: tok[role] })).data.lead;
+        assert.equal(l.customer_id, c, role + ' keeps the customer id on the lead');
+        assert.equal(l.customer_linked, true, role + ' customer_linked');
+        const row = (await req('GET', '/api/admin/leads', { token: tok[role] })).data.leads.find(x => x.id === id);
+        assert.equal(row.customer_id, c, role + ' keeps the customer id in the list');
+      }
+      for (const role of FOLLOW_READERS) {
+        const single = await req('GET', `/api/admin/leads/${id}`, { token: tok[role] });
+        assert.equal(single.status, 200, role + ' lead ' + single.status);
+        const l = single.data.lead;
+        assert.equal(l.customer_id, undefined, role + ': no customer_id on the lead');
+        assert.equal(l.intake_customer_id, undefined, role + ': no intake customer id');
+        assert.equal(l.customer_linked, true, role + ': conversion status shown');
+        assert.equal(l.status, 'Won', role + ': lead still Won');
+        assert.ok(!jsonHas(l, '#' + c) && !jsonHas(l, 'Lead Record Customer'), role + ': no customer id or name on the lead');
+        const list = (await req('GET', '/api/admin/leads', { token: tok[role] })).data.leads;
+        const linked = list.find(x => x.id === id), unlinked = list.find(x => x.id === plain);
+        assert.ok(linked && unlinked, role + ': both leads still listed');
+        assert.equal(linked.customer_linked, true, role + ': linked lead flagged');
+        assert.equal(unlinked.customer_linked, false, role + ': unlinked lead not flagged');
+        assert.ok(!list.some(x => 'customer_id' in x), role + ': no customer_id key anywhere in the lead list');
+      }
+    });
+
+    await check('Work queue: lead rows keep their place and show customer_linked; staff and sales get no customer_id', async () => {
+      const leadRow = db.prepare("SELECT id, customer_id AS c FROM leads WHERE contact_name='Lead Record'").get();
+      const owner = await req('GET', '/api/admin/work-queue?dept=leads', { token: OT });
+      assert.equal(owner.status, 200, 'owner work queue ' + owner.status);
+      const ownerRow = owner.data.items.find(x => x.lead_id === leadRow.id);
+      assert.ok(ownerRow, 'owner sees the lead on the queue');
+      assert.equal(ownerRow.customer_id, leadRow.c, 'owner keeps the customer id on the row');
+      for (const role of FOLLOW_READERS) {
+        const q = await req('GET', '/api/admin/work-queue?dept=leads', { token: tok[role] });
+        assert.equal(q.status, 200, role + ' work queue ' + q.status);
+        const row = q.data.items.find(x => x.lead_id === leadRow.id);
+        assert.ok(row, role + ': lead still on the queue');
+        assert.equal(row.customer_id, undefined, role + ': no customer_id on the row');
+        assert.equal(row.customer_linked, true, role + ': conversion status on the row');
+        assert.ok(!q.data.items.some(x => x.lead_id && 'customer_id' in x), role + ': no lead row carries customer_id');
+        const d = await req('GET', `/api/admin/work-queue/detail?dept=leads&id=${leadRow.id}`, { token: tok[role] });
+        assert.equal(d.status, 200, role + ' work item detail ' + d.status);
+        assert.equal(d.data.item.customer_id, undefined, role + ': no customer_id in the work item detail');
+        assert.ok(!jsonHas(d.data.item, '#' + leadRow.c), role + ': work item detail carries no customer id');
+      }
+    });
+
+    await check('Lead activity: a converted entry names no customer number for staff and sales; owner keeps it', async () => {
+      const leadRow = db.prepare("SELECT id, customer_id AS c FROM leads WHERE contact_name='Lead Record'").get();
+      db.prepare('INSERT INTO lead_activity(lead_id,kind,summary,detail,actor,created_at) VALUES(?,?,?,?,?,?)')
+        .run(leadRow.id, 'converted', 'Converted to customer #' + leadRow.c + '; operations owner Test Owner', null, OWNER, new Date().toISOString());
+      const o = await req('GET', `/api/admin/leads/${leadRow.id}/activity`, { token: OT });
+      assert.equal(o.status, 200);
+      assert.ok(o.data.entries.some(e => e.kind === 'converted' && e.summary.includes('#' + leadRow.c)), 'owner keeps the customer number');
+      for (const role of FOLLOW_READERS) {
+        const t = await req('GET', `/api/admin/leads/${leadRow.id}/activity`, { token: tok[role] });
+        assert.equal(t.status, 200, role + ' activity ' + t.status);
+        const e = t.data.entries.find(x => x.kind === 'converted');
+        assert.ok(e, role + ': converted entry shown');
+        assert.ok(!e.summary.includes('#' + leadRow.c), role + ': no customer number in the converted entry: ' + e.summary);
+        assert.ok(!t.data.entries.some(x => x.kind === 'customer_link'), role + ': no customer link entries');
+      }
+    });
+
     await check('Role matrix: Owner and Manager may link or create; staff, sales, supervisor and inspector are refused', async () => {
       const id = seedLead({ contact: 'Roles', company: 'Roles Co Test', email: 'roles.lead@new.test' });
       await convert(id);

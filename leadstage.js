@@ -189,7 +189,7 @@ module.exports = function (app, { db, auth, logAction, clean, roleOf, ops }) {
   LC.mount(app, { auth, logAction, canWork: req => FOLLOW_ROLES.includes(roleOf(req.user && req.user.email)), canLink: req => ['owner', 'manager'].includes(roleOf(req.user && req.user.email)) });
   app.post('/api/admin/leads/:id/convert', auth, (req, res) => {
     if (!FOLLOW_ROLES.includes(roleOf(req.user && req.user.email))) return res.status(403).json({ error: 'Your role cannot convert leads.' });
-    try { LC.startFor(Number(req.params.id), (req.user && req.user.email) || 'admin'); logAction(req, 'started lead conversion', 'lead', Number(req.params.id), ''); const st = LC.stateFor(Number(req.params.id)); res.json({ ok: true, customer_id: st && st.customer_id || null, conversion: st }); }
+    try { LC.startFor(Number(req.params.id), (req.user && req.user.email) || 'admin'); logAction(req, 'started lead conversion', 'lead', Number(req.params.id), ''); const canSee = ['owner', 'manager'].includes(roleOf(req.user && req.user.email)); const st = LC.redactFor(LC.stateFor(Number(req.params.id)), canSee); res.json({ ok: true, customer_id: st && st.customer_id || null, conversion: st }); }
     catch (e) { res.status(400).json({ error: e.message }); }
   });
 
