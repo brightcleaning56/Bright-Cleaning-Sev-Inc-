@@ -73,6 +73,9 @@ const monitoring={};require('./monitoring')(app,Object.assign(monitoring,{db,aut
 // ---- Central server-side permission gate (audit D-08). Roles: owner (main account or role=owner), manager, staff.
 // Sensitive actions are enforced here so no individual route can forget its check; the UI hiding a button is not security.
 const ROLE_RULES=[
+  // Invoice PDF, activity and check reveal invoice amounts, customer contact details and email-open history: owners and managers only.
+  // Matches any id (including malformed ones) so the refusal happens before the invoice is looked up or validated.
+  {m:/^GET$/,p:/^\/api\/admin\/invoices\/[^/]+\/(pdf|activity|check)$/,roles:['owner','manager'],why:'Invoice PDFs, activity and checks are limited to owners and managers.'},
   // A customer's properties (addresses, access notes, sizes) are added and changed by sales, office staff and managers.
   // Supervisors and inspectors can read them on the customer page but cannot add or change them.
   {m:/^(POST|PATCH)$/,p:/^\/api\/admin\/customers\/\d+\/properties(\/\d+)?$/,roles:['owner','manager','staff','sales'],why:'Only sales, office staff and managers can add or change a property.'},
