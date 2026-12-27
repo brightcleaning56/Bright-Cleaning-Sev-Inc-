@@ -40,6 +40,14 @@ module.exports = function mountSched(app, ctx) {
   const weekStart = d => { const x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() - ((x.getUTCDay() + 6) % 7)); return x.toISOString().slice(0, 10); };
   const addDays = (d, n) => { const x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
   const getEmp = id => db.prepare('SELECT * FROM employees WHERE id=?').get(Number(id));
+  // Pay rate history: each rate takes effect on a day. A shift is paid at the rate in effect on its own day, so a later
+  // rate change or a late approval does not reprice work already done.
+  db.exec('CREATE TABLE IF NOT EXISTS pay_rate_history(id INTEGER PRIMARY KEY AUTOINCREMENT, employee_id INTEGER NOT NULL, rate REAL NOT NULL, effective_from TEXT NOT NULL, changed_by TEXT, created_at TEXT NOT NULL)');
+  const rateOnDay = (employeeId, day, fallback) => {
+    const r = db.prepare('SELECT rate FROM pay_rate_history WHERE employee_id=? AND effective_from<=? ORDER BY effective_from DESC, id DESC LIMIT 1').get(Number(employeeId), day);
+    return r ? Number(r.rate) : (Number(fallback) || 0);
+  };
+  const isDayStr = s => /^\d{4}-\d{2}-\d{2}$/.test(String(s || '')) && new Date(s + 'T00:00:00Z').toISOString().slice(0, 10) === s;
   const getVisit = id => db.prepare('SELECT * FROM visits WHERE id=?').get(Number(id));
   const crewOf = vid => db.prepare('SELECT e.id, e.name, e.role, e.crew, c.override_reason, c.notified_at FROM visit_crew c JOIN employees e ON e.id=c.employee_id WHERE c.visit_id=? ORDER BY e.name').all(vid);
   const notify = async (to, subject, text) => { const m = ctx.getMailer && ctx.getMailer(); if (!m || !to) return false; try { await m.sendMail({ from: process.env.FROM_EMAIL || process.env.SMTP_USER || adminEmail, to, subject, text }); return true; } catch (e) { console.error('dispatch email failed:', e.message); return false; } };
@@ -149,6 +157,13 @@ module.exports = function mountSched(app, ctx) {
     if ((req.body || {}).new_link && !['owner', 'manager'].includes(roleOf(req))) return res.status(403).json({ error: 'Only an owner or manager can make a new crew link.' });
     if ('active' in out && !require('./roles').canRunOperations(roleOf(req))) return res.status(403).json({ error: 'Only an operations manager can change crew access.' });
     const refused = payRefusal(req, out, e); if (refused) return res.status(403).json({ error: refused });
+    if ('hourly_rate' in out && Number(out.hourly_rate) !== Number(e.hourly_rate || 0)) {
+      const eff = (req.body || {}).rate_effective_from || today();
+      if (!isDayStr(eff)) return res.status(400).json({ error: 'Enter the day the new rate starts, like 2026-03-09.' });
+      // The first change on an employee keeps the rate they had before as the rate for every earlier day.
+      if (!db.prepare('SELECT 1 FROM pay_rate_history WHERE employee_id=?').get(e.id)) db.prepare('INSERT INTO pay_rate_history(employee_id,rate,effective_from,changed_by,created_at) VALUES(?,?,?,?,?)').run(e.id, Number(e.hourly_rate) || 0, '2000-01-01', 'before history', now());
+      db.prepare('INSERT INTO pay_rate_history(employee_id,rate,effective_from,changed_by,created_at) VALUES(?,?,?,?,?)').run(e.id, Number(out.hourly_rate) || 0, eff, who(req), now());
+    }
     if ((req.body || {}).new_link) out.token = crypto.randomBytes(18).toString('hex');
     // A new link, or taking the person off the crew, ends their signed-in crew sessions.
     if (out.token || ('active' in out && !out.active)) out.crew_session_v = (e.crew_session_v || 0) + 1;
@@ -386,12 +401,18 @@ module.exports = function mountSched(app, ctx) {
     res.json({ ok: true, minutes: m });
   });
   app.get('/api/admin/time', auth, (req, res) => {
+    // Owner and manager see every entry. Staff see only their own (matched on the employee record's email). Sales, inspector and
+    // supervisor are refused: supervisor team access is BLOCKED until a supervisor-to-employee assignment exists.
+    const roleNow = roleOf(req);
+    if (!['owner', 'manager', 'staff'].includes(roleNow)) return res.status(403).json({ error: 'Only an owner or manager can see employee time. Supervisor team access is blocked until supervisor assignments exist.' });
+    const ownEmployeeId = roleNow === 'staff' ? (db.prepare('SELECT id FROM employees WHERE lower(email)=?').get(String((req.user && req.user.email) || '').toLowerCase()) || { id: -1 }).id : null;
     const from = clean(req.query.from, 10) || addDays(today(), -14), to = clean(req.query.to, 10) || today();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) return res.status(400).json({ error: 'Dates must look like 2026-11-14.' });
     // A clock-in belongs to the business day it happens on (Central time), not the UTC day: an evening shift must not move to tomorrow.
     const [winStart, winEnd] = require('./bizdate').window(from, to);
-    const rows = db.prepare(`SELECT t.*, e.name, COALESCE(t.labor_rate, e.hourly_rate) AS hourly_rate, v.title visit_title, p.name project_name FROM time_entries t JOIN employees e ON e.id=t.employee_id LEFT JOIN visits v ON v.id=t.visit_id LEFT JOIN projects p ON p.id=t.project_id
+    let rows = db.prepare(`SELECT t.*, e.name, COALESCE(t.labor_rate, e.hourly_rate) AS hourly_rate, v.title visit_title, p.name project_name FROM time_entries t JOIN employees e ON e.id=t.employee_id LEFT JOIN visits v ON v.id=t.visit_id LEFT JOIN projects p ON p.id=t.project_id
       WHERE t.clock_in >= ? AND t.clock_in < ? ORDER BY t.clock_in DESC`).all(winStart, winEnd).map(t => ({ ...t, cost: Math.round(require('./labor').storedCost(t) * 100) / 100 }));
+    if (ownEmployeeId != null) rows = rows.filter(t => t.employee_id === ownEmployeeId);
     // Labor cost counts approved time only, the same rule as the Labor report and the ledger; unapproved cost is shown separately.
     const approvedCost = rows.filter(t => t.approved_by).reduce((s, t) => s + t.cost, 0), pendingCost = rows.filter(t => t.clock_out && !t.approved_by).reduce((s, t) => s + t.cost, 0);
     const totals = { minutes: rows.reduce((s, t) => s + (t.minutes || 0), 0), cost: Math.round(approvedCost * 100) / 100, pending_cost: Math.round(pendingCost * 100) / 100, open: rows.filter(t => !t.clock_out).length, unapproved: rows.filter(t => t.clock_out && !t.approved_by).length };
@@ -402,9 +423,11 @@ module.exports = function mountSched(app, ctx) {
     res.json({ entries: rows, totals });
   });
   app.post('/api/admin/time', auth, (req, res) => {
+    if (!['owner', 'manager'].includes(roleOf(req))) return res.status(403).json({ error: 'Only an owner or manager can see or enter employee time. Supervisor team access is blocked until supervisor assignments exist.' });
     const b = req.body || {}, e = getEmp(b.employee_id); if (!e) return res.status(400).json({ error: 'Choose an employee.' });
     if (isNaN(Date.parse(b.clock_in)) || isNaN(Date.parse(b.clock_out)) || Date.parse(b.clock_out) <= Date.parse(b.clock_in)) return res.status(400).json({ error: 'Enter a start and an end time (end after start).' });
     if ((Date.parse(b.clock_out) - Date.parse(b.clock_in)) > 16 * 3600000) return res.status(400).json({ error: 'A single entry cannot be longer than 16 hours.' });
+    if (!e.active) return res.status(400).json({ error: `${e.name} is not active, so time cannot be entered for them. Make them active first.` });
     // One person cannot be on two entries at once: an entry that overlaps an existing one (or a running clock) is refused.
     { const sIso = new Date(b.clock_in).toISOString(), eIso = new Date(b.clock_out).toISOString();
       const clash = db.prepare('SELECT id, clock_in, clock_out FROM time_entries WHERE employee_id=? AND clock_in < ? AND (clock_out IS NULL OR clock_out > ?) LIMIT 1').get(e.id, eIso, sIso);
@@ -422,11 +445,13 @@ module.exports = function mountSched(app, ctx) {
     if (!t) return res.status(404).json({ error: 'Entry not found.' });
     if (!t.clock_out) return res.status(409).json({ error: 'The employee is still clocked in.' });
     if (t.approved_by) return res.status(409).json({ error: 'Already approved.' });
-    let costId = null; const lc = require('./labor').costOf(db, { id: t.id, employee_id: t.employee_id, clock_in: t.clock_in, minutes: t.minutes, rate: t.hourly_rate }); const cost = lc.cost;
+    // Paid at the rate in effect on the shift's own day (rate history), not the rate on the day of approval.
+    const shiftRate = rateOnDay(t.employee_id, require('./bizdate').today(new Date(t.clock_in)), t.hourly_rate);
+    let costId = null; const lc = require('./labor').costOf(db, { id: t.id, employee_id: t.employee_id, clock_in: t.clock_in, minutes: t.minutes, rate: shiftRate }); const cost = lc.cost;
     // The cost is dated on the business day of the shift (company time zone), not the UTC day.
     if (t.project_id && cost > 0) { try { costId = db.prepare("INSERT INTO project_costs(project_id,category,description,amount,cost_date,entered_by,created_at) VALUES(?,'Labor',?,?,?,?,?)").run(t.project_id, `Time: ${t.name} ${(t.minutes / 60).toFixed(2)} h`, cost, require('./bizdate').today(new Date(t.clock_in)), who(req), now()).lastInsertRowid; } catch (err) { if (!/no such table/.test(String(err.message))) throw err; /* projects module absent */ } }
     try { db.exec('ALTER TABLE time_entries ADD COLUMN labor_rate REAL'); } catch { /* column already exists */ }
-    db.prepare('UPDATE time_entries SET approved_by=?, approved_at=?, cost_id=?, labor_rate=?, labor_cost=?, overtime_minutes=? WHERE id=?').run(who(req), now(), costId, Number(t.hourly_rate) || 0, cost, lc.overtime_minutes, t.id);
+    db.prepare('UPDATE time_entries SET approved_by=?, approved_at=?, cost_id=?, labor_rate=?, labor_cost=?, overtime_minutes=? WHERE id=?').run(who(req), now(), costId, shiftRate, cost, lc.overtime_minutes, t.id);
     logAction(req, 'approved time', 'employee', t.employee_id, `${t.name}: ${(t.minutes / 60).toFixed(2)} h${costId ? `, $${cost} labor posted to project` : ''}`);
     res.json({ ok: true, cost, posted: !!costId });
   };

@@ -430,7 +430,7 @@ module.exports = function mountAdminExt(app, ctx) {
     const bz = require('./bizdate');
     const [ws, we] = bz.window(from, to);
     const rows = db.prepare(`SELECT t.employee_id, t.clock_in, t.minutes, t.approved_at, t.labor_rate, e.name, e.hourly_rate, e.payroll_id FROM time_entries t JOIN employees e ON e.id=t.employee_id WHERE t.clock_out IS NOT NULL AND t.clock_in >= ? AND t.clock_in < ?`).all(ws, we);
-    const shifts = rows.map(r => ({ employee_id: r.employee_id, name: r.name, payroll_id: r.payroll_id, rate: r.labor_rate != null ? r.labor_rate : r.hourly_rate, day: bz.today(new Date(r.clock_in)), minutes: r.minutes, approved: !!r.approved_at }));
+    const shifts = rows.map(r => ({ employee_id: r.employee_id, name: r.name, payroll_id: r.payroll_id, rate: r.labor_rate != null ? r.labor_rate : r.hourly_rate, day: bz.today(new Date(r.clock_in)), at: r.clock_in, minutes: r.minutes, approved: !!r.approved_at }));
     // Same overtime threshold as the ledger and the labor report (Accounting settings), not a fixed 40.
     const totals = require('./payrollsummary').totals(shifts, require('./labor').thresholdHours(db));
     sendCsv(res, `payroll-totals-${from}-to-${to}.csv`, ['Company Code', 'File #', 'Employee', 'Regular Hours', 'Overtime Hours', 'Hourly Rate', 'Gross Pay (before taxes)', 'Unapproved Shifts (not paid)', 'Check'],
