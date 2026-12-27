@@ -156,7 +156,7 @@ module.exports = function mountOps(app, ctx) {
     if (role === 'inspector') return res.json({ customers: rows.map(c => ({ id: c.id, name: c.name, company: c.company, email: c.email, phone: c.phone, address: c.address, status: c.status })) });
     // Invoice totals and balances are for roles that see money; the others get the customer without them.
     const money = require('./roles').seesMoney(role);
-    res.json({ customers: rows.map(c => { const x = { ...c, ...related(c) }; if (!money) { delete x.invoices; delete x.billed; delete x.paid; } return x; }) });
+    res.json({ customers: rows.map(c => { const x = { ...c, ...related(c) }; if (!['owner', 'manager'].includes(role)) delete x.match_key; if (!money) { delete x.invoices; delete x.billed; delete x.paid; } return x; }) });
   });
   app.post('/api/admin/customers', auth, (req, res) => {
     const b = req.body || {};

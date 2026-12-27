@@ -357,6 +357,10 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
   function setViewer(req) { viewerEmail = String((req.user && req.user.email) || '').toLowerCase(); const role = roleOfViewer(req); viewerFinance = ['owner', 'manager'].includes(role); viewerSales = role === 'sales'; }
   const financeViewer = req => { const em = String((req.user && req.user.email) || '').toLowerCase(); if (process.env.ADMIN_EMAIL && em === String(process.env.ADMIN_EMAIL).toLowerCase()) return true; const row = db.prepare('SELECT role FROM admin_users WHERE lower(email)=?').get(em); return !!row && ['owner', 'manager'].includes(row.role); };
 
+  // Lead-linked rows show the customer ID to Owner and Manager only. Everyone else gets customer_linked (yes or no).
+  // Bucketing and counts were already done on the server, so the row stays where it is on the queue.
+  const forViewer = x => { if (viewerFinance || !(x.lead_id || x.dept === 'leads')) return x; const { customer_id, ...rest } = x; return { ...rest, customer_linked: !!customer_id }; };
+
   app.get('/api/admin/work-queue', auth, (req, res) => {
     const dept = String(req.query.dept || 'tasks');
     // 'all' is the mixed list: every department the viewer may see, in one queue.
@@ -378,7 +382,7 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
     if (dueOn && validDate(dueOn)) list = list.filter(x => x.due === dueOn);
     // Owners show as names on the queue; the stored owner stays the staff email the work item uses.
     const names = require('./mail-triage').nameMap(db);
-    res.json({ dept, bucket: bucket || 'all', today: today(), timezone: TZ, items: sortItems(list).slice(0, 500).map(x => x.assigned_to ? { ...x, assigned_name: names[String(x.assigned_to).toLowerCase()] || x.assigned_to } : x) });
+    res.json({ dept, bucket: bucket || 'all', today: today(), timezone: TZ, items: sortItems(list).slice(0, 500).map(forViewer).map(x => x.assigned_to ? { ...x, assigned_name: names[String(x.assigned_to).toLowerCase()] || x.assigned_to } : x) });
   });
 
   // Work detail for the Today's work popup: one queue item as the list shows it, its contact, and its saved notes.
@@ -402,7 +406,7 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
     const row = items(dept).find(x => String(x.id) === id);
     if (!row) return res.status(404).json({ error: 'That item is no longer on the work queue.' });
     const names = require('./mail-triage').nameMap(db);
-    const item = { ...row, dept, assigned_name: row.assigned_to ? (names[String(row.assigned_to).toLowerCase()] || row.assigned_to) : null };
+    const item = { ...forViewer(row), dept, assigned_name: row.assigned_to ? (names[String(row.assigned_to).toLowerCase()] || row.assigned_to) : null };
     const notes = db.prepare('SELECT id, body, by_user, created_at FROM work_queue_notes WHERE dept=? AND ref_id=? ORDER BY id DESC LIMIT 200').all(dept, id);
     res.json({ item, contact: contactOf(dept, { ...row, id: row.id }), notes });
   });

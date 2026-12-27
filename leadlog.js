@@ -93,11 +93,16 @@ function record(db, leadId, kind, summary, actor, detail, at, angle) {
 }
 
 // The full history of a lead, oldest first, with the summary fields the screen needs.
-function timeline(db, lead, today) {
+function timeline(db, lead, today, opts) {
+  // Customer-link entries (previous and new customer IDs, the decision and who made it) are shown to Owner and Manager only.
+  const showLinks = !!(opts && opts.customerLinks);
   init(db);
   // Email sent from the lead's own compose box is stored as 'email_out'; it shows as an email like the rest.
   const recorded = db.prepare('SELECT id, kind, summary, detail, actor, created_at FROM lead_activity WHERE lead_id=? ORDER BY created_at, id').all(lead.id)
-    .map(r => ({ ...r, kind: r.kind === 'email_out' ? 'email' : r.kind, source: 'history' }));
+    .map(r => ({ ...r, kind: r.kind === 'email_out' ? 'email' : r.kind, source: 'history' }))
+    .filter(r => showLinks || r.kind !== 'customer_link')
+    // A converted entry names the customer number ("Converted to customer #3"). Owner and Manager keep it; others see "customer".
+    .map(r => showLinks || r.kind !== 'converted' ? r : { ...r, summary: String(r.summary || '').replace(/customer #\d+/i, 'customer') });
   const calls = db.prepare("SELECT id, direction, outcome, summary, contact_name, created_at FROM calls WHERE lead_id=?").all(lead.id)
     .map(c => ({ id: 'call-' + c.id, kind: 'call', summary: `${c.direction || ''} call: ${c.outcome || 'logged'}`.trim(), detail: c.summary || null, actor: 'Call log', created_at: c.created_at, source: 'call', outcome: c.outcome || null }));
   const estimates = db.prepare('SELECT id, version, status, proposal_total, created_at FROM estimates WHERE lead_id=?').all(lead.id)
@@ -173,6 +178,7 @@ function mount(app, { db, auth, roleOf, touchLead, logAction }) {
   init(db);
   const today = () => require('./bizdate').today();
   const who = req => (req.user && req.user.email) || 'Unknown';
+  const canSeeLinks = req => ['owner', 'manager'].includes(roleOf(req.user && req.user.email));
 
   app.get('/api/admin/leads/:id/activity', auth, (req, res) => {
     const lead = db.prepare('SELECT * FROM leads WHERE id=?').get(Number(req.params.id));
@@ -181,7 +187,7 @@ function mount(app, { db, auth, roleOf, touchLead, logAction }) {
     const recent = db.prepare("SELECT 1 FROM lead_activity WHERE lead_id=? AND kind='viewed' AND actor=? AND created_at > ? LIMIT 1").get(lead.id, who(req), new Date(Date.now() - 3600000).toISOString());
     if (!recent) record(db, lead.id, 'viewed', `Opened by ${who(req)}`, who(req));
     if (!db.prepare("SELECT 1 FROM lead_activity WHERE lead_id=? AND kind='received' LIMIT 1").get(lead.id)) record(db, lead.id, 'received', 'Lead received', 'System', null, lead.created_at);
-    res.json(timeline(db, lead, today()));
+    res.json(timeline(db, lead, today(), { customerLinks: canSeeLinks(req) }));
   });
 
   // Manual entries: a note, an email you sent, or a meeting. Each is stamped with who wrote it and when.
@@ -196,7 +202,7 @@ function mount(app, { db, auth, roleOf, touchLead, logAction }) {
     record(db, lead.id, kind, summary.slice(0, 500), who(req), b.detail ? String(b.detail) : null);
     if (b.follow_up_date && /^\d{4}-\d{2}-\d{2}$/.test(b.follow_up_date) && touchLead) touchLead(lead.id, b.follow_up_date, 'Next step: ' + summary.slice(0, 200), who(req));
     logAction && logAction(req, 'logged ' + kind, 'lead', lead.id, summary.slice(0, 200));
-    res.json(timeline(db, db.prepare('SELECT * FROM leads WHERE id=?').get(lead.id), today()));
+    res.json(timeline(db, db.prepare('SELECT * FROM leads WHERE id=?').get(lead.id), today(), { customerLinks: canSeeLinks(req) }));
   });
 }
 

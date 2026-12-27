@@ -11,6 +11,28 @@
 // customer, contract or project. The sales owner (leads.assigned_to) and the sales history are never changed here.
 const SIGNED = ['Signed', 'Executed', 'Fully signed', 'Customer signed'];
 const REQUIRED = ['verify_customer', 'link_awarded_work', 'contract_project', 'ops_owner'];
+// Owner and Manager only see customer identity, candidate matches and link decisions. These texts name customers or reveal a review.
+const SENSITIVE = /#\d|already exists|Several customers|Possible matches|Owner or Manager|choose one/i;
+const GENERIC_REVIEW = 'Owner or Manager review is needed before this lead can be converted.';
+function safeText(text) { return text && SENSITIVE.test(String(text)) ? GENERIC_REVIEW : text; }
+// Field-level filter for the conversion record. Owner and Manager get it unchanged.
+function redactFor(c, canSee) {
+  if (!c || canSee) return c;
+  const out = { ...c };
+  delete out.customer_id;
+  out.failure_reason = safeText(out.failure_reason);
+  out.steps = (out.steps || []).map(s => s.step !== 'verify_customer' ? s : { ...s, detail: s.status === 'done' ? 'Customer check complete.' : safeText(s.detail) });
+  out.events = (out.events || []).filter(e => e.kind !== 'customer_link');
+  return out;
+}
+// Lead records: the linked customer ID is shown to Owner and Manager only. Everyone else gets customer_linked (yes or no),
+// which is conversion status and is enough for the lead list, filters and drawer. The ID stays on the server.
+function leadFor(row, canSee) {
+  if (!row) return row;
+  const out = { ...row, customer_linked: !!row.customer_id };
+  if (!canSee) { delete out.customer_id; delete out.intake_customer_id; }
+  return out;
+}
 const now = () => new Date().toISOString();
 
 let db = null, ops = null, WE = null, logAction = () => {}, recomputeFn = null;
@@ -48,7 +70,8 @@ function event(convId, kind, detail, who) {
 // One exception item per lead that needs management (the engine returns the existing item when one is already open).
 function exception(conv, title, who) {
   const lead = db.prepare('SELECT contact_name, company FROM leads WHERE id=?').get(conv.lead_id) || {};
-  WE.create(db, { kind: 'other', ref_type: 'lead', ref_id: conv.lead_id, title: 'Won lead not converted: ' + (lead.company || lead.contact_name || ('lead #' + conv.lead_id)), detail: title, priority: 'high', by: who });
+  // Work items are visible to every follow role, so customer names and IDs are kept out of them.
+  WE.create(db, { kind: 'other', ref_type: 'lead', ref_id: conv.lead_id, title: 'Won lead not converted: ' + (lead.company || lead.contact_name || ('lead #' + conv.lead_id)), detail: safeText(title), priority: 'high', by: who });
 }
 
 // A step that needs an Owner or Manager decision. The conversion stays open and the lead stays on the review list.
@@ -279,18 +302,19 @@ function confirmFor(leadId, who) {
 // Routes. Permission: the same roles that can change follow-ups (canWork).
 function mount(app, { auth, logAction: log, canWork, canLink }) {
   const who = req => (req.user && req.user.email) || 'admin';
-  const wrap = fn => (req, res) => { if (!canWork(req)) return res.status(403).json({ error: 'Your role cannot change conversions.' }); try { res.json(fn(req)); } catch (e) { res.status(400).json({ error: e.message }); } };
-  const view = id => ({ conversion: stateFor(id) });
-  app.get('/api/admin/leads/:id/conversion', auth, (req, res) => res.json(view(req.params.id)));
-  app.post('/api/admin/leads/:id/won', auth, wrap(req => { startFor(req.params.id, who(req)); log(req, 'marked lead won', 'lead', Number(req.params.id), ''); return view(req.params.id); }));
-  app.post('/api/admin/leads/:id/conversion/owner', auth, wrap(req => { const name = String((req.body || {}).owner || '').trim(); if (!name) throw new Error('Name the operations owner.'); setOwner(req.params.id, name, who(req)); log(req, 'set conversion owner', 'lead', Number(req.params.id), name); return view(req.params.id); }));
-  app.post('/api/admin/leads/:id/conversion/notes', auth, wrap(req => { setNotes(req.params.id, (req.body || {}).notes, who(req)); return view(req.params.id); }));
-  app.post('/api/admin/leads/:id/conversion/retry', auth, wrap(req => { retry(req.params.id, who(req)); log(req, 'retried conversion', 'lead', Number(req.params.id), ''); return view(req.params.id); }));
-  app.post('/api/admin/leads/:id/conversion/confirm', auth, wrap(req => { confirmFor(req.params.id, who(req)); log(req, 'confirmed lead conversion', 'lead', Number(req.params.id), ''); return view(req.params.id); }));
+  // Error text can carry the failure reason, which names candidate customers. Only Owner and Manager see it unchanged.
+  const wrap = fn => (req, res) => { if (!canWork(req)) return res.status(403).json({ error: 'Your role cannot change conversions.' }); try { res.json(fn(req)); } catch (e) { res.status(400).json({ error: canLink(req) ? e.message : (safeText(e.message) || 'The change could not be saved.') }); } };
+  const view = (id, req) => ({ conversion: redactFor(stateFor(id), canLink(req)) });
+  app.get('/api/admin/leads/:id/conversion', auth, (req, res) => res.json(view(req.params.id, req)));
+  app.post('/api/admin/leads/:id/won', auth, wrap(req => { startFor(req.params.id, who(req)); log(req, 'marked lead won', 'lead', Number(req.params.id), ''); return view(req.params.id, req); }));
+  app.post('/api/admin/leads/:id/conversion/owner', auth, wrap(req => { const name = String((req.body || {}).owner || '').trim(); if (!name) throw new Error('Name the operations owner.'); setOwner(req.params.id, name, who(req)); log(req, 'set conversion owner', 'lead', Number(req.params.id), name); return view(req.params.id, req); }));
+  app.post('/api/admin/leads/:id/conversion/notes', auth, wrap(req => { setNotes(req.params.id, (req.body || {}).notes, who(req)); return view(req.params.id, req); }));
+  app.post('/api/admin/leads/:id/conversion/retry', auth, wrap(req => { retry(req.params.id, who(req)); log(req, 'retried conversion', 'lead', Number(req.params.id), ''); return view(req.params.id, req); }));
+  app.post('/api/admin/leads/:id/conversion/confirm', auth, wrap(req => { confirmFor(req.params.id, who(req)); log(req, 'confirmed lead conversion', 'lead', Number(req.params.id), ''); return view(req.params.id, req); }));
   // Owner and Manager only: the customer decision is recorded (previous and new customer IDs, who, when).
   const linkOnly = (req, res, fn) => { if (!canLink(req)) return res.status(403).json({ error: 'Only the Owner or Manager can choose the customer for a lead.' }); try { res.json(fn()); } catch (e) { res.status(400).json({ error: e.message }); } };
   app.get('/api/admin/leads/:id/customer-matches', auth, (req, res) => linkOnly(req, res, () => { if (!canLink(req)) throw new Error('forbidden'); return matchesFor(req.params.id); }));
-  app.post('/api/admin/leads/:id/customer', auth, (req, res) => linkOnly(req, res, () => { setCustomer(req.params.id, req.body || {}, who(req)); log(req, 'set lead customer', 'lead', Number(req.params.id), JSON.stringify({ customer_id: (req.body || {}).customer_id || null, create_new: !!(req.body || {}).create_new })); return view(req.params.id); }));
+  app.post('/api/admin/leads/:id/customer', auth, (req, res) => linkOnly(req, res, () => { setCustomer(req.params.id, req.body || {}, who(req)); log(req, 'set lead customer', 'lead', Number(req.params.id), JSON.stringify({ customer_id: (req.body || {}).customer_id || null, create_new: !!(req.body || {}).create_new })); return view(req.params.id, req); }));
 }
 
-module.exports = { bind, mount, startFor, stateFor, setOwner, setNotes, retry, confirmFor, openFor, setCustomer, matchesFor, resolveCustomer, SIGNED, REQUIRED };
+module.exports = { bind, mount, startFor, stateFor, redactFor, leadFor, setOwner, setNotes, retry, confirmFor, openFor, setCustomer, matchesFor, resolveCustomer, SIGNED, REQUIRED };

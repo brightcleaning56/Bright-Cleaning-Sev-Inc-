@@ -98,9 +98,9 @@ module.exports = function mountCRM(app, ctx) {
   }
   app.get('/api/admin/customers/:id/profile', auth, (req, res) => {
     const c = getCust(req.params.id); if (!c) return res.status(404).json({ error: 'Customer not found.' });
-    const p = profile(c); p.role = roleOf(req); // Sign-in emails are never part of a customer profile (employee-privacy policy).
+    const p = profile(c); p.role = roleOf(req); if (!['owner', 'manager'].includes(p.role) && p.customer) delete p.customer.match_key; // match_key is the internal duplicate-matching key: owner and manager only. // Sign-in emails are never part of a customer profile (employee-privacy policy).
     // The lead history of the leads this customer came from, so the history stays with the customer after conversion.
-    p.lead_history = db.prepare('SELECT * FROM leads WHERE customer_id=? ORDER BY id').all(c.id).map(l => require('./leadlog').timeline(db, l, require('./bizdate').today()));
+    p.lead_history = db.prepare('SELECT * FROM leads WHERE customer_id=? ORDER BY id').all(c.id).map(l => require('./leadlog').timeline(db, l, require('./bizdate').today(), { customerLinks: ['owner', 'manager'].includes(p.role) }));
     // Invoice and payment figures are for owners, managers and office staff. Sales and supervisors still see the customer's proposals and contracts.
     // Supervisors do not see the customer's proposals, estimates or contracts (sales and office roles still do).
     if (p.role === 'supervisor') { p.proposals = []; p.contracts = []; p.estimates = []; }
