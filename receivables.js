@@ -17,7 +17,15 @@ function ensureSchema(db) {
     reason TEXT NOT NULL, recorded_by TEXT, created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS credit_notes(
     id INTEGER PRIMARY KEY AUTOINCREMENT, invoice_id INTEGER NOT NULL, amount REAL NOT NULL, credit_date TEXT NOT NULL,
-    reason TEXT NOT NULL, recorded_by TEXT, created_at TEXT NOT NULL);`);
+    reason TEXT NOT NULL, recorded_by TEXT, created_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS customer_credits(
+    id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NOT NULL, source_invoice_id INTEGER, payment_id INTEGER,
+    amount REAL NOT NULL, remaining REAL NOT NULL, reason TEXT, recorded_by TEXT, created_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS credit_applications(
+    id INTEGER PRIMARY KEY AUTOINCREMENT, credit_id INTEGER NOT NULL, invoice_id INTEGER NOT NULL, amount REAL NOT NULL,
+    applied_on TEXT NOT NULL, recorded_by TEXT, created_at TEXT NOT NULL, reversed_at TEXT);`);
+  // Payments made from customer credit carry source='credit': they are not cash, so they cannot be refunded as cash.
+  if (hasTable(db, 'payments') && !db.prepare('PRAGMA table_info(payments)').all().some(c => c.name === 'source')) db.exec('ALTER TABLE payments ADD COLUMN source TEXT');
 }
 
 // Money the invoice has in payments, refunds and credits, all in one place for checks and the tie-out.
@@ -55,7 +63,10 @@ function recordRefund(db, { invoiceId, amount, date, reason, by }) {
   if (!isDate(date)) throw new Error('A refund needs a real date (YYYY-MM-DD).');
   if (!String(reason || '').trim()) throw new Error('Give the reason for the refund.');
   const b = invoiceBalance(db, invoiceId);
-  if (amt > b.paid_net + 0.005) throw new Error(`The refund (${amt.toFixed(2)}) is more than the payments received on this invoice (${b.paid_net.toFixed(2)}).`);
+  // Only cash received can be refunded. Amounts paid from customer credit go back to the credit, not to the customer as cash.
+  const cashPaid = r2(Number(db.prepare("SELECT COALESCE(SUM(amount),0) v FROM payments WHERE invoice_id=? AND COALESCE(source,'payment')<>'credit'").get(b.invoice_id).v) || 0);
+  const cashNet = r2(cashPaid - b.refunded);
+  if (amt > cashNet + 0.005) throw new Error(`The refund (${amt.toFixed(2)}) is more than the payments received on this invoice (${cashNet.toFixed(2)}). Amounts paid from customer credit cannot be refunded as cash.`);
   const at = new Date().toISOString();
   return db.transaction(() => {
     const id = db.prepare('INSERT INTO refunds(invoice_id,amount,refund_date,reason,recorded_by,created_at) VALUES(?,?,?,?,?,?)')
@@ -99,6 +110,66 @@ function recordCredit(db, { invoiceId, amount, date, reason, by }) {
   })();
 }
 
+// ---------- Customer credit (overpayments) ----------
+// An overpayment is recorded in full: the invoice takes only what it owes, and the excess is held as customer credit (ledger 2500).
+// Credit can then be applied to a later invoice of the same customer. Each application is recorded once and can be reversed with its invoice.
+const customerCreditLeft = (db, customerId) => r2(Number(db.prepare('SELECT COALESCE(SUM(remaining),0) v FROM customer_credits WHERE customer_id=?').get(Number(customerId)).v) || 0);
+
+function listCredits(db, customerId) {
+  ensureSchema(db);
+  const credits = db.prepare('SELECT id, source_invoice_id, payment_id, amount, remaining, reason, created_at FROM customer_credits WHERE customer_id=? ORDER BY id').all(Number(customerId));
+  return { customer_id: Number(customerId), available: customerCreditLeft(db, customerId), credits };
+}
+
+// Called inside the payment transaction, after the payment row for the amount the invoice owed is written.
+function holdCredit(db, { customerId, invoiceId, paymentId, amount, date, by }) {
+  ensureSchema(db);
+  const amt = r2(amount);
+  if (!(amt > 0)) return null;
+  const id = Number(db.prepare('INSERT INTO customer_credits(customer_id,source_invoice_id,payment_id,amount,remaining,reason,recorded_by,created_at) VALUES(?,?,?,?,?,?,?,?)')
+    .run(Number(customerId), Number(invoiceId), paymentId || null, amt, amt, 'Overpayment on invoice ' + invoiceId, by || null, new Date().toISOString()).lastInsertRowid);
+  L.postEntry(db, { date, memo: 'Customer credit ' + id + ' from overpayment on invoice ' + invoiceId, source: 'customer-credit', sourceRef: 'customer-credit:' + id, by: by || 'receivables',
+    lines: [{ account: '1000', debit: amt }, { account: '2500', credit: amt }] });
+  return id;
+}
+
+// Applies customer credit to an open invoice of the same customer, oldest credit first.
+function applyCredit(db, { customerId, invoiceId, amount, date, by }) {
+  ensureSchema(db);
+  const amt = r2(amount);
+  if (!(amt > 0)) throw new Error('Enter an amount greater than zero to apply.');
+  if (!isDate(date)) throw new Error('Give the date the credit is applied (YYYY-MM-DD).');
+  const inv = db.prepare('SELECT id, customer_id, status FROM invoices WHERE id=?').get(Number(invoiceId));
+  if (!inv) throw new Error('Invoice not found.');
+  if (Number(inv.customer_id) !== Number(customerId)) throw new Error('Customer credit can only be applied to an invoice for the same customer.');
+  if (['Draft', 'Void', 'Paid'].includes(inv.status)) throw new Error('Customer credit can only be applied to a sent invoice that is still owed.');
+  const b = invoiceBalance(db, inv.id);
+  if (amt > b.owed + 0.005) throw new Error(`The credit (${amt.toFixed(2)}) is more than the customer still owes on this invoice (${b.owed.toFixed(2)}).`);
+  const left = customerCreditLeft(db, customerId);
+  if (amt > left + 0.005) throw new Error(`Only $${left.toFixed(2)} of customer credit is available.`);
+  const at = new Date().toISOString();
+  return db.transaction(() => {
+    const payId = Number(db.prepare('INSERT INTO payments(invoice_id,amount,note,received_at,recorded_by,created_at,source) VALUES(?,?,?,?,?,?,\x27credit\x27)')
+      .run(inv.id, amt, 'Customer credit applied', date + 'T12:00:00.000Z', by || null, at).lastInsertRowid);
+    let need = amt;
+    const credits = db.prepare('SELECT id, remaining FROM customer_credits WHERE customer_id=? AND remaining>0.004 ORDER BY id').all(Number(customerId));
+    const applications = [];
+    for (const c of credits) {
+      if (need <= 0.004) break;
+      const take = r2(Math.min(need, c.remaining));
+      db.prepare('UPDATE customer_credits SET remaining=? WHERE id=?').run(r2(c.remaining - take), c.id);
+      const appId = Number(db.prepare('INSERT INTO credit_applications(credit_id,invoice_id,amount,applied_on,recorded_by,created_at) VALUES(?,?,?,?,?,?)').run(c.id, inv.id, take, date, by || null, at).lastInsertRowid);
+      L.postEntry(db, { date, memo: 'Customer credit ' + c.id + ' applied to invoice ' + inv.id, source: 'credit-apply', sourceRef: 'credit-apply:' + appId, by: by || 'receivables',
+        lines: [{ account: '2500', debit: take }, { account: '1100', credit: take }] });
+      applications.push({ credit_id: c.id, amount: take });
+      need = r2(need - take);
+    }
+    const owedAfter = r2(b.owed - amt);
+    db.prepare('UPDATE invoices SET paid_amount=COALESCE(paid_amount,0)+?, status=? WHERE id=?').run(amt, owedAfter <= 0.005 ? 'Paid' : 'Partially Paid', inv.id);
+    return { payment_id: payId, invoice_id: inv.id, amount: amt, owed_after: Math.max(0, owedAfter), applications, available_after: customerCreditLeft(db, customerId) };
+  })();
+}
+
 function mount(app, ctx) {
   const { db, auth } = ctx;
   ensureSchema(db);
@@ -107,4 +178,4 @@ function mount(app, ctx) {
   app.post('/api/admin/invoices/:id/credit-note', auth, (req, res) => run(res, () => { const id = recordCredit(db, { invoiceId: req.params.id, amount: (req.body || {}).amount, date: (req.body || {}).date, reason: (req.body || {}).reason, by: req.user && req.user.email }); require('./audit').record(db, { actor: req.user && req.user.email, action: 'issued credit note', entity: 'invoice', entityId: req.params.id, detail: `$${(req.body || {}).amount || ''} ${(req.body || {}).reason || ''}` }); return { ok: true, id }; }));
 }
 
-module.exports = { ensureSchema, invoiceBalance, recordRefund, recordCredit, mount };
+module.exports = { ensureSchema, invoiceBalance, recordRefund, recordCredit, holdCredit, applyCredit, listCredits, customerCreditLeft, mount };

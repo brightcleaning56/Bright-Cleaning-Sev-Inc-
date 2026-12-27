@@ -46,19 +46,35 @@ function postInvoice(db, inv) {
   const ref = 'invoice:' + inv.id;
   const posted = postedEntry(db, 'invoice', ref);
   if (inv.status === 'Void') {
-    if (posted && !reversed(db, posted.id)) return { action: 'reversed', entry: L.reverseEntry(db, posted.id, { reason: 'Invoice ' + (inv.invoice_number || inv.id) + ' voided', by: 'invoice-sync' }) };
-    // A voided invoice takes its credit notes, refunds and earned deposit with it: each of their entries is reversed too.
-    const linkedRefs = [
-      ...db.prepare('SELECT id FROM credit_notes WHERE invoice_id=?').all(inv.id).map(r => 'credit-note:' + r.id),
-      ...db.prepare('SELECT id FROM refunds WHERE invoice_id=?').all(inv.id).map(r => 'refund:' + r.id),
-    ];
-    const earnedRows = db.prepare("SELECT id FROM ledger_entries WHERE source='earned' AND source_ref LIKE ?").all('earned:' + inv.id + ':%').map(r => r.id);
-    for (const ref2 of linkedRefs) {
-      const e2 = db.prepare('SELECT id FROM ledger_entries WHERE source_ref=? AND reverses_id IS NULL ORDER BY id DESC LIMIT 1').get(ref2);
-      if (e2 && !reversed(db, e2.id)) L.reverseEntry(db, e2.id, { reason: 'Invoice ' + (inv.invoice_number || inv.id) + ' voided', by: 'invoice-sync' });
+    // Credit applied to this invoice goes back to the customer's credit balance, and its ledger entry is reversed.
+    require('./receivables').ensureSchema(db);
+    for (const a of db.prepare('SELECT * FROM credit_applications WHERE invoice_id=? AND reversed_at IS NULL').all(inv.id)) {
+      const e = db.prepare('SELECT id FROM ledger_entries WHERE source_ref=? AND reverses_id IS NULL ORDER BY id DESC LIMIT 1').get('credit-apply:' + a.id);
+      if (e && !reversed(db, e.id)) L.reverseEntry(db, e.id, { reason: 'Invoice ' + (inv.invoice_number || inv.id) + ' voided', by: 'invoice-sync' });
+      db.prepare('UPDATE customer_credits SET remaining=remaining+? WHERE id=?').run(a.amount, a.credit_id);
+      db.prepare('UPDATE credit_applications SET reversed_at=? WHERE id=?').run(new Date().toISOString(), a.id);
     }
-    for (const eid of earnedRows) if (!reversed(db, eid)) L.reverseEntry(db, eid, { reason: 'Invoice ' + (inv.invoice_number || inv.id) + ' voided', by: 'invoice-sync' });
-    return { action: 'none' };
+    // Everything posted for this invoice is reversed in one pass, so the result does not depend on how many syncs run:
+    // the invoice, its payments (cash), credit notes, refunds and any earned deposit. Refunds were posted after the cash they returned,
+    // so reversing both leaves the cash that was actually kept, which is nil for a voided invoice (the void route refuses while cash is on it).
+    const voidReason = { reason: 'Invoice ' + (inv.invoice_number || inv.id) + ' voided', by: 'invoice-sync' };
+    const liveEntry = ref2 => db.prepare('SELECT id FROM ledger_entries WHERE source_ref=? AND reverses_id IS NULL ORDER BY id DESC LIMIT 1').get(ref2);
+    // Cash is reversed with its refunds only when they net to zero (fully refunded). Cash that was kept is left on the books, so the tie-out shows it.
+    const cashIn = Number(db.prepare("SELECT COALESCE(SUM(amount),0) v FROM payments WHERE invoice_id=? AND COALESCE(source,'')<>'credit'").get(inv.id).v) || 0;
+    const cashOut = Number(db.prepare('SELECT COALESCE(SUM(amount),0) v FROM refunds WHERE invoice_id=?').get(inv.id).v) || 0;
+    const cashNetsToZero = Math.abs(Math.round((cashIn - cashOut) * 100)) === 0;
+    const refs = [
+      ref,
+      ...db.prepare('SELECT id FROM credit_notes WHERE invoice_id=?').all(inv.id).map(r => 'credit-note:' + r.id),
+      ...(cashNetsToZero ? [
+        ...db.prepare('SELECT id FROM payments WHERE invoice_id=?').all(inv.id).map(r => 'payment:' + r.id),
+        ...db.prepare('SELECT id FROM refunds WHERE invoice_id=?').all(inv.id).map(r => 'refund:' + r.id),
+      ] : []),
+    ];
+    let reversedCount = 0;
+    for (const r of refs) { const e = liveEntry(r); if (e && !reversed(db, e.id)) { L.reverseEntry(db, e.id, voidReason); reversedCount++; } }
+    for (const row of db.prepare("SELECT id FROM ledger_entries WHERE source='earned' AND source_ref LIKE ?").all('earned:' + inv.id + ':%')) if (!reversed(db, row.id)) { L.reverseEntry(db, row.id, voidReason); reversedCount++; }
+    return reversedCount ? { action: 'reversed' } : { action: 'none' };
   }
   if (ISSUED_SKIP.includes(inv.status) || posted) return { action: 'none' };
   const amount = Math.round((Number(inv.amount) || 0) * 100) / 100;
@@ -72,6 +88,8 @@ function postInvoice(db, inv) {
 
 function postPayment(db, pay) {
   L.seedChart(db);
+  // Payments made from customer credit were already posted when the credit was applied (Dr 2500 / Cr 1100). Posting them again would count cash twice.
+  if (pay.source === 'credit') return { action: 'none' };
   const ref = 'payment:' + pay.id;
   if (postedEntry(db, 'payment', ref)) return { action: 'none' };
   // Held, not posted: the invoice is missing, a draft, or void. It posts on a later run once the invoice is issued.

@@ -208,9 +208,12 @@ module.exports = function mountAdminExt(app, ctx) {
     // What is still owed: amount + sales tax, less payments, less credit notes (the receivables rule).
     const balance = Math.round(require('./receivables').invoiceBalance(db, inv.id).owed * 100) / 100;
     if (balance <= 0) return res.status(409).json({ error: 'This invoice is already paid in full.' });
-    if (amt > balance + 0.005) return res.status(400).json({ error: `That is more than the balance due ($${balance.toFixed(2)}). Record only the balance. This app does not hold customer credits yet, so return the extra to the customer outside the app.` });
-    const paid = Math.round((Number(inv.paid_amount || 0) + amt) * 100) / 100;
-    const status = Math.round((balance - amt) * 100) / 100 <= 0.005 ? 'Paid' : 'Partially Paid';
+    // Overpayment: the invoice takes what it owes; the excess is held as customer credit (see receivables.holdCredit).
+    const over = amt > balance + 0.005 ? Math.round((amt - balance) * 100) / 100 : 0;
+    if (over && !inv.customer_id) return res.status(409).json({ error: `That is more than the balance due ($${balance.toFixed(2)}). Link this invoice to a customer record first, so the $${over.toFixed(2)} can be held as customer credit.` });
+    const applied = over ? balance : amt;
+    const paid = Math.round((Number(inv.paid_amount || 0) + applied) * 100) / 100;
+    const status = Math.round((balance - applied) * 100) / 100 <= 0.005 ? 'Paid' : 'Partially Paid';
     // Dated payment record (feeds "collected this month" on the Command Center).
     // Without a date, the payment is dated on the business day, not the UTC day: a payment taken in the evening must not land on tomorrow's report.
     const bizToday = require('./bizdate').today();
@@ -225,12 +228,30 @@ module.exports = function mountAdminExt(app, ctx) {
     // The balance update and the payment record are written together, so a crash cannot leave one without the other.
     db.transaction(() => {
       db.prepare('UPDATE invoices SET paid_amount=?,status=? WHERE id=?').run(paid, status, inv.id);
-      db.prepare('INSERT INTO payments(invoice_id,amount,note,received_at,recorded_by,created_at) VALUES(?,?,?,?,?,?)')
-        .run(inv.id, amt, clean(req.body.note || '', 300), day + 'T12:00:00.000Z', (req.user && req.user.email) || null, nowIso);
+      const payId = Number(db.prepare('INSERT INTO payments(invoice_id,amount,note,received_at,recorded_by,created_at) VALUES(?,?,?,?,?,?)')
+        .run(inv.id, applied, clean(req.body.note || '', 300), day + 'T12:00:00.000Z', (req.user && req.user.email) || null, nowIso).lastInsertRowid);
+      if (over) require('./receivables').holdCredit(db, { customerId: inv.customer_id, invoiceId: inv.id, paymentId: payId, amount: over, date: day, by: (req.user && req.user.email) || null });
     })();
         { const mk=require('./marketing'); mk.emitLifecycle(db,'payment_received',{leadId:mk.leadForInvoice(db,inv.id),sourceModule:'payments',sourceRecordId:'manual:'+inv.id+':'+nowIso,valueAmount:amt,occurredAt:nowIso}); }
     logAction(req, 'recorded payment', 'invoice', inv.id, `$${amt.toFixed(2)}${req.body.note ? ' — ' + clean(req.body.note, 300) : ''}`);
-    res.json({ ok: true, paid_amount: paid, status });
+    res.json({ ok: true, paid_amount: paid, status, customer_credit: over || 0 });
+  });
+
+  // ---------- Customer credit ----------
+  // An overpayment is held as customer credit. Only owners and managers see the credit balance or apply it to an invoice.
+  app.get('/api/admin/customers/:id/credits', auth, (req, res) => {
+    if (!['owner', 'manager'].includes(roleOf(req.user && req.user.email))) return res.status(403).json({ error: 'Only an owner or manager can see customer credit.' });
+    res.json(require('./receivables').listCredits(db, Number(req.params.id)));
+  });
+  app.post('/api/admin/customers/:id/credits/apply', auth, (req, res) => {
+    if (!['owner', 'manager'].includes(roleOf(req.user && req.user.email))) return res.status(403).json({ error: 'Only an owner or manager can apply customer credit.' });
+    const b = req.body || {};
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(String(b.date || '')) ? b.date : require('./bizdate').today();
+    try {
+      const r = require('./receivables').applyCredit(db, { customerId: Number(req.params.id), invoiceId: Number(b.invoice_id), amount: b.amount, date, by: (req.user && req.user.email) || null });
+      logAction(req, 'applied customer credit', 'invoice', Number(b.invoice_id), '$' + r.amount.toFixed(2) + ' from customer credit');
+      res.json({ ok: true, ...r });
+    } catch (e) { res.status(400).json({ error: e.message }); }
   });
 
   // ---------- Invoices: refund ----------
@@ -244,9 +265,11 @@ module.exports = function mountAdminExt(app, ctx) {
     if (!amt) return res.status(400).json({ error: 'Enter a refund amount greater than zero.' });
     const note = clean((req.body && req.body.note) || '', 300);
     if (!note) return res.status(400).json({ error: 'Say why the money is being refunded.' });
-    const before = Math.round(Number(inv.paid_amount || 0) * 100) / 100;
-    if (amt > before + 0.005) return res.status(409).json({ error: `Only $${before.toFixed(2)} has been received on this invoice, so the refund cannot be more than that.` });
-    const paid = Math.round((before - amt) * 100) / 100;
+    // Only cash received can be refunded: money paid from customer credit goes back to the credit, not to the customer.
+    const creditPaid = Number(db.prepare("SELECT COALESCE(SUM(amount),0) v FROM payments WHERE invoice_id=? AND source='credit'").get(inv.id).v) || 0;
+    const before = Math.round((Number(inv.paid_amount || 0) - creditPaid) * 100) / 100;
+    if (amt > before + 0.005) return res.status(409).json({ error: `Only $${before.toFixed(2)} has been received on this invoice, so the refund cannot be more than that.` + (creditPaid > 0 ? ' The rest was paid from customer credit, which cannot be refunded as cash.' : '') });
+    const paid = Math.round((Number(inv.paid_amount || 0) - amt) * 100) / 100;
     const billed = Math.round((Number(inv.amount || 0) + Number(inv.tax_amount || 0)) * 100) / 100;
     const status = paid <= 0 ? 'Sent' : (paid >= billed - 0.005 ? 'Paid' : 'Partially Paid');
     const day = /^\d{4}-\d{2}-\d{2}$/.test(String((req.body && req.body.date) || '')) && req.body.date <= today() ? req.body.date : today();
