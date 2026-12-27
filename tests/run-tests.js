@@ -2427,14 +2427,15 @@ await check('Proposals', 'Customer view carries every line item (description, qu
   });
 
   // ---------- Operations suite ----------
-  await check('Suite', 'Manual lead: validation, created with source, customer matched, logged', async () => {
+  await check('Suite', 'Manual lead: validation, created with source, no customer at intake (policy 2026-12-27), logged', async () => {
     const bad = await req('POST', '/api/admin/leads', { token: T, json: { kind: 'bid' } });
     const badE = await req('POST', '/api/admin/leads', { token: T, json: { company: 'X', email: 'nope' } });
     const ok = await req('POST', '/api/admin/leads', { token: T, json: { kind: 'bid', source: 'Referral', contact_name: 'Sam Lee', company: 'Harbor GC', email: 'sam@harbor.test', phone: '555', project_name: 'Harbor Clinic', square_footage: '42000', details: 'Final clean' } });
     const l = (await req('GET', '/api/admin/leads/' + ok.data.id, { token: T })).data.lead;
+    // Customer-creation policy: a manually entered lead stays a lead. No customer record is created at intake (only at conversion).
     const cust = (await req('GET', '/api/admin/customers', { token: T })).data.customers.some(c => c.email === 'sam@harbor.test');
-    assert(bad.status === 400 && badE.status === 400 && ok.status === 201 && /Source: Referral/.test(l.details) && l.kind === 'bid' && cust, JSON.stringify([bad.data, badE.data]));
-    return `missing contact 400; bad email 400; lead #${ok.data.id} created (source Referral), customer record added`;
+    assert(bad.status === 400 && badE.status === 400 && ok.status === 201 && /Source: Referral/.test(l.details) && l.kind === 'bid' && !cust && l.intake_customer_id == null, JSON.stringify([bad.data, badE.data]));
+    return `missing contact 400; bad email 400; lead #${ok.data.id} created (source Referral), no customer at intake`;
   });
   await check('Suite', 'Call log: today counts, missed flagged, call can create a lead, follow-up due then done', async () => {
     const a = await req('POST', '/api/admin/calls', { token: T, json: { contact_name: 'Jo Park', company: 'Park Apartments', phone: '515-555-0110', purpose: 'Bid request', outcome: 'Answered', summary: '120 units, recurring hallways', follow_up_date: '2020-01-01', create_lead: true } });
@@ -2493,7 +2494,8 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     const c = (await req('GET', '/api/admin/search?q=Park Apart', { token: T })).data.results;
     const s1 = (await req('GET', '/api/admin/search?q=a', { token: T })).data.results;
     const types = [...new Set(r.map(x => x.type))];
-    assert(types.includes('lead') && types.includes('customer') && c.some(x => x.type === 'call') && s1.length === 0, JSON.stringify(types));
+    // Policy 2026-12-27: the manual "Harbor" lead has no customer record at intake, so search finds it as a lead only.
+    assert(types.includes('lead') && !types.includes('customer') && c.some(x => x.type === 'call') && s1.length === 0, JSON.stringify(types));
     return `"Harbor" -> ${types.join(', ')}; "Park Apart" -> call found; 1-letter query -> nothing`;
   });
 

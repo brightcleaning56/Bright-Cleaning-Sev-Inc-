@@ -109,8 +109,18 @@ function resolveCustomer(lead) {
   if (intakeId) return { cid: intakeId, decision: 'inquiry', reason: 'Customer created from this website inquiry.' };
   if (!(lead.email || lead.company || lead.phone)) return { cid: null };
   const cid = ops.insertCustomer({ name: lead.contact_name, company: lead.company, email: lead.email, phone: lead.phone, address: lead.address }, 'won lead #' + lead.id);
-  if (!cid) return { review: 'A customer with this email or company already exists. An Owner or Manager must choose the customer.' };
+  // Customer-creation policy: an existing record for this contact is offered for review, never refused as a duplicate.
+  if (!cid) { const h = keyHolder(lead); return { review: h ? 'Customer #' + h + ' already holds this contact. An Owner or Manager must link it, or choose another customer.' : 'An Owner or Manager must choose the customer.' }; }
   return { cid, decision: 'created', reason: 'No matching customer; a new one was created.' };
+}
+
+// The customer record that already holds this lead's email key (or its company key when there is no email), if any.
+function keyHolder(lead) {
+  const email = String(lead.email || '').trim().toLowerCase();
+  const company = String(lead.company || '').trim().toLowerCase();
+  const key = email ? 'e:' + email : company ? 'c:' + company : null;
+  const row = key && db.prepare('SELECT id FROM customers WHERE match_key=?').get(key);
+  return row ? row.id : null;
 }
 
 // Records the link with the previous and new customer IDs, who made it, and when. The lead and the open or latest conversion both change.
@@ -131,8 +141,13 @@ function setCustomer(leadId, body, who) {
   let cid, decision;
   if (body.create_new) {
     cid = ops.insertCustomer({ name: lead.contact_name, company: lead.company, email: lead.email, phone: lead.phone, address: lead.address }, 'lead #' + lead.id + ' (chosen by ' + who + ')');
-    if (!cid) throw new Error('A customer with this email or company already exists. Choose that customer instead.');
-    decision = 'manual_created';
+    if (cid) decision = 'manual_created';
+    else {
+      // Customer-creation policy: the contact's existing record is the creation path, not a refusal. Recorded as reused.
+      cid = keyHolder(lead);
+      if (!cid) throw new Error('A customer for this contact could not be created. Choose a customer instead.');
+      decision = 'reused_existing';
+    }
   } else {
     cid = Number(body.customer_id);
     if (!validCustomer(cid)) throw new Error('That customer was not found.');

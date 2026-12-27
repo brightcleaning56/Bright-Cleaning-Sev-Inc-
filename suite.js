@@ -73,7 +73,8 @@ module.exports = function mountSuite(app, ctx) {
       clean(b.project_name, 200), clean(b.service, 120), clean(b.address, 500), clean(b.square_footage, 40), isDate(b.bid_due_date) ? b.bid_due_date : '',
       `Source: ${source}\n${clean(b.details, 4000)}`.trim(), now(), origin);
     logAction(req, 'created', 'lead', info.lastInsertRowid, `${source}: ${clean(b.company || b.contact_name, 200)}`);
-    const ops = getOps(); if (ops && (b.email || b.company)) ops.upsertCustomer({ name: b.contact_name, company: b.company, email: b.email, phone: b.phone, address: b.address }, source.toLowerCase());
+    // Customer-creation policy (2026-12-27): a manually entered lead is only a lead. A customer is created or linked at conversion, not at intake.
+    const ops = getOps(); if (ops && origin !== 'manual' && (b.email || b.company)) ops.upsertCustomer({ name: b.contact_name, company: b.company, email: b.email, phone: b.phone, address: b.address }, source.toLowerCase());
     res.status(201).json({ id: info.lastInsertRowid });
   });
 
