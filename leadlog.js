@@ -185,7 +185,7 @@ function mount(app, { db, auth, roleOf, touchLead, logAction }) {
     if (!lead) return res.status(404).json({ error: 'Lead not found.' });
     // Opening the lead is recorded once per person per hour; it is not counted as work.
     const recent = db.prepare("SELECT 1 FROM lead_activity WHERE lead_id=? AND kind='viewed' AND actor=? AND created_at > ? LIMIT 1").get(lead.id, who(req), new Date(Date.now() - 3600000).toISOString());
-    if (!recent) record(db, lead.id, 'viewed', `Opened by ${who(req)}`, who(req));
+    if (!recent) record(db, lead.id, 'viewed', `Viewed by ${who(req)}`, who(req));
     if (!db.prepare("SELECT 1 FROM lead_activity WHERE lead_id=? AND kind='received' LIMIT 1").get(lead.id)) record(db, lead.id, 'received', 'Lead received', 'System', null, lead.created_at);
     res.json(timeline(db, lead, today(), { customerLinks: canSeeLinks(req) }));
   });
