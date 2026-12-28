@@ -129,17 +129,16 @@ async function req(method, url, { token, json } = {}) {
       assert.equal(customersWithKey('e:multi.new@policy.test'), 0, 'no customer created while review is open');
     });
 
-    await check('Explicit create-new with an existing contact record reuses it instead of refusing "already exists"', async () => {
-      const existing = seedCustomer('reuse.policy@contact.test', 'Reuse Existing Co');
+    await check('Explicit create-new with an existing contact record is refused: no silent link, no duplicate', async () => {
+      // C3: create-new never selects a record that holds the contact's email or company. The owner must choose it explicitly.
+      seedCustomer('reuse.policy@contact.test', 'Reuse Existing Co');
       const r = await manualLead('owner', { contact_name: 'Reuse Lead', company: 'Reuse Lead Co', email: 'reuse.policy@contact.test' });
       await convert(r.data.id);
       const made = await req('POST', `/api/admin/leads/${r.data.id}/customer`, { token: tok.owner, json: { create_new: true, reason: 'Confirmed by phone' } });
-      assert.equal(made.status, 200, 'create-new status ' + made.status + ' ' + made.text.slice(0, 200));
-      assert.ok(!/already exists/i.test(made.text), 'no "already exists" refusal');
-      assert.equal(leadRow(r.data.id).customer_id, existing, 'linked to the existing record');
-      const last = linkEvents(r.data.id).pop();
-      assert.equal(last.decision, 'reused_existing');
-      assert.equal(customersWithKey('e:reuse.policy@contact.test'), 1, 'no duplicate created');
+      assert.equal(made.status, 400, 'create-new status ' + made.status + ' ' + made.text.slice(0, 200));
+      assert.ok(/already holds/i.test(made.text), 'refusal text: ' + made.text.slice(0, 200));
+      assert.equal(leadRow(r.data.id).customer_id, null, 'lead linked to the existing record without an explicit choice');
+      assert.equal(customersWithKey('e:reuse.policy@contact.test'), 1, 'duplicate created');
     });
 
     await check('Explicit create-new with no existing record creates a customer (manual_created)', async () => {

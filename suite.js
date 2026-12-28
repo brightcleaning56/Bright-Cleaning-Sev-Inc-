@@ -74,7 +74,16 @@ module.exports = function mountSuite(app, ctx) {
       `Source: ${source}\n${clean(b.details, 4000)}`.trim(), now(), origin);
     logAction(req, 'created', 'lead', info.lastInsertRowid, `${source}: ${clean(b.company || b.contact_name, 200)}`);
     // Customer-creation policy (2026-12-27): a manually entered lead is only a lead. A customer is created or linked at conversion, not at intake.
-    const ops = getOps(); if (ops && origin !== 'manual' && (b.email || b.company)) ops.upsertCustomer({ name: b.contact_name, company: b.company, email: b.email, phone: b.phone, address: b.address }, source.toLowerCase());
+    const ops = getOps();
+    // C2 intake: website and portal keep an intake customer, created only when no existing customer matches, so an established customer is never attached here.
+    // api and import, like manual and inbound_call, create no customer at intake; conversion decides.
+    if (ops && ['website', 'portal'].includes(origin) && (b.email || b.company)) {
+      const cm = ops.customerMatches({ name: b.contact_name, email: b.email, phone: b.phone });
+      if (!cm.both.length && !cm.partial.length) {
+        const cid = ops.insertCustomer({ name: b.contact_name, company: b.company, email: b.email, phone: b.phone, address: b.address }, source.toLowerCase());
+        if (cid) db.prepare('UPDATE leads SET intake_customer_id=? WHERE id=?').run(cid, info.lastInsertRowid);
+      }
+    }
     res.status(201).json({ id: info.lastInsertRowid });
   });
 

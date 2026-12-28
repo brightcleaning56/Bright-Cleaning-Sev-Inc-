@@ -140,13 +140,13 @@ function setCustomer(leadId, body, who) {
   const reason = String(body.reason || '').trim().slice(0, 500);
   let cid, decision;
   if (body.create_new) {
-    cid = ops.insertCustomer({ name: lead.contact_name, company: lead.company, email: lead.email, phone: lead.phone, address: lead.address }, 'lead #' + lead.id + ' (chosen by ' + who + ')');
-    if (cid) decision = 'manual_created';
+    const intakeId = validCustomer(lead.intake_customer_id) ? Number(lead.intake_customer_id) : null;
+    // C3: only this inquiry's own intake customer may be reused. Any other record that shares the contact's email or company is never selected here.
+    if (intakeId) { cid = intakeId; decision = 'inquiry'; }
     else {
-      // Customer-creation policy: the contact's existing record is the creation path, not a refusal. Recorded as reused.
-      cid = keyHolder(lead);
-      if (!cid) throw new Error('A customer for this contact could not be created. Choose a customer instead.');
-      decision = 'reused_existing';
+      cid = ops.insertCustomer({ name: lead.contact_name, company: lead.company, email: lead.email, phone: lead.phone, address: lead.address }, 'lead #' + lead.id + ' (chosen by ' + who + ')');
+      if (!cid) throw new Error('A customer already holds this email or company. Choose that customer explicitly, so the link is recorded with your name.');
+      decision = 'manual_created';
     }
   } else {
     cid = Number(body.customer_id);
