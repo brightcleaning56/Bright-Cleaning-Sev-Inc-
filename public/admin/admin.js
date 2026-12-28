@@ -7729,7 +7729,7 @@
   async function loadEmails() {
     const [r, ms, sup] = await Promise.all([api('/api/admin/emails'), api('/api/admin/m365/status').catch(() => ({})), api('/api/admin/email-suppression').catch(() => ({ addresses: [] }))]); mailState.emails = r.emails; mailState.blocked = new Map((sup.addresses || []).map(a => [a.address, a]));
     const ecc = (mailState.center && mailState.center.counts) || {};
-    kpiTiles('#emailsKpis', [{ label: 'Inbox', sub: 'all mail', value: ecc['All'] || 0 }, { label: 'Needs reply', value: ecc['Needs reply'] || 0, alert: (ecc['Needs reply'] || 0) > 0 }, { label: 'Customer emails', value: ecc['Customer'] || 0 }, { label: 'Lead emails', value: ecc['Lead inquiries'] || 0 }, { label: 'Follow-ups', value: ecc['Scheduled'] || 0 }, { label: 'Sent (30 days)', value: r.summary.sent_30d }]);
+    kpiTiles('#emailsKpis', [{ label: 'Inbox', sub: 'received, not internal', value: ecc['Inbox'] || 0 }, { label: 'Needs reply', value: ecc['Needs reply'] || 0, alert: (ecc['Needs reply'] || 0) > 0 }, { label: 'Customer emails', value: ecc['Customer'] || 0 }, { label: 'Lead emails', value: ecc['Lead inquiries'] || 0 }, { label: 'Follow-ups', value: ecc['Scheduled'] || 0 }, { label: 'Sent (30 days)', value: r.summary.sent_30d }]);
     $('#emOutlook').innerHTML = '<p class="muted" style="font-size:12px;margin:0 0 4px">Outlook inbox</p><button type="button" class="btn small ghost" id="emOutlookBtn">' + (ms.connected ? 'Connected' : ms.configured ? 'Connect Outlook' : 'Set up Outlook') + '</button>' + (ms.last_error ? '<p class="err" style="display:block;font-size:12px">' + esc(ms.last_error) + '</p>' : '');
     $('#emOutlookBtn').onclick = () => openM365(ms);
     loadReplyDrafts();
