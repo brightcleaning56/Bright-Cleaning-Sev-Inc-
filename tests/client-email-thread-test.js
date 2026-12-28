@@ -71,4 +71,20 @@ assert.strictEqual(emails.find(i => i.dir === "in").address, "ana@client.test");
 const reply = emails.find(i => i.dir === 'in');
 assert.strictEqual(reply.from, 'Ana Client');
 
-console.log('PASS client conversation includes customer and lead emails, excludes unrelated mail');
+// A closed conversation reopens when a new inbound message arrives after it was closed, and stays closed otherwise.
+const listHandler = routes['/api/admin/conversations'];
+assert.ok(listHandler, 'the conversation list route is registered');
+function listed(key, box) {
+  let out = null;
+  const res = { status() { return this; }, json(v) { out = v; return this; } };
+  listHandler({ user: { email: 'owner@bc.test' }, query: { box } }, res);
+  return out.conversations.find(c => c.key === key) || null;
+}
+db.prepare("INSERT INTO conversation_state(key,status,updated_at) VALUES('cust:1','Closed','2026-12-22T12:00:00Z')").run();
+assert.strictEqual(listed('cust:1', 'All').status, 'Open', 'inbound reply after the close reopens the conversation');
+assert.strictEqual(listed('cust:1', 'Closed'), null, 'a reopened conversation leaves the Closed box');
+db.prepare("UPDATE conversation_state SET updated_at='2026-12-24T00:00:00Z' WHERE key='cust:1'").run();
+assert.strictEqual(listed('cust:1', 'All'), null, 'no inbound message after the close: not in All');
+assert.strictEqual(listed('cust:1', 'Closed').status, 'Closed', 'no inbound message after the close: stays closed');
+
+console.log('PASS client conversation includes customer and lead emails, excludes unrelated mail; closed conversations reopen on new inbound mail');

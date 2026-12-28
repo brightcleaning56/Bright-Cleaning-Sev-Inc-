@@ -101,16 +101,22 @@ module.exports = function (app, { db, auth, logAction, clean }) {
       items.sort((a, b) => String(a.at).localeCompare(String(b.at)));
       const last = items[items.length - 1];
       const st = states.get(key) || { status: 'Open', owner: null, follow_up_date: null, last_read_at: null };
+      // A conversation closed by staff reopens when a new inbound message (email, text or portal) arrives after it was closed.
       const [kind, idRaw] = key.split(':'); const id = Number(idRaw);
+      const closedAt = Date.parse(st.updated_at || '');
+      // Emails are not in this list's items (they do not make rows of their own), so a closed conversation checks them separately.
+      const newInbound = x => x.dir === 'in' && Date.parse(x.at) > closedAt;
+      const reopened = st.status === 'Closed' && !Number.isNaN(closedAt) && (items.some(newInbound) || emailItems(dir, kind, id).some(newInbound));
+      const status = reopened ? 'Open' : st.status;
       let name = '', company = '', type = 'Unknown', property = '', contact = '';
       if (kind === 'cust' && dir.custById.has(id)) { const c = dir.custById.get(id); type = 'Customer'; name = c.name || c.company || 'Customer'; company = c.company || ''; contact = c.phone || c.email || ''; const pr = db.prepare('SELECT site_address FROM projects WHERE customer_id=? AND site_address IS NOT NULL ORDER BY id DESC LIMIT 1').get(id); property = pr ? pr.site_address : ''; }
       else if (kind === 'lead' && dir.leadById.has(id)) { const l = dir.leadById.get(id); type = 'Lead'; name = l.contact_name || l.company || 'Lead'; company = l.company || ''; contact = l.phone || l.email || ''; property = l.address || ''; }
       else { name = kind === 'mail' ? key.slice(5) : kind === 'phone' ? '+' + id : key; contact = name; }
       const unread = items.some(x => x.dir === 'in' && (!st.last_read_at || x.at > st.last_read_at));
-      const needsReply = last.dir === 'in' && st.status !== 'Closed';
-      rows.push({ key, type, name, company, property, contact, status: st.status, owner: st.owner, follow_up_date: st.follow_up_date,
+      const needsReply = last.dir === 'in' && status !== 'Closed';
+      rows.push({ key, type, name, company, property, contact, status, owner: st.owner, follow_up_date: st.follow_up_date,
         last_at: last.at, last_channel: last.channel, last_dir: last.dir, last_text: String(last.body || '').slice(0, 140),
-        unread, needs_reply: needsReply, follow_up_due: !!(st.follow_up_date && st.follow_up_date <= today && st.status !== 'Closed'), count: items.length });
+        unread, needs_reply: needsReply, follow_up_due: !!(st.follow_up_date && st.follow_up_date <= today && status !== 'Closed'), count: items.length });
     }
     rows.sort((a, b) => String(b.last_at).localeCompare(String(a.last_at)));
     return rows;
