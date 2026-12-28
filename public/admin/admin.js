@@ -2949,7 +2949,7 @@
       kt('money', 'navy', 'Total revenue', money(revenue), 'posted to the ledger'),
       kt('clock', 'amber', 'Invoices outstanding', money(owed), revenue ? Math.round(owed / revenue * 100) + '% of revenue' : 'no revenue yet'),
       kt('money', 'blue', 'Total expenses', money(expTotal), 'job costs and operating expenses'),
-      kt('check', 'green', 'Contribution profit', money(pl.gross_profit), margin == null ? '' : margin + '% margin'),
+      kt('check', 'green', 'Gross margin', money(pl.gross_profit), margin == null ? '' : margin + '% margin'),
       kt('check', met ? 'green' : 'amber', 'Margin vs target', margin == null ? '—' : margin + '%', `Goal ${ACC_GOAL_MARGIN}% · ${met ? 'met' : 'not met'}`)
     ].join('');
     const exp = [...(pl.cost_of_services || []), ...(pl.operating_expenses || [])].map(x => ({ name: x.name, amount: Number(x.amount) || 0 })).filter(x => x.amount > 0).sort((a, b) => b.amount - a.amount);
