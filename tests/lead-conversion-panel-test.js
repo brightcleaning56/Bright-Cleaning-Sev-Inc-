@@ -14,7 +14,7 @@ for (const s of ["'/conversion'", "'/conversion/' + path", "'/won'", "act('owner
 }
 assert.ok(adm.includes("id=\"convConfirm\" ${conv.can_confirm ? '' : 'disabled'}"), 'Confirm is disabled unless the server allows it');
 assert.ok(adm.includes("Choose the operations owner first."), 'an empty owner is refused in the panel');
-assert.ok(adm.includes("confirm('Confirm this handoff"), 'Confirm asks before closing the sales responsibility');
+assert.ok(adm.includes("confirmBox('Confirm this handoff"), 'Confirm asks (app box) before closing the sales responsibility');
 for (const r of ['/api/admin/leads/:id/conversion/owner', '/api/admin/leads/:id/conversion/notes', '/api/admin/leads/:id/conversion/retry', '/api/admin/leads/:id/conversion/confirm']) {
   assert.ok(lc.includes("'" + r + "'"), 'server route exists: ' + r);
 }

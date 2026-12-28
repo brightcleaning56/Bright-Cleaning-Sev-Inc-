@@ -19,6 +19,6 @@ assert.ok(fn.includes("'/api/admin/messages/sms'"), 'Text sends through the mess
 assert.ok(fn.includes("'/api/admin/leads/' + it.id + '/assign'"), 'the owner can be saved from the popup');
 assert.ok(fn.includes('wcReload'), 'the popup is reloaded after a work action');
 assert.ok(adm.includes('function wcReload()') && (adm.match(/wcReload\(\)/g) || []).length >= 4, 'the definition, the owner save and the lead work actions call wcReload');
-assert.ok(adm.includes("if (!confirm('Send this email to ' + to + ' now?')) return;"), 'an email asks for confirmation before it is sent');
+assert.ok(adm.includes("if (!await confirmBox('Send this email to ' + to + ' now?')) return;"), 'an email asks for confirmation (the app box) before it is sent');
 
 console.log('work-center-popup: all checks passed');

@@ -448,7 +448,7 @@ async function req(method, url, { token, json } = {}) {
       for (const needle of ['renderCustomerLink', '/customer-matches', 'Customer link history', 'Create new customer', "api('/api/admin/leads/' + leadId + '/customer'"]) assert.ok(ui.includes(needle), 'missing ' + needle);
       const i = ui.indexOf('async function renderCustomerLink'), end = ui.indexOf('async function openCommForQueueItem');
       const fnBody = ui.slice(i, end);
-      assert.ok(fnBody.includes('confirm(') && fnBody.includes('if (!confirm'), 'linking asks for confirmation');
+      assert.ok(fnBody.includes('confirmBox(') && fnBody.includes('if (!await confirmBox'), 'linking asks for confirmation (app box)');
       assert.ok(/catch \(e\) \{ return; \}/.test(fnBody), 'roles refused by the server do not see the section');
     });
 
