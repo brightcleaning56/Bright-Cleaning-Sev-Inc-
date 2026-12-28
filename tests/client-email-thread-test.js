@@ -9,6 +9,7 @@ db.exec(`
   CREATE TABLE customers(id INTEGER PRIMARY KEY, name TEXT, company TEXT, phone TEXT, email TEXT);
   CREATE TABLE leads(id INTEGER PRIMARY KEY, contact_name TEXT, company TEXT, phone TEXT, email TEXT, address TEXT, status TEXT, customer_id INTEGER);
   CREATE TABLE lead_emails(id INTEGER PRIMARY KEY AUTOINCREMENT, lead_id INTEGER NOT NULL, email TEXT NOT NULL, label TEXT, created_at TEXT);
+  CREATE TABLE customer_contacts(id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER, email TEXT);
   CREATE TABLE projects(id INTEGER PRIMARY KEY, customer_id INTEGER, site_address TEXT);
   CREATE TABLE email_log(id INTEGER PRIMARY KEY AUTOINCREMENT, to_addr TEXT, subject TEXT, body TEXT, status TEXT, created_at TEXT);
   CREATE TABLE inbox_messages(id INTEGER PRIMARY KEY AUTOINCREMENT, from_addr TEXT, from_name TEXT, subject TEXT, preview TEXT, received_at TEXT);
@@ -60,7 +61,10 @@ assert.ok(r.body.items.some(i => i.channel === 'sms'), 'texts still appear');
 const times = r.body.items.map(i => i.at);
 assert.deepStrictEqual(times, [...times].sort(), 'items are oldest first');
 
-// Each email carries its address, so Client messages can reply to it.
+// Each email carries its address and the record that owns it, so a reply uses the route that accepts that address.
+const ownerOf = a => emails.find(i => i.address === a).party;
+assert.deepStrictEqual(ownerOf("ana@client.test"), { kind: "cust", id: 1 });
+assert.deepStrictEqual(ownerOf("ben.alt@lead.test"), { kind: "lead", id: 2 });
 assert.ok(emails.every(i => i.address), "every email item has an address");
 assert.strictEqual(emails.find(i => i.dir === "in").address, "ana@client.test");
 // A received email keeps the sender's name for display.

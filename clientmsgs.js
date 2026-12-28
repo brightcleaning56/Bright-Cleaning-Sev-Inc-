@@ -46,18 +46,24 @@ module.exports = function (app, { db, auth, logAction, clean }) {
 
   // Emails to and from this customer, or from the leads linked to it, shown with its texts and portal messages.
   // Only the addresses of the conversation are read, so unrelated vendor mail never appears here.
+  // Each address is owned by the customer (its own email or a contact) or by a linked lead. The owner is sent with each
+  // item, so a reply goes through the route that accepts that address.
   function emailItems(dir, kind, id) {
-    const addrs = new Set(), leads = [];
-    const add = v => { const e = low(v); if (e) addrs.add(e); };
-    if (kind === 'cust' && dir.custById.has(id)) { add(dir.custById.get(id).email); for (const l of dir.leads) if (l.customer_id === id) leads.push(l); }
-    else if (kind === 'lead' && dir.leadById.has(id)) leads.push(dir.leadById.get(id));
-    for (const l of leads) { add(l.email); for (const x of db.prepare('SELECT email FROM lead_emails WHERE lead_id=?').all(l.id)) add(x.email); }
-    if (!addrs.size) return [];
-    const list = [...addrs], q = list.map(() => '?').join(',');
+    const owner = new Map(), leads = [];
+    const own = (v, party) => { const e = low(v); if (e && !owner.has(e)) owner.set(e, party); };
+    if (kind === 'cust' && dir.custById.has(id)) {
+      const c = dir.custById.get(id);
+      own(c.email, { kind: 'cust', id });
+      for (const x of db.prepare('SELECT email FROM customer_contacts WHERE customer_id=?').all(id)) own(x.email, { kind: 'cust', id });
+      for (const l of dir.leads) if (l.customer_id === id) leads.push(l);
+    } else if (kind === 'lead' && dir.leadById.has(id)) leads.push(dir.leadById.get(id));
+    for (const l of leads) { own(l.email, { kind: 'lead', id: l.id }); for (const x of db.prepare('SELECT email FROM lead_emails WHERE lead_id=?').all(l.id)) own(x.email, { kind: 'lead', id: l.id }); }
+    if (!owner.size) return [];
+    const list = [...owner.keys()], q = list.map(() => '?').join(',');
     const sent = db.prepare(`SELECT id, to_addr, subject, body, status, created_at FROM email_log WHERE LOWER(to_addr) IN (${q}) ORDER BY id DESC LIMIT 200`).all(...list)
-      .map(m => ({ id: 'e' + m.id, channel: 'email', dir: 'out', at: m.created_at, subject: m.subject || '', body: m.body || '', status: m.status || '', address: m.to_addr }));
+      .map(m => ({ id: 'e' + m.id, channel: 'email', dir: 'out', at: m.created_at, subject: m.subject || '', body: m.body || '', status: m.status || '', address: low(m.to_addr), party: owner.get(low(m.to_addr)) }));
     const received = db.prepare(`SELECT id, from_addr, from_name, subject, preview, received_at FROM ${require('./mail-triage').personMail(db)} WHERE LOWER(from_addr) IN (${q}) ORDER BY id DESC LIMIT 200`).all(...list)
-      .map(m => ({ id: 'er' + m.id, channel: 'email', dir: 'in', at: m.received_at, subject: m.subject || '', body: m.preview || '', status: 'received', from: m.from_name || m.from_addr, address: m.from_addr }));
+      .map(m => ({ id: 'er' + m.id, channel: 'email', dir: 'in', at: m.received_at, subject: m.subject || '', body: m.preview || '', status: 'received', from: m.from_name || m.from_addr, address: low(m.from_addr), party: owner.get(low(m.from_addr)) }));
     return [...sent, ...received];
   }
 

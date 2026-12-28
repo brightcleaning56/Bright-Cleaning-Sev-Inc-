@@ -250,7 +250,7 @@
     return new Promise(resolve => {
       const wrap = document.createElement('div');
       wrap.setAttribute('role', 'dialog'); wrap.setAttribute('aria-modal', 'true'); wrap.dataset.ask = '1';
-      wrap.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;padding:16px;z-index:900';
+      wrap.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;padding:16px;z-index:1300';
       wrap.innerHTML = `<div style="background:#fff;color:#1e293b;border-radius:14px;padding:18px;width:min(480px,100%);box-shadow:0 20px 50px rgba(15,23,42,.3)">
         <p style="white-space:pre-wrap;margin:0 0 10px">${esc(message)}</p>
         <textarea rows="${opts.multiline ? 4 : 1}" style="width:100%;box-sizing:border-box" placeholder="${esc(opts.placeholder || '')}">${esc(opts.value || '')}</textarea>
@@ -272,7 +272,7 @@
     return new Promise(resolve => {
       const wrap = document.createElement('div');
       wrap.setAttribute('role', 'dialog'); wrap.setAttribute('aria-modal', 'true'); wrap.dataset.ask = '1';
-      wrap.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;padding:16px;z-index:900';
+      wrap.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;padding:16px;z-index:1300';
       wrap.innerHTML = `<div style="background:#fff;color:#1e293b;border-radius:14px;padding:18px;width:min(480px,100%);box-shadow:0 20px 50px rgba(15,23,42,.3)">
         <p style="white-space:pre-wrap;margin:0 0 10px">${esc(message)}</p>
         <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button type="button" class="btn ghost" data-no>Cancel</button><button type="button" class="btn" data-yes>OK</button></div></div>`;
@@ -1328,8 +1328,10 @@
           if (!emailAddr) return toast('No email address in this conversation.', true);
           const subj = latestEmail.subject ? (/^re:/i.test(latestEmail.subject) ? latestEmail.subject : 'Re: ' + latestEmail.subject) : 'Re: your message';
           if (!await confirmBox('Send this email to ' + emailAddr + ' now?')) return;
-          const route = custId ? '/api/admin/customers/' + custId + '/email' : '/api/admin/leads/' + leadId + '/email';
-          await api(route, { method: 'POST', json: custId ? { to: emailAddr, subject: subj, body } : { to: emailAddr, cc: '', subject: subj, body } });
+          // The route follows the address's owner: a lead's address goes through the lead route, even inside a customer conversation.
+          const party = latestEmail.party || (custId ? { kind: 'cust', id: custId } : { kind: 'lead', id: leadId });
+          if (party.kind === 'lead') await api('/api/admin/leads/' + party.id + '/email', { method: 'POST', json: { to: emailAddr, cc: '', subject: subj, body } });
+          else await api('/api/admin/customers/' + party.id + '/email', { method: 'POST', json: { to: emailAddr, subject: subj, body } });
         } else {
           if (!latestPortal) return toast('No portal message to reply to.', true);
           if (!await confirmBox('Send this reply to the customer portal now?')) return;
