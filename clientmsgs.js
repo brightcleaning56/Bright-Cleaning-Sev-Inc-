@@ -63,7 +63,10 @@ module.exports = function (app, { db, auth, logAction, clean }) {
       add(key, { id: 'p' + m.id, channel: 'portal', dir: 'in', at: m.created_at, body: m.body, subject: m.subject, msgId: m.id });
       for (const r of ev.replies.filter(x => x.message_id === m.id)) add(key, { id: 'pr' + r.id, channel: 'portal', dir: 'out', at: r.created_at, body: r.body, by: r.by_user, msgId: m.id });
     }
+    // Staff and test numbers (set in CLIENT_MSG_EXCLUDE_PHONES, comma-separated) never appear as customer conversations.
+    const excluded = new Set(String(process.env.CLIENT_MSG_EXCLUDE_PHONES || '').split(',').map(digits).filter(Boolean));
     for (const s of ev.sms) {
+      if (excluded.has(digits(s.to_number))) continue;
       const inbound = s.direction === 'in';
       const key = keyFor(dir, { phone: s.to_number, customer_id: s.customer_id, lead_id: s.lead_id });
       add(key, { id: 's' + s.id, channel: 'sms', dir: inbound ? 'in' : 'out', at: s.created_at, body: s.body, status: s.status, error: s.error, by: s.created_by || '' });
