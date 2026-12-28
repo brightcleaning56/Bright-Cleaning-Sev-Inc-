@@ -61,7 +61,10 @@ if(mailer)mailer=require('./contact-context').guardMailer(mailer,db);
 async function notify(subject,textBody,to,automated){
   if(!mailer||!to)return;
   try{await mailer.sendMail({from:process.env.FROM_EMAIL||process.env.SMTP_USER,to,subject,text:textBody,automated:!!automated})}
-  catch(e){console.error('Email notification failed:',e.message)}
+  catch(e){console.error('Email notification failed:',e.message);
+    // Failed sends are recorded so the owner can see them in the audit log (they were silent before).
+    try{db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run('system','email failed','email',null,clean(`${to}: ${subject}: ${e.message}`,500),new Date().toISOString())}catch{}
+  }
 }
 
 function clean(v,max=5000){return String(v||'').trim().slice(0,max)}
