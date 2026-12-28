@@ -44,6 +44,23 @@ module.exports = function (app, { db, auth, logAction, clean }) {
     return null;
   }
 
+  // Emails to and from this customer, or from the leads linked to it, shown with its texts and portal messages.
+  // Only the addresses of the conversation are read, so unrelated vendor mail never appears here.
+  function emailItems(dir, kind, id) {
+    const addrs = new Set(), leads = [];
+    const add = v => { const e = low(v); if (e) addrs.add(e); };
+    if (kind === 'cust' && dir.custById.has(id)) { add(dir.custById.get(id).email); for (const l of dir.leads) if (l.customer_id === id) leads.push(l); }
+    else if (kind === 'lead' && dir.leadById.has(id)) leads.push(dir.leadById.get(id));
+    for (const l of leads) { add(l.email); for (const x of db.prepare('SELECT email FROM lead_emails WHERE lead_id=?').all(l.id)) add(x.email); }
+    if (!addrs.size) return [];
+    const list = [...addrs], q = list.map(() => '?').join(',');
+    const sent = db.prepare(`SELECT id, to_addr, subject, body, status, created_at FROM email_log WHERE LOWER(to_addr) IN (${q}) ORDER BY id DESC LIMIT 200`).all(...list)
+      .map(m => ({ id: 'e' + m.id, channel: 'email', dir: 'out', at: m.created_at, subject: m.subject || '', body: m.body || '', status: m.status || '' }));
+    const received = db.prepare(`SELECT id, from_addr, from_name, subject, preview, received_at FROM ${require('./mail-triage').personMail(db)} WHERE LOWER(from_addr) IN (${q}) ORDER BY id DESC LIMIT 200`).all(...list)
+      .map(m => ({ id: 'er' + m.id, channel: 'email', dir: 'in', at: m.received_at, subject: m.subject || '', body: m.preview || '', status: 'received', from: m.from_name || m.from_addr }));
+    return [...sent, ...received];
+  }
+
   function events() {
     // Customer messages and replies come from the shared conversation record, oldest first, in the shape this feed uses.
     const groups = require('./conversations').customerGroups(db, { limit: 100000 }).slice().reverse();
@@ -129,6 +146,7 @@ module.exports = function (app, { db, auth, logAction, clean }) {
     for (const s of ev.sms) if (keyFor(dir, { phone: s.to_number, customer_id: s.customer_id, lead_id: s.lead_id }) === key) {
       items.push({ id: 's' + s.id, channel: 'sms', dir: s.direction === 'in' ? 'in' : 'out', at: s.created_at, body: s.body, status: s.status, error: s.error, by: s.created_by || '' });
     }
+    for (const e of emailItems(dir, kind, id)) items.push(e);
     items.sort((a, b) => String(a.at).localeCompare(String(b.at)));
     let history = null, notes = [];
     const cid = kind === 'cust' ? id : null, lid = kind === 'lead' ? id : null;
