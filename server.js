@@ -76,6 +76,9 @@ const ROLE_RULES=[
   // The invoice list and new invoices are limited to owners and managers. Staff, sales, supervisors and inspectors are refused before any row is read or written.
   {m:/^GET$/,p:/^\/api\/admin\/invoices$/,roles:['owner','manager'],why:'The invoice list is limited to owners and managers.'},
   {m:/^POST$/,p:/^\/api\/admin\/invoices$/,roles:['owner','manager'],why:'Only owners and managers can create invoices.'},
+  // Invoice PDF, activity and check reveal invoice amounts, customer contact details and email-open history: owners and managers only.
+  // Matches any id (including malformed ones) so the refusal happens before the invoice is looked up or validated.
+  {m:/^GET$/,p:/^\/api\/admin\/invoices\/[^/]+\/(pdf|activity|check)$/,roles:['owner','manager'],why:'Invoice PDFs, activity and checks are limited to owners and managers.'},
   // A customer's properties (addresses, access notes, sizes) are added and changed by sales, office staff and managers.
   // Supervisors and inspectors can read them on the customer page but cannot add or change them.
   {m:/^(POST|PATCH)$/,p:/^\/api\/admin\/customers\/\d+\/properties(\/\d+)?$/,roles:['owner','manager','staff','sales'],why:'Only sales, office staff and managers can add or change a property.'},
