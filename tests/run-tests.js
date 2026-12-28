@@ -1916,7 +1916,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
   });
   await check('Email Center', 'Mailboxes and counts load; each email is linked and categorised; a message opens with its summary; unknown emails are 404', async () => {
     const em = await req('GET', '/api/admin/email-center', { token: T });
-    assert(em.status === 200 && Array.isArray(em.data.mailboxes) && em.data.mailboxes.length === 11, 'mailboxes should load: ' + em.status);
+    assert(em.status === 200 && Array.isArray(em.data.mailboxes) && em.data.mailboxes.length === 12 && em.data.mailboxes.includes('Internal'), 'mailboxes should load: ' + em.status);
     const need = ['All', 'Customer', 'Lead inquiries', 'Estimates & proposals', 'Contracts', 'Invoices', 'Sent', 'Needs reply', 'Scheduled', 'Drafts', 'Archived'];
     assert(need.every(n => n in em.data.counts), 'every mailbox should have a count');
     const sample = em.data.messages.find(m => m.direction === 'out' && m.source === 'system');
