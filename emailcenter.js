@@ -5,7 +5,10 @@ const { openLabel: openLabelOf } = require('./email-tracking');
 module.exports = function (app, { db, auth }) {
   const low = s => String(s || '').trim().toLowerCase();
   const isAddr = s => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(s || ''));
-  const MAILBOXES = ['All', 'Customer', 'Lead inquiries', 'Estimates & proposals', 'Contracts', 'Invoices', 'Sent', 'Needs reply', 'Scheduled', 'Drafts', 'Archived'];
+  const MAILBOXES = ['All', 'Customer', 'Lead inquiries', 'Estimates & proposals', 'Contracts', 'Invoices', 'Sent', 'Needs reply', 'Internal', 'Scheduled', 'Drafts', 'Archived'];
+  // Our own company mail (system alerts, notices sent to info@ and staff addresses). It is never a customer reply and never gets a drafted reply.
+  const INTERNAL_DOMAINS = ['brightclean.net'];
+  const isInternal = s => { const a = low(s); const at = a.lastIndexOf('@'); return at > 0 && INTERNAL_DOMAINS.includes(a.slice(at + 1)); };
 
   db.exec(`CREATE TABLE IF NOT EXISTS email_drafts(id INTEGER PRIMARY KEY AUTOINCREMENT, to_addr TEXT, subject TEXT, body TEXT, customer_id INTEGER, lead_id INTEGER, created_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS email_archive(key TEXT PRIMARY KEY, archived_at TEXT NOT NULL, archived_by TEXT);
@@ -35,6 +38,7 @@ module.exports = function (app, { db, auth }) {
   // Category: decided from the subject and the linked records, so each email lands in one mailbox.
   function categoryOf(m) {
     const s = String(m.subject || '');
+    if (m.internal) return 'Internal';
     if (m.link && m.link.proposal_id || /proposal|estimate|\bbid\b/i.test(s)) return 'Estimates & proposals';
     if (/contract|agreement|signature|amendment/i.test(s)) return 'Contracts';
     if (/invoice|payment|receipt|balance/i.test(s)) return 'Invoices';
@@ -52,16 +56,18 @@ module.exports = function (app, { db, auth }) {
     const out = sent.map(m => {
       const addr = m.to_addr;
       const bounced = !!m.bounced_at || suppressed.get(low(addr)) === 'bounced';
-      const replied = inbound.some(i => low(i.from_addr) === low(addr) && String(i.received_at || '') > String(m.created_at || ''));
-      const row = { key: 'out-' + m.id, id: m.id, direction: 'out', source: 'system', at: m.created_at, from: 'Bright Clean', to: addr, subject: m.subject || '(no subject)', status: m.status, delivery: m.status === 'failed' ? 'Failed' : bounced ? 'Bounced' : m.delivered_at ? 'Delivered' : 'Sent', opened: openLabelOf(m), opened_at: m.human_opened_at || null, scanner_opens: m.opened_at && !m.human_opened_at ? (m.open_count || 1) : 0, reply: replied ? 'Customer replied' : 'No reply yet', sent_by: m.sent_by || 'System' };
+      const internal = isInternal(addr);
+      const replied = !internal && inbound.some(i => low(i.from_addr) === low(addr) && String(i.received_at || '') > String(m.created_at || ''));
+      const row = { key: 'out-' + m.id, id: m.id, direction: 'out', source: 'system', at: m.created_at, from: 'Bright Clean', to: addr, internal, subject: m.subject || '(no subject)', status: m.status, delivery: m.status === 'failed' ? 'Failed' : bounced ? 'Bounced' : m.delivered_at ? 'Delivered' : 'Sent', opened: openLabelOf(m), opened_at: m.human_opened_at || null, scanner_opens: m.opened_at && !m.human_opened_at ? (m.open_count || 1) : 0, reply: internal ? 'Internal' : replied ? 'Customer replied' : 'No reply yet', sent_by: m.sent_by || 'System' };
       row.link = linkFor(addr, cache);
       row.category = categoryOf(row);
       return row;
     });
     const ins = inbound.map(m => {
       const addr = m.from_addr;
+      const internal = isInternal(addr);
       const answered = sent.some(s => low(s.to_addr) === low(addr) && String(s.created_at || '') > String(m.received_at || ''));
-      const row = { key: 'in-' + m.id, id: m.id, direction: 'in', source: 'mailbox', at: m.received_at, from: m.from_name || addr, to: 'Bright Clean', subject: m.subject || '(no subject)', preview: m.preview || '', status: 'received', delivery: 'Received', reply: answered ? 'Answered' : 'Needs reply', sent_by: '' };
+      const row = { key: 'in-' + m.id, id: m.id, direction: 'in', source: 'mailbox', at: m.received_at, from: m.from_name || addr, to: 'Bright Clean', internal, subject: m.subject || '(no subject)', preview: m.preview || '', status: 'received', delivery: 'Received', reply: internal ? 'Internal' : answered ? 'Answered' : 'Needs reply', sent_by: '' };
       row.link = m.customer_id ? (linkFor(addr, cache) || { type: 'customer', id: m.customer_id }) : m.lead_id ? (linkFor(addr, cache) || { type: 'lead', id: m.lead_id }) : linkFor(addr, cache);
       row.category = categoryOf(row);
       return row;
@@ -83,6 +89,8 @@ module.exports = function (app, { db, auth }) {
       'Invoices': live.filter(m => m.category === 'Invoices').length,
       'Sent': live.filter(m => m.direction === 'out' && m.source === 'system').length,
       'Needs reply': live.filter(m => m.reply === 'Needs reply').length,
+      'Internal': live.filter(m => m.internal).length,
+      'Inbox': live.filter(m => m.direction === 'in' && !m.internal).length,
       'Scheduled': scheduled.length,
       'Drafts': drafts.length,
       'Archived': all.filter(m => m.archived).length
@@ -204,6 +212,10 @@ module.exports = function (app, { db, auth }) {
     if (kind === 'out') { const r = db.prepare('SELECT * FROM email_log WHERE id=?').get(id); if (r) m = { dir: 'out', at: r.created_at, body: (r.subject || '') + '\n' + (r.body || '') }; }
     else if (kind === 'in') { const r = db.prepare('SELECT * FROM inbox_messages WHERE id=?').get(id); if (r) m = { dir: 'in', at: r.received_at, body: (r.subject || '') + '\n' + (r.preview || '') }; }
     if (!m) return res.status(404).json({ error: 'That email was not found.' });
+    // Our own system alerts never get a drafted reply: they are not from a customer.
+    const addrOf = kind === 'in' ? (await Promise.resolve(db.prepare('SELECT from_addr FROM inbox_messages WHERE id=?').get(id))) : (await Promise.resolve(db.prepare('SELECT to_addr FROM email_log WHERE id=?').get(id)));
+    const addr = addrOf && (addrOf.from_addr || addrOf.to_addr);
+    if (isInternal(addr)) return res.json({ skipped: true, reason: 'Internal system message. No reply is drafted for it.' });
     const result = await require('./assist').assist(app, [{ ...m, channel: 'email' }], 'email');
     res.json(result);
   });
