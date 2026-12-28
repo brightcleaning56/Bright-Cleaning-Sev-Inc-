@@ -1912,6 +1912,12 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     assert(stranger.status === 400, 'an address not on the lead should be refused, got ' + stranger.status);
     const good = await req('POST', '/api/admin/leads/' + lid + '/email', { token: T, json: { to: 'second.person@example.com', cc: 'boss@example.com', subject: 'Hi', body: 'Hello there' } });
     assert(good.status !== 400, 'a valid email should not be refused by validation, got ' + good.status + ' ' + JSON.stringify(good.data));
+    const thread = await req('GET', '/api/admin/leads/' + lid + '/thread', { token: T });
+    assert(thread.status === 200 && Array.isArray(thread.data.items), 'lead thread should load: ' + thread.status);
+    assert(thread.data.items.every(i => i.dir === 'out' || i.dir === 'in'), 'every thread item has a direction');
+    assert(thread.data.items.some(i => i.dir === 'out' && /second\.person@example\.com/i.test(i.to || '')), 'the email just sent to the lead shows in its thread');
+    const threadMissing = await req('GET', '/api/admin/leads/999999/thread', { token: T });
+    assert(threadMissing.status === 404, 'thread for an unknown lead is 404, got ' + threadMissing.status);
     return 'lead keeps its main and extra addresses; duplicates and a bad CC are refused; only the lead\'s own addresses can be emailed';
   });
   await check('Email Center', 'Mailboxes and counts load; each email is linked and categorised; a message opens with its summary; unknown emails are 404', async () => {

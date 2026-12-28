@@ -291,6 +291,19 @@ module.exports = function mountCRM(app, ctx) {
     const l = leadOf(req.params.id); if (!l) return res.status(404).json({ error: 'Lead not found.' });
     res.json({ primary: l.email || '', emails: db.prepare('SELECT id, email, label FROM lead_emails WHERE lead_id=? ORDER BY id').all(l.id) });
   });
+  // The conversation with this lead: every email we sent to one of its addresses and every reply received from them, oldest first.
+  app.get('/api/admin/leads/:id/thread', auth, (req, res) => {
+    const l = leadOf(req.params.id); if (!l) return res.status(404).json({ error: 'Lead not found.' });
+    const addrs = leadAddrs(l).map(x => x.toLowerCase());
+    if (!addrs.length) return res.json({ items: [] });
+    const q = addrs.map(() => '?').join(',');
+    const sent = db.prepare(`SELECT id, to_addr, subject, body, status, created_at FROM email_log WHERE LOWER(to_addr) IN (${q}) ORDER BY id DESC LIMIT 100`).all(...addrs)
+      .map(m => ({ id: 's' + m.id, dir: 'out', at: m.created_at, from: 'Bright Clean', to: m.to_addr, subject: m.subject || '', body: m.body || '', status: m.status || '' }));
+    const received = db.prepare(`SELECT id, from_addr, from_name, subject, preview, received_at FROM ${require('./mail-triage').personMail(db)} WHERE LOWER(from_addr) IN (${q}) ORDER BY id DESC LIMIT 100`).all(...addrs)
+      .map(m => ({ id: 'r' + m.id, dir: 'in', at: m.received_at, from: m.from_name || m.from_addr, to: 'Bright Clean', subject: m.subject || '', body: m.preview || '', status: 'received', address: m.from_addr }));
+    const items = [...sent, ...received].sort((a, b) => String(a.at).localeCompare(String(b.at)));
+    res.json({ items });
+  });
   app.post('/api/admin/leads/:id/emails', auth, (req, res) => {
     const l = leadOf(req.params.id); if (!l) return res.status(404).json({ error: 'Lead not found.' });
     const email = clean((req.body || {}).email, 254).toLowerCase();

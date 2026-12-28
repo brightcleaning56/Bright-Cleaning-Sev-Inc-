@@ -7896,15 +7896,26 @@
     box.querySelectorAll('[data-rm-email]').forEach(b => b.onclick = async () => { if (!confirm('Remove this email address from the lead?')) return; try { await api('/api/admin/leads/' + id + '/emails/' + b.dataset.rmEmail, { method: 'DELETE' }); loadLeadEmails(id); } catch (e) { toast(e.message, true); } });
     box.querySelector('#lEmailAdd').onclick = async () => { const v = box.querySelector('#lEmailNew').value.trim(); if (!v) return; try { await api('/api/admin/leads/' + id + '/emails', { method: 'POST', json: { email: v } }); loadLeadEmails(id); } catch (e) { toast(e.message, true); } };
     if (box.querySelector('#lEmailCompose')) box.querySelector('#lEmailCompose').onclick = () => openLeadEmail(id, addrs);
+    loadLeadThread(id, addrs);
+  }
+  // The lead's conversation: emails we sent to its addresses and replies received from them, oldest first.
+  // A received email can be answered here; Reply opens the compose drawer with the address and subject filled in.
+  async function loadLeadThread(id, addrs) {
+    const box = document.getElementById('lEmails'); if (!box) return;
+    let t; try { t = await api('/api/admin/leads/' + id + '/thread'); } catch (e) { return; }
+    let wrap = box.querySelector('#lThread'); if (!wrap) { wrap = document.createElement('div'); wrap.id = 'lThread'; box.appendChild(wrap); }
+    const items = t.items || [];
+    wrap.innerHTML = '<label style="display:block;margin-top:12px">Conversation</label>' + (items.length ? items.slice().reverse().map(m => '<div style="margin:8px 0;' + (m.dir === 'out' ? 'text-align:right' : '') + '"><span class="muted" style="font-size:12px">' + esc(m.dir === 'in' ? 'From ' + m.from : 'Sent to ' + m.to + (m.status ? ' · ' + m.status : '')) + ' · ' + esc(fmtWhen(m.at)) + '</span>' + (m.subject ? '<br><b>' + esc(m.subject) + '</b>' : '') + '<div class="pre" style="white-space:pre-wrap;display:inline-block;max-width:85%;text-align:left;background:' + (m.dir === 'out' ? '#1f6fd1;color:#fff' : '#fff') + ';border:1px solid #e3e8ef;border-radius:12px;padding:8px 10px">' + esc(m.body) + '</div>' + (m.dir === 'in' ? '<br><button type="button" class="btn small ghost" data-reply="' + esc(m.id) + '">Reply</button>' : '') + '</div>').join('') : '<p class="muted">No emails with this lead yet.</p>');
+    wrap.querySelectorAll('[data-reply]').forEach(b => b.onclick = () => { const m = items.find(x => x.id === b.dataset.reply); if (!m) return; const subj = /^re:/i.test(m.subject || '') ? m.subject : 'Re: ' + (m.subject || ''); openLeadEmail(id, addrs, { subject: subj, to: m.address }); });
   }
   // Email a lead to one or more of its addresses, with optional CC. Nothing is sent until Send is pressed.
-  async function openLeadEmail(id, addrs) {
+  async function openLeadEmail(id, addrs, prefill) {
     let angles = []; try { angles = (await api('/api/admin/sales/outcome-reasons')).angles || []; } catch { /* no list: sent as not tagged */ }
     openDrawer({ title: 'Email this lead', sub: 'Tick every address to reach, then add CC if needed. Nothing is sent until you press Send.', body:
-      '<div class="f wide"><label>To</label>' + addrs.map((a, i) => '<label style="display:block;font-weight:400"><input type="checkbox" class="leTo" value="' + esc(a) + '"' + (i === 0 ? ' checked' : '') + '> ' + esc(a) + '</label>').join('') + '</div>' +
+      '<div class="f wide"><label>To</label>' + addrs.map((a, i) => '<label style="display:block;font-weight:400"><input type="checkbox" class="leTo" value="' + esc(a) + '"' + ((prefill && prefill.to) ? (a.toLowerCase() === String(prefill.to).toLowerCase() ? ' checked' : '') : (i === 0 ? ' checked' : '')) + '> ' + esc(a) + '</label>').join('') + '</div>' +
       '<div class="f wide"><label for="leCc">CC (optional, separate with commas)</label><input id="leCc" placeholder="manager@example.com"></div>' +
       '<div class="f wide"><label for="leAngle">Angle (how this email is written; used to compare replies)</label><select id="leAngle"><option value="">Not tagged</option>' + angles.map(a => '<option' + (a === 'Manual email' ? ' selected' : '') + '>' + esc(a) + '</option>').join('') + '</select></div>' +
-      '<div class="f wide"><label for="leSub">Subject</label><input id="leSub"></div>' +
+      '<div class="f wide"><label for="leSub">Subject</label><input id="leSub" value="' + esc((prefill && prefill.subject) || '') + '"></div>' +
       '<div class="f wide"><label for="leBody">Message</label><textarea id="leBody" rows="8"></textarea></div>',
       footer: '<button class="btn ghost" data-close>Cancel</button><button class="btn" id="leSend">Send</button>' });
     $('#leSend').onclick = async () => {

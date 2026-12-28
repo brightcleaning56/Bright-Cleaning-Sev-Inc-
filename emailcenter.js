@@ -194,6 +194,8 @@ module.exports = function (app, { db, auth }) {
     const addr = m.direction === 'in' ? m.from_addr : m.to;
     m.link = linkFor(addr, cache);
     if (m.direction === 'in' && (m.lead_id || m.customer_id)) m.link = m.link || (m.customer_id ? { type: 'customer', id: m.customer_id } : { type: 'lead', id: m.lead_id });
+    m.internal = isInternal(addr);
+    if (m.internal) m.reply = 'Internal';
     m.category = categoryOf(m);
     // Requests and unanswered questions come from the message text itself. Nothing is inferred beyond it.
     const text = String(m.body || '') + ' ' + String(m.subject || '');
