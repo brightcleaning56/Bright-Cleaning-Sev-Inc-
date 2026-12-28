@@ -8030,7 +8030,7 @@
       : '<button type="button" class="linklike" data-em-lead="' + L.id + '">' + esc(L.company || L.name || 'Lead') + ' (lead)</button>') : '<span class="muted">No customer or lead matches this address yet</span>';
     const proposal = L && L.proposal_id ? ' · <button type="button" class="linklike" data-em-est="' + L.proposal_id + '">' + esc(L.proposal_name || 'Proposal') + '</button>' : '';
     const first = String((L && L.name) || who || '').split(' ')[0] || 'there';
-    const draft = m.direction === 'in' ? 'Hi ' + first + ', thanks for your message about ' + (m.subject || 'your request') + '. We have your details and are checking the next steps. We will reply with the details today.\n\nBright Cleaning Sev Inc.' : '';
+    const draft = m.direction === 'in' ? 'Hi ' + first + ', thanks for your message about ' + (m.subject || 'your request') + '. We have your details and are checking the next steps. We will follow up with the details soon.\n\nBright Cleaning Sev Inc.' : '';
     const draftKey = 'bc-email-draft-' + key;
     const savedDraft = m.direction === 'in' ? localStorage.getItem(draftKey) : null;
     box.innerHTML = `
@@ -8042,7 +8042,7 @@
       ${m.direction === 'in' ? `<label for="emDraft" style="margin-top:12px">Reply</label>
         <textarea id="emDraft" rows="5" aria-label="Reply">${esc(savedDraft != null ? savedDraft : draft)}</textarea>
         <p class="muted" id="emDraftState" style="margin:4px 0;font-size:12px">${savedDraft != null ? 'Unsent draft kept on this device.' : 'Nothing is sent until you press Send.'}</p>
-        ${L && L.type === 'customer' ? '<button type="button" class="btn" id="emSend">Send reply</button> <button type="button" class="btn ghost" id="emSaveDraft">Save as draft</button>' : '<p class="muted">Replies to leads are sent from the lead record. Convert the lead to a customer to reply here.</p>'}` : ''}
+        ${L && (L.type === 'customer' || L.type === 'lead') ? '<button type="button" class="btn" id="emSend">Send reply</button> <button type="button" class="btn ghost" id="emSaveDraft">Save as draft</button>' : '<p class="muted">This address is not linked to a customer or lead yet. Link it first to reply here.</p>'}` : ''}
       <div class="formsection">Work</div>
       ${m.direction === 'in' ? `<div style="display:grid;gap:8px"><div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn small" id="emDone">Complete &amp; close</button><button type="button" class="btn small ghost" id="emWait">Waiting</button><button type="button" class="btn small ghost" id="emAssign">Assign</button></div><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><label for="emSchedDate" style="margin:0">Follow-up date</label><input type="date" id="emSchedDate" value="${localISO(new Date(Date.now() + 864e5))}"><button type="button" class="btn small ghost" id="emSchedule">Schedule follow-up</button></div></div>` : '<p class="muted">Sent emails have no work to complete.</p>'}
       <details style="margin-top:12px"><summary>More</summary>
@@ -8071,7 +8071,7 @@
       const body = $('#emDraft').value.trim(); if (body.length < 5) return toast('Write the reply first.', true);
       if (!await confirmBox('Send this reply to ' + addr + ' now?')) return;
       const sb = $('#emSend'); sb.disabled = true; sb.textContent = 'Sending…';
-      try { await api('/api/admin/customers/' + L.id + '/email', { method: 'POST', json: { to: addr, subject: 'Re: ' + (m.subject || ''), body } }); localStorage.removeItem('bc-email-draft-' + key); toast('Reply sent'); mailState.center = await api('/api/admin/email-center').catch(() => null); renderEmails(); renderEmailView(key); }
+      try { await api(L.type === 'lead' ? '/api/admin/leads/' + L.id + '/email' : '/api/admin/customers/' + L.id + '/email', { method: 'POST', json: { to: addr, subject: 'Re: ' + (m.subject || ''), body } }); localStorage.removeItem('bc-email-draft-' + key); toast('Reply sent'); mailState.center = await api('/api/admin/email-center').catch(() => null); renderEmails(); renderEmailView(key); }
       catch (err) { sb.disabled = false; sb.textContent = 'Send reply'; toast(err.message, true); }
     };
     const flagAndRedraw = async body => { try { await api('/api/admin/email-center/' + encodeURIComponent(key) + '/flags', { method: 'POST', json: body }); mailState.center = await api('/api/admin/email-center').catch(() => null); renderEmails(); renderEmailView(key); } catch (err) { toast(err.message, true); } };
