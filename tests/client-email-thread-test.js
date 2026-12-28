@@ -60,6 +60,9 @@ assert.ok(r.body.items.some(i => i.channel === 'sms'), 'texts still appear');
 const times = r.body.items.map(i => i.at);
 assert.deepStrictEqual(times, [...times].sort(), 'items are oldest first');
 
+// Each email carries its address, so Client messages can reply to it.
+assert.ok(emails.every(i => i.address), "every email item has an address");
+assert.strictEqual(emails.find(i => i.dir === "in").address, "ana@client.test");
 // A received email keeps the sender's name for display.
 const reply = emails.find(i => i.dir === 'in');
 assert.strictEqual(reply.from, 'Ana Client');

@@ -1239,6 +1239,11 @@
     const latestPortal = [...items].reverse().find(x => x.channel === 'portal');
     const phone = c.contact && /\d{7,}/.test(c.contact) ? c.contact : '';
     const custId = key.startsWith('cust:') ? Number(key.slice(5)) : null, leadId = key.startsWith('lead:') ? Number(key.slice(5)) : null;
+    // The address to email: the latest email in this conversation (sent to it or received from it).
+    const emailItems = items.filter(x => x.channel === 'email' && x.address);
+    const latestEmail = emailItems.length ? emailItems[emailItems.length - 1] : null;
+    const emailAddr = latestEmail ? latestEmail.address : '';
+    if (cm.channel === 'email' && !emailAddr) cm.channel = phone ? 'sms' : 'portal';
     if (cm.channel === 'portal' && !latestPortal) cm.channel = 'sms';
     if (cm.channel === 'sms' && !phone && latestPortal) cm.channel = 'portal';
     const lastIn = [...items].reverse().find(x => x.dir === 'in');
@@ -1259,12 +1264,13 @@
       + '</div>'
       + '<div style="display:flex;gap:8px;margin:12px 0 6px" role="tablist" aria-label="Channel">'
       + '<button type="button" class="btn small' + (cm.channel === 'sms' ? '' : ' ghost') + '" id="cmTabSms"' + (phone ? '' : ' disabled title="No phone number on file"') + '>SMS / Text</button>'
-      + '<button type="button" class="btn small' + (cm.channel === 'portal' ? '' : ' ghost') + '" id="cmTabPortal"' + (latestPortal ? '' : ' disabled title="No portal message in this conversation"') + '>Portal Message</button></div>'
+      + '<button type="button" class="btn small' + (cm.channel === 'portal' ? '' : ' ghost') + '" id="cmTabPortal"' + (latestPortal ? '' : ' disabled title="No portal message in this conversation"') + '>Portal Message</button>'
+      + '<button type="button" class="btn small' + (cm.channel === 'email' ? '' : ' ghost') + '" id="cmTabEmail"' + (emailAddr ? '' : ' disabled title="No email address in this conversation"') + '>Email</button></div>'
       + '<label class="chk" style="margin:4px 0"><input type="checkbox" id="cmInternal"> Internal note (customer cannot see)</label>'
       + '<textarea id="cmBody" rows="3" aria-label="Message" placeholder="Type a message to ' + esc(c.name) + '…" style="width:100%"></textarea>'
       + '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px"><select id="cmTpl" aria-label="Approved template"><option value="">Approved template…</option>' + tpl + '</select>'
       + '<label class="btn small ghost" style="cursor:pointer" title="Attach to customer documents">Attach<input type="file" id="cmFile" hidden></label>'
-      + '<span style="flex:1"></span><button type="button" class="btn" id="cmSend">' + (cm.channel === 'portal' ? 'Send portal reply' : 'Send SMS') + '</button></div>'
+      + '<span style="flex:1"></span><button type="button" class="btn" id="cmSend">' + (cm.channel === 'portal' ? 'Send portal reply' : cm.channel === 'email' ? 'Send email' : 'Send SMS') + '</button></div>'
       + '<div class="formsection">Assistant</div>'
       + '<p class="muted" style="margin:0 0 6px">Built from this conversation. Nothing is sent or saved until you press a button.</p>'
       + (unansweredQs.length ? '<p><b>Unanswered questions</b></p><ul>' + unansweredQs.map(q => '<li>' + esc(q) + '</li>').join('') + '</ul>' : '<p>No unanswered questions from the customer.</p>')
@@ -1278,6 +1284,7 @@
     $('#cmRead').onclick = async () => { await saveState({ mark_read: true }); toast('Marked read'); };
     $('#cmTabSms').onclick = () => { cm.channel = 'sms'; renderCmThread(key); };
     $('#cmTabPortal').onclick = () => { cm.channel = 'portal'; renderCmThread(key); };
+    $('#cmTabEmail').onclick = () => { cm.channel = 'email'; renderCmThread(key); };
     $('#cmTpl').onchange = () => { const t = d.templates.find(x => x.id === $('#cmTpl').value); if (t) $('#cmBody').value = t.body.replace('{first}', first2); };
     $('#aiDraft').onclick = () => { const t = d.templates.find(x => x.id === 'received') || d.templates[0]; $('#cmBody').value = t.body.replace('{first}', first2); toast('Draft placed in the message box. Edit it, then press Send.'); };
     $('#aiFlag').onclick = async () => { $('#cmOwner').value = d.me; if (await saveState({ status: 'Open', owner: d.me })) toast('Flagged for you to handle'); };
@@ -1317,6 +1324,12 @@
         } else if (cm.channel === 'sms') {
           if (!await confirmBox('Send this text to ' + c.name + ' now?')) return;
           await api('/api/admin/messages/sms', { method: 'POST', json: { customer_id: custId || undefined, lead_id: leadId || undefined, to: phone, body } });
+        } else if (cm.channel === 'email') {
+          if (!emailAddr) return toast('No email address in this conversation.', true);
+          const subj = latestEmail.subject ? (/^re:/i.test(latestEmail.subject) ? latestEmail.subject : 'Re: ' + latestEmail.subject) : 'Re: your message';
+          if (!await confirmBox('Send this email to ' + emailAddr + ' now?')) return;
+          const route = custId ? '/api/admin/customers/' + custId + '/email' : '/api/admin/leads/' + leadId + '/email';
+          await api(route, { method: 'POST', json: custId ? { to: emailAddr, subject: subj, body } : { to: emailAddr, cc: '', subject: subj, body } });
         } else {
           if (!latestPortal) return toast('No portal message to reply to.', true);
           if (!await confirmBox('Send this reply to the customer portal now?')) return;

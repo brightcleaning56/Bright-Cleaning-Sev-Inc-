@@ -55,9 +55,9 @@ module.exports = function (app, { db, auth, logAction, clean }) {
     if (!addrs.size) return [];
     const list = [...addrs], q = list.map(() => '?').join(',');
     const sent = db.prepare(`SELECT id, to_addr, subject, body, status, created_at FROM email_log WHERE LOWER(to_addr) IN (${q}) ORDER BY id DESC LIMIT 200`).all(...list)
-      .map(m => ({ id: 'e' + m.id, channel: 'email', dir: 'out', at: m.created_at, subject: m.subject || '', body: m.body || '', status: m.status || '' }));
+      .map(m => ({ id: 'e' + m.id, channel: 'email', dir: 'out', at: m.created_at, subject: m.subject || '', body: m.body || '', status: m.status || '', address: m.to_addr }));
     const received = db.prepare(`SELECT id, from_addr, from_name, subject, preview, received_at FROM ${require('./mail-triage').personMail(db)} WHERE LOWER(from_addr) IN (${q}) ORDER BY id DESC LIMIT 200`).all(...list)
-      .map(m => ({ id: 'er' + m.id, channel: 'email', dir: 'in', at: m.received_at, subject: m.subject || '', body: m.preview || '', status: 'received', from: m.from_name || m.from_addr }));
+      .map(m => ({ id: 'er' + m.id, channel: 'email', dir: 'in', at: m.received_at, subject: m.subject || '', body: m.preview || '', status: 'received', from: m.from_name || m.from_addr, address: m.from_addr }));
     return [...sent, ...received];
   }
 
