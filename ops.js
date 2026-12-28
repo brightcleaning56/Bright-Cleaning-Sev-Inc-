@@ -130,7 +130,11 @@ module.exports = function mountOps(app, ctx) {
     } catch (e) { console.error('Customer insert failed:', e.message); return null; }
   }
   // Backfill from existing records (safe to repeat).
-  db.prepare(`SELECT contact_name name, company, email, phone, address, kind FROM leads WHERE kind<>'career' ORDER BY id`).all().forEach(r => upsertCustomer(r, r.kind === 'bid' ? 'bid request' : 'website inquiry'));
+  // Customer-creation policy (2026-12-27) and C2: manual, inbound-call, API and import leads never get a customer from this backfill. They are created or linked at conversion.
+  // Legacy rows without an origin are still backfilled, as before.
+  const leadCols = db.prepare('PRAGMA table_info(leads)').all().map(c => c.name);
+  const noIntake = leadCols.includes('origin') ? " AND COALESCE(origin,'') NOT IN ('manual','inbound_call','api','import')" : '';
+  db.prepare(`SELECT contact_name name, company, email, phone, address, kind FROM leads WHERE kind<>'career'${noIntake} ORDER BY id`).all().forEach(r => upsertCustomer(r, r.kind === 'bid' ? 'bid request' : 'website inquiry'));
   db.prepare('SELECT customer_name name, company, email, site_address address FROM estimates ORDER BY id').all().forEach(r => upsertCustomer(r, 'estimate'));
 
   const related = c => {
