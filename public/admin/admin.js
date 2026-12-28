@@ -7909,8 +7909,13 @@
     wrap.querySelectorAll('[data-reply]').forEach(b => b.onclick = () => { const m = items.find(x => x.id === b.dataset.reply); if (!m) return; const subj = /^re:/i.test(m.subject || '') ? m.subject : 'Re: ' + (m.subject || ''); openLeadEmail(id, addrs, { subject: subj, to: m.address }); });
   }
   // Email a lead to one or more of its addresses, with optional CC. Nothing is sent until Send is pressed.
+  // Each open gets a number. If two opens overlap (for example ✉ Email and Reply clicked together),
+  // only the last one draws, so the Reply prefill is not replaced by a blank form that finishes later.
+  let leadEmailOpenSeq = 0;
   async function openLeadEmail(id, addrs, prefill) {
+    const seq = ++leadEmailOpenSeq;
     let angles = []; try { angles = (await api('/api/admin/sales/outcome-reasons')).angles || []; } catch { /* no list: sent as not tagged */ }
+    if (seq !== leadEmailOpenSeq) return;
     openDrawer({ title: 'Email this lead', sub: 'Tick every address to reach, then add CC if needed. Nothing is sent until you press Send.', body:
       '<div class="f wide"><label>To</label>' + addrs.map((a, i) => '<label style="display:block;font-weight:400"><input type="checkbox" class="leTo" value="' + esc(a) + '"' + ((prefill && prefill.to) ? (a.toLowerCase() === String(prefill.to).toLowerCase() ? ' checked' : '') : (i === 0 ? ' checked' : '')) + '> ' + esc(a) + '</label>').join('') + '</div>' +
       '<div class="f wide"><label for="leCc">CC (optional, separate with commas)</label><input id="leCc" placeholder="manager@example.com"></div>' +
