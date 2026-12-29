@@ -45,6 +45,13 @@ assert.strictEqual(c.unread['Lead inquiries'], 1);
 assert.strictEqual(c.unread['Other'], 1);
 assert.strictEqual(c.unread['Customer'], 1);
 
+// 2b. Our own internal notices are counted under Internal only, not in the All new count (the Unread tile).
+ins(4, 'info@brightclean.net', 'Bright Clean', 'System notice');
+const withInternal = list();
+assert.strictEqual(withInternal.unread['All'], 3, 'internal notices are not in the All new count');
+assert.strictEqual(withInternal.unread['Internal'], 1, 'internal notice counted under Internal');
+db.prepare('DELETE FROM inbox_messages WHERE id=4').run();
+
 // 3. Opening a received email marks it read, and the new count goes down.
 const r = call(routes['POST /api/admin/email-center/:key/flags'], { params: { key: 'in-1' }, body: { read: true }, user: { email: 'owner@test' } });
 assert.strictEqual(r.read, true);

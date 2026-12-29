@@ -134,7 +134,9 @@ module.exports = function (app, { db, auth, getMailer }) {
       'Needs reply': m => m.reply === 'Needs reply', 'Inbox': m => !m.internal && !m.own, 'Owner mailbox': m => !!m.own
     };
     const unread = {};
-    for (const name of MAILBOXES) unread[name] = inBox[name] ? newIn.filter(inBox[name]).length : 0;
+    // "New" in All means customer, lead and other mail the team has not opened. Our own internal notices are not counted, as in the Inbox tile.
+    for (const name of MAILBOXES) unread[name] = inBox[name] ? newIn.filter(m => !m.internal && inBox[name](m)).length : 0;
+    unread['Internal'] = newIn.filter(m => m.internal).length;
     return { messages: [...live, ...scheduledRows, ...drafts, ...all.filter(m => m.archived)], counts, unread, mailboxes: MAILBOXES };
   }
 
