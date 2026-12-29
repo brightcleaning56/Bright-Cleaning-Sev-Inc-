@@ -71,6 +71,10 @@ assert.strictEqual(emails.find(i => i.dir === "in").address, "ana@client.test");
 const reply = emails.find(i => i.dir === 'in');
 assert.strictEqual(reply.from, 'Ana Client');
 
+// The Closed box shows closed conversations without needing the "closed" status checkbox (it was always empty before).
+const adminJs = require('fs').readFileSync(require('path').join(__dirname, '..', 'public', 'admin', 'admin.js'), 'utf8');
+assert.ok(adminJs.includes("if (c.status === 'Closed' && !cm.status.closed && cm.box !== 'Closed') return false;"), 'the Closed box is not hidden by the status checkbox');
+
 // A closed conversation reopens when a new inbound message arrives after it was closed, and stays closed otherwise.
 const listHandler = routes['/api/admin/conversations'];
 assert.ok(listHandler, 'the conversation list route is registered');

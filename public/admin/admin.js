@@ -1209,7 +1209,7 @@
     const seen = new Set();
     return d.conversations.filter(c => {
       if (seen.has(c.key)) return false; seen.add(c.key);
-      if (c.status === 'Closed' && !cm.status.closed) return false;
+      if (c.status === 'Closed' && !cm.status.closed && cm.box !== 'Closed') return false;
       if (c.status === 'Open' && !cm.status.open) return false;
       if (c.status === 'Waiting on customer' && !cm.status.waiting) return false;
       if (!((c.last_channel === 'sms' && cm.types.sms) || (c.last_channel !== 'sms' && cm.types.portal))) return false;
