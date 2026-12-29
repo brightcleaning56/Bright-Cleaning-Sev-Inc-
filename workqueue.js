@@ -587,7 +587,7 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
   // Reply to an email from Today's work. Same guards as a lead reply: a real address, a subject and a message,
   // and no prices (pricing goes through a proposal). The mailer logs the sent reply, so it shows in the conversation.
   app.post('/api/admin/inbox/:id/reply', auth, async (req, res) => {
-    const m = db.prepare('SELECT id, from_addr, subject FROM inbox_messages WHERE id=?').get(Number(req.params.id));
+    const m = db.prepare('SELECT id, from_addr, subject, graph_id FROM inbox_messages WHERE id=?').get(Number(req.params.id));
     if (!m) return res.status(404).json({ error: 'Email not found.' });
     const to = String(m.from_addr || '').trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) return res.status(400).json({ error: 'This email has no valid sender address.' });
@@ -602,7 +602,7 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
     const who = db.prepare('SELECT name, role FROM admin_users WHERE lower(email)=?').get(em) || {};
     const sender = who.name ? who.name + (who.role ? ', ' + who.role : '') : (em || 'the Bright Clean team');
     let r;
-    try { r = await mailer.sendMail({ from: process.env.FROM_EMAIL || process.env.SMTP_USER || 'info@brightclean.net', to, subject, text: `${body}\n\nSent by ${sender}, Bright Cleaning Sev Inc.` }); }
+    try { r = await mailer.sendMail({ from: process.env.FROM_EMAIL || process.env.SMTP_USER || 'info@brightclean.net', to, subject, text: `${body}\n\nSent by ${sender}, Bright Cleaning Sev Inc.`, via: 'outlook', replyGraphId: m.graph_id || undefined }); }
     catch (e) { return res.status(502).json({ error: 'Not sent: ' + e.message }); }
     if (r && r.suppressed) return res.status(409).json({ error: 'Not sent: ' + (r.reason || 'this address is blocked') });
     logAction(req, 'replied to email', 'inbox_message', m.id, subject.slice(0, 200));

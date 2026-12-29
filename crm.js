@@ -268,6 +268,8 @@ module.exports = function mountCRM(app, ctx) {
   });
 
   // ---------- Send email to a customer contact (logged in Email Center and on the profile) ----------
+  // The Outlook message being answered (its id in the inbox copy), so the reply threads in Outlook.
+  const inboxGraphId = id => { const r = Number(id) ? db.prepare('SELECT graph_id FROM inbox_messages WHERE id=?').get(Number(id)) : null; return r ? r.graph_id : undefined; };
   app.post('/api/admin/customers/:id/email', auth, async (req, res) => {
     const c = getCust(req.params.id); if (!c) return res.status(404).json({ error: 'Customer not found.' });
     const b = req.body || {}, to = clean(b.to, 254), subject = clean(b.subject, 200), body = clean(b.body, 10000);
@@ -279,7 +281,7 @@ module.exports = function mountCRM(app, ctx) {
     if (!toList.length || !toList.every(x => allowed.has(x))) return res.status(400).json({ error: 'Choose one of this customer\'s contacts.' });
     if (!subject || !body) return res.status(400).json({ error: 'Write a subject and a message.' });
     const m = ctx.getMailer(); if (!m) return res.status(503).json({ error: 'Email is not set up yet.' });
-    try { await m.sendMail({ from: process.env.FROM_EMAIL || 'info@brightclean.net', to: toList.join(', '), cc: ccList.length ? ccList.join(', ') : undefined, subject, text: body }); }
+    try { await m.sendMail({ from: process.env.FROM_EMAIL || 'info@brightclean.net', to: toList.join(', '), cc: ccList.length ? ccList.join(', ') : undefined, subject, text: body, via: 'outlook', replyGraphId: inboxGraphId(b.in_reply_to) }); }
     catch (e) { return res.status(502).json({ error: 'Email could not be sent: ' + e.message }); }
     logAction(req, 'emailed', 'customer', c.id, `${toList.join(', ')}${ccList.length ? ' cc ' + ccList.join(', ') : ''}: ${subject}`);
     res.json({ ok: true });
@@ -330,7 +332,7 @@ module.exports = function mountCRM(app, ctx) {
     if (!toList.length || !toList.every(x => allowed.includes(x))) return res.status(400).json({ error: 'Choose an address on this lead.' });
     if (!subject || !body) return res.status(400).json({ error: 'Write a subject and a message.' });
     const m = ctx.getMailer(); if (!m) return res.status(503).json({ error: 'Email is not set up yet.' });
-    try { await m.sendMail({ from: process.env.FROM_EMAIL || 'info@brightclean.net', to: toList.join(', '), cc: ccList.length ? ccList.join(', ') : undefined, subject, text: body }); }
+    try { await m.sendMail({ from: process.env.FROM_EMAIL || 'info@brightclean.net', to: toList.join(', '), cc: ccList.length ? ccList.join(', ') : undefined, subject, text: body, via: 'outlook', replyGraphId: inboxGraphId(b.in_reply_to) }); }
     catch (e) { return res.status(502).json({ error: 'Email could not be sent: ' + e.message }); }
     logAction(req, 'emailed', 'lead', l.id, `${toList.join(', ')}${ccList.length ? ' cc ' + ccList.join(', ') : ''}: ${subject}`);
     try { require('./leadlog').record(db, l.id, 'email_out', 'Email sent to ' + toList.join(', ') + (ccList.length ? ' (cc ' + ccList.join(', ') + ')' : '') + ': ' + subject, who(req) || 'admin', body, now(), b.angle); } catch { /* history is best effort */ }

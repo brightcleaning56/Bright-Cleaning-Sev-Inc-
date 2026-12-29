@@ -12,7 +12,8 @@ module.exports = function (app, { db, auth }) {
 
   db.exec(`CREATE TABLE IF NOT EXISTS email_drafts(id INTEGER PRIMARY KEY AUTOINCREMENT, to_addr TEXT, subject TEXT, body TEXT, customer_id INTEGER, lead_id INTEGER, created_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS email_archive(key TEXT PRIMARY KEY, archived_at TEXT NOT NULL, archived_by TEXT);
-    CREATE TABLE IF NOT EXISTS email_flags(key TEXT PRIMARY KEY, read_at TEXT, starred INTEGER NOT NULL DEFAULT 0);`);
+    CREATE TABLE IF NOT EXISTS email_flags(key TEXT PRIMARY KEY, read_at TEXT, starred INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS email_deleted(key TEXT PRIMARY KEY, deleted_at TEXT NOT NULL, deleted_by TEXT, outlook_moved INTEGER NOT NULL DEFAULT 0);`);
   const who = req => String((req.user && req.user.email) || '');
   for (const col of ['provider_id TEXT', 'delivered_at TEXT', 'bounced_at TEXT', 'bounce_reason TEXT', 'open_token TEXT', 'opened_at TEXT', 'open_count INTEGER DEFAULT 0', 'human_opened_at TEXT', 'human_open_count INTEGER DEFAULT 0']) { try { db.exec('ALTER TABLE email_log ADD COLUMN ' + col); } catch { /* already there */ } }
   const ES = require('./emailsuppress');
@@ -55,7 +56,11 @@ module.exports = function (app, { db, auth }) {
     // Mail the team sent from Outlook itself (the Outlook Sent Items copy, synced every few minutes). Mail the system sent through
     // the same mailbox is already in email_log, so it is skipped here; the Outlook copy never shows twice.
     const logged = new Set(safe('SELECT provider_id FROM email_log WHERE provider_id IS NOT NULL').map(r => r.provider_id));
-    const osent = safe('SELECT id, graph_id, to_addr, subject, preview, sent_at FROM sent_messages ORDER BY id DESC LIMIT 500').filter(s => !logged.has(s.graph_id));
+    // A send made through Outlook is also logged by the system (same address, same subject, within two hours). That copy is kept.
+    const sysSends = safe('SELECT to_addr, subject, created_at FROM email_log WHERE created_at IS NOT NULL').map(r => ({ to: low(r.to_addr), subject: low(r.subject), at: Date.parse(r.created_at) }));
+    const alsoLogged = s => sysSends.some(r => r.to === low(s.to_addr) && r.subject === low(s.subject) && Math.abs(r.at - Date.parse(s.sent_at)) < 2 * 36e5);
+    const osent = safe('SELECT id, graph_id, to_addr, subject, preview, sent_at FROM sent_messages ORDER BY id DESC LIMIT 500').filter(s => !logged.has(s.graph_id) && !alsoLogged(s));
+    const hiddenKeys = new Set(safe('SELECT key FROM email_deleted').map(r => r.key));
     const suppressed = new Map(safe('SELECT address, reason FROM email_suppression').map(r => [low(r.address), r.reason]));
     const out = sent.map(m => {
       const addr = m.to_addr;
@@ -87,7 +92,8 @@ module.exports = function (app, { db, auth }) {
       row.category = categoryOf(row);
       return row;
     });
-    const all = [...out, ...ins, ...outlookRows].sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
+    // Deleted emails are hidden here (moved to Outlook Deleted Items when Outlook is connected). Nothing is erased.
+    const all = [...out, ...ins, ...outlookRows].filter(m => !hiddenKeys.has(m.key)).sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
     const arch = new Set(safe('SELECT key FROM email_archive').map(r => r.key));
     const flags = new Map(safe('SELECT key, read_at, starred FROM email_flags').map(r => [r.key, r]));
     for (const m of all) { m.archived = arch.has(m.key); const f = flags.get(m.key); m.read = !!(f && f.read_at); m.starred = !!(f && f.starred); }
@@ -185,6 +191,31 @@ module.exports = function (app, { db, auth }) {
     if (req.body && req.body.archived === false) db.prepare('DELETE FROM email_archive WHERE key=?').run(key);
     else db.prepare('INSERT OR REPLACE INTO email_archive(key,archived_at,archived_by) VALUES(?,?,?)').run(key, new Date().toISOString(), who(req));
     res.json({ ok: true, archived: !(req.body && req.body.archived === false) });
+  });
+
+  // Delete: an email received or sent from Outlook is moved to Outlook Deleted Items, so it is removed from Outlook too, and it is hidden here.
+  // Nothing is erased: Outlook keeps it in Deleted Items until someone empties that folder. Mail the system sent itself exists only here, so it is hidden here only.
+  app.post('/api/admin/email-center/:key/delete', auth, async (req, res) => {
+    const key = String(req.params.key);
+    if (!/^(in|osent|out)-\d+$/.test(key)) return res.status(400).json({ error: 'Only received and sent emails can be deleted.' });
+    const [kind, idRaw] = key.split('-'); const id = Number(idRaw);
+    let graphId = null;
+    if (kind === 'in') { const r = db.prepare('SELECT graph_id FROM inbox_messages WHERE id=?').get(id); if (!r) return res.status(404).json({ error: 'That email was not found.' }); graphId = r.graph_id; }
+    else if (kind === 'osent') { const r = db.prepare('SELECT graph_id FROM sent_messages WHERE id=?').get(id); if (!r) return res.status(404).json({ error: 'That email was not found.' }); graphId = r.graph_id; }
+    else if (!db.prepare('SELECT id FROM email_log WHERE id=?').get(id)) return res.status(404).json({ error: 'That email was not found.' });
+    let moved = false;
+    if (graphId) {
+      if (!(app.locals.outlookConnected && app.locals.outlookConnected())) return res.status(409).json({ error: 'Not deleted: Outlook is not connected, so the email would stay in Outlook. Connect Outlook in Settings first.' });
+      try { await app.locals.outlookMove(graphId); moved = true; }
+      catch (e) {
+        if (e.status === 404) moved = true; // already gone from Outlook
+        else if (app.locals.outlookPermissionMissing && app.locals.outlookPermissionMissing(e)) return res.status(409).json({ error: 'Not deleted: the system is not allowed to move mail in Outlook yet. The owner grants that in Azure and reconnects Outlook in Settings.', permission: true });
+        else return res.status(502).json({ error: 'Not deleted: Outlook said: ' + e.message });
+      }
+    }
+    db.prepare('INSERT OR REPLACE INTO email_deleted(key,deleted_at,deleted_by,outlook_moved) VALUES(?,?,?,?)').run(key, new Date().toISOString(), who(req), moved ? 1 : 0);
+    try { db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run(who(req) || 'admin', 'deleted email', 'email', id, moved ? 'moved to Outlook Deleted Items' : 'hidden in the system', new Date().toISOString()); } catch { /* audit is best effort */ }
+    res.json({ ok: true, outlook: moved ? 'moved to Outlook Deleted Items' : 'hidden in the system only' });
   });
 
   // One message in full, with the record it belongs to and the team's history with that person.

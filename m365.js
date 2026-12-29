@@ -20,7 +20,11 @@ module.exports = function mountM365(app, ctx) {
   const configured = () => !!(cfg().id && cfg().secret);
   const base = () => (process.env.PUBLIC_BASE_URL || 'https://brightclean.net').replace(/\/$/, '');
   const redirect = () => `${base()}/api/m365/callback`;
-  const SCOPES = 'offline_access User.Read Mail.Read';
+  // Mail.Send and Mail.ReadWrite let the system send the owner's replies from the Outlook mailbox (so they land in Outlook Sent Items
+  // in the same conversation) and move deleted mail to Outlook Deleted Items. Until the owner grants them and reconnects, sends fall
+  // back to the system's own mail sender and deletes stay in the system only; nothing else changes.
+  const SCOPES = 'offline_access User.Read Mail.Read Mail.Send Mail.ReadWrite';
+  db.exec(`CREATE TABLE IF NOT EXISTS email_deleted(key TEXT PRIMARY KEY, deleted_at TEXT NOT NULL, deleted_by TEXT, outlook_moved INTEGER NOT NULL DEFAULT 0);`);
   const getS = k => { const r = db.prepare('SELECT value FROM settings WHERE key=?').get(k); return r ? r.value : null; };
   const setS = (k, v) => db.prepare('INSERT INTO settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at').run(k, v, now());
   const key = () => crypto.createHash('sha256').update(String(process.env.JWT_SECRET || '') + '|m365').digest();
@@ -43,6 +47,54 @@ module.exports = function mountM365(app, ctx) {
     setS('m365_token', enc(nt)); return nt.at;
   }
   const graph = async path => { const at = await accessToken(), r = await fetch(cfg().graph + path, { headers: { Authorization: 'Bearer ' + at, Prefer: 'outlook.body-content-type="text"' } }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error((j.error && j.error.message) || 'Microsoft Graph ' + r.status); return j; };
+  // Write calls (send, move). A 401/403 means the owner has not granted the permission yet; the caller decides what to do.
+  const graphWrite = async (method, path, body) => {
+    const at = await accessToken();
+    const r = await fetch(cfg().graph + path, { method, headers: { Authorization: 'Bearer ' + at, 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+    if (r.status === 202 || r.status === 204) return {};
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { const e = new Error((j.error && j.error.message) || 'Microsoft Graph ' + r.status); e.status = r.status; e.code = j.error && j.error.code; throw e; }
+    return j;
+  };
+  const permissionMissing = e => !!e && (e.status === 401 || e.status === 403);
+  // Sends a message from the connected mailbox. A reply to an Outlook message is created inside that conversation, so it threads
+  // in Outlook. Attachments: { name, contentType, contentBytes (base64) }.
+  async function outlookSend({ to, cc, subject, text, replyGraphId, attachments }) {
+    const list = a => (Array.isArray(a) ? a : String(a || '').split(/[\s,;]+/)).map(x => String(x).trim()).filter(Boolean).map(address => ({ emailAddress: { address } }));
+    const toR = list(to), ccR = list(cc);
+    if (!toR.length) throw new Error('No recipient.');
+    const files = (attachments || []).map(a => ({ '@odata.type': '#microsoft.graph.fileAttachment', name: a.name, contentType: a.contentType || 'application/octet-stream', contentBytes: a.contentBytes }));
+    if (replyGraphId) {
+      const draft = await graphWrite('POST', '/v1.0/me/messages/' + encodeURIComponent(replyGraphId) + '/createReply', {});
+      await graphWrite('PATCH', '/v1.0/me/messages/' + encodeURIComponent(draft.id), { subject, body: { contentType: 'Text', content: text }, toRecipients: toR, ccRecipients: ccR });
+      for (const f of files) await graphWrite('POST', '/v1.0/me/messages/' + encodeURIComponent(draft.id) + '/attachments', f);
+      await graphWrite('POST', '/v1.0/me/messages/' + encodeURIComponent(draft.id) + '/send', {});
+      return { provider: 'outlook', threaded: true };
+    }
+    await graphWrite('POST', '/v1.0/me/sendMail', { saveToSentItems: true, message: { subject, body: { contentType: 'Text', content: text }, toRecipients: toR, ccRecipients: ccR, ...(files.length ? { attachments: files } : {}) } });
+    return { provider: 'outlook', threaded: false };
+  }
+  // Moves a message to Outlook Deleted Items (recoverable from there). Nothing is permanently deleted.
+  async function outlookMove(graphId) {
+    return graphWrite('POST', '/v1.0/me/messages/' + encodeURIComponent(graphId) + '/move', { destinationId: 'deleteditems' });
+  }
+  // Mail that was moved out of the Outlook Inbox (by the owner or an Outlook rule) is hidden in the system too.
+  // Only runs when the whole recent Inbox list was read; a partial list never hides anything.
+  async function reconcileInbox() {
+    const since = new Date(Date.now() - 14 * 864e5).toISOString();
+    let path = `/v1.0/me/mailFolders/inbox/messages?$top=200&$select=id&$filter=receivedDateTime ge ${since}`;
+    const seen = new Set(); let pages = 0;
+    while (path && pages < 20) { const j = await graph(path); pages++; for (const m of j.value || []) seen.add(String(m.id)); path = j['@odata.nextLink'] ? j['@odata.nextLink'].replace(cfg().graph, '') : null; }
+    if (path) return { hidden: 0, skipped: 'too many messages to compare' };
+    let hidden = 0;
+    for (const r of db.prepare('SELECT id, graph_id FROM inbox_messages WHERE received_at >= ?').all(since)) {
+      if (seen.has(r.graph_id)) continue;
+      const key = 'in-' + r.id;
+      const ins = db.prepare('INSERT OR IGNORE INTO email_deleted(key,deleted_at,deleted_by,outlook_moved) VALUES(?,?,?,1)').run(key, now(), 'Outlook');
+      if (ins.changes) hidden++;
+    }
+    return { hidden };
+  }
   function match(addr) {
     const a = String(addr || '').toLowerCase(); if (!a) return {};
     const lead = db.prepare("SELECT id FROM leads WHERE lower(email)=? ORDER BY CASE WHEN status IN ('Won','Lost','Archived') THEN 1 ELSE 0 END, id DESC LIMIT 1").get(a);
@@ -132,6 +184,7 @@ module.exports = function mountM365(app, ctx) {
       setS('m365_last_received', last); setS('m365_last_sync', now()); setS('m365_last_error', '');
       try { await syncSent(); } catch (e) { console.error('sent mail sync failed', e.message); }
       try { await syncIndex(); } catch (e) { console.error('mail index sync failed', e.message); }
+      try { await reconcileInbox(); } catch (e) { console.error('inbox reconcile failed', e.message); }
       return { added };
     } catch (e) { setS('m365_last_error', String(e.message).slice(0, 300)); if (ctx.monitoring && ctx.monitoring.recordError) ctx.monitoring.recordError('m365', { message: e.message }); return { error: e.message }; }
     finally { syncing = false; }
@@ -141,7 +194,9 @@ module.exports = function mountM365(app, ctx) {
   app.get('/api/admin/m365/status', auth, (req, res) => {
     const tk = tok();
     res.json({ configured: configured(), connected: !!tk, account: tk ? tk.account : null, last_sync: getS('m365_last_sync'), last_error: getS('m365_last_error') || null,
-      messages: db.prepare('SELECT COUNT(*) n FROM inbox_messages').get().n, redirect_uri: redirect(), scopes: SCOPES.split(' ') });
+      messages: db.prepare('SELECT COUNT(*) n FROM inbox_messages').get().n, redirect_uri: redirect(), scopes: SCOPES.split(' '),
+      // Whether the owner has granted sending and deleting in Outlook. Until then, sends use the system's sender and deletes stay in the system.
+      outlook_send: !!tk && /Mail\.Send/.test(String(tk.scope || '')), outlook_write: !!tk && /Mail\.ReadWrite/.test(String(tk.scope || '')) });
   });
   app.post('/api/admin/m365/connect', auth, (req, res) => {
     if (!['owner', 'manager'].includes(roleOf(req))) return res.status(403).json({ error: 'Only an owner or manager can connect the company inbox.' });
@@ -158,7 +213,7 @@ module.exports = function mountM365(app, ctx) {
     try {
       const j = await tokenRequest({ grant_type: 'authorization_code', code: String(req.query.code || '') });
       const me = await (await fetch(cfg().graph + '/v1.0/me', { headers: { Authorization: 'Bearer ' + j.access_token } })).json().catch(() => ({}));
-      setS('m365_token', enc({ at: j.access_token, rt: j.refresh_token, exp: Date.now() + (Number(j.expires_in) || 3600) * 1000, account: me.mail || me.userPrincipalName || 'connected', by: st.by, at_connect: now() }));
+      setS('m365_token', enc({ at: j.access_token, rt: j.refresh_token, exp: Date.now() + (Number(j.expires_in) || 3600) * 1000, account: me.mail || me.userPrincipalName || 'connected', by: st.by, at_connect: now(), scope: String(j.scope || '') }));
       setS('m365_last_error', '');
       db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run(st.by || 'owner', 'connected Outlook inbox', 'settings', 0, me.mail || me.userPrincipalName || '', now());
       sync().catch(() => {}); return back();
@@ -218,4 +273,9 @@ module.exports = function mountM365(app, ctx) {
     } catch (e) { res.status(502).json({ error: 'Could not download the attachment: ' + e.message }); }
   });
   ctx.m365Sync = sync;
+  // For the mailer and the Email Center: send from Outlook when connected, move mail to Deleted Items, and report the granted permissions.
+  app.locals.outlookSend = outlookSend;
+  app.locals.outlookMove = outlookMove;
+  app.locals.outlookConnected = () => !!tok();
+  app.locals.outlookPermissionMissing = permissionMissing;
 };

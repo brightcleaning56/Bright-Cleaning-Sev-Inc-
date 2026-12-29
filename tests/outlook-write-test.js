@@ -1,0 +1,127 @@
+// Checks the Outlook write path against a mocked Microsoft Graph (no real mail is sent or moved):
+// a new message is sent from the mailbox, a reply stays in its Outlook conversation, a missing permission is reported,
+// a deleted email is moved to Outlook Deleted Items, and mail moved out of the Outlook Inbox is hidden in the system.
+// Run: node tests/outlook-write-test.js
+const assert = require('assert');
+const crypto = require('crypto');
+process.env.JWT_SECRET = 'outlook-write-test-secret';
+process.env.MS365_CLIENT_ID = 'test-client';
+process.env.MS365_CLIENT_SECRET = 'test-secret';
+process.env.MS365_TENANT_ID = 'tenant1';
+process.env.MS365_GRAPH_BASE = 'https://graph.test';
+process.env.MS365_SYNC_MS = '999999999';
+const Database = require('better-sqlite3');
+const db = new Database(':memory:');
+db.exec(`
+  CREATE TABLE audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT, action TEXT, entity TEXT, entity_id INTEGER, details TEXT, created_at TEXT);
+  CREATE TABLE leads(id INTEGER PRIMARY KEY, contact_name TEXT, company TEXT, email TEXT, status TEXT, customer_id INTEGER);
+  CREATE TABLE estimates(id INTEGER PRIMARY KEY, email TEXT, project_name TEXT, status TEXT);
+  CREATE TABLE customers(id INTEGER PRIMARY KEY, name TEXT, company TEXT, email TEXT);
+  CREATE TABLE email_log(id INTEGER PRIMARY KEY AUTOINCREMENT, to_addr TEXT, subject TEXT, body TEXT, status TEXT, created_at TEXT);
+`);
+
+// Token record, encrypted the same way the module stores it (the owner's Outlook connection, with the write permissions granted).
+const key = crypto.createHash('sha256').update(process.env.JWT_SECRET + '|m365').digest();
+const enc = obj => { const iv = crypto.randomBytes(12), c = crypto.createCipheriv('aes-256-gcm', key, iv), d = Buffer.concat([c.update(JSON.stringify(obj), 'utf8'), c.final()]); return Buffer.concat([iv, c.getAuthTag(), d]).toString('base64'); };
+db.exec('CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT, updated_at TEXT)');
+db.prepare('INSERT INTO settings(key,value,updated_at) VALUES(?,?,?)').run('m365_token', enc({ at: 'AT-test', rt: 'RT', exp: Date.now() + 3600e3, account: 'info@brightclean.net', scope: 'offline_access User.Read Mail.Read Mail.Send Mail.ReadWrite' }), new Date().toISOString());
+db.prepare("INSERT INTO customers(id,email) VALUES(1,'ana@client.test')").run();
+
+// Mock of Microsoft Graph. Records every call; the test can deny sending or make a move fail.
+const calls = [];
+const state = { denySend: false, moveStatus: 200 };
+const ok = (status, json) => ({ status, ok: status >= 200 && status < 300, json: async () => json });
+global.fetch = async (url, opts = {}) => {
+  const u = String(url), method = (opts.method || 'GET').toUpperCase(), body = opts.body ? JSON.parse(opts.body) : undefined;
+  calls.push({ method, u, body });
+  if (!u.startsWith('https://graph.test/')) return ok(404, { error: { message: 'unexpected host ' + u } });
+  if (method === 'POST' && u.includes('/createReply')) return ok(201, { id: 'draft-1' });
+  if (method === 'PATCH' && u.includes('/messages/draft-1')) return ok(200, {});
+  if (method === 'POST' && u.includes('/messages/draft-1/attachments')) return ok(201, {});
+  if (method === 'POST' && u.includes('/messages/draft-1/send')) return ok(202, {});
+  if (method === 'POST' && u.endsWith('/v1.0/me/sendMail')) return state.denySend ? ok(403, { error: { code: 'ErrorAccessDenied', message: 'Access is denied.' } }) : ok(202, {});
+  if (method === 'POST' && u.endsWith('/move')) return state.moveStatus === 200 ? ok(200, {}) : ok(state.moveStatus, { error: { message: 'gone' } });
+  if (method === 'GET' && u.includes('/mailFolders/inbox/messages') && u.includes('$select=id,subject')) {
+    const when = new Date().toISOString();
+    return ok(200, { value: [
+      { id: 'g-in-1', subject: 'Schedule question', from: { emailAddress: { address: 'ana@client.test', name: 'Ana Client' } }, receivedDateTime: when, bodyPreview: 'When can you start?', conversationId: 'c1', webLink: 'https://outlook.test/1' },
+      { id: 'g-in-2', subject: 'Spam offer', from: { emailAddress: { address: 'promo@spam.test', name: 'Promo' } }, receivedDateTime: when, bodyPreview: 'Buy now', conversationId: 'c2', webLink: 'https://outlook.test/2' }] });
+  }
+  // The inbox id list used to find mail moved out of the Inbox: the spam offer is no longer there.
+  if (method === 'GET' && u.includes('/mailFolders/inbox/messages') && u.includes('$select=id&')) return ok(200, { value: [{ id: 'g-in-1' }] });
+  if (method === 'GET' && u.includes('/mailFolders/inbox/messages')) return ok(200, { value: [] });
+  if (method === 'GET' && u.includes('/mailFolders/sentitems/messages')) return ok(200, { value: [] });
+  return ok(404, { error: { message: 'unexpected ' + method + ' ' + u } });
+};
+
+const routes = {};
+const app = { locals: {}, get: (p, ...fns) => { routes['GET ' + p] = fns[fns.length - 1]; }, post: (p, ...fns) => { routes['POST ' + p] = fns[fns.length - 1]; }, delete: () => {}, put: () => {}, patch: () => {} };
+const auth = (req, res, next) => next && next();
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+(async () => {
+  require('../m365')(app, { db, auth, logAction: () => {}, adminEmail: 'owner@test' });
+  require('../emailcenter')(app, { db, auth });
+
+  assert.strictEqual(app.locals.outlookConnected(), true, 'the connection record is read');
+
+  // 1. A new message goes out from the mailbox, saved to Sent Items.
+  calls.length = 0;
+  const sent = await app.locals.outlookSend({ to: 'ana@client.test', subject: 'Hello', text: 'Body text' });
+  assert.deepStrictEqual({ provider: sent.provider, threaded: sent.threaded }, { provider: 'outlook', threaded: false });
+  const sm = calls.find(c => c.u.endsWith('/v1.0/me/sendMail'));
+  assert(sm, 'sendMail was called');
+  assert.strictEqual(sm.body.saveToSentItems, true);
+  assert.strictEqual(sm.body.message.toRecipients[0].emailAddress.address, 'ana@client.test');
+  assert.strictEqual(sm.body.message.body.content, 'Body text');
+
+  // 2. A reply is created inside the Outlook conversation of the message being answered, then sent.
+  calls.length = 0;
+  const reply = await app.locals.outlookSend({ to: 'ana@client.test', subject: 'Re: Schedule question', text: 'We start Monday', replyGraphId: 'g-in-1' });
+  assert.strictEqual(reply.threaded, true);
+  assert(calls.some(c => c.method === 'POST' && c.u.includes('/messages/g-in-1/createReply')), 'reply is created from the message');
+  assert(calls.some(c => c.method === 'PATCH' && c.u.includes('/messages/draft-1') && c.body.body.content === 'We start Monday'), 'reply text is set on the draft');
+  assert(calls.some(c => c.method === 'POST' && c.u.includes('/messages/draft-1/send')), 'the draft is sent');
+
+  // 3. Without the Mail.Send permission the send is refused with a permission error, which the mailer uses to fall back.
+  state.denySend = true;
+  let denied = null;
+  try { await app.locals.outlookSend({ to: 'ana@client.test', subject: 'Hi', text: 'x' }); } catch (e) { denied = e; }
+  state.denySend = false;
+  assert(denied, 'the denied send throws');
+  assert.strictEqual(app.locals.outlookPermissionMissing(denied), true);
+
+  // 4. A sync reads the Inbox, then hides mail that is no longer in the Outlook Inbox.
+  const syncRes = await new Promise(resolve => routes['POST /api/admin/m365/sync']({ user: { email: 'owner@test' } }, { json: resolve, status: () => ({ json: resolve }) }));
+  assert.ok(!syncRes.error, 'sync runs: ' + JSON.stringify(syncRes));
+  const row1 = db.prepare("SELECT id FROM inbox_messages WHERE graph_id='g-in-1'").get();
+  const row2 = db.prepare("SELECT id FROM inbox_messages WHERE graph_id='g-in-2'").get();
+  assert(row1 && row2, 'both inbox messages were copied');
+  assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM email_deleted WHERE key=?').get('in-' + row1.id).n, 0, 'mail still in Outlook is not hidden');
+  const moved = db.prepare('SELECT deleted_by FROM email_deleted WHERE key=?').get('in-' + row2.id);
+  assert(moved && moved.deleted_by === 'Outlook', 'mail moved out of the Outlook Inbox is hidden in the system');
+
+  // 5. Delete moves the email to Outlook Deleted Items and hides it here.
+  calls.length = 0;
+  let del = null;
+  await routes['POST /api/admin/email-center/:key/delete']({ params: { key: 'in-' + row1.id }, user: { email: 'owner@test' } }, { json: d => { del = d; }, status: s => ({ json: d => { del = { status: s, ...d }; } }) });
+  assert.strictEqual(del.ok, true, JSON.stringify(del));
+  const mv = calls.find(c => c.method === 'POST' && c.u.endsWith('/messages/g-in-1/move'));
+  assert(mv, 'delete calls the Outlook move');
+  assert.strictEqual(mv.body.destinationId, 'deleteditems');
+  assert.strictEqual(db.prepare('SELECT outlook_moved FROM email_deleted WHERE key=?').get('in-' + row1.id).outlook_moved, 1);
+
+  // 6. A deleted email is no longer listed in the Email Center.
+  const center = require('../emailcenter').build();
+  assert(!center.messages.some(m => m.key === 'in-' + row1.id), 'deleted email is hidden in the Email Center');
+
+  // 7. If Outlook refuses the move, the email is not hidden here.
+  state.moveStatus = 500;
+  let failed = null;
+  await routes['POST /api/admin/email-center/:key/delete']({ params: { key: 'in-' + row2.id }, user: { email: 'owner@test' } }, { json: d => { failed = d; }, status: s => ({ json: d => { failed = { status: s, ...d }; } }) });
+  state.moveStatus = 200;
+  assert.strictEqual(failed.status, 502, 'a failed move is reported');
+  assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM email_deleted WHERE key=?').get('in-' + row2.id).n, 1, 'row already hidden by the Outlook sync stays hidden');
+
+  console.log('outlook-write-test: PASS');
+  process.exit(0);
+})().catch(e => { console.error('outlook-write-test FAILED:', e); process.exit(1); });
