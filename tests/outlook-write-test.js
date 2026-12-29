@@ -30,7 +30,7 @@ db.prepare("INSERT INTO customers(id,email) VALUES(1,'ana@client.test')").run();
 
 // Mock of Microsoft Graph. Records every call; the test can deny sending or make a move fail.
 const calls = [];
-const state = { denySend: false, moveStatus: 200 };
+const state = { denySend: false, moveStatus: 200, threadDown: false };
 const ok = (status, json) => ({ status, ok: status >= 200 && status < 300, json: async () => json });
 global.fetch = async (url, opts = {}) => {
   const u = String(url), method = (opts.method || 'GET').toUpperCase(), body = opts.body ? JSON.parse(opts.body) : undefined;
@@ -52,6 +52,12 @@ global.fetch = async (url, opts = {}) => {
   if (method === 'GET' && u.includes('/mailFolders/inbox/messages') && u.includes('$select=id&')) return ok(200, { value: [{ id: 'g-in-1' }] });
   if (method === 'GET' && u.includes('/mailFolders/inbox/messages')) return ok(200, { value: [] });
   if (method === 'GET' && u.includes('/mailFolders/sentitems/messages')) return ok(200, { value: [] });
+  if (method === 'GET' && u.includes('/v1.0/me/messages?') && u.includes('conversationId')) {
+    if (state.threadDown) return ok(500, { error: { message: 'Outlook is busy' } });
+    return ok(200, { value: [
+      { id: 'g-in-1', subject: 'Schedule question', from: { emailAddress: { address: 'ana@client.test', name: 'Ana Client' } }, toRecipients: [{ emailAddress: { address: 'info@brightclean.net' } }], receivedDateTime: '2026-12-23T08:00:00Z', body: { content: 'When can you start?' }, hasAttachments: false, isDraft: false },
+      { id: 'g-out-thread', subject: 'Re: Schedule question', from: { emailAddress: { address: 'info@brightclean.net', name: 'Bright Clean' } }, toRecipients: [{ emailAddress: { address: 'ana@client.test' } }], sentDateTime: '2026-12-23T15:00:00Z', body: { content: 'Monday works. Full text here.' }, hasAttachments: true, isDraft: false } ] });
+  }
   if (method === 'GET' && u.includes('/messages/g-in-1/attachments/att-1')) return ok(200, { name: 'schedule.pdf', contentBytes: Buffer.from('%PDF-test').toString('base64') });
   if (method === 'GET' && u.includes('/messages/g-in-1/attachments')) return ok(200, { value: [{ id: 'att-1', name: 'schedule.pdf', contentType: 'application/pdf', size: 2048, isInline: false }, { id: 'att-2', name: 'logo.png', contentType: 'image/png', size: 10, isInline: true }] });
   return ok(404, { error: { message: 'unexpected ' + method + ' ' + u } });
@@ -164,6 +170,26 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   let none = null;
   await routes['GET /api/admin/email-center/:key/attachments']({ params: { key: 'out-1' }, user: { email: 'owner@test' } }, { json: d => { none = d; }, status: s => ({ json: d => { none = { status: s, ...d }; } }) });
   assert.deepStrictEqual(none.attachments, []);
+
+  // 11. The thread of a received email is read from Outlook in full, oldest first, received and sent messages together.
+  let th = null;
+  await routes['GET /api/admin/email-center/:key/thread']({ params: { key: 'in-' + row1.id }, user: { email: 'owner@test' } }, { json: d => { th = d; }, status: s => ({ json: d => { th = { status: s, ...d }; } }) });
+  assert.strictEqual(th.source, 'outlook', JSON.stringify(th));
+  assert.strictEqual(th.messages.length, 2);
+  assert.strictEqual(th.messages[0].direction, 'in');
+  assert.strictEqual(th.messages[1].direction, 'out');
+  assert.match(th.messages[1].body, /Full text here/, 'the full text is shown, not the first lines');
+  assert.strictEqual(th.messages[1].has_attachments, true);
+  assert.strictEqual(th.messages[1].gid, 'g-out-thread');
+
+  // 12. If Outlook cannot be read, the system's own record is shown, with a note saying so.
+  state.threadDown = true;
+  let th2 = null;
+  await routes['GET /api/admin/email-center/:key/thread']({ params: { key: 'in-' + row1.id }, user: { email: 'owner@test' } }, { json: d => { th2 = d; }, status: s => ({ json: d => { th2 = { status: s, ...d }; } }) });
+  state.threadDown = false;
+  assert.strictEqual(th2.source, 'system');
+  assert(th2.note && /could not be read/.test(th2.note), 'the note says Outlook could not be read');
+  assert(th2.messages.length >= 1, 'the system record is still shown');
 
   console.log('outlook-write-test: PASS');
   process.exit(0);

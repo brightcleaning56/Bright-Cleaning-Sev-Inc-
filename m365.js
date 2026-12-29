@@ -302,6 +302,66 @@ module.exports = function mountM365(app, ctx) {
       res.send(Buffer.from(a.contentBytes, 'base64'));
     } catch (e) { res.status(502).json({ error: 'Could not open the attachment: ' + e.message }); }
   });
+  // Attachments of one Outlook message, by its Outlook id (used for every message in a conversation).
+  app.get('/api/admin/outlook/messages/:gid/attachments', auth, async (req, res) => {
+    if (!tok()) return res.status(409).json({ error: 'The Outlook inbox is not connected, so attachments cannot be opened.' });
+    try {
+      const j = await graph('/v1.0/me/messages/' + encodeURIComponent(req.params.gid) + '/attachments?$select=id,name,contentType,size,isInline');
+      res.json({ attachments: (j.value || []).filter(a => !a.isInline).map(a => ({ id: a.id, name: a.name || 'attachment', content_type: a.contentType || 'application/octet-stream', size: a.size || 0 })) });
+    } catch (e) { res.status(502).json({ error: 'Could not load the attachments: ' + e.message }); }
+  });
+  app.get('/api/admin/outlook/messages/:gid/attachments/:aid', auth, async (req, res) => {
+    if (!tok()) return res.status(409).json({ error: 'The Outlook inbox is not connected, so attachments cannot be opened.' });
+    try {
+      const a = await graph('/v1.0/me/messages/' + encodeURIComponent(req.params.gid) + '/attachments/' + encodeURIComponent(req.params.aid));
+      if (!a.contentBytes) return res.status(415).json({ error: 'This attachment cannot be opened here. Open the email in Outlook to see it.' });
+      const name = String(a.name || 'attachment').replace(/[^\w.\- ]+/g, '_').slice(0, 150) || 'attachment';
+      res.setHeader('Content-Type', 'application/octet-stream');
+      res.setHeader('Content-Disposition', 'attachment; filename="' + name + '"');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.send(Buffer.from(a.contentBytes, 'base64'));
+    } catch (e) { res.status(502).json({ error: 'Could not open the attachment: ' + e.message }); }
+  });
+  // The whole conversation behind an email in the Email Center, oldest first, with the full text of each message.
+  // When Outlook is connected, the conversation is read from Outlook (every message in it, sent or received, as Outlook shows it).
+  // The system's own sends that Outlook does not hold are added from the system's record. Without Outlook, the emails the system
+  // has with this person are shown, with their first lines only.
+  app.get('/api/admin/email-center/:key/thread', auth, async (req, res) => {
+    const key = String(req.params.key), kind = key.split('-')[0], id = Number(key.split('-')[1]);
+    const lo = s => String(s || '').trim().toLowerCase();
+    let addr = '', cid = null;
+    if (kind === 'in') { const r = db.prepare('SELECT from_addr, conversation_id FROM inbox_messages WHERE id=?').get(id); if (!r) return res.status(404).json({ error: 'That email was not found.' }); addr = lo(r.from_addr); cid = r.conversation_id; }
+    else if (kind === 'osent') { const r = db.prepare('SELECT to_addr, conversation_id FROM sent_messages WHERE id=?').get(id); if (!r) return res.status(404).json({ error: 'That email was not found.' }); addr = lo(r.to_addr); cid = r.conversation_id; }
+    else if (kind === 'out') { const r = db.prepare('SELECT to_addr FROM email_log WHERE id=?').get(id); if (!r) return res.status(404).json({ error: 'That email was not found.' }); addr = lo(String(r.to_addr).split(',')[0]); }
+    else return res.status(400).json({ error: 'Only received and sent emails have a conversation.' });
+    const box = lo((tok() && tok().account) || '');
+    let outlook = null, note = '', fromOutlook = false;
+    if (cid && tok()) {
+      try {
+        const j = await graph('/v1.0/me/messages?$top=100&$filter=' + encodeURIComponent("conversationId eq '" + String(cid).replace(/'/g, "''") + "'") + '&$select=id,subject,from,toRecipients,ccRecipients,sentDateTime,receivedDateTime,body,hasAttachments,isDraft');
+        const names = list => (list || []).map(r => (r.emailAddress || {}).address).filter(Boolean).join(', ');
+        outlook = (j.value || []).filter(m => !m.isDraft).map(m => {
+          const f = (m.from && m.from.emailAddress) || {}, fa = lo(f.address);
+          return { gid: m.id, source: 'outlook', direction: fa === box ? 'out' : 'in', at: m.sentDateTime || m.receivedDateTime, from: f.name || f.address || '', to: names(m.toRecipients), cc: names(m.ccRecipients),
+            subject: m.subject || '(no subject)', body: String((m.body && m.body.content) || '').slice(0, 50000), body_complete: true, has_attachments: !!m.hasAttachments };
+        });
+        fromOutlook = outlook.length > 0;
+      } catch (e) { note = 'The full conversation could not be read from Outlook (' + e.message + '). Showing what the system has.'; }
+    }
+    if (!outlook || !outlook.length) {
+      // Without Outlook's copy: the emails the system has with this person, first lines only.
+      outlook = [
+        ...db.prepare('SELECT graph_id, from_addr, from_name, subject, preview, received_at FROM inbox_messages WHERE LOWER(from_addr)=?').all(addr).map(r => ({ gid: r.graph_id, source: 'outlook', direction: 'in', at: r.received_at, from: r.from_name || r.from_addr, to: box, cc: '', subject: r.subject || '(no subject)', body: r.preview || '', body_complete: false, has_attachments: false })),
+        ...db.prepare('SELECT graph_id, to_addr, subject, preview, sent_at FROM sent_messages WHERE LOWER(to_addr)=?').all(addr).map(r => ({ gid: r.graph_id, source: 'outlook', direction: 'out', at: r.sent_at, from: box, to: r.to_addr, cc: '', subject: r.subject || '(no subject)', body: r.preview || '', body_complete: false, has_attachments: false }))
+      ];
+    }
+    // The system's own sends are shown unless Outlook already holds the same message (same subject, same person, within two hours).
+    const system = db.prepare('SELECT id, to_addr, subject, body, created_at FROM email_log WHERE LOWER(to_addr)=? ORDER BY created_at DESC LIMIT 100').all(addr)
+      .filter(s => !outlook.some(o => o.direction === 'out' && lo(o.subject) === lo(s.subject) && Math.abs(Date.parse(o.at) - Date.parse(s.created_at)) < 2 * 36e5))
+      .map(s => ({ key: 'out-' + s.id, source: 'system', direction: 'out', at: s.created_at, from: 'Bright Clean', to: s.to_addr, cc: '', subject: s.subject || '(no subject)', body: String(s.body || '').slice(0, 50000), body_complete: true, has_attachments: false }));
+    const messages = [...outlook, ...system].sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')));
+    res.json({ address: addr, source: fromOutlook ? 'outlook' : 'system', note, messages });
+  });
   ctx.m365Sync = sync;
   // For the mailer and the Email Center: send from Outlook when connected, move mail to Deleted Items, and report the granted permissions.
   app.locals.outlookSend = outlookSend;
