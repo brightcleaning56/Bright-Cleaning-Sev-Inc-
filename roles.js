@@ -29,7 +29,7 @@ const OFFICE_FIELD_DENY = [
 const SUPERVISOR_DENY = [
   // AI call lessons: owner and manager only.
   /^\/api\/admin\/call-learning(\/|$)/, [/^POST$/, /^\/api\/admin\/calls\/\d+\/learn$/],
-  /^\/api\/admin\/(invoices|next-invoice-number|financial-summary|estimates|bids|leads|approvals|approval-rules|templates|contracts|contracts2|takeoffs|emails|inbox|email-undeliverable|reports|ai|ai-receptionist|automation|backups|users|system-health|audit-log|m365)(\/|$)/,
+  /^\/api\/admin\/(invoices|next-invoice-number|financial-summary|estimates|bids|leads|approvals|approval-rules|templates|contracts|contracts2|takeoffs|emails|email-center|email-workspace|appointment-proposals|inbox|email-undeliverable|reports|ai|ai-receptionist|automation|backups|users|system-health|audit-log|m365)(\/|$)/,
   /^\/api\/admin\/settings(\/|$)/, // company settings and the reminder log (customer contact details); own password and name stay available
   // The pricebook (scopes): supervisors can read it for field work, but cannot change prices or add or remove items.
   [/^(POST|PATCH|DELETE)$/, /^\/api\/admin\/scopes(\/|$)/],

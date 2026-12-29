@@ -106,6 +106,7 @@ function triageNew(db, messageId, msg) {
       catch (e) { console.error('auto-assign of email failed', e.message); }
     }
   }
+  if (c.triage === 'person') { try { require('./appointment-proposals').recordFromMessage(db, messageId, {}); } catch (e) { console.error('appointment proposal failed', e.message); } }
   return c;
 }
 

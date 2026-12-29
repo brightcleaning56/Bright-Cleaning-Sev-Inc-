@@ -7808,8 +7808,28 @@
       $$('#inboxCard [data-icust]').forEach(a => a.onclick = ev => { ev.preventDefault(); go('customers'); setTimeout(() => openCustomerPage(Number(a.dataset.icust)), 350); });
     } else if (ib) ib.remove();
     if (mailState.center.failed) toast('Could not load email. Refresh the page to try again.', true);
+    loadWorkspace();
     renderEmails();
     renderBlocked();
+  }
+  // Email work: counts from the real mail and the open appointment proposals. Confirming records the team's decision only;
+  // no calendar event is created and no email is sent.
+  async function loadWorkspace() {
+    const grid = document.querySelector('.emgrid');
+    if (!grid) return;
+    let w, pr;
+    try { [w, pr] = await Promise.all([api('/api/admin/email-workspace'), api('/api/admin/appointment-proposals')]); } catch { return; }
+    let box = document.getElementById('emWorkspace');
+    if (!box) { box = document.createElement('div'); box.id = 'emWorkspace'; box.className = 'card'; box.style.cssText = 'margin:14px 0;padding:14px'; grid.before(box); }
+    const tile = (label, n) => '<div style="min-width:130px"><div style="font-size:12px;color:var(--muted,#667)">' + esc(label) + '</div><div style="font-size:22px;font-weight:600">' + Number(n || 0) + '</div></div>';
+    const rows = pr.proposals || [];
+    box.innerHTML = '<h2 style="margin:0 0 8px;font-size:17px">Email work</h2><div style="display:flex;gap:18px;flex-wrap:wrap">' + tile('Needs response', w.needs_response) + tile('Urgent', w.urgent) + tile('Awaiting confirmation', w.awaiting_confirmation) + tile('Appointment proposals', w.appointment_proposals_open) + '</div>'
+      + (rows.length ? '<div class="tablewrap" style="margin-top:10px"><table class="t"><thead><tr><th>Received</th><th>From</th><th>Request</th><th></th></tr></thead><tbody>' + rows.map(p => '<tr><td>' + esc(fmtWhen(p.created_at)) + '</td><td>' + esc(p.from_name || p.from_addr) + '</td><td>' + esc(p.summary || '') + '<small>' + (p.intent === 'appointment_change' ? 'Proposed change, not agreed' : 'Requested time, not agreed') + '</small></td><td><button type="button" class="btn small" data-apdecide="' + esc(String(p.id)) + ':confirm">Mark confirmed</button> <button type="button" class="btn small ghost" data-apdecide="' + esc(String(p.id)) + ':dismiss">Dismiss</button></td></tr>').join('') + '</tbody></table></div>' : '<p class="muted" style="margin-top:10px">No appointment proposals waiting.</p>');
+    box.querySelectorAll('[data-apdecide]').forEach(b => b.onclick = async () => {
+      const [id, action] = b.dataset.apdecide.split(':');
+      try { await api('/api/admin/appointment-proposals/' + encodeURIComponent(id) + '/decide', { method: 'POST', json: { action } }); toast(action === 'confirm' ? 'Marked confirmed. No calendar event was created.' : 'Dismissed'); await loadWorkspace(); }
+      catch (err) { toast(err.message, true); }
+    });
   }
   function renderBlocked() {
     let bc = document.getElementById('blockedCard');

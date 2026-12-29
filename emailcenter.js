@@ -143,6 +143,14 @@ module.exports = function (app, { db, auth, getMailer }) {
   // Only the owner sees the owner's own mailbox (decided by the Outlook module, which knows the owner).
   const isOwnerReq = req => !!(app.locals && app.locals.isOwnerRequest && app.locals.isOwnerRequest(req));
   app.get('/api/admin/email-center', auth, (req, res) => res.json(build(isOwnerReq(req))));
+  // Work counts for the email workspace. Read-only: computed from the same rows as the Email Center, never from sample numbers.
+  app.get('/api/admin/email-workspace', auth, (req, res) => res.json({ ...require('./email-intent').workspaceCounts(build(false).messages), appointment_proposals_open: require('./appointment-proposals').openCount(db) }));
+  // Appointment proposals from email. Confirming records the team's decision only: no calendar event is written and nothing is sent.
+  app.get('/api/admin/appointment-proposals', auth, (req, res) => res.json({ proposals: require('./appointment-proposals').list(db) }));
+  app.post('/api/admin/appointment-proposals/:id/decide', auth, (req, res) => {
+    try { res.json(require('./appointment-proposals').decide(db, req.params.id, String((req.body && req.body.action) || ''), who(req))); }
+    catch (e) { res.status(400).json({ error: e.message }); }
+  });
 
   // Postmark sends delivery and bounce events here. Set POSTMARK_WEBHOOK_TOKEN in Render and give it to Postmark as the HTTP Basic auth password (never in the URL).
   app.post('/api/webhooks/postmark', (req, res) => {
