@@ -272,6 +272,36 @@ module.exports = function mountM365(app, ctx) {
       res.send(Buffer.from(a.contentBytes, 'base64'));
     } catch (e) { res.status(502).json({ error: 'Could not download the attachment: ' + e.message }); }
   });
+  // Attachments of an email in the Email Center (received, or sent from Outlook). Read from Outlook when someone opens them; nothing is copied to the server.
+  const emailGraphId = key => {
+    const [kind, idRaw] = String(key).split('-'); const id = Number(idRaw);
+    if (kind === 'in') { const r = db.prepare('SELECT graph_id FROM inbox_messages WHERE id=?').get(id); return r ? r.graph_id : null; }
+    if (kind === 'osent') { const r = db.prepare('SELECT graph_id FROM sent_messages WHERE id=?').get(id); return r ? r.graph_id : null; }
+    return null;
+  };
+  app.get('/api/admin/email-center/:key/attachments', auth, async (req, res) => {
+    const gid = emailGraphId(req.params.key);
+    if (!gid) return res.json({ attachments: [], note: 'No attachments are kept for this email.' });
+    if (!tok()) return res.status(409).json({ error: 'The Outlook inbox is not connected, so attachments cannot be opened.' });
+    try {
+      const j = await graph('/v1.0/me/messages/' + encodeURIComponent(gid) + '/attachments?$select=id,name,contentType,size,isInline');
+      res.json({ attachments: (j.value || []).filter(a => !a.isInline).map(a => ({ id: a.id, name: a.name || 'attachment', content_type: a.contentType || 'application/octet-stream', size: a.size || 0 })) });
+    } catch (e) { res.status(502).json({ error: 'Could not load the attachments: ' + e.message }); }
+  });
+  app.get('/api/admin/email-center/:key/attachments/:aid', auth, async (req, res) => {
+    const gid = emailGraphId(req.params.key);
+    if (!gid) return res.status(404).json({ error: 'No attachments are kept for this email.' });
+    if (!tok()) return res.status(409).json({ error: 'The Outlook inbox is not connected, so attachments cannot be opened.' });
+    try {
+      const a = await graph('/v1.0/me/messages/' + encodeURIComponent(gid) + '/attachments/' + encodeURIComponent(req.params.aid));
+      if (!a.contentBytes) return res.status(415).json({ error: 'This attachment cannot be opened here. Open the email in Outlook to see it.' });
+      const name = String(a.name || 'attachment').replace(/[^\w.\- ]+/g, '_').slice(0, 150) || 'attachment';
+      res.setHeader('Content-Type', 'application/octet-stream');
+      res.setHeader('Content-Disposition', 'attachment; filename="' + name + '"');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.send(Buffer.from(a.contentBytes, 'base64'));
+    } catch (e) { res.status(502).json({ error: 'Could not open the attachment: ' + e.message }); }
+  });
   ctx.m365Sync = sync;
   // For the mailer and the Email Center: send from Outlook when connected, move mail to Deleted Items, and report the granted permissions.
   app.locals.outlookSend = outlookSend;

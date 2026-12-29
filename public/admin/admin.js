@@ -7711,7 +7711,8 @@
         ? att.attachments.map(x => `<p><button class="btn ghost" type="button" data-att="${esc(x.id)}" data-att-name="${esc(x.name)}">${esc(x.name)} · ${Math.max(1, Math.round(x.size / 1024))} KB</button></p>`).join('')
         : '<p class="muted">No attachments.</p>';
     } catch (err) { $('#wqAtt').innerHTML = `<p class="muted">${esc(err.message)}</p>`; }
-    $('#wqAtt').addEventListener('click', async e => {
+    // onclick (not addEventListener): the panel reopens for each email, and a new listener each time made one click download several times.
+    $('#wqAtt').onclick = async e => {
       const b = e.target.closest('[data-att]'); if (!b) return;
       try {
         const r = await fetch(`/api/admin/inbox/${id}/attachments/${encodeURIComponent(b.dataset.att)}`, { headers: { 'X-BC-CSRF': '1' } });
@@ -7720,7 +7721,7 @@
         const link = document.createElement('a'); link.href = url; link.download = b.dataset.attName || 'attachment'; document.body.appendChild(link); link.click(); link.remove();
         setTimeout(() => URL.revokeObjectURL(url), 30000);
       } catch (err) { toast(err.message, true); }
-    });
+    };
   }
   async function loadCcWork() {
     const box = $('#ccWorkKpis'); if (!box) return;
@@ -8041,6 +8042,34 @@
     loadComms(L.type === 'customer' ? { customer_id: L.id } : { lead_id: L.id }, 'emPanelHist');
   }
 
+  // Attachments of the open email: listed from Outlook; PDFs and images open here, other files download.
+  async function loadEmAtt(key) {
+    const box = $('#emAtt'); if (!box) return;
+    const prev = $('#emAttPreview');
+    try {
+      const att = await api('/api/admin/email-center/' + encodeURIComponent(key) + '/attachments');
+      box.innerHTML = att.attachments.length
+        ? att.attachments.map(x => '<p><button class="btn ghost" type="button" data-em-att="' + esc(x.id) + '" data-em-att-name="' + esc(x.name) + '" data-em-att-type="' + esc(x.content_type) + '">' + esc(x.name) + ' · ' + Math.max(1, Math.round(x.size / 1024)) + ' KB</button></p>').join('')
+        : '<p class="muted">' + esc(att.note || 'No attachments.') + '</p>';
+      box.querySelectorAll('[data-em-att]').forEach(b => b.onclick = async () => {
+        try {
+          const r = await fetch('/api/admin/email-center/' + encodeURIComponent(key) + '/attachments/' + encodeURIComponent(b.dataset.emAtt), { headers: { 'X-BC-CSRF': '1' } });
+          if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || 'Could not open the attachment'); }
+          const type = b.dataset.emAttType || '';
+          const url = URL.createObjectURL(new Blob([await r.arrayBuffer()], { type }));
+          if (prev && (type === 'application/pdf' || type.startsWith('image/'))) {
+            prev.innerHTML = type === 'application/pdf'
+              ? '<iframe title="' + esc(b.dataset.emAttName) + '" src="' + url + '" style="width:100%;height:480px;border:1px solid #d8e0ea;border-radius:8px"></iframe>'
+              : '<img alt="' + esc(b.dataset.emAttName) + '" src="' + url + '" style="max-width:100%;border-radius:8px">';
+            setTimeout(() => URL.revokeObjectURL(url), 600000);
+          } else {
+            const link = document.createElement('a'); link.href = url; link.download = b.dataset.emAttName || 'attachment'; document.body.appendChild(link); link.click(); link.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 30000);
+          }
+        } catch (err) { toast(err.message, true); }
+      });
+    } catch (err) { box.innerHTML = '<p class="muted">' + esc(err.message) + '</p>'; }
+  }
   async function renderEmailView(key) {
     const box = $('#emView'); if (!box) return;
     box.innerHTML = '<p class="muted">Loading the conversation…</p>';
@@ -8064,7 +8093,7 @@
       <p class="muted" style="margin:4px 0">${m.direction === 'in' ? 'From' : 'To'} ${esc(who)} · ${esc(fmtWhen(m.at))}${m.sent_by ? ' · ' + esc(m.sent_by) : ''} · <span class="badge ${m.status === 'failed' ? 'red' : ''}">${esc(delivery)}</span></p>
       <p style="margin:4px 0">Linked: ${linked}${proposal}</p>
       ${m.error ? '<p class="err" style="display:block">' + esc(m.error) + '</p>' : ''}
-      <div class="pre" style="white-space:pre-wrap;background:#f6f9fc;border-radius:8px;padding:12px;max-height:260px;overflow:auto">${esc(m.body || '(no text saved for this email)')}</div>
+      <div class="pre" style="white-space:pre-wrap;background:#f6f9fc;border-radius:8px;padding:12px;max-height:260px;overflow:auto">${esc(m.body || '(no text saved for this email)')}</div>${m.direction === 'in' || m.source === 'outlook' ? '<h3>Attachments</h3><div id="emAtt"><p class="muted">Loading…</p></div><div id="emAttPreview"></div>' : ''}
       ${m.direction === 'in' ? `<label for="emDraft" style="margin-top:12px">Reply</label>
         <textarea id="emDraft" rows="5" aria-label="Reply">${esc(savedDraft != null ? savedDraft : draft)}</textarea>
         <p class="muted" id="emDraftState" style="margin:4px 0;font-size:12px">${savedDraft != null ? 'Unsent draft kept on this device.' : 'Nothing is sent until you press Send.'}</p>
@@ -8093,6 +8122,7 @@
     box.querySelectorAll('[data-em-est]').forEach(b => b.onclick = () => openEstimate(Number(b.dataset.emEst)));
     loadComms(L && L.type === 'customer' ? { customer_id: L.id } : L && L.type === 'lead' ? { lead_id: L.id } : { email: addr }, 'emComms');
     renderEmPanel(m, L, addr);
+    loadEmAtt(key);
     if ($('#emSend')) $('#emSend').onclick = async () => {
       const body = $('#emDraft').value.trim(); if (body.length < 5) return toast('Write the reply first.', true);
       if (!await confirmBox('Send this reply to ' + addr + ' now?')) return;

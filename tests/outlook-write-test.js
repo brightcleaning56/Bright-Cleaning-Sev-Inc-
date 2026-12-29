@@ -52,6 +52,8 @@ global.fetch = async (url, opts = {}) => {
   if (method === 'GET' && u.includes('/mailFolders/inbox/messages') && u.includes('$select=id&')) return ok(200, { value: [{ id: 'g-in-1' }] });
   if (method === 'GET' && u.includes('/mailFolders/inbox/messages')) return ok(200, { value: [] });
   if (method === 'GET' && u.includes('/mailFolders/sentitems/messages')) return ok(200, { value: [] });
+  if (method === 'GET' && u.includes('/messages/g-in-1/attachments/att-1')) return ok(200, { name: 'schedule.pdf', contentBytes: Buffer.from('%PDF-test').toString('base64') });
+  if (method === 'GET' && u.includes('/messages/g-in-1/attachments')) return ok(200, { value: [{ id: 'att-1', name: 'schedule.pdf', contentType: 'application/pdf', size: 2048, isInline: false }, { id: 'att-2', name: 'logo.png', contentType: 'image/png', size: 10, isInline: true }] });
   return ok(404, { error: { message: 'unexpected ' + method + ' ' + u } });
 };
 
@@ -148,6 +150,20 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   let priced = null;
   await composeRoute({ body: { to: 'new@lead.test', subject: 'Price', body: 'It is $450 for the month' }, user: { email: 'owner@test' } }, { json: d => { priced = d; }, status: s => ({ json: d => { priced = { status: s, ...d }; } }) });
   assert.strictEqual(priced.status, 400, 'prices are not sent from here');
+
+  // 10. Attachments of a received email are listed (inline images left out) and can be opened from the Email Center.
+  let list = null;
+  await routes['GET /api/admin/email-center/:key/attachments']({ params: { key: 'in-' + row1.id }, user: { email: 'owner@test' } }, { json: d => { list = d; }, status: s => ({ json: d => { list = { status: s, ...d }; } }) });
+  assert.strictEqual(list.attachments.length, 1, JSON.stringify(list));
+  assert.strictEqual(list.attachments[0].name, 'schedule.pdf');
+  assert.strictEqual(list.attachments[0].content_type, 'application/pdf');
+  let sentBytes = null, sentType = null;
+  await routes['GET /api/admin/email-center/:key/attachments/:aid']({ params: { key: 'in-' + row1.id, aid: 'att-1' }, user: { email: 'owner@test' } }, { setHeader: () => {}, send: b => { sentBytes = b; }, json: () => {}, status: () => ({ json: () => {} }) });
+  assert.strictEqual(Buffer.from(sentBytes).toString(), '%PDF-test', 'the attachment bytes are returned');
+  // A message with no stored Outlook copy (sent by the system) has no attachments here.
+  let none = null;
+  await routes['GET /api/admin/email-center/:key/attachments']({ params: { key: 'out-1' }, user: { email: 'owner@test' } }, { json: d => { none = d; }, status: s => ({ json: d => { none = { status: s, ...d }; } }) });
+  assert.deepStrictEqual(none.attachments, []);
 
   console.log('outlook-write-test: PASS');
   process.exit(0);
