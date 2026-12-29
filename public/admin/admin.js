@@ -323,6 +323,7 @@
     let j = {};
     try { j = await r.json(); } catch { /* no body */ }
     if (r.status === 403 && j.mfa_setup_required) routeToMfaSetup();
+    if (r.status === 403 && j.must_change_password) routeToPasswordChange(j.error);
     if (r.status === 401 && !url.startsWith('/api/admin/login')) {
       signOut('Your session ended. Please sign in again.');
       throw new Error('Signed out');
@@ -421,6 +422,17 @@
   // Restricted session: only Settings stays open, and the redirect runs at most once every few seconds, so a
   // refused request can never start a loop of refused requests.
   let mfaRouteUntil = 0;
+  let pwRouteUntil = 0;
+  // The owner set a temporary password: show only the password form until the user picks their own.
+  function routeToPasswordChange(msg) {
+    if (Date.now() < pwRouteUntil) return;
+    pwRouteUntil = Date.now() + 4000;
+    $('#nav [data-view]').forEach(b => { b.hidden = b.dataset.view !== 'settings'; });
+    const nav = document.querySelector('#nav [data-view="settings"]');
+    if (nav) nav.click();
+    setSettingsTab('security');
+    const m = $('#pwMsg'); if (m) { m.className = 'msg err'; m.textContent = msg || 'Choose a new password to continue.'; }
+  }
   function routeToMfaSetup() {
     if (Date.now() < mfaRouteUntil) return;
     mfaRouteUntil = Date.now() + 4000;
@@ -5116,13 +5128,26 @@
   async function loadUsers() {
     const r = await api('/api/admin/users'), users = r.users || [], canRoles = !!r.can_manage_roles;
     const me = $('#whoEmail').textContent;
-    $('#userList').innerHTML = users.map(u => `<div class="userrow"><span class="uav">${esc(nameInitials(u.name || u.email))}</span><span><b>${esc(u.name || u.email)}</b><small>${esc(u.email)} · ${esc(u.role ? u.role[0].toUpperCase() + u.role.slice(1) : (u.owner ? 'Owner' : 'Staff'))}${['owner', 'manager'].includes(u.role) ? ' (can approve proposals)' : ''}${u.last_login_at ? ' · last signed in ' + esc(ago(u.last_login_at)) : ''}</small></span>${u.id && !u.env_owner ? `<select data-role="${u.id}" aria-label="Role for ${esc(u.email)}"${canRoles ? '' : ' disabled'}>${['owner', 'manager', 'supervisor', 'inspector', 'sales', 'staff'].map(r => `<option value="${r}"${u.role === r ? ' selected' : ''}>${r[0].toUpperCase() + r.slice(1)}</option>`).join('')}</select>` : ''}${!u.owner && u.email !== me && u.id ? `<button class="btn small danger" data-deluser="${u.id}" data-email="${esc(u.email)}">Remove</button>` : ''}</div>`).join('');
+    $('#userList').innerHTML = users.map(u => `<div class="userrow"><span class="uav">${esc(nameInitials(u.name || u.email))}</span><span><b>${esc(u.name || u.email)}</b><small>${esc(u.email)} · ${esc(u.role ? u.role[0].toUpperCase() + u.role.slice(1) : (u.owner ? 'Owner' : 'Staff'))}${['owner', 'manager'].includes(u.role) ? ' (can approve proposals)' : ''}${u.last_login_at ? ' · last signed in ' + esc(ago(u.last_login_at)) : ''}</small></span>${u.id && !u.env_owner ? `<select data-role="${u.id}" aria-label="Role for ${esc(u.email)}"${canRoles ? '' : ' disabled'}>${['owner', 'manager', 'supervisor', 'inspector', 'sales', 'staff'].map(r => `<option value="${r}"${u.role === r ? ' selected' : ''}>${r[0].toUpperCase() + r.slice(1)}</option>`).join('')}</select>` : ''}${canRoles && !u.owner && !u.env_owner && u.email !== me && u.id ? `<button class="btn small" data-resetpw="${u.id}" data-email="${esc(u.email)}">Set temporary password</button>` : ''}${!u.owner && u.email !== me && u.id ? `<button class="btn small danger" data-deluser="${u.id}" data-email="${esc(u.email)}">Remove</button>` : ''}</div>`).join('');
     // A role change takes effect at once, so confirm first; cancelling puts the old role back on screen.
     $$('[data-role]').forEach(sel => sel.onchange = async () => {
       if (!await confirmBox(`Change ${sel.dataset.role}'s role to ${sel.options[sel.selectedIndex].text}? Their access changes right away.`)) { loadUsers(); return; }
       try { await api(`/api/admin/users/${sel.dataset.role}/role`, { method: 'PATCH', json: { role: sel.value } }); toast('Role updated'); loadUsers(); } catch (err) { toast(err.message, true); loadUsers(); }
     });
-    $$('[data-deluser]').forEach(b => b.onclick = async () => {
+    $('[data-resetpw]').forEach(b => b.onclick = () => {
+      const row = b.closest('.userrow');
+      if (!row || row.querySelector('form.rpw')) return;
+      const f = document.createElement('form');
+      f.className = 'rpw'; f.style.cssText = 'display:flex;gap:8px;width:100%;margin-top:8px';
+      f.innerHTML = `<input type="password" minlength="14" required autocomplete="new-password" aria-label="Temporary password for ${esc(b.dataset.email)}" placeholder="Temporary password (14+ characters)" style="flex:1"><button class="btn small" type="submit">Set and sign out</button>`;
+      f.addEventListener('submit', async ev => {
+        ev.preventDefault();
+        try { await api('/api/admin/users/' + b.dataset.resetpw + '/reset-password', { method: 'POST', json: { password: f.querySelector('input').value } }); toast('Temporary password set. They must choose a new one at sign-in.'); loadUsers(); }
+        catch (err) { toast(err.message, true); }
+      });
+      row.appendChild(f); f.querySelector('input').focus();
+    });
+    $('[data-deluser]').forEach(b => b.onclick = async () => {
       if (!await confirmBox(`Remove access for ${b.dataset.email}?`)) return;
       try { await api('/api/admin/users/' + b.dataset.deluser, { method: 'DELETE' }); toast('Access removed'); loadUsers(); }
       catch (err) { toast(err.message, true); }

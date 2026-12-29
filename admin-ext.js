@@ -396,7 +396,7 @@ module.exports = function mountAdminExt(app, ctx) {
     const currentHash = row ? row.password_hash : (email === adminEmail ? adminHash : '');
     if (!currentHash || !(await bcrypt.compare(String(current), currentHash))) return res.status(400).json({ error: 'Current password is incorrect.' });
     const hash = await bcrypt.hash(String(next), 12);
-    if (row) db.prepare('UPDATE admin_users SET password_hash=? WHERE id=?').run(hash, row.id);
+    if (row) { db.prepare('UPDATE admin_users SET password_hash=?, must_change=0 WHERE id=?').run(hash, row.id); }
     else db.prepare('INSERT INTO admin_users(email,name,password_hash,created_at) VALUES(?,?,?,?)').run(email, 'Owner', hash, new Date().toISOString());
     logAction(req, 'changed password', 'account', row ? row.id : 0);
     ctx.bumpTv(email); // every other session ends now; this device gets a fresh token
@@ -510,6 +510,20 @@ module.exports = function mountAdminExt(app, ctx) {
     const r = db.prepare('INSERT INTO admin_users(email,name,password_hash,created_at,role,token_ver) VALUES(?,?,?,?,?,?)').run(email, name, await bcrypt.hash(password, 12), new Date().toISOString(), newRole, wasRemoved ? Date.now() : 0);
     logAction(req, 'added user', 'account', r.lastInsertRowid, email);
     res.status(201).json({ id: r.lastInsertRowid });
+  });
+
+  // The owner sets a temporary password for another user. That user must choose a new one before using anything else; their current sessions end now.
+  try { db.exec('ALTER TABLE admin_users ADD COLUMN must_change INTEGER NOT NULL DEFAULT 0'); } catch (e) { /* column already exists */ }
+  app.post('/api/admin/users/:id/reset-password', auth, async (req, res) => {
+    const row = db.prepare('SELECT * FROM admin_users WHERE id=?').get(id(req));
+    if (!row) return res.status(404).json({ error: 'Not found' });
+    if (row.email === adminEmail) return res.status(409).json({ error: 'Change the owner password under your own account settings.' });
+    const password = String((req.body || {}).password || '');
+    if (password.length < 14) return res.status(400).json({ error: 'Temporary password must be at least 14 characters.' });
+    db.prepare('UPDATE admin_users SET password_hash=?, must_change=1 WHERE id=?').run(await bcrypt.hash(password, 12), row.id);
+    ctx.bumpTv(row.email);
+    logAction(req, 'reset password', 'account', row.id, row.email);
+    res.json({ ok: true });
   });
 
   app.delete('/api/admin/users/:id', auth, (req, res) => {

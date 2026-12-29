@@ -80,7 +80,7 @@ assert.ok(calls2.includes("WHERE callback_requested=1 AND phone IS NOT NULL"), '
 assert.ok(!calls2.includes('owner_type'), 'the sweep does not read ownership');
 
 // Routes are mounted on the server
-const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+const server = (fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8') + '\n' + fs.readFileSync(require('path').join(__dirname, '..', 'roles.js'), 'utf8'));
 assert.ok(server.includes("require('./lead-coverage').mount(app,{db,auth,logAction})"), 'lead coverage routes are mounted');
 const mod = fs.readFileSync(path.join(__dirname, '..', 'lead-coverage.js'), 'utf8');
 assert.ok(!/fetch\(|sendMail|twilio|Calls\.json/i.test(mod), 'the coverage module never calls or sends');

@@ -197,7 +197,7 @@ module.exports = (app, { db, auth, logAction, clean, isAdmin = () => false }) =>
     const b = req.body || {};
     if (b.decision !== 'approve') return next();
     const e = db.prepare('SELECT * FROM estimates WHERE public_token=?').get(clean(req.params.token, 100));
-    if (!e || LOCKED.includes(e.status)) return next();
+    if (!e || LOCKED.includes(e.status) || e.decision_ip) return next(); // a decided proposal keeps its chosen option
     const opts = optionsFor(db, e.id);
     if (!opts.length) return next();
     const pick = opts.find(o => o.id === Number(b.option_id));

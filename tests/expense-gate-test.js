@@ -2,7 +2,7 @@
 // Reads the rule straight from server.js so the test fails if the rule is loosened.
 // Run: node tests/expense-gate-test.js
 const fs = require('fs'), path = require('path');
-const src = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+const src = (fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8') + '\n' + fs.readFileSync(require('path').join(__dirname, '..', 'roles.js'), 'utf8'));
 const line = src.split('\n').find(l => l.includes("'Bills, splits and payments are limited to owners and managers.'"));
 if (!line) { console.error('FAIL  the bill permission rule was not found in server.js'); process.exit(1); }
 const rule = eval('(' + line.trim().replace(/,$/, '') + ')');

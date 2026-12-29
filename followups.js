@@ -178,7 +178,12 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
       if (f.channel === 'email') {
         if (!isEmail(e.email)) throw new Error('No email address on the proposal');
         if (ES.isSuppressed(db, e.email)) throw new Error('This address has opted out or could not be delivered to');
-        await getMailer().sendMail({ from: process.env.FROM_EMAIL || process.env.SMTP_USER, to: e.email, subject: 'Following up: ' + (e.project_name || 'your Bright Cleaning Sev Inc. proposal'), text: f.message + '\n\nReview the proposal: ' + proposalUrl(e) + '\n\nClient portal (sign in, request services or manage your account): ' + require('./portal-link').portalUrl() + '\n', automated: true });
+        const held = await getMailer().sendMail({ automated: by === 'system', from: process.env.FROM_EMAIL || process.env.SMTP_USER, to: e.email, subject: 'Following up: ' + (e.project_name || 'your Bright Cleaning Sev Inc. proposal'), text: f.message + '\n\nReview the proposal: ' + proposalUrl(e) + '\n\nClient portal (sign in, request services or manage your account): ' + require('./portal-link').portalUrl() + '\n', automated: true });
+        // The contact guard holds automated mail instead of throwing. A held follow-up is not sent: a pause keeps it Scheduled, a stop request cancels it with the reason.
+        if (held && held.suppressed) {
+          if (/pause/i.test(held.reason || '')) return db.prepare("UPDATE proposal_followups SET status='Scheduled' WHERE id=?").run(f.id);
+          return done('Cancelled', held.reason || 'Held by the contact check');
+        }
         if (autoEmail) require('./automation-guard').record(db, e.email, 'proposal_followup', e.id);
       } else {
         // Automatic texts wait for business hours; the row stays Scheduled for the next run.

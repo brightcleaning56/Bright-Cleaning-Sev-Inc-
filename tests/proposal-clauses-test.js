@@ -54,7 +54,7 @@ check('termsWithClauses with no own terms still shows the clauses', () => {
 
 check('PDF, public proposal route and portal all use the clauses', () => {
   const bids = fs.readFileSync(path.join(root, 'bids.js'), 'utf8');
-  const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
+  const server = (fs.readFileSync(path.join(root, 'server.js'), 'utf8') + '\n' + fs.readFileSync(require('path').join(__dirname, '..', 'roles.js'), 'utf8'));
   const portal = fs.readFileSync(path.join(root, 'portal.js'), 'utf8');
   assert.match(bids, /standardClauses\(e\)/, 'PDF prints the clauses');
   assert.match(server, /termsWithClauses\(e\)/, 'public proposal JSON carries the clauses');

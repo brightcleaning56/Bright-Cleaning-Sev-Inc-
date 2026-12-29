@@ -284,6 +284,7 @@ module.exports = function mountCalls(app, ctx) {
     const b = req.body || {}, to = e164(b.to), agent = (process.env.NODE_ENV !== 'production' && e164(b.agent)) || ringPhones()[0]; // production always rings the configured phone (no caller-chosen numbers)
     if (!to) return res.status(400).json({ error: 'Enter a valid 10-digit US phone number to call.' });
     if (require('./work-engine').isDoNotCall(db, to)) return res.status(409).json({ error: 'This number asked us not to call. It is on the Do not call list.' });
+    { const gate = require('./contact-context').checkBeforeContact(db, { phone: to, customerId: b.customer_id ? Number(b.customer_id) : null, leadId: b.lead_id ? Number(b.lead_id) : null }); if (!gate.ok) return res.status(409).json({ error: 'Not called: ' + String(gate.reason || '').replace(/^held: /, '') }); } // read before contact: a stop request or an unreadable record holds the call
     if (!token() || !acctSid() || !twNumber()) return res.status(503).json({ error: 'Calling is not set up yet (needs the Twilio token, account SID and number).' });
     if (!agent) return res.status(400).json({ error: 'No phone to ring for you. Set the ring phone in Settings → Phone.' });
     if (to === agent) return res.status(400).json({ error: 'That is the same phone that would ring for you.' });
@@ -354,6 +355,7 @@ module.exports = function mountCalls(app, ctx) {
   app.post('/api/admin/calls/browser-start', auth, (req, res) => {
     const b = req.body || {}, to = e164(b.to); if (!to) return res.status(400).json({ error: 'Enter a valid 10-digit US phone number to call.' });
     if (require('./work-engine').isDoNotCall(db, to)) return res.status(409).json({ error: 'This number asked us not to call. It is on the Do not call list.' });
+    { const gate = require('./contact-context').checkBeforeContact(db, { phone: to, customerId: b.customer_id ? Number(b.customer_id) : null, leadId: b.lead_id ? Number(b.lead_id) : null }); if (!gate.ok) return res.status(409).json({ error: 'Not called: ' + String(gate.reason || '').replace(/^held: /, '') }); } // read before contact: a stop request or an unreadable record holds the call
     if (twNumber() && to === e164(twNumber())) return res.status(400).json({ error: 'That is the business number itself.' });
     const cu = b.customer_id ? db.prepare('SELECT id, name, company FROM customers WHERE id=?').get(Number(b.customer_id)) : matchCustomer(to);
     const id = db.prepare(`INSERT INTO calls(direction,phone,contact_name,company,customer_id,lead_id,outcome,purpose,summary,created_by,created_at,source) VALUES('Outbound',?,?,?,?,?,'Dialing','Other','',?,?,'Browser')`)

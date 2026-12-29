@@ -70,64 +70,14 @@ async function notify(subject,textBody,to,automated){
 function clean(v,max=5000){return String(v||'').trim().slice(0,max)}
 function required(v){return !!String(v||'').trim()}
 const signedIn=new (require('async_hooks').AsyncLocalStorage)();
-function auth(req,res,next){try{const t=adminSession.tokenFrom(req);if(adminSession.fromCookie(req)&&!['GET','HEAD','OPTIONS'].includes(req.method)&&req.headers['x-bc-csrf']!=='1')throw Error();const p=jwt.verify(t,process.env.JWT_SECRET);if(p.role!=='admin')throw Error();if(p.email!==adminEmail&&!db.prepare('SELECT id FROM admin_users WHERE email=?').get(p.email))throw Error();if((p.tv||0)!==tvFor(p.email))throw Error();if(p.jti&&db.prepare('SELECT 1 FROM revoked_tokens WHERE jti=?').get(p.jti))throw Error();req.user=p;if(p.mfa!==true&&mfaRequired(p.email)&&!MFA_OPEN.has(req.path))return res.status(403).json({error:'Two-step sign-in is required for your account. Set it up under Settings → Security.',mfa_setup_required:true});signedIn.run(req.user.email,()=>next())}catch(e){res.status(401).json({error:'Authentication required'})}}
+// Routes a user may still call when the owner has set a temporary password: change the password, read who they are, sign out.
+const MUST_CHANGE_OK=new Set(['/api/admin/account/password','/api/admin/me','/api/admin/logout']);
+function auth(req,res,next){try{const t=adminSession.tokenFrom(req);if(adminSession.fromCookie(req)&&!['GET','HEAD','OPTIONS'].includes(req.method)&&req.headers['x-bc-csrf']!=='1')throw Error();const p=jwt.verify(t,process.env.JWT_SECRET);if(p.role!=='admin')throw Error();if(p.email!==adminEmail&&!db.prepare('SELECT id FROM admin_users WHERE email=?').get(p.email))throw Error();if((p.tv||0)!==tvFor(p.email))throw Error();if(p.jti&&db.prepare('SELECT 1 FROM revoked_tokens WHERE jti=?').get(p.jti))throw Error();req.user=p;{let mc=null;try{mc=db.prepare('SELECT must_change FROM admin_users WHERE email=?').get(p.email)}catch(e){}if(mc&&mc.must_change&&!MUST_CHANGE_OK.has(req.path))return res.status(403).json({error:'Choose a new password before you continue.',must_change_password:true})}if(p.mfa!==true&&mfaRequired(p.email)&&!MFA_OPEN.has(req.path))return res.status(403).json({error:'Two-step sign-in is required for your account. Set it up under Settings → Security.',mfa_setup_required:true});signedIn.run(req.user.email,()=>next())}catch(e){res.status(401).json({error:'Authentication required'})}}
 const monitoring={};require('./monitoring')(app,Object.assign(monitoring,{db,auth,adminEmail,getMailer:()=>mailer}));
 
 // ---- Central server-side permission gate (audit D-08). Roles: owner (main account or role=owner), manager, staff.
 // Sensitive actions are enforced here so no individual route can forget its check; the UI hiding a button is not security.
-const ROLE_RULES=[
-  // The invoice list and new invoices are limited to owners and managers. Staff, sales, supervisors and inspectors are refused before any row is read or written.
-  {m:/^GET$/,p:/^\/api\/admin\/invoices$/,roles:['owner','manager'],why:'The invoice list is limited to owners and managers.'},
-  {m:/^POST$/,p:/^\/api\/admin\/invoices$/,roles:['owner','manager'],why:'Only owners and managers can create invoices.'},
-  // Invoice PDF, activity and check reveal invoice amounts, customer contact details and email-open history: owners and managers only.
-  // Matches any id (including malformed ones) so the refusal happens before the invoice is looked up or validated.
-  {m:/^GET$/,p:/^\/api\/admin\/invoices\/[^/]+\/(pdf|activity|check)$/,roles:['owner','manager'],why:'Invoice PDFs, activity and checks are limited to owners and managers.'},
-  // A customer's properties (addresses, access notes, sizes) are added and changed by sales, office staff and managers.
-  // Supervisors and inspectors can read them on the customer page but cannot add or change them.
-  {m:/^(POST|PATCH)$/,p:/^\/api\/admin\/customers\/\d+\/properties(\/\d+)?$/,roles:['owner','manager','staff','sales'],why:'Only sales, office staff and managers can add or change a property.'},
-  {m:/^GET$/,p:/^\/api\/admin\/crew-metrics$/,roles:['owner'],why:'Crew performance facts are limited to the owner.'},
-  {m:/^(POST|DELETE)$/,p:/^\/api\/admin\/users(\/\d+)?$/,roles:['owner'],why:'Only an owner can add or remove users.'},
-  {m:/^(GET|POST)$/,p:/^\/api\/admin\/security(\/unblock)?$/,roles:['owner'],why:'Only an owner can see sign-in and security events or lift a block.'},
-  {m:/^(GET|POST)$/,p:/^\/api\/admin\/backups(\/.*)?$/,roles:['owner'],why:'Only an owner can create or download backups (they contain all company data).'},
-  {m:/^GET$/,p:/^\/api\/admin\/integrity$/,roles:['owner'],why:'Only an owner can run the data integrity report.'},
-  {m:/^(PUT|PATCH|POST)$/,p:/^\/api\/admin\/(settings|ai\/settings|automation\/ai-settings|issues\/config)$/,roles:['owner','manager'],why:'Only an owner or manager can change system settings.'},
-  {m:/^GET$/,p:/^\/api\/admin\/users$/,roles:['owner','manager'],why:'Only an owner or manager can view the user list.'},
-  {m:/^(GET|POST|DELETE)$/,p:/^\/api\/admin\/insurance(\/\d+|\/check-expiry)?$/,roles:['owner','manager'],why:'Insurance certificates are limited to owners and managers.'},
-  {m:/^POST$/,p:/^\/api\/admin\/invoices\/\d+\/payment$/,roles:['owner','manager'],why:'Only an owner or manager can record payments.'},
-  {m:/^GET$/,p:/^\/api\/admin\/reports\/(finance|aging|labor|pdf|tax|monthly)$/,roles:['owner','manager'],why:'Financial reports are limited to owners and managers.'},
-  {m:/^(GET|POST)$/,p:/^\/api\/admin\/reports\/schedules(\/.*)?$/,roles:['owner','manager'],why:'Report schedules are limited to owners and managers.'},
-  {m:/^GET$/,p:/^\/api\/admin\/audit-log$/,roles:['owner','manager'],why:'The full activity log is limited to owners and managers.'},
-  {m:/^GET$/,p:/^\/api\/admin\/financial-summary$/,roles:['owner','manager'],why:'Financial totals are limited to owners and managers.'},
-  {m:/^GET$/,p:/^\/api\/admin\/(ledger(\/.*)?|contract-value|projects\/\d+\/job-cost|blocked-intake)$/,roles:['owner','manager'],why:'Accounting, job-cost and intake-screen records are limited to owners and managers.'},
-  {m:/^POST$/,p:/^\/api\/admin\/ledger\/sync$/,roles:['owner','manager'],why:'Only an owner or manager can run the ledger sync.'},
-  {m:/^DELETE$/,p:/^\/api\/admin\/payments\/\d+$/,roles:['owner'],why:'Only an owner can remove a payment that is not on the ledger.'},
-  {m:/^(GET|POST)$/,p:/^\/api\/admin\/invoices\/\d+\/(deposit|earn)$/,roles:['owner','manager'],why:'Deposits and earned revenue are limited to owners and managers.'},
-  {m:/^POST$/,p:/^\/api\/admin\/ledger\/(adjustments|entries\/\d+\/reverse)$/,roles:['owner','manager'],why:'Only an owner or manager can post adjustments or reversals.'},
-  {m:/^GET$/,p:/^\/api\/admin\/receivables\/tie-out$/,roles:['owner','manager'],why:'Receivables tie-out is limited to owners and managers.'},
-  {m:/^(GET|POST|PATCH|PUT)$/,p:/^\/api\/admin\/expenses(\/\d+(\/(pay|approve|receipt|void|splits))?|\/close(\/approve)?)?$/,roles:['owner','manager'],why:'Bills, splits and payments are limited to owners and managers.'},
-  {m:/^(POST|PATCH)$/,p:/^\/api\/admin\/marketing\/(campaigns\/\d+\/(budget|approve|status|link)|content\/\d+\/approve|spend\/import|providers\/(google_ads|meta_ads)\/(connect|sync|disconnect)|providers\/google_ads\/account|providers\/google_ads\/campaigns\/\d+\/(create-paused|build-paused|budget)|providers\/google_ads\/keywords\/(decision|ai))$/,roles:['owner'],why:'Budgets, approvals, spend imports, Google Ads campaign creation, build and budget changes, keyword decisions, content approval and provider connections are limited to the owner.'},
-  {m:/^GET$/,p:/^\/api\/admin\/marketing\/events\/exceptions$/,roles:['owner'],why:'Unresolved marketing events are limited to the owner.'},
-  {m:/^GET$/,p:/^\/api\/admin\/(pricing\/review|sales\/learning|sales\/learning-report)$/,roles:['owner','manager'],why:'Past proposal prices, results and sales suggestions are limited to owners and managers.'},
-  {m:/^POST$/,p:/^\/api\/admin\/marketing\/prospects\/\d+\/(approve|reject|lead|outreach\/approve)$/,roles:['owner'],why:'Approving a prospect, adding it to the lead list, or approving an outreach draft is limited to the owner. Nothing is sent from here.'},
-  {m:/^(GET|POST|PATCH)$/,p:/^\/api\/admin\/marketing(\/.*)?$/,roles:['owner','manager'],why:'Marketing is limited to owners and managers.'},
-  {m:/^POST$/,p:/^\/api\/admin\/ai\/expenses\/(intake|\d+\/(read-receipt|suggest-category))$/,roles:['owner','manager'],why:'Reading receipts with AI and creating bills from them are limited to owners and managers.'},
-  {m:/^(GET|POST)$/,p:/^\/api\/admin\/recurring-bills(\/\d+\/stop)?$/,roles:['owner','manager'],why:'Monthly bills are standing rules: only owners and managers can set or stop them.'},
-  {m:/^POST$/,p:/^\/api\/admin\/ledger\/periods\/close$/,roles:['owner'],why:'Only an owner can close the books for a period.'},
-  {m:/^POST$/,p:/^\/api\/admin\/ledger\/rates$/,roles:['owner'],why:'Only an owner can change burden, sales tax or the overtime threshold.'},
-  {m:/^POST$/,p:/^\/api\/admin\/ledger\/reconciliations$/,roles:['owner','manager'],why:'Bank reconciliations are limited to owners and managers.'},
-  {m:/^POST$/,p:/^\/api\/admin\/invoices\/\d+\/tax$/,roles:['owner','manager'],why:'Only an owner or manager can set sales tax on an invoice.'},
-  {m:/^GET$/,p:/^\/api\/admin\/accounting\/trace$/,roles:['owner','manager'],why:'Document traces are limited to owners and managers.'},
-  {m:/^(GET|POST)$/,p:/^\/api\/admin\/invoices\/\d+\/(balance|refund|credit-note|tax-suggestion)$/,roles:['owner','manager'],why:'Refunds, credit notes and balances are limited to owners and managers.'},
-  {m:/^POST$/,p:/^\/api\/admin\/ledger\/payroll-payment$/,roles:['owner'],why:'Only an owner can record payroll payments.'},
-  {m:/^(GET|POST)$/,p:/^\/api\/admin\/payroll\/import\//,roles:['owner'],why:'Only an owner can import a pay register or post a pay run from one.'},
-  {m:/^(GET|POST)$/,p:/^\/api\/admin\/vendors$/,roles:['owner','manager'],why:'The vendor list is limited to owners and managers.'},
-  {m:/^(GET|POST)$/,p:/^\/api\/admin\/bank(\/.*)?$/,roles:['owner','manager'],why:'Bank statements and matching are limited to owners and managers.'},
-  {m:/^(GET|POST)$/,p:/^\/api\/admin\/(projects\/\d+\/(task-costs|tasks\/\d+\/budget)|time-entries\/\d+\/task|project-costs\/\d+\/task)$/,roles:['owner','manager'],why:'Task budgets and task cost are limited to owners and managers.'},
-  {m:/^(GET|POST)$/,p:/^\/api\/admin\/api-keys(\/\d+\/revoke)?$/,roles:['owner'],why:'Only an owner can create or revoke API keys.'},
-  {m:/^(GET|PUT)$/,p:/^\/api\/admin\/labor-assumptions$/,roles:['owner','manager','staff'],why:'Labor assumptions are limited to owners, managers and office staff.'},
-  {m:/^(GET|PUT)$/,p:/^\/api\/admin\/outbound-callbacks$/,roles:['owner'],why:'Only the owner can change automatic callbacks.'},
-  {m:/^(GET|POST|PATCH|DELETE)$/,p:/^\/api\/admin\/site-media(\/(\d+|reorder))?$/,roles:['owner','manager','staff'],why:'Only owners, managers and office staff can change website photos and videos.'},
-  {m:/^POST$/,p:/^\/api\/admin\/issues\/run-reminders$/,roles:['owner','manager'],why:'Only an owner or manager can run reminder emails manually.'}];
+const ROLE_RULES=require('./roles').RULES;
 const roleFor=email=>{const e=String(email||'').toLowerCase();if(adminEmail&&e===String(adminEmail).toLowerCase())return'owner';try{const r=db.prepare('SELECT role FROM admin_users WHERE lower(email)=?').get(e);return(r&&r.role)||'staff'}catch{return'staff'}};
 const ROLESDEF=require('./roles');
 app.use('/api/admin',(req,res,next)=>{let dp;try{dp=decodeURIComponent(req.path)}catch{return res.status(400).json({error:'Bad request.'})}const full=('/api/admin'+dp).toLowerCase().replace(/\/$/,'');const M=req.method==='HEAD'?'GET':req.method;{let pp=null;try{pp=jwt.verify(adminSession.tokenFrom(req),process.env.JWT_SECRET)}catch{}if(pp&&pp.email){const rl=roleFor(pp.email);req.bcRole=rl;const why=ROLESDEF.check(rl,M,full);if(why){try{db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run(pp.email,'permission denied','access',null,`${req.method} ${full} (role ${rl})`,new Date().toISOString())}catch{}return res.status(403).json({error:why})}}}const rule=ROLE_RULES.find(r=>r.m.test(M)&&r.p.test(full));if(!rule)return next();let p;try{p=jwt.verify(adminSession.tokenFrom(req),process.env.JWT_SECRET)}catch{return res.status(401).json({error:'Authentication required'})}const role=roleFor(p.email);if(rule.roles.includes(role))return next();try{db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run(p.email,'permission denied','access',null,`${req.method} ${full} (role ${role})`,new Date().toISOString())}catch{}return res.status(403).json({error:rule.why})});

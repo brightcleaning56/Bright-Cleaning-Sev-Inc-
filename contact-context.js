@@ -134,13 +134,17 @@ function guardMailer(raw, db) {
   const guarded = Object.create(raw);
   guarded.sendMail = async (msg) => {
     if (!msg || !msg.to) return raw.sendMail(msg);
-    const paused = pausedFor(msg.to);
+    // Every recipient counts: to, cc and bcc. A hold on any one address holds the whole message.
+    const everyone = [msg.to, msg.cc, msg.bcc].filter(Boolean).join(', ');
+    const paused = pausedFor(everyone);
     if (paused) {
       try { db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run(msg.automated ? 'automation' : 'owner', msg.automated ? 'automated email held' : 'email held', 'email', null, `${String(msg.to || '').slice(0, 200)} | ${paused}`.slice(0, 400), new Date().toISOString()); } catch { /* log is best effort */ }
       if (msg.automated) return { suppressed: true, reason: paused };
       throw new Error('Not sent: ' + paused);
     }
-    const gate = checkBeforeContact(db, { email: msg.to });
+    const addrs = [...new Set(String(everyone).toLowerCase().match(/[^\s<>,;]+@[^\s<>,;]+/g) || [])];
+    let gate = { ok: true };
+    for (const a of addrs) { const g = checkBeforeContact(db, { email: a }); if (!g.ok) { gate = g; break; } }
     if (!gate.ok) {
       const isStop = /asked us to stop/.test(gate.reason);
       if (!msg.automated && !isStop) return raw.sendMail(msg); // owner-typed, record unreadable: not held (only a stop request holds owner mail)
