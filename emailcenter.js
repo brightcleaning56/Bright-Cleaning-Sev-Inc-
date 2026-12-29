@@ -5,7 +5,7 @@ const { openLabel: openLabelOf } = require('./email-tracking');
 module.exports = function (app, { db, auth, getMailer }) {
   const low = s => String(s || '').trim().toLowerCase();
   const isAddr = s => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(s || ''));
-  const MAILBOXES = ['All', 'Customer', 'Lead inquiries', 'Estimates & proposals', 'Contracts', 'Invoices', 'Sent', 'Needs reply', 'Internal', 'Scheduled', 'Drafts', 'Archived'];
+  const MAILBOXES = ['All', 'Customer', 'Lead inquiries', 'Other', 'Estimates & proposals', 'Contracts', 'Invoices', 'Sent', 'Needs reply', 'Internal', 'Scheduled', 'Drafts', 'Archived'];
   // Our own company mail (system alerts, notices sent to info@ and staff addresses). It is never a customer reply and never gets a drafted reply.
   const INTERNAL_DOMAINS = ['brightclean.net'];
   const isInternal = s => { const a = low(s); const at = a.lastIndexOf('@'); return at > 0 && INTERNAL_DOMAINS.includes(a.slice(at + 1)); };
@@ -43,10 +43,10 @@ module.exports = function (app, { db, auth, getMailer }) {
     if (m.link && m.link.proposal_id || /proposal|estimate|\bbid\b/i.test(s)) return 'Estimates & proposals';
     if (/contract|agreement|signature|amendment/i.test(s)) return 'Contracts';
     if (/invoice|payment|receipt|balance/i.test(s)) return 'Invoices';
-    if (m.direction === 'in' && m.link && m.link.type === 'lead') return 'Lead inquiries';
-    if (m.direction === 'in' && !m.link) return 'Lead inquiries';
+    // A lead is someone with a lead record (matched by address when the email came in). Anyone else is "Other", never a lead.
+    if (m.link && m.link.type === 'lead') return 'Lead inquiries';
     if (m.link && m.link.type === 'customer') return 'Customer';
-    return 'Customer';
+    return 'Other';
   }
 
   function build() {
@@ -105,6 +105,7 @@ module.exports = function (app, { db, auth, getMailer }) {
       'All': live.length,
       'Customer': live.filter(m => m.category === 'Customer').length,
       'Lead inquiries': live.filter(m => m.category === 'Lead inquiries').length,
+      'Other': live.filter(m => m.category === 'Other').length,
       'Estimates & proposals': live.filter(m => m.category === 'Estimates & proposals').length,
       'Contracts': live.filter(m => m.category === 'Contracts').length,
       'Invoices': live.filter(m => m.category === 'Invoices').length,
@@ -116,7 +117,17 @@ module.exports = function (app, { db, auth, getMailer }) {
       'Drafts': drafts.length,
       'Archived': all.filter(m => m.archived).length
     };
-    return { messages: [...live, ...scheduledRows, ...drafts, ...all.filter(m => m.archived)], counts, mailboxes: MAILBOXES };
+    // New = received and not yet opened. Each mailbox shows how many of its received emails are still new, so the count goes down as they are opened.
+    const newIn = live.filter(m => m.direction === 'in' && !m.read);
+    const inBox = {
+      'All': () => true, 'Customer': m => m.category === 'Customer', 'Lead inquiries': m => m.category === 'Lead inquiries',
+      'Other': m => m.category === 'Other', 'Estimates & proposals': m => m.category === 'Estimates & proposals',
+      'Contracts': m => m.category === 'Contracts', 'Invoices': m => m.category === 'Invoices', 'Internal': m => m.internal,
+      'Needs reply': m => m.reply === 'Needs reply', 'Inbox': m => !m.internal
+    };
+    const unread = {};
+    for (const name of MAILBOXES) unread[name] = inBox[name] ? newIn.filter(inBox[name]).length : 0;
+    return { messages: [...live, ...scheduledRows, ...drafts, ...all.filter(m => m.archived)], counts, unread, mailboxes: MAILBOXES };
   }
 
   app.get('/api/admin/email-center', auth, (req, res) => res.json(build()));
@@ -287,6 +298,8 @@ module.exports = function (app, { db, auth, getMailer }) {
     m.internal = isInternal(addr);
     if (m.internal) m.reply = 'Internal';
     m.category = categoryOf(m);
+    const fl = db.prepare('SELECT read_at, starred FROM email_flags WHERE key=?').get(req.params.key);
+    m.read = !!(fl && fl.read_at); m.starred = !!(fl && fl.starred);
     // Requests and unanswered questions come from the message text itself. Nothing is inferred beyond it.
     const text = String(m.body || '') + ' ' + String(m.subject || '');
     const questions = (text.match(/[^.?!\n]*\?/g) || []).map(s => s.trim()).filter(Boolean).slice(0, 6);

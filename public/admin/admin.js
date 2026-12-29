@@ -7848,7 +7848,7 @@
   }
   function renderEmailBoxes() {
     const C = mailState.center || { counts: {}, mailboxes: [] }; const box = mailState.box || 'All';
-    $('#emBoxes').innerHTML = (C.mailboxes || []).map(name => '<button type="button" class="ccq' + (box === name ? ' on' : '') + '" data-mb="' + esc(name) + '"><span>' + esc(name) + '</span><b>' + (C.counts[name] || 0) + '</b></button>').join('');
+    $('#emBoxes').innerHTML = (C.mailboxes || []).map(name => '<button type="button" class="ccq' + (box === name ? ' on' : '') + '" data-mb="' + esc(name) + '"><span>' + esc(name) + '</span>' + ((C.unread || {})[name] ? '<i style="font-style:normal;background:#2563eb;color:#fff;border-radius:10px;padding:0 7px;font-size:12px;margin-right:6px" title="Not opened yet">' + C.unread[name] + ' new</i>' : '') + '<b>' + (C.counts[name] || 0) + '</b></button>').join('');
     $$('#emBoxes [data-mb]').forEach(b => b.onclick = () => { mailState.box = b.dataset.mb; renderEmails(); });
   }
   function renderEmails() {
@@ -8094,6 +8094,13 @@
     let d; try { d = await api('/api/admin/email-center/' + encodeURIComponent(key)); } catch (err) { box.innerHTML = '<p class="err">' + esc(err.message) + '</p>'; return; }
     if (mailState.selKey !== key) return;
     const m = d.message, L = m.link;
+    // Opening a received email marks it read, so the new counts go down as the team opens them (Outlook does the same).
+    if (m.direction === 'in' && !m.read) {
+      m.read = true;
+      api('/api/admin/email-center/' + encodeURIComponent(key) + '/flags', { method: 'POST', json: { read: true } })
+        .then(() => api('/api/admin/email-center')).then(c => { mailState.center = c; if ($('#emailsRows')) renderEmails(); else renderEmPopList(); if ($('#emBoxes')) renderEmailBoxes(); })
+        .catch(() => {});
+    }
     if (m.draft_id) { renderDraftEditor(m, key, d); return; }
     const addr = m.direction === 'in' ? m.from_addr : m.to;
     const who = m.direction === 'in' ? (m.from || addr) : (m.to || '');
