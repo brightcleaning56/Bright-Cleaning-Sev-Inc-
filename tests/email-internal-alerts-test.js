@@ -38,7 +38,7 @@ const bobIn = messages.find(m => m.direction === 'in' && m.from === 'Bob Test');
 const tests = [
   ['I1', 'internal alert sent to our own inbox is labelled Internal, not Customer', () => { assert.ok(alertSent, 'alert row missing'); assert.strictEqual(alertSent.category, 'Internal'); assert.strictEqual(alertSent.reply, 'Internal'); }],
   ['I2', 'echo of an internal alert is not a customer reply', () => { assert.ok(alertEcho, 'echo row missing'); assert.strictEqual(alertEcho.category, 'Internal'); assert.strictEqual(alertEcho.reply, 'Internal'); }],
-  ['I3', 'a real customer who has not replied still needs a reply', () => { assert.ok(janeIn, 'customer row missing'); assert.strictEqual(janeIn.category, 'Lead inquiries'); assert.strictEqual(janeIn.reply, 'Needs reply'); }],
+  ['I3', 'a real customer who has not replied still needs a reply', () => { assert.ok(janeIn, 'customer row missing'); assert.strictEqual(janeIn.category, 'Other'); /* no lead or customer record: only a real lead is Lead inquiries */ assert.strictEqual(janeIn.reply, 'Needs reply'); }],
   ['I4', 'a real customer reply after our email is shown as Customer replied', () => { assert.ok(bobSent, 'bob sent row missing'); assert.strictEqual(bobSent.reply, 'Customer replied'); assert.ok(bobIn, 'bob inbound row missing'); }],
   ['I5', 'Needs reply counts only real customer mail still unanswered (Jane and Bob), not internal mail', () => { assert.strictEqual(counts['Needs reply'], 2); }],
   ['I6', 'Internal mailbox count covers both internal rows', () => { assert.strictEqual(counts['Internal'], 2); }],
