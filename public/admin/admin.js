@@ -8103,6 +8103,15 @@
     let d; try { d = await api('/api/admin/email-center/' + encodeURIComponent(key)); } catch (err) { box.innerHTML = '<p class="err">' + esc(err.message) + '</p>'; return; }
     if (mailState.selKey !== key) return;
     const m = d.message, L = m.link;
+    // The owner's own mailbox is a read-only copy: no reply, no work actions, and opening it does not change Outlook.
+    if (m.own) {
+      box.innerHTML = `<h3 style="margin:0;overflow-wrap:anywhere">${esc(m.subject)}</h3>
+        <p class="muted" style="margin:4px 0">From ${esc(m.from || m.from_addr || '')} · ${esc(fmtWhen(m.at))} · <span class="badge">Your mailbox, read-only</span></p>
+        <div class="pre" style="white-space:pre-wrap;background:#f6f9fc;border-radius:8px;padding:12px;max-height:260px;overflow:auto">${esc(m.body || '(no text saved for this email)')}</div>
+        ${m.web_link ? '<p style="margin-top:10px"><a href="' + esc(m.web_link) + '" target="_blank" rel="noopener">Open in Outlook</a></p>' : ''}
+        <p class="muted" style="font-size:12px">${esc(m.note || '')}</p>`;
+      return;
+    }
     // Opening a received email marks it read, so the new counts go down as the team opens them (Outlook does the same).
     if (m.direction === 'in' && !m.read) {
       m.read = true;

@@ -12,6 +12,9 @@ process.env.MS365_SYNC_MS = '999999999';
 const Database = require('better-sqlite3');
 const db = new Database(':memory:');
 db.exec(`
+  CREATE TABLE customers(id INTEGER PRIMARY KEY, name TEXT, company TEXT, email TEXT);
+  CREATE TABLE leads(id INTEGER PRIMARY KEY, contact_name TEXT, company TEXT, email TEXT, status TEXT);
+  CREATE TABLE estimates(id INTEGER PRIMARY KEY, email TEXT, project_name TEXT, status TEXT);
   CREATE TABLE admin_users(email TEXT, name TEXT, role TEXT);
   CREATE TABLE audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT, action TEXT, entity TEXT, entity_id INTEGER, details TEXT, created_at TEXT);
   CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
@@ -119,6 +122,27 @@ const writes = () => calls.filter(c => c.method !== 'GET' && !c.u.includes('/oau
   await new Promise(resolve => routes['POST /api/admin/m365/owner/sync']({ ...owner }, { json: resolve, status: () => ({ json: resolve }) }));
   assert.deepStrictEqual(state.tokenScopes, ['offline_access User.Read Mail.Read'], 'refresh uses the granted scope only');
   console.log('PASS owner refresh uses only the granted scope');
+
+  // 7b. The Email Center shows the owner's copy to the owner only, as its own mailbox, never in company counts.
+  require('../emailcenter')(app, { db, auth, getMailer: () => null });
+  const ecOwner = res(); await routes['GET /api/admin/email-center'](owner, ecOwner);
+  const ownMsgs = ecOwner.body.messages.filter(m => m.own);
+  assert.strictEqual(ownMsgs.length, 1, 'owner sees the owner copy in the Email Center');
+  assert.strictEqual(ownMsgs[0].category, 'Owner mailbox');
+  assert.strictEqual(ecOwner.body.counts['Owner mailbox'], 1);
+  assert.strictEqual(ecOwner.body.counts['Inbox'], 0, 'owner copy is not company inbox mail');
+  assert.strictEqual(ecOwner.body.counts['All'], 0, 'owner copy is not in All');
+  assert.strictEqual(ecOwner.body.unread['Owner mailbox'], 0, 'the one message is already read in Outlook');
+  assert.ok(ecOwner.body.mailboxes.includes('Owner mailbox'));
+  const ecStaff = res(); await routes['GET /api/admin/email-center'](staff, ecStaff);
+  assert.strictEqual(ecStaff.body.messages.filter(m => m.own).length, 0, 'staff never see the owner copy');
+  assert.strictEqual(ecStaff.body.counts['Owner mailbox'], 0);
+  const det = res(); await routes['GET /api/admin/email-center/:key']({ params: { key: ownMsgs[0].key }, user: { email: 'owner@test' } }, det);
+  assert.strictEqual(det.body.message.own, true);
+  assert.strictEqual(det.body.message.web_link, 'https://outlook.test/o1');
+  const detStaff = res(); await routes['GET /api/admin/email-center/:key']({ params: { key: ownMsgs[0].key }, user: { email: 'staff@test' } }, detStaff);
+  assert.strictEqual(detStaff.code, 404, 'staff cannot open the owner copy');
+  console.log('PASS Email Center shows the owner copy to the owner only, as its own mailbox');
 
   // 8. A failed sync reports the error for the owner mailbox and never touches the company error.
   state.refreshFails = true;

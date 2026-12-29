@@ -532,4 +532,6 @@ module.exports = function mountM365(app, ctx) {
   app.locals.outlookSetRead = outlookSetRead;
   app.locals.outlookConnected = () => !!tok();
   app.locals.outlookPermissionMissing = permissionMissing;
+  // The owner's own mailbox is shown only to the owner. The Email Center asks here.
+  app.locals.isOwnerRequest = req => roleOf(req) === 'owner';
 };
