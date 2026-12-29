@@ -5,6 +5,9 @@ const { openLabel: openLabelOf } = require('./email-tracking');
 module.exports = function (app, { db, auth, getMailer }) {
   const low = s => String(s || '').trim().toLowerCase();
   const isAddr = s => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(s || ''));
+  try { db.exec('ALTER TABLE inbox_messages ADD COLUMN is_read INTEGER'); } catch (e) { /* already there */ }
+  // Outlook is the source of truth for read state when it is connected. Otherwise the system's own flag is used.
+  const outlookOn = () => !!(app.locals && app.locals.outlookConnected && app.locals.outlookConnected());
   const MAILBOXES = ['All', 'Customer', 'Lead inquiries', 'Other', 'Estimates & proposals', 'Contracts', 'Invoices', 'Sent', 'Needs reply', 'Internal', 'Scheduled', 'Drafts', 'Archived'];
   // Our own company mail (system alerts, notices sent to info@ and staff addresses). It is never a customer reply and never gets a drafted reply.
   const INTERNAL_DOMAINS = ['brightclean.net'];
@@ -52,7 +55,7 @@ module.exports = function (app, { db, auth, getMailer }) {
   function build() {
     const cache = new Map();
     const sent = safe("SELECT id, to_addr, subject, body, status, error, created_at, sent_by, provider_id, delivered_at, bounced_at, bounce_reason, opened_at, open_count, human_opened_at, human_open_count FROM email_log ORDER BY id DESC LIMIT 500");
-    const inbound = safe("SELECT id, from_addr, from_name, subject, preview, received_at, lead_id, customer_id, conversation_id FROM " + require('./mail-triage').personMail(db) + " ORDER BY id DESC LIMIT 500");
+    const inbound = safe("SELECT id, from_addr, from_name, subject, preview, received_at, lead_id, customer_id, conversation_id, is_read FROM " + require('./mail-triage').personMail(db) + " ORDER BY id DESC LIMIT 500");
     // Mail the team sent from Outlook itself (the Outlook Sent Items copy, synced every few minutes). Mail the system sent through
     // the same mailbox is already in email_log, so it is skipped here; the Outlook copy never shows twice.
     const logged = new Set(safe('SELECT provider_id FROM email_log WHERE provider_id IS NOT NULL').map(r => r.provider_id));
@@ -78,7 +81,7 @@ module.exports = function (app, { db, auth, getMailer }) {
       // Answered when the team wrote back, from the system or straight from Outlook.
       const answered = sent.some(s => low(s.to_addr) === low(addr) && String(s.created_at || '') > String(m.received_at || ''))
         || osent.some(s => low(s.to_addr) === low(addr) && String(s.sent_at || '') > String(m.received_at || ''));
-      const row = { key: 'in-' + m.id, id: m.id, direction: 'in', source: 'mailbox', at: m.received_at, from: m.from_name || addr, to: 'Bright Clean', internal, subject: m.subject || '(no subject)', preview: m.preview || '', status: 'received', delivery: 'Received', reply: internal ? 'Internal' : answered ? 'Answered' : 'Needs reply', sent_by: '' };
+      const row = { key: 'in-' + m.id, id: m.id, direction: 'in', source: 'mailbox', at: m.received_at, is_read: m.is_read, from: m.from_name || addr, to: 'Bright Clean', internal, subject: m.subject || '(no subject)', preview: m.preview || '', status: 'received', delivery: 'Received', reply: internal ? 'Internal' : answered ? 'Answered' : 'Needs reply', sent_by: '' };
       row.link = m.customer_id ? (linkFor(addr, cache) || { type: 'customer', id: m.customer_id }) : m.lead_id ? (linkFor(addr, cache) || { type: 'lead', id: m.lead_id }) : linkFor(addr, cache);
       row.category = categoryOf(row);
       return row;
@@ -96,7 +99,7 @@ module.exports = function (app, { db, auth, getMailer }) {
     const all = [...out, ...ins, ...outlookRows].filter(m => !hiddenKeys.has(m.key)).sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
     const arch = new Set(safe('SELECT key FROM email_archive').map(r => r.key));
     const flags = new Map(safe('SELECT key, read_at, starred FROM email_flags').map(r => [r.key, r]));
-    for (const m of all) { m.archived = arch.has(m.key); const f = flags.get(m.key); m.read = !!(f && f.read_at); m.starred = !!(f && f.starred); }
+    for (const m of all) { m.archived = arch.has(m.key); const f = flags.get(m.key); m.read = !!(f && f.read_at); m.starred = !!(f && f.starred); if (m.direction === 'in' && outlookOn() && m.is_read != null) m.read = !!m.is_read; }
     const live = all.filter(m => !m.archived);
     const scheduled = safe("SELECT f.id, f.due_date, f.channel, f.message, f.estimate_id, e.email, e.project_name FROM proposal_followups f LEFT JOIN estimates e ON e.id=f.estimate_id WHERE f.status='Scheduled' AND f.channel='email' ORDER BY f.due_date");
     const drafts = safe('SELECT * FROM email_drafts ORDER BY updated_at DESC LIMIT 200').map(d => ({ key: 'draft-' + d.id, id: d.id, direction: 'out', source: 'draft', at: d.updated_at, from: 'Bright Clean', to: d.to_addr || '', subject: d.subject || '(no subject)', preview: String(d.body || '').slice(0, 160), body: d.body || '', status: 'draft', delivery: 'Draft', reply: '', sent_by: d.created_by || '', link: d.to_addr ? linkFor(d.to_addr, cache) : null, category: 'Drafts', archived: false }));
@@ -115,6 +118,7 @@ module.exports = function (app, { db, auth, getMailer }) {
       'Inbox': live.filter(m => m.direction === 'in' && !m.internal).length,
       'Scheduled': scheduled.length,
       'Drafts': drafts.length,
+      'Replied': live.filter(m => m.direction === 'in' && m.reply === 'Answered').length,
       'Archived': all.filter(m => m.archived).length
     };
     // New = received and not yet opened. Each mailbox shows how many of its received emails are still new, so the count goes down as they are opened.
@@ -186,7 +190,7 @@ module.exports = function (app, { db, auth, getMailer }) {
 
   // Archive: a separate record. The email itself is never changed or removed.
   // Read and star are kept for the team, per email. Opening an email does not mark it read; someone presses Mark read.
-  app.post('/api/admin/email-center/:key/flags', auth, (req, res) => {
+  app.post('/api/admin/email-center/:key/flags', auth, async (req, res) => {
     const key = String(req.params.key);
     if (!/^(out|in|osent)-\d+$/.test(key)) return res.status(400).json({ error: 'Only received and sent emails can be marked.' });
     const b = req.body || {};
@@ -194,7 +198,17 @@ module.exports = function (app, { db, auth, getMailer }) {
     const read_at = 'read' in b ? (b.read ? new Date().toISOString() : null) : cur.read_at;
     const starred = 'starred' in b ? (b.starred ? 1 : 0) : cur.starred;
     db.prepare('INSERT INTO email_flags(key,read_at,starred) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET read_at=excluded.read_at, starred=excluded.starred').run(key, read_at, starred);
-    res.json({ ok: true, read: !!read_at, starred: !!starred });
+    // A received email's read state is written to Outlook too, so Outlook and Bright Clean agree. If Outlook refuses, the
+    // email keeps its Outlook state and the reply says why.
+    let warning = '';
+    const inRow = key.startsWith('in-') ? db.prepare('SELECT graph_id FROM inbox_messages WHERE id=?').get(Number(key.slice(3))) : null;
+    if (inRow && 'read' in b && outlookOn() && app.locals.outlookSetRead) {
+      try { await app.locals.outlookSetRead(inRow.graph_id, !!b.read); }
+      catch (e) { warning = app.locals.outlookPermissionMissing && app.locals.outlookPermissionMissing(e) ? 'Outlook did not accept the read change: the Mail.ReadWrite permission is not granted. Reconnect Outlook after it is granted.' : 'Outlook did not accept the read change: ' + e.message; }
+    }
+    let readNow = !!read_at;
+    if (inRow && outlookOn()) { const ir = db.prepare('SELECT is_read FROM inbox_messages WHERE id=?').get(Number(key.slice(3))); if (ir && ir.is_read != null) readNow = !!ir.is_read; }
+    res.json({ ok: true, read: readNow, starred: !!starred, ...(warning ? { warning } : {}) });
   });
   app.post('/api/admin/email-center/:key/archive', auth, (req, res) => {
     const key = String(req.params.key);
@@ -300,6 +314,7 @@ module.exports = function (app, { db, auth, getMailer }) {
     m.category = categoryOf(m);
     const fl = db.prepare('SELECT read_at, starred FROM email_flags WHERE key=?').get(req.params.key);
     m.read = !!(fl && fl.read_at); m.starred = !!(fl && fl.starred);
+    if (m.direction === 'in' && outlookOn()) { const ir = db.prepare('SELECT is_read FROM inbox_messages WHERE id=?').get(id); if (ir && ir.is_read != null) m.read = !!ir.is_read; }
     // Requests and unanswered questions come from the message text itself. Nothing is inferred beyond it.
     const text = String(m.body || '') + ' ' + String(m.subject || '');
     const questions = (text.match(/[^.?!\n]*\?/g) || []).map(s => s.trim()).filter(Boolean).slice(0, 6);

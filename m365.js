@@ -14,6 +14,8 @@ module.exports = function mountM365(app, ctx) {
     CREATE INDEX IF NOT EXISTS sent_to ON sent_messages(to_addr); CREATE INDEX IF NOT EXISTS sent_at ON sent_messages(sent_at);
     CREATE TABLE IF NOT EXISTS mail_index(graph_id TEXT PRIMARY KEY, from_addr TEXT, received_at TEXT);
     CREATE INDEX IF NOT EXISTS mail_index_from ON mail_index(from_addr);`);
+  // Outlook's own read flag for each received message (1 = read in Outlook). Outlook is the source of truth for read state.
+  try { db.exec('ALTER TABLE inbox_messages ADD COLUMN is_read INTEGER'); } catch (e) { /* already there */ }
   require('./mail-triage').ensureColumns(db); // triage columns, before any screen reads mail
   const cfg = () => ({ id: process.env.MS365_CLIENT_ID || '', secret: process.env.MS365_CLIENT_SECRET || '', tenant: process.env.MS365_TENANT_ID || 'organizations',
     login: (process.env.MS365_LOGIN_BASE || 'https://login.microsoftonline.com').replace(/\/$/, ''), graph: (process.env.MS365_GRAPH_BASE || 'https://graph.microsoft.com').replace(/\/$/, '') });
@@ -75,6 +77,11 @@ module.exports = function mountM365(app, ctx) {
     return { provider: 'outlook', threaded: false };
   }
   // Moves a message to Outlook Deleted Items (recoverable from there). Nothing is permanently deleted.
+  // Read state written back to Outlook (isRead). Needs Mail.ReadWrite. The local copy is updated only when Outlook accepts it.
+  async function outlookSetRead(graphId, isRead) {
+    await graphWrite('PATCH', '/v1.0/me/messages/' + encodeURIComponent(graphId), { isRead: !!isRead });
+    db.prepare('UPDATE inbox_messages SET is_read=? WHERE graph_id=?').run(isRead ? 1 : 0, String(graphId));
+  }
   async function outlookMove(graphId) {
     return graphWrite('POST', '/v1.0/me/messages/' + encodeURIComponent(graphId) + '/move', { destinationId: 'deleteditems' });
   }
@@ -83,12 +90,12 @@ module.exports = function mountM365(app, ctx) {
   async function reconcileInbox() {
     const since = new Date(Date.now() - 14 * 864e5).toISOString();
     let path = `/v1.0/me/mailFolders/inbox/messages?$top=200&$select=id&$filter=receivedDateTime ge ${since}`;
-    const seen = new Set(); let pages = 0;
-    while (path && pages < 20) { const j = await graph(path); pages++; for (const m of j.value || []) seen.add(String(m.id)); path = j['@odata.nextLink'] ? j['@odata.nextLink'].replace(cfg().graph, '') : null; }
+    const seen = new Map(); let pages = 0;
+    while (path && pages < 20) { const j = await graph(path.replace('$select=id&', '$select=id,isRead&')); pages++; for (const m of j.value || []) seen.set(String(m.id), !!m.isRead); path = j['@odata.nextLink'] ? j['@odata.nextLink'].replace(cfg().graph, '') : null; }
     if (path) return { hidden: 0, skipped: 'too many messages to compare' };
     let hidden = 0;
     for (const r of db.prepare('SELECT id, graph_id FROM inbox_messages WHERE received_at >= ?').all(since)) {
-      if (seen.has(r.graph_id)) continue;
+      if (seen.has(r.graph_id)) { db.prepare('UPDATE inbox_messages SET is_read=? WHERE id=?').run(seen.get(r.graph_id) ? 1 : 0, r.id); continue; }
       const key = 'in-' + r.id;
       const ins = db.prepare('INSERT OR IGNORE INTO email_deleted(key,deleted_at,deleted_by,outlook_moved) VALUES(?,?,?,1)').run(key, now(), 'Outlook');
       if (ins.changes) hidden++;
@@ -147,12 +154,13 @@ module.exports = function mountM365(app, ctx) {
     if (syncing || !configured() || !tok()) return { skipped: true }; syncing = true;
     try {
       const since = getS('m365_last_received') || new Date(Date.now() - 14 * 864e5).toISOString();
-      const q = `/v1.0/me/mailFolders/inbox/messages?$top=50&$orderby=receivedDateTime asc&$select=id,subject,from,receivedDateTime,bodyPreview,conversationId,webLink&$filter=receivedDateTime ge ${since}`;
+      const q = `/v1.0/me/mailFolders/inbox/messages?$top=50&$orderby=receivedDateTime asc&$select=id,subject,from,receivedDateTime,bodyPreview,conversationId,webLink,isRead&$filter=receivedDateTime ge ${since}`;
       const j = await graph(q); let added = 0, last = since;
       for (const m of j.value || []) {
         const from = (m.from && m.from.emailAddress) || {}, mm = match(from.address);
-        const r = db.prepare('INSERT OR IGNORE INTO inbox_messages(graph_id,from_addr,from_name,subject,preview,received_at,conversation_id,web_link,lead_id,customer_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
-          .run(String(m.id).slice(0, 300), String(from.address || '').toLowerCase().slice(0, 254), String(from.name || '').slice(0, 150), String(m.subject || '').slice(0, 300), String(m.bodyPreview || '').slice(0, 1000), m.receivedDateTime, m.conversationId || null, /^https:\/\//.test(m.webLink || '') ? m.webLink : null, mm.lead_id, mm.customer_id, now());
+        const r = db.prepare('INSERT OR IGNORE INTO inbox_messages(graph_id,from_addr,from_name,subject,preview,received_at,conversation_id,web_link,lead_id,customer_id,created_at,is_read) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
+          .run(String(m.id).slice(0, 300), String(from.address || '').toLowerCase().slice(0, 254), String(from.name || '').slice(0, 150), String(m.subject || '').slice(0, 300), String(m.bodyPreview || '').slice(0, 1000), m.receivedDateTime, m.conversationId || null, /^https:\/\//.test(m.webLink || '') ? m.webLink : null, mm.lead_id, mm.customer_id, now(), m.isRead ? 1 : 0);
+        if (!r.changes) db.prepare('UPDATE inbox_messages SET is_read=? WHERE graph_id=?').run(m.isRead ? 1 : 0, String(m.id).slice(0, 300));
         // Triage: a new email is classed as a person, automated or marketing. Only a person's email gets a task, an owner and any reply.
         // A failed triage leaves the message visible as a person's mail and does not stop the sync.
         let tri = null;
@@ -366,6 +374,7 @@ module.exports = function mountM365(app, ctx) {
   // For the mailer and the Email Center: send from Outlook when connected, move mail to Deleted Items, and report the granted permissions.
   app.locals.outlookSend = outlookSend;
   app.locals.outlookMove = outlookMove;
+  app.locals.outlookSetRead = outlookSetRead;
   app.locals.outlookConnected = () => !!tok();
   app.locals.outlookPermissionMissing = permissionMissing;
 };

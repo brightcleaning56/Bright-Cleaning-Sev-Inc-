@@ -30,7 +30,7 @@ db.prepare("INSERT INTO customers(id,email) VALUES(1,'ana@client.test')").run();
 
 // Mock of Microsoft Graph. Records every call; the test can deny sending or make a move fail.
 const calls = [];
-const state = { denySend: false, moveStatus: 200, threadDown: false };
+const state = { denySend: false, moveStatus: 200, threadDown: false, patchStatus: 200 };
 const ok = (status, json) => ({ status, ok: status >= 200 && status < 300, json: async () => json });
 global.fetch = async (url, opts = {}) => {
   const u = String(url), method = (opts.method || 'GET').toUpperCase(), body = opts.body ? JSON.parse(opts.body) : undefined;
@@ -49,7 +49,7 @@ global.fetch = async (url, opts = {}) => {
       { id: 'g-in-2', subject: 'Spam offer', from: { emailAddress: { address: 'promo@spam.test', name: 'Promo' } }, receivedDateTime: when, bodyPreview: 'Buy now', conversationId: 'c2', webLink: 'https://outlook.test/2' }] });
   }
   // The inbox id list used to find mail moved out of the Inbox: the spam offer is no longer there.
-  if (method === 'GET' && u.includes('/mailFolders/inbox/messages') && u.includes('$select=id&')) return ok(200, { value: [{ id: 'g-in-1' }] });
+  if (method === 'GET' && u.includes('/mailFolders/inbox/messages') && u.includes('$select=id,isRead&')) return ok(200, { value: [{ id: 'g-in-1', isRead: false }] });
   if (method === 'GET' && u.includes('/mailFolders/inbox/messages')) return ok(200, { value: [] });
   if (method === 'GET' && u.includes('/mailFolders/sentitems/messages')) return ok(200, { value: [] });
   if (method === 'GET' && u.includes('/v1.0/me/messages?') && u.includes('conversationId')) {
@@ -58,6 +58,7 @@ global.fetch = async (url, opts = {}) => {
       { id: 'g-in-1', subject: 'Schedule question', from: { emailAddress: { address: 'ana@client.test', name: 'Ana Client' } }, toRecipients: [{ emailAddress: { address: 'info@brightclean.net' } }], receivedDateTime: '2026-12-23T08:00:00Z', body: { content: 'When can you start?' }, hasAttachments: false, isDraft: false },
       { id: 'g-out-thread', subject: 'Re: Schedule question', from: { emailAddress: { address: 'info@brightclean.net', name: 'Bright Clean' } }, toRecipients: [{ emailAddress: { address: 'ana@client.test' } }], sentDateTime: '2026-12-23T15:00:00Z', body: { content: 'Monday works. Full text here.' }, hasAttachments: true, isDraft: false } ] });
   }
+  if (method === 'PATCH' && u.includes('/v1.0/me/messages/g-in-3')) return state.patchStatus === 200 ? ok(200, {}) : ok(state.patchStatus, { error: { code: 'ErrorAccessDenied', message: 'Access is denied.' } });
   if (method === 'GET' && u.includes('/messages/g-in-1/attachments/att-1')) return ok(200, { name: 'schedule.pdf', contentBytes: Buffer.from('%PDF-test').toString('base64') });
   if (method === 'GET' && u.includes('/messages/g-in-1/attachments')) return ok(200, { value: [{ id: 'att-1', name: 'schedule.pdf', contentType: 'application/pdf', size: 2048, isInline: false }, { id: 'att-2', name: 'logo.png', contentType: 'image/png', size: 10, isInline: true }] });
   return ok(404, { error: { message: 'unexpected ' + method + ' ' + u } });
@@ -190,6 +191,31 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   assert.strictEqual(th2.source, 'system');
   assert(th2.note && /could not be read/.test(th2.note), 'the note says Outlook could not be read');
   assert(th2.messages.length >= 1, 'the system record is still shown');
+
+  // 13. Read state is Outlook's. A new message from Outlook is opened in Bright Clean: it is marked read in Outlook too.
+  db.prepare("INSERT INTO inbox_messages(graph_id,from_addr,from_name,subject,preview,received_at,created_at,is_read) VALUES('g-in-3','new@lead.test','New Lead','Quote?','Can you quote?','2026-12-29T07:00:00Z','2026-12-29T07:00:00Z',0)").run();
+  const row3 = db.prepare("SELECT id FROM inbox_messages WHERE graph_id='g-in-3'").get();
+  const runRoute = async (fn, req) => { let out; await fn(req, { json: d => { out = d; }, status: s => ({ json: d => { out = { status: s, ...d }; } }) }); return out; };
+  const patchesBefore = calls.filter(c => c.method === 'PATCH' && c.u.includes('/v1.0/me/messages/g-in-3')).length;
+  const flagged = await runRoute(routes['POST /api/admin/email-center/:key/flags'], { params: { key: 'in-' + row3.id }, body: { read: true }, user: { email: 'owner@test' } });
+  const patches = calls.filter(c => c.method === 'PATCH' && c.u.includes('/v1.0/me/messages/g-in-3'));
+  assert.strictEqual(patches.length, patchesBefore + 1, 'one write to Outlook');
+  assert.strictEqual(patches[patches.length - 1].body.isRead, true, 'Outlook is told it is read');
+  assert.strictEqual(flagged.read, true);
+  assert.strictEqual(flagged.warning, undefined);
+
+  // 14. Outlook says unread: the message shows unread, even though Bright Clean once marked it read.
+  db.prepare('UPDATE inbox_messages SET is_read=0 WHERE id=?').run(row3.id);
+  const listed = await runRoute(routes['GET /api/admin/email-center'], {});
+  assert.strictEqual(listed.messages.find(m => m.key === 'in-' + row3.id).read, false, 'Outlook state wins');
+  assert.strictEqual(typeof listed.counts.Replied, 'number', 'Replied is counted');
+
+  // 15. Outlook refuses the read change (no Mail.ReadWrite): the message keeps Outlook's state and the reply says why.
+  state.patchStatus = 403;
+  const refused = await runRoute(routes['POST /api/admin/email-center/:key/flags'], { params: { key: 'in-' + row3.id }, body: { read: true }, user: { email: 'owner@test' } });
+  state.patchStatus = 200;
+  assert.strictEqual(refused.read, false, 'read is not claimed when Outlook refused');
+  assert(refused.warning && /Mail\.ReadWrite|permission|Outlook did not accept/.test(refused.warning), 'the warning explains the refusal');
 
   console.log('outlook-write-test: PASS');
   process.exit(0);
