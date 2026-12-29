@@ -13,7 +13,9 @@ module.exports = function mountM365(app, ctx) {
       sent_at TEXT, conversation_id TEXT, lead_id INTEGER, customer_id INTEGER, created_at TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS sent_to ON sent_messages(to_addr); CREATE INDEX IF NOT EXISTS sent_at ON sent_messages(sent_at);
     CREATE TABLE IF NOT EXISTS mail_index(graph_id TEXT PRIMARY KEY, from_addr TEXT, received_at TEXT);
-    CREATE INDEX IF NOT EXISTS mail_index_from ON mail_index(from_addr);`);
+    CREATE INDEX IF NOT EXISTS mail_index_from ON mail_index(from_addr);
+    CREATE TABLE IF NOT EXISTS owner_mail(graph_id TEXT PRIMARY KEY, from_addr TEXT, from_name TEXT, subject TEXT, preview TEXT, received_at TEXT, conversation_id TEXT, web_link TEXT, is_read INTEGER NOT NULL DEFAULT 0, synced_at TEXT);
+    CREATE INDEX IF NOT EXISTS owner_mail_at ON owner_mail(received_at);`);
   // Outlook's own read flag for each received message (1 = read in Outlook). Outlook is the source of truth for read state.
   try { db.exec('ALTER TABLE inbox_messages ADD COLUMN is_read INTEGER'); } catch (e) { /* already there */ }
   require('./mail-triage').ensureColumns(db); // triage columns, before any screen reads mail
@@ -256,6 +258,75 @@ module.exports = function mountM365(app, ctx) {
   }
   const t = schedInterval(sync, Number(process.env.MS365_SYNC_MS || 180000)); t.unref && t.unref();
 
+  // ---- Owner's own mailbox: a read-only copy of its last 14 days, with its own read state. It never sends, moves, deletes,
+  // writes to Outlook, or triggers anything: no triage, customer replies, drafts, tasks or lead links. It is only shown to the owner.
+  const OWNER_KEY = 'm365_token_owner';
+  const ownerTok = () => { const v = getS(OWNER_KEY); return v ? dec(v) : null; };
+  async function ownerAccessToken() {
+    const t = ownerTok(); if (!t) throw new Error('Owner mailbox not connected');
+    if (t.at && t.exp > Date.now() + 60000) return t.at;
+    const j = await tokenRequest({ grant_type: 'refresh_token', refresh_token: t.rt, scope: String(t.scope || '').trim() || 'offline_access User.Read Mail.Read' });
+    const nt = { ...t, at: j.access_token, rt: j.refresh_token || t.rt, exp: Date.now() + (Number(j.expires_in) || 3600) * 1000 };
+    setS(OWNER_KEY, enc(nt)); return nt.at;
+  }
+  const ownerGraph = async path => { const at = await ownerAccessToken(), r = await fetch(cfg().graph + path, { headers: { Authorization: 'Bearer ' + at, Prefer: 'outlook.body-content-type="text"' } }); const j = await r.json().catch(() => ({})); if (!r.ok) { const e = new Error((j.error && j.error.message) || 'Microsoft Graph ' + r.status); e.status = r.status; throw e; } return j; };
+  let ownerSyncing = false;
+  async function ownerSync() {
+    if (ownerSyncing || !configured() || !ownerTok()) return { skipped: true }; ownerSyncing = true;
+    try {
+      const since = new Date(Date.now() - 14 * 864e5).toISOString();
+      let path = `/v1.0/me/mailFolders/inbox/messages?$top=100&$orderby=receivedDateTime desc&$select=id,subject,from,receivedDateTime,bodyPreview,conversationId,webLink,isRead&$filter=receivedDateTime ge ${since}`;
+      const seen = new Set(); let added = 0, pages = 0;
+      while (path && pages < 5) {
+        const j = await ownerGraph(path); pages++;
+        for (const m of j.value || []) {
+          const id = String(m.id || '').slice(0, 300); if (!id) continue;
+          const from = (m.from && m.from.emailAddress) || {}; seen.add(id);
+          const r = db.prepare('INSERT OR IGNORE INTO owner_mail(graph_id,from_addr,from_name,subject,preview,received_at,conversation_id,web_link,is_read,synced_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
+            .run(id, String(from.address || '').toLowerCase().slice(0, 254), String(from.name || '').slice(0, 150), String(m.subject || '').slice(0, 300), String(m.bodyPreview || '').slice(0, 1000), m.receivedDateTime || now(), m.conversationId || null, /^https:\/\//.test(m.webLink || '') ? m.webLink : null, m.isRead ? 1 : 0, now());
+          if (r.changes) added++;
+          else db.prepare('UPDATE owner_mail SET is_read=?, synced_at=? WHERE graph_id=?').run(m.isRead ? 1 : 0, now(), id);
+        }
+        path = j['@odata.nextLink'] ? j['@odata.nextLink'].replace(cfg().graph, '') : null;
+      }
+      // Only when every page was read: a message no longer in the inbox (moved or deleted in Outlook) is hidden here too.
+      let hidden = 0;
+      if (!path) for (const r of db.prepare('SELECT graph_id FROM owner_mail WHERE received_at >= ?').all(since)) if (!seen.has(r.graph_id)) { db.prepare('DELETE FROM owner_mail WHERE graph_id=?').run(r.graph_id); hidden++; }
+      setS('m365_owner_last_sync', now()); setS('m365_owner_last_error', '');
+      return { added, hidden, complete: !path };
+    } catch (e) { setS('m365_owner_last_error', String(e.message).slice(0, 300)); return { error: e.message }; }
+    finally { ownerSyncing = false; }
+  }
+  const ownerTimer = schedInterval(ownerSync, Number(process.env.MS365_SYNC_MS || 180000)); ownerTimer.unref && ownerTimer.unref();
+  app.get('/api/admin/m365/owner/status', auth, (req, res) => {
+    if (roleOf(req) !== 'owner') return res.status(403).json({ error: 'Only the owner can see the owner mailbox.' });
+    const t = ownerTok();
+    res.json({ connected: !!t, account: t ? t.account : null, last_sync: getS('m365_owner_last_sync'), last_error: getS('m365_owner_last_error') || null,
+      messages: db.prepare('SELECT COUNT(*) n FROM owner_mail').get().n, unread: db.prepare('SELECT COUNT(*) n FROM owner_mail WHERE is_read=0').get().n });
+  });
+  app.get('/api/admin/owner-mail', auth, (req, res) => {
+    if (roleOf(req) !== 'owner') return res.status(403).json({ error: 'Only the owner can see the owner mailbox.' });
+    const rows = db.prepare('SELECT graph_id, from_addr, from_name, subject, preview, received_at, is_read, web_link FROM owner_mail ORDER BY received_at DESC LIMIT 300').all();
+    res.json({ connected: !!ownerTok(), unread: rows.filter(r => !r.is_read).length, messages: rows.map(r => ({ ...r, is_read: !!r.is_read })) });
+  });
+  app.post('/api/admin/m365/owner/connect', auth, (req, res) => {
+    if (roleOf(req) !== 'owner') return res.status(403).json({ error: 'Only the owner can connect the owner mailbox.' });
+    if (!configured()) return res.status(503).json({ error: 'Microsoft 365 is not set up yet: add MS365_CLIENT_ID, MS365_CLIENT_SECRET and MS365_TENANT_ID in Render.' });
+    const state = crypto.randomBytes(24).toString('hex'); states.set(state, { by: req.user && req.user.email, exp: Date.now() + 10 * 60000, slot: 'owner' });
+    const c = cfg(), u = `${c.login}/${encodeURIComponent(c.tenant)}/oauth2/v2.0/authorize?` + new URLSearchParams({ client_id: c.id, response_type: 'code', redirect_uri: redirect(), response_mode: 'query', scope: 'offline_access User.Read Mail.Read', state, prompt: 'select_account' });
+    res.json({ url: u });
+  });
+  app.post('/api/admin/m365/owner/sync', auth, async (req, res) => {
+    if (roleOf(req) !== 'owner') return res.status(403).json({ error: 'Only the owner can sync the owner mailbox.' });
+    if (!ownerTok()) return res.status(409).json({ error: 'The owner mailbox is not connected.' });
+    res.json(await ownerSync());
+  });
+  app.post('/api/admin/m365/owner/disconnect', auth, (req, res) => {
+    if (roleOf(req) !== 'owner') return res.status(403).json({ error: 'Only the owner can disconnect the owner mailbox.' });
+    db.prepare("DELETE FROM settings WHERE key=?").run(OWNER_KEY); db.prepare('DELETE FROM owner_mail').run();
+    logAction(req, 'disconnected owner mailbox', 'settings', 0, ''); res.json({ ok: true });
+  });
+
   app.get('/api/admin/m365/status', auth, (req, res) => {
     const tk = tok();
     res.json({ configured: configured(), connected: !!tk, account: tk ? tk.account : null, last_sync: getS('m365_last_sync'), last_error: getS('m365_last_error') || null,
@@ -292,15 +363,23 @@ module.exports = function mountM365(app, ctx) {
     const st = states.get(String(req.query.state || '')); states.delete(String(req.query.state || ''));
     const back = msg => res.redirect('/admin/#settings' + (msg ? '' : ''));
     if (!st || st.exp < Date.now()) return res.status(400).type('text/plain').send('This sign-in link expired or was already used. Go back to Settings and click Connect Outlook again.');
-    if (req.query.error) { setS('m365_last_error', String(req.query.error_description || req.query.error).slice(0, 300)); return back(); }
+    const errKey = st.slot === 'owner' ? 'm365_owner_last_error' : 'm365_last_error';
+    if (req.query.error) { setS(errKey, String(req.query.error_description || req.query.error).slice(0, 300)); return back(); }
     try {
       const j = await tokenRequest({ grant_type: 'authorization_code', code: String(req.query.code || '') });
       const me = await (await fetch(cfg().graph + '/v1.0/me', { headers: { Authorization: 'Bearer ' + j.access_token } })).json().catch(() => ({}));
+      if (st.slot === 'owner') {
+        // The owner's own mailbox gets its own token. It never replaces the company inbox connection.
+        setS(OWNER_KEY, enc({ at: j.access_token, rt: j.refresh_token, exp: Date.now() + (Number(j.expires_in) || 3600) * 1000, account: me.mail || me.userPrincipalName || 'connected', by: st.by, at_connect: now(), scope: String(j.scope || '') }));
+        setS('m365_owner_last_error', '');
+        db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run(st.by || 'owner', 'connected owner mailbox', 'settings', 0, me.mail || me.userPrincipalName || '', now());
+        ownerSync().catch(() => {}); return back();
+      }
       setS('m365_token', enc({ at: j.access_token, rt: j.refresh_token, exp: Date.now() + (Number(j.expires_in) || 3600) * 1000, account: me.mail || me.userPrincipalName || 'connected', by: st.by, at_connect: now(), scope: String(j.scope || '') }));
       setS('m365_last_error', '');
       db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run(st.by || 'owner', 'connected Outlook inbox', 'settings', 0, me.mail || me.userPrincipalName || '', now());
       sync().catch(() => {}); return back();
-    } catch (e) { setS('m365_last_error', String(e.message).slice(0, 300)); return back(); }
+    } catch (e) { setS(errKey, String(e.message).slice(0, 300)); return back(); }
   });
   app.post('/api/admin/m365/sync', auth, async (req, res) => { if (!tok()) return res.status(409).json({ error: 'The Outlook inbox is not connected.' }); res.json(await sync()); });
   app.post('/api/admin/m365/disconnect', auth, async (req, res) => {
