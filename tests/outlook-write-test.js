@@ -33,8 +33,9 @@ const calls = [];
 const state = { denySend: false, moveStatus: 200, threadDown: false, patchStatus: 200 };
 const ok = (status, json) => ({ status, ok: status >= 200 && status < 300, json: async () => json });
 global.fetch = async (url, opts = {}) => {
-  const u = String(url), method = (opts.method || 'GET').toUpperCase(), body = opts.body ? JSON.parse(opts.body) : undefined;
+  const u = String(url), method = (opts.method || 'GET').toUpperCase(), body = opts.body ? (() => { try { return JSON.parse(opts.body); } catch (e) { return String(opts.body); } })() : undefined;
   calls.push({ method, u, body });
+  if (u.includes('/oauth2/v2.0/token')) return ok(200, { access_token: 'AT-new', refresh_token: 'RT2', expires_in: 3600 });
   if (!u.startsWith('https://graph.test/')) return ok(404, { error: { message: 'unexpected host ' + u } });
   if (method === 'POST' && u.includes('/createReply')) return ok(201, { id: 'draft-1' });
   if (method === 'PATCH' && u.includes('/messages/draft-1')) return ok(200, {});
@@ -216,6 +217,13 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   state.patchStatus = 200;
   assert.strictEqual(refused.read, false, 'read is not claimed when Outlook refused');
   assert(refused.warning && /Mail\.ReadWrite|permission|Outlook did not accept/.test(refused.warning), 'the warning explains the refusal');
+
+  // 16. A refresh asks Microsoft only for the permissions the token was granted, not newer ones the owner has not consented to.
+  db.prepare("UPDATE settings SET value=? WHERE key='m365_token'").run(enc({ at: 'AT-old', rt: 'RT', exp: Date.now() - 1000, account: 'info@brightclean.net', scope: 'offline_access User.Read Mail.Read' }));
+  await app.locals.outlookSetRead('g-in-3', true);
+  const tokenCalls = calls.filter(c => c.u.includes('/oauth2/v2.0/token'));
+  const lastScope = new URLSearchParams(String(tokenCalls[tokenCalls.length - 1].body)).get('scope');
+  assert.strictEqual(lastScope, 'offline_access User.Read Mail.Read', 'refresh asks only for granted scopes');
 
   console.log('outlook-write-test: PASS');
   process.exit(0);

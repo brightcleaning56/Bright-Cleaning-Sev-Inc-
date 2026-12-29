@@ -44,7 +44,9 @@ module.exports = function mountM365(app, ctx) {
   async function accessToken() {
     const t = tok(); if (!t) throw new Error('Not connected');
     if (t.at && t.exp > Date.now() + 60000) return t.at;
-    const j = await tokenRequest({ grant_type: 'refresh_token', refresh_token: t.rt });
+    // Refresh with only the permissions this token was granted. Asking for newer ones (Mail.Send, Mail.ReadWrite) before the owner
+    // consents to them makes Microsoft refuse the refresh and stop the whole inbox sync.
+    const j = await tokenRequest({ grant_type: 'refresh_token', refresh_token: t.rt, scope: String(t.scope || '').trim() || 'offline_access User.Read Mail.Read' });
     const nt = { ...t, at: j.access_token, rt: j.refresh_token || t.rt, exp: Date.now() + (Number(j.expires_in) || 3600) * 1000 };
     setS('m365_token', enc(nt)); return nt.at;
   }
