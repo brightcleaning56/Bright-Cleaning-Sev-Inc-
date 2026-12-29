@@ -8082,7 +8082,7 @@
           + (x.direction === 'out' ? ' <span class="badge">Sent</span>' : '') + (x.source === 'system' ? ' <span class="muted" style="font-size:12px">· system</span>' : '')
           + (x.body_complete === false ? ' <span class="muted" style="font-size:12px">· first lines only</span>' : '') + '</summary>'
           + '<p class="muted" style="margin:6px 0;font-size:12px">To ' + esc(x.to || '') + (x.cc ? ' · Cc ' + esc(x.cc) : '') + '</p>'
-          + '<div style="white-space:pre-wrap;margin:6px 0">' + esc(x.body || '(no text)') + '</div>'
+          + '<div style="white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;margin:6px 0">' + esc(x.body || '(no text)') + '</div>'
           + (x.gid && x.has_attachments ? '<div class="emMsgAtt" data-base="/api/admin/outlook/messages/' + encodeURIComponent(x.gid) + '"><p class="muted">Loading attachments…</p></div>' : '')
           + '</details>').join('');
       box.querySelectorAll('.emMsgAtt').forEach(el => attachmentsInto(el, el.dataset.base));
