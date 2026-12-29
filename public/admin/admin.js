@@ -427,7 +427,7 @@
   function routeToPasswordChange(msg) {
     if (Date.now() < pwRouteUntil) return;
     pwRouteUntil = Date.now() + 4000;
-    $('#nav [data-view]').forEach(b => { b.hidden = b.dataset.view !== 'settings'; });
+    $$('#nav [data-view]').forEach(b => { b.hidden = b.dataset.view !== 'settings'; });
     const nav = document.querySelector('#nav [data-view="settings"]');
     if (nav) nav.click();
     setSettingsTab('security');
@@ -5134,7 +5134,7 @@
       if (!await confirmBox(`Change ${sel.dataset.role}'s role to ${sel.options[sel.selectedIndex].text}? Their access changes right away.`)) { loadUsers(); return; }
       try { await api(`/api/admin/users/${sel.dataset.role}/role`, { method: 'PATCH', json: { role: sel.value } }); toast('Role updated'); loadUsers(); } catch (err) { toast(err.message, true); loadUsers(); }
     });
-    $('[data-resetpw]').forEach(b => b.onclick = () => {
+    $$('[data-resetpw]').forEach(b => b.onclick = () => {
       const row = b.closest('.userrow');
       if (!row || row.querySelector('form.rpw')) return;
       const f = document.createElement('form');
@@ -5147,7 +5147,7 @@
       });
       row.appendChild(f); f.querySelector('input').focus();
     });
-    $('[data-deluser]').forEach(b => b.onclick = async () => {
+    $$('[data-deluser]').forEach(b => b.onclick = async () => {
       if (!await confirmBox(`Remove access for ${b.dataset.email}?`)) return;
       try { await api('/api/admin/users/' + b.dataset.deluser, { method: 'DELETE' }); toast('Access removed'); loadUsers(); }
       catch (err) { toast(err.message, true); }
@@ -8208,7 +8208,9 @@
     if ($('#emSchedule')) $('#emSchedule').onclick = () => { const date = $('#emSchedDate').value; if (!date) return toast('Choose a date first.', true); emWork('Follow-up scheduled', () => api(`/api/admin/inbox/${emId}/state`, { method: 'POST', json: { action: 'schedule', date } })); };
     box.querySelectorAll('[data-em-lead]').forEach(b => b.onclick = () => openLead(Number(b.dataset.emLead)));
     box.querySelectorAll('[data-em-est]').forEach(b => b.onclick = () => openEstimate(Number(b.dataset.emEst)));
-    loadComms(L && L.type === 'customer' ? { customer_id: L.id } : L && L.type === 'lead' ? { lead_id: L.id } : { email: addr }, 'emComms');
+    // History is kept on the customer or lead record. The server does not look up by address, so an unlinked sender gets a note instead of a failed request.
+    if (L && (L.type === 'customer' || L.type === 'lead')) loadComms(L.type === 'customer' ? { customer_id: L.id } : { lead_id: L.id }, 'emComms');
+    else { const ec = document.getElementById('emComms'); if (ec) ec.innerHTML = '<p class="muted">No history yet. This sender is not linked to a customer or lead.</p>'; }
     renderEmPanel(m, L, addr);
     loadEmThread(key);
     if ($('#emSend')) $('#emSend').onclick = async () => {
