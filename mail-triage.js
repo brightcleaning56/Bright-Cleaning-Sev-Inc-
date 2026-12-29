@@ -99,6 +99,8 @@ function triageNew(db, messageId, msg) {
   ensureColumns(db);
   const c = classify(msg);
   db.prepare('UPDATE inbox_messages SET triage=?, triage_role=?, triage_reason=? WHERE id=?').run(c.triage, c.role, c.reason, Number(messageId));
+  // Appointment proposals are recorded before routing, so a routing problem cannot skip them.
+  if (c.triage === 'person') { try { require('./appointment-proposals').recordFromMessage(db, messageId, {}); } catch (e) { console.error('appointment proposal failed', e.message); } }
   if (c.triage === 'person') {
     const who = pick(staffByRole(db), c.role);
     if (who) {
@@ -106,7 +108,6 @@ function triageNew(db, messageId, msg) {
       catch (e) { console.error('auto-assign of email failed', e.message); }
     }
   }
-  if (c.triage === 'person') { try { require('./appointment-proposals').recordFromMessage(db, messageId, {}); } catch (e) { console.error('appointment proposal failed', e.message); } }
   return c;
 }
 
