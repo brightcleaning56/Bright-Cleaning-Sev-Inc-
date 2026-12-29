@@ -239,6 +239,8 @@ module.exports = function (app, { db, auth, getMailer }) {
     catch (e) { return res.status(502).json({ error: 'Not sent: ' + e.message }); }
     if (r && r.suppressed) return res.status(409).json({ error: 'Not sent: ' + (r.reason || 'this address is blocked') });
     try { db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run(who_(req), 'emailed', 'email', 0, (f.to.join(', ') + ': ' + f.subject).slice(0, 300), new Date().toISOString()); } catch { /* audit is best effort */ }
+    // Same record as a reply sent from a lead: the lead's history and its next follow-up.
+    if (f.lead_id) { try { require('./leadlog').record(db, f.lead_id, 'email_out', 'Email sent to ' + f.to.join(', ') + ': ' + f.subject, who_(req), f.body, new Date().toISOString(), undefined); require('./leadlog').scheduleAfterOutreach(db, app, f.lead_id, 'Email sent: ' + f.subject, who_(req)); } catch (e) { console.error('lead history on reply failed', e.message); } }
     res.json({ ok: true, provider: r && r.provider === 'outlook' ? 'outlook' : 'system' });
   }
   const who_ = req => String((req.user && req.user.email) || 'admin');
@@ -248,7 +250,8 @@ module.exports = function (app, { db, auth, getMailer }) {
     const m = db.prepare('SELECT from_addr, subject, graph_id FROM inbox_messages WHERE id=?').get(id);
     if (!m) return res.status(404).json({ error: 'That email was not found.' });
     const cc = splitAddrs(b.cc);
-    return sendOwnerEmail(req, res, { to: [low(m.from_addr)], cc, subject: clip(b.subject, 200) || ('Re: ' + (m.subject || 'your email')), body: clip(b.body, 8000), replyGraphId: m.graph_id || undefined });
+    const lead = db.prepare("SELECT id FROM leads WHERE lower(email)=? ORDER BY id DESC LIMIT 1").get(low(m.from_addr));
+    return sendOwnerEmail(req, res, { to: [low(m.from_addr)], cc, subject: clip(b.subject, 200) || ('Re: ' + (m.subject || 'your email')), body: clip(b.body, 8000), replyGraphId: m.graph_id || undefined, lead_id: lead ? lead.id : null });
   });
   app.post('/api/admin/email-center/compose', auth, async (req, res) => {
     const b = req.body || {};

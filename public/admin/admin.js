@@ -7996,7 +7996,9 @@
     $('#cpSend').onclick = async () => {
       const id = $('#cpTo').value, subject = $('#cpSub').value.trim(), body = $('#cpBody').value.trim();
       const typed = $('#cpAddr').value.trim();
-      if (!id && !typed) return toast('Choose a customer or type an email address.', true); if (!subject || body.length < 2) return toast('Add a subject and a message.', true);
+      if (!id && !typed) return toast('Choose a customer or type an email address.', true);
+      if (id && typed) return toast('Choose a customer or type an address, not both.', true);
+      if (!subject || body.length < 2) return toast('Add a subject and a message.', true);
       if (!id) {
         const ccTyped = $('#cpCc').value.trim();
         if (!await confirmBox('Send this email to ' + typed + (ccTyped ? ' with CC to ' + ccTyped : '') + ' now?')) return;
