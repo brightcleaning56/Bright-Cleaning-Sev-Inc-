@@ -7987,6 +7987,7 @@
     const withEmail = custs.filter(c => c.email);
     openDrawer({ title: 'New email', sub: 'Choose a customer. Nothing is sent until you press Send.', body:
       '<div class="f wide"><label for="cpTo">To</label><select id="cpTo"><option value="">Choose a customer…</option>' + withEmail.map(c => '<option value="' + c.id + '"' + (pre.customer_id === c.id ? ' selected' : '') + '>' + esc((c.company || c.name || 'Customer') + ' · ' + c.email) + '</option>').join('') + '</select></div>' +
+      '<div class="f wide"><label for="cpAddr">Or type any email address (a new person, lead or vendor)</label><input id="cpAddr" placeholder="name@example.com"></div>' +
       '<div class="f wide"><label for="cpCc">CC (optional, separate with commas)</label><input id="cpCc" placeholder="manager@example.com, bookkeeper@example.com"></div>' +
       '<div class="f wide"><label style="font-weight:400"><input type="checkbox" id="cpAll"> Send to every address on this customer</label></div>' +
       '<div class="f wide"><label for="cpSub">Subject</label><input id="cpSub" value="' + esc(pre.subject || '') + '"></div>' +
@@ -7994,7 +7995,15 @@
       footer: '<button class="btn ghost" data-close>Cancel</button><button class="btn" id="cpSend">Send</button>' });
     $('#cpSend').onclick = async () => {
       const id = $('#cpTo').value, subject = $('#cpSub').value.trim(), body = $('#cpBody').value.trim();
-      if (!id) return toast('Choose a customer.', true); if (!subject || body.length < 2) return toast('Add a subject and a message.', true);
+      const typed = $('#cpAddr').value.trim();
+      if (!id && !typed) return toast('Choose a customer or type an email address.', true); if (!subject || body.length < 2) return toast('Add a subject and a message.', true);
+      if (!id) {
+        const ccTyped = $('#cpCc').value.trim();
+        if (!await confirmBox('Send this email to ' + typed + (ccTyped ? ' with CC to ' + ccTyped : '') + ' now?')) return;
+        try { await api('/api/admin/email-center/compose', { method: 'POST', json: { to: typed, cc: ccTyped, subject, body } }); closeDrawer(); toast('Sent'); mailState.center = await api('/api/admin/email-center').catch(() => null); renderEmails(); }
+        catch (err) { toast(err.message, true); }
+        return;
+      }
       const c = withEmail.find(x => String(x.id) === id);
       const cc = $('#cpCc').value.trim(), all = $('#cpAll').checked;
       if (!await confirmBox('Send this email to ' + (all ? 'every address on this customer' : c.email) + (cc ? ' with CC to ' + cc : '') + ' now?')) return;
@@ -8057,11 +8066,11 @@
       ${m.direction === 'in' ? `<label for="emDraft" style="margin-top:12px">Reply</label>
         <textarea id="emDraft" rows="5" aria-label="Reply">${esc(savedDraft != null ? savedDraft : draft)}</textarea>
         <p class="muted" id="emDraftState" style="margin:4px 0;font-size:12px">${savedDraft != null ? 'Unsent draft kept on this device.' : 'Nothing is sent until you press Send.'}</p>
-        ${L && (L.type === 'customer' || L.type === 'lead') ? '<button type="button" class="btn" id="emSend">Send reply</button> <button type="button" class="btn ghost" id="emSaveDraft">Save as draft</button>' : '<p class="muted">This address is not linked to a customer or lead yet. Link it first to reply here.</p>'}` : ''}
+        <button type="button" class="btn" id="emSend">Send reply</button> <button type="button" class="btn ghost" id="emSaveDraft">Save as draft</button>` : ''}
       <div class="formsection">Work</div>
       ${m.direction === 'in' ? `<div style="display:grid;gap:8px"><div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn small" id="emDone">Complete &amp; close</button><button type="button" class="btn small ghost" id="emWait">Waiting</button><button type="button" class="btn small ghost" id="emAssign">Assign</button></div><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><label for="emSchedDate" style="margin:0">Follow-up date</label><input type="date" id="emSchedDate" value="${localISO(new Date(Date.now() + 864e5))}"><button type="button" class="btn small ghost" id="emSchedule">Schedule follow-up</button></div></div>` : '<p class="muted">Sent emails have no work to complete.</p>'}
       <details style="margin-top:12px"><summary>More</summary>
-        <div style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0"><button type="button" class="btn small ghost" id="emReplyAll">Reply all</button><button type="button" class="btn small ghost" id="emMarkRead">${m.read ? 'Mark unread' : 'Mark read'}</button><button type="button" class="btn small ghost" id="emStar">${m.starred ? '★ Starred' : '☆ Star'}</button><button type="button" class="btn small ghost" id="emFwdBtn">Forward</button><button type="button" class="btn small ghost" id="emNoteBtn">Add note</button><button type="button" class="btn small ghost" id="emArch">${m.archived ? 'Unarchive' : 'Archive'}</button>${L && L.type === 'lead' ? '<button type="button" class="btn small ghost" id="emSchedBtn">Lead follow-up</button>' : ''}</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0"><button type="button" class="btn small ghost" id="emReplyAll">Reply all</button><button type="button" class="btn small ghost" id="emMarkRead">${m.read ? 'Mark unread' : 'Mark read'}</button><button type="button" class="btn small ghost" id="emStar">${m.starred ? '★ Starred' : '☆ Star'}</button><button type="button" class="btn small ghost" id="emFwdBtn">Forward</button><button type="button" class="btn small ghost" id="emNoteBtn">Add note</button><button type="button" class="btn small ghost" id="emArch">${m.archived ? 'Unarchive' : 'Archive'}</button><button type="button" class="btn small ghost" id="emDelete">Delete</button>${L && L.type === 'lead' ? '<button type="button" class="btn small ghost" id="emSchedBtn">Lead follow-up</button>' : ''}</div>
         <p style="margin:4px 0"><span class="pill" style="font-size:11px">${esc(m.category)}</span>${m.reply ? ' <span class="badge' + (m.reply === 'Needs reply' ? ' amber' : '') + '">' + esc(m.reply) + '</span>' : ''}</p>
         <div class="formsection">AI summary</div><div class="card" style="background:#f7f9fc;margin:6px 0"><ul style="margin:0 0 6px">${d.requests.map(x => '<li>Requested: ' + esc(x) + '</li>').join('')}${d.questions.map(x => '<li>Question: ' + esc(x) + '</li>').join('')}</ul><p class="muted" style="margin:0 0 6px;font-size:12px">Built from the message text. Ask AI for a fuller summary.</p><button type="button" class="btn small ghost" id="emCopySum">Copy summary</button> <button type="button" class="btn small ghost" id="emAsk">Ask AI for a summary</button></div><div id="emAiOut"></div>
         ${d.questions.length ? '<p><b>Questions in this email</b></p><ul>' + d.questions.map(q => '<li>' + esc(q) + '</li>').join('') + '</ul>' : ''}
@@ -8086,7 +8095,7 @@
       const body = $('#emDraft').value.trim(); if (body.length < 5) return toast('Write the reply first.', true);
       if (!await confirmBox('Send this reply to ' + addr + ' now?')) return;
       const sb = $('#emSend'); sb.disabled = true; sb.textContent = 'Sending…';
-      try { await api(L.type === 'lead' ? '/api/admin/leads/' + L.id + '/email' : '/api/admin/customers/' + L.id + '/email', { method: 'POST', json: { to: addr, subject: 'Re: ' + (m.subject || ''), body } }); localStorage.removeItem('bc-email-draft-' + key); toast('Reply sent'); mailState.center = await api('/api/admin/email-center').catch(() => null); renderEmails(); renderEmailView(key); }
+      try { await api('/api/admin/email-center/' + encodeURIComponent(key) + '/reply', { method: 'POST', json: { subject: 'Re: ' + (m.subject || ''), body } }); localStorage.removeItem('bc-email-draft-' + key); toast('Reply sent'); mailState.center = await api('/api/admin/email-center').catch(() => null); renderEmails(); renderEmailView(key); }
       catch (err) { sb.disabled = false; sb.textContent = 'Send reply'; toast(err.message, true); }
     };
     const flagAndRedraw = async body => { try { await api('/api/admin/email-center/' + encodeURIComponent(key) + '/flags', { method: 'POST', json: body }); mailState.center = await api('/api/admin/email-center').catch(() => null); renderEmails(); renderEmailView(key); } catch (err) { toast(err.message, true); } };
@@ -8104,6 +8113,15 @@
     if ($('#emArch')) $('#emArch').onclick = async () => {
       try { await api('/api/admin/email-center/' + encodeURIComponent(key) + '/archive', { method: 'POST', json: { archived: !m.archived } }); toast(m.archived ? 'Moved back to the inbox' : 'Archived'); mailState.center = await api('/api/admin/email-center').catch(() => null); renderEmails(); renderEmailView(key); }
       catch (err) { toast(err.message, true); }
+    };
+    if ($('#emDelete')) $('#emDelete').onclick = async () => {
+      const inOutlook = /^(in|osent)-/.test(key);
+      if (!await confirmBox(inOutlook ? 'Delete this email? It moves to Outlook Deleted Items, so it leaves Outlook and this list. Outlook Deleted Items keeps it until it is emptied.' : 'Remove this email from this list? It was sent by the system, so it is only removed here.')) return;
+      try {
+        const r = await api('/api/admin/email-center/' + encodeURIComponent(key) + '/delete', { method: 'POST', json: {} });
+        toast(r.outlook === 'moved to Outlook Deleted Items' ? 'Moved to Outlook Deleted Items' : 'Removed from this list');
+        mailState.selKey = null; mailState.center = await api('/api/admin/email-center').catch(() => null); renderEmails(); box.innerHTML = '<p class="muted">Deleted.</p>';
+      } catch (err) { toast(err.message, true); }
     };
     if ($('#emSaveDraft')) $('#emSaveDraft').onclick = async () => {
       try { await api('/api/admin/email-center/drafts', { method: 'POST', json: { to: addr, subject: 'Re: ' + (m.subject || ''), body: $('#emDraft').value } }); toast('Saved to Drafts'); mailState.center = await api('/api/admin/email-center').catch(() => null); renderEmailBoxes(); }

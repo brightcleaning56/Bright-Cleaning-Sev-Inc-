@@ -2,7 +2,7 @@
 // into mailboxes, linked to the customer, lead, proposal or contract they belong to, with delivery and reply status.
 // Read-only over email_log and inbox_messages. Drafts and scheduled emails are listed from their own records.
 const { openLabel: openLabelOf } = require('./email-tracking');
-module.exports = function (app, { db, auth }) {
+module.exports = function (app, { db, auth, getMailer }) {
   const low = s => String(s || '').trim().toLowerCase();
   const isAddr = s => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(s || ''));
   const MAILBOXES = ['All', 'Customer', 'Lead inquiries', 'Estimates & proposals', 'Contracts', 'Invoices', 'Sent', 'Needs reply', 'Internal', 'Scheduled', 'Drafts', 'Archived'];
@@ -216,6 +216,43 @@ module.exports = function (app, { db, auth }) {
     db.prepare('INSERT OR REPLACE INTO email_deleted(key,deleted_at,deleted_by,outlook_moved) VALUES(?,?,?,?)').run(key, new Date().toISOString(), who(req), moved ? 1 : 0);
     try { db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run(who(req) || 'admin', 'deleted email', 'email', id, moved ? 'moved to Outlook Deleted Items' : 'hidden in the system', new Date().toISOString()); } catch { /* audit is best effort */ }
     res.json({ ok: true, outlook: moved ? 'moved to Outlook Deleted Items' : 'hidden in the system only' });
+  });
+
+  // Reply and new email from the Email Center. Any sender can be answered, linked to a customer or lead or not. The mail goes out from the
+  // Outlook mailbox when the owner has allowed it (so it shows in Outlook Sent Items, threaded under the email it answers); otherwise it goes
+  // through the system's sender. Same rules as the reply from Today's work: a real address, a subject and a message, and no prices.
+  // Addresses typed separated by commas, spaces or semicolons, or as "Name <name@example.com>".
+  const splitAddrs = v => [...new Set((String(v == null ? '' : v).match(/[^\s<>,;"']+@[^\s<>,;"']+/g) || []).map(low))];
+  const clip = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
+  async function sendOwnerEmail(req, res, f) {
+    if (!f.to.length || f.to.some(a => !isAddr(a))) return res.status(400).json({ error: 'Enter a full email address, like name@example.com.' });
+    if (f.cc.some(a => !isAddr(a))) return res.status(400).json({ error: 'Check the CC address: it needs to look like name@example.com.' });
+    if (!f.subject || !f.body) return res.status(400).json({ error: 'Write a subject and a message.' });
+    if (/\$\s?\d/.test(f.body)) return res.status(400).json({ error: 'Replies from here cannot include prices. Send pricing through a proposal so approval rules apply.' });
+    const mailer = getMailer && getMailer();
+    if (!mailer) return res.status(503).json({ error: 'Email is not set up yet.' });
+    const em = low(req.user && req.user.email);
+    const who = db.prepare('SELECT name, role FROM admin_users WHERE lower(email)=?').get(em) || {};
+    const sender = who.name ? who.name + (who.role ? ', ' + who.role : '') : (em || 'the Bright Clean team');
+    let r;
+    try { r = await mailer.sendMail({ from: process.env.FROM_EMAIL || process.env.SMTP_USER || 'info@brightclean.net', to: f.to.join(', '), cc: f.cc.length ? f.cc.join(', ') : undefined, subject: f.subject, text: `${f.body}\n\nSent by ${sender}, Bright Cleaning Sev Inc.`, via: 'outlook', replyGraphId: f.replyGraphId }); }
+    catch (e) { return res.status(502).json({ error: 'Not sent: ' + e.message }); }
+    if (r && r.suppressed) return res.status(409).json({ error: 'Not sent: ' + (r.reason || 'this address is blocked') });
+    try { db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run(who_(req), 'emailed', 'email', 0, (f.to.join(', ') + ': ' + f.subject).slice(0, 300), new Date().toISOString()); } catch { /* audit is best effort */ }
+    res.json({ ok: true, provider: r && r.provider === 'outlook' ? 'outlook' : 'system' });
+  }
+  const who_ = req => String((req.user && req.user.email) || 'admin');
+  app.post('/api/admin/email-center/:key/reply', auth, async (req, res) => {
+    const key = String(req.params.key), [kind, idRaw] = key.split('-'), id = Number(idRaw), b = req.body || {};
+    if (kind !== 'in') return res.status(400).json({ error: 'Only a received email can be answered here.' });
+    const m = db.prepare('SELECT from_addr, subject, graph_id FROM inbox_messages WHERE id=?').get(id);
+    if (!m) return res.status(404).json({ error: 'That email was not found.' });
+    const cc = splitAddrs(b.cc);
+    return sendOwnerEmail(req, res, { to: [low(m.from_addr)], cc, subject: clip(b.subject, 200) || ('Re: ' + (m.subject || 'your email')), body: clip(b.body, 8000), replyGraphId: m.graph_id || undefined });
+  });
+  app.post('/api/admin/email-center/compose', auth, async (req, res) => {
+    const b = req.body || {};
+    return sendOwnerEmail(req, res, { to: splitAddrs(b.to), cc: splitAddrs(b.cc), subject: clip(b.subject, 200), body: clip(b.body, 10000) });
   });
 
   // One message in full, with the record it belongs to and the team's history with that person.

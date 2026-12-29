@@ -13,6 +13,7 @@ process.env.MS365_SYNC_MS = '999999999';
 const Database = require('better-sqlite3');
 const db = new Database(':memory:');
 db.exec(`
+  CREATE TABLE admin_users(email TEXT, name TEXT, role TEXT);
   CREATE TABLE audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT, action TEXT, entity TEXT, entity_id INTEGER, details TEXT, created_at TEXT);
   CREATE TABLE leads(id INTEGER PRIMARY KEY, contact_name TEXT, company TEXT, email TEXT, status TEXT, customer_id INTEGER);
   CREATE TABLE estimates(id INTEGER PRIMARY KEY, email TEXT, project_name TEXT, status TEXT);
@@ -60,7 +61,9 @@ const auth = (req, res, next) => next && next();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 (async () => {
   require('../m365')(app, { db, auth, logAction: () => {}, adminEmail: 'owner@test' });
-  require('../emailcenter')(app, { db, auth });
+  const sentByMailer = [];
+  const fakeMailer = { sendMail: async args => { sentByMailer.push(args); return { messageId: 'pm-1' }; } };
+  require('../emailcenter')(app, { db, auth, getMailer: () => fakeMailer });
 
   assert.strictEqual(app.locals.outlookConnected(), true, 'the connection record is read');
 
@@ -121,6 +124,30 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   state.moveStatus = 200;
   assert.strictEqual(failed.status, 502, 'a failed move is reported');
   assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM email_deleted WHERE key=?').get('in-' + row2.id).n, 1, 'row already hidden by the Outlook sync stays hidden');
+
+  // 8. Replying to a received email sends to its sender, asks for an Outlook reply threaded under it, and says so.
+  let rep1 = null;
+  await routes['POST /api/admin/email-center/:key/reply']({ params: { key: 'in-' + row1.id }, body: { body: 'We start Monday' }, user: { email: 'owner@test' } }, { json: d => { rep1 = d; }, status: s => ({ json: d => { rep1 = { status: s, ...d }; } }) });
+  assert.strictEqual(rep1.ok, true, JSON.stringify(rep1));
+  const last = sentByMailer[sentByMailer.length - 1];
+  assert.strictEqual(last.to, 'ana@client.test');
+  assert.strictEqual(last.subject, 'Re: Schedule question');
+  assert.strictEqual(last.via, 'outlook');
+  assert.strictEqual(last.replyGraphId, 'g-in-1');
+  assert.match(last.text, /We start Monday/);
+
+  // 9. Compose to any address (not only a customer); prices and bad addresses are refused.
+  const composeRoute = routes['POST /api/admin/email-center/compose'];
+  let comp = null;
+  await composeRoute({ body: { to: 'New Person <new@lead.test>', subject: 'Quote follow up', body: 'Hello there' }, user: { email: 'owner@test' } }, { json: d => { comp = d; }, status: s => ({ json: d => { comp = { status: s, ...d }; } }) });
+  assert.strictEqual(comp.ok, true, JSON.stringify(comp));
+  assert.strictEqual(sentByMailer[sentByMailer.length - 1].to, 'new@lead.test');
+  let bad = null;
+  await composeRoute({ body: { to: 'not-an-address', subject: 'x', body: 'y' }, user: { email: 'owner@test' } }, { json: d => { bad = d; }, status: s => ({ json: d => { bad = { status: s, ...d }; } }) });
+  assert.strictEqual(bad.status, 400);
+  let priced = null;
+  await composeRoute({ body: { to: 'new@lead.test', subject: 'Price', body: 'It is $450 for the month' }, user: { email: 'owner@test' } }, { json: d => { priced = d; }, status: s => ({ json: d => { priced = { status: s, ...d }; } }) });
+  assert.strictEqual(priced.status, 400, 'prices are not sent from here');
 
   console.log('outlook-write-test: PASS');
   process.exit(0);

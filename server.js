@@ -190,7 +190,7 @@ app.patch('/api/admin/estimates/:id',auth,(req,res)=>{const status=clean(req.bod
 require('./followups')(app,{db,auth,logAction,clean,getMailer:()=>mailer});
 require('./comms')(app,{db,auth});
 require('./callcenter')(app,{db,auth,logAction,clean});
-require('./emailcenter')(app,{db,auth});
+require('./emailcenter')(app,{db,auth,getMailer:()=>mailer});
 require('./clientmsgs')(app,{db,auth,logAction,clean});
 require('./dupreview')(app,{db,auth,logAction,clean});
 require('./proposal-options')(app,{db,auth,logAction,clean,isAdmin:(req)=>{try{const p=jwt.verify(adminSession.tokenFrom(req),process.env.JWT_SECRET);return p.role==='admin'}catch{return false}}});
