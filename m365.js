@@ -50,7 +50,7 @@ module.exports = function mountM365(app, ctx) {
     const nt = { ...t, at: j.access_token, rt: j.refresh_token || t.rt, exp: Date.now() + (Number(j.expires_in) || 3600) * 1000 };
     setS('m365_token', enc(nt)); return nt.at;
   }
-  const graph = async path => { const at = await accessToken(), r = await fetch(cfg().graph + path, { headers: { Authorization: 'Bearer ' + at, Prefer: 'outlook.body-content-type="text"' } }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error((j.error && j.error.message) || 'Microsoft Graph ' + r.status); return j; };
+  const graph = async path => { const at = await accessToken(), r = await fetch(cfg().graph + path, { headers: { Authorization: 'Bearer ' + at, Prefer: 'outlook.body-content-type="text"' } }); const j = await r.json().catch(() => ({})); if (!r.ok) { const e = new Error((j.error && j.error.message) || 'Microsoft Graph ' + r.status); e.status = r.status; throw e; } return j; };
   // Write calls (send, move). A 401/403 means the owner has not granted the permission yet; the caller decides what to do.
   const graphWrite = async (method, path, body) => {
     const at = await accessToken();
@@ -147,6 +147,59 @@ module.exports = function mountM365(app, ctx) {
     }
     setS('m365_index_since', last);
   }
+  // ---- Delta sync. Microsoft lists what changed in the Inbox since the last run: read or unread, moved out, or deleted.
+  // It has no date window, so read state and removals are right for every message the system holds, not only the last 14 days.
+  // New mail is still copied by the dated inbox list in sync(), with its checks; delta never copies new mail in.
+  const DELTA_KEY = 'm365_inbox_delta', SUB_KEY = 'm365_subscription', NOTIFY_KEY = 'm365_notify_secret', NOTIFY_PATH = '/api/m365/notify';
+  async function deltaInbox(maxPages = 10) {
+    let url = getS(DELTA_KEY) || '/v1.0/me/mailFolders/inbox/messages/delta?$top=200&$select=id,isRead';
+    let pages = 0, changed = 0, removed = 0, done = false;
+    try {
+      while (url && pages < maxPages) {
+        const j = await graph(url); pages++;
+        for (const m of j.value || []) {
+          const id = String(m.id || '').slice(0, 300); if (!id) continue;
+          const row = db.prepare('SELECT id FROM inbox_messages WHERE graph_id=?').get(id);
+          if (!row) continue; // not held yet: the dated inbox list copies it in with its checks
+          if (m['@removed']) { if (db.prepare('INSERT OR IGNORE INTO email_deleted(key,deleted_at,deleted_by,outlook_moved) VALUES(?,?,?,1)').run('in-' + row.id, now(), 'Outlook').changes) removed++; continue; }
+          db.prepare('UPDATE inbox_messages SET is_read=? WHERE id=?').run(m.isRead ? 1 : 0, row.id); changed++;
+        }
+        if (j['@odata.nextLink']) url = j['@odata.nextLink'].replace(cfg().graph, '');
+        else { setS(DELTA_KEY, j['@odata.deltaLink'] ? j['@odata.deltaLink'].replace(cfg().graph, '') : ''); url = null; done = true; }
+      }
+      if (!done && url) setS(DELTA_KEY, url); // more pages next run, from the same place
+    } catch (e) {
+      if (e.status === 410) { setS(DELTA_KEY, ''); return { reset: true }; } // Microsoft no longer has that position: start again next run
+      throw e;
+    }
+    return { pages, changed, removed, done };
+  }
+  // ---- Change notifications. Microsoft calls the notification address when the Inbox changes, and the next sync runs within seconds.
+  // The polling in sync() stays as the safety net; a notification only asks for an early run. Each notification must carry the secret.
+  const notifySecret = () => { let s = getS(NOTIFY_KEY); if (!s) { s = crypto.randomBytes(24).toString('hex'); setS(NOTIFY_KEY, s); } return s; };
+  const getSub = () => { try { return JSON.parse(getS(SUB_KEY) || 'null'); } catch (e) { return null; } };
+  let soonTimer = null, resyncWanted = false;
+  function syncSoon() {
+    if (syncing) { resyncWanted = true; return; } // a run is already going: it runs once more afterwards
+    if (soonTimer) return;
+    soonTimer = setTimeout(() => { soonTimer = null; sync().catch(() => {}); }, Number(process.env.MS365_NOTIFY_DEBOUNCE_MS || 2000));
+    soonTimer.unref && soonTimer.unref();
+  }
+  // Renews the subscription well before it runs out, and creates a new one if Microsoft has dropped it.
+  // Mail subscriptions can last up to about 70 hours; this asks for 2.9 days and renews when 12 hours are left.
+  async function ensureSubscription() {
+    if (!tok()) return { skipped: true };
+    const cur = getSub();
+    if (cur && cur.id && cur.expires && Date.parse(cur.expires) > Date.now() + 12 * 36e5) return { ok: true, id: cur.id, expires: cur.expires };
+    const expires = new Date(Date.now() + 4200 * 6e4).toISOString();
+    if (cur && cur.id) {
+      try { await graphWrite('PATCH', '/v1.0/subscriptions/' + encodeURIComponent(cur.id), { expirationDateTime: expires }); setS(SUB_KEY, JSON.stringify({ id: cur.id, expires })); return { ok: true, renewed: true, expires }; }
+      catch (e) { if (e.status !== 404) throw e; } // Microsoft no longer has it: a new one is made below
+    }
+    const made = await graphWrite('POST', '/v1.0/subscriptions', { changeType: 'created,updated,deleted', notificationUrl: base() + NOTIFY_PATH, lifecycleNotificationUrl: base() + NOTIFY_PATH, resource: "me/mailFolders('inbox')/messages", expirationDateTime: expires, clientState: notifySecret() });
+    setS(SUB_KEY, JSON.stringify({ id: made.id, expires: made.expirationDateTime || expires }));
+    return { ok: true, created: true, expires: made.expirationDateTime || expires };
+  }
   let syncing = false;
   let replyChain = Promise.resolve(); // automatic customer replies run one after another
   let draftChain = Promise.resolve(); // reply drafts for the owner also run one at a time
@@ -194,10 +247,12 @@ module.exports = function mountM365(app, ctx) {
       setS('m365_last_received', last); setS('m365_last_sync', now()); setS('m365_last_error', '');
       try { await syncSent(); } catch (e) { console.error('sent mail sync failed', e.message); }
       try { await syncIndex(); } catch (e) { console.error('mail index sync failed', e.message); }
+      try { await deltaInbox(); setS('m365_delta_error', ''); } catch (e) { console.error('delta sync failed', e.message); setS('m365_delta_error', String(e.message).slice(0, 200)); }
+      try { await ensureSubscription(); setS('m365_subscription_error', ''); } catch (e) { console.error('subscription failed', e.message); setS('m365_subscription_error', String(e.message).slice(0, 200)); }
       try { await reconcileInbox(); } catch (e) { console.error('inbox reconcile failed', e.message); }
       return { added };
     } catch (e) { setS('m365_last_error', String(e.message).slice(0, 300)); if (ctx.monitoring && ctx.monitoring.recordError) ctx.monitoring.recordError('m365', { message: e.message }); return { error: e.message }; }
-    finally { syncing = false; }
+    finally { syncing = false; if (resyncWanted) { resyncWanted = false; syncSoon(); } }
   }
   const t = schedInterval(sync, Number(process.env.MS365_SYNC_MS || 180000)); t.unref && t.unref();
 
@@ -206,7 +261,25 @@ module.exports = function mountM365(app, ctx) {
     res.json({ configured: configured(), connected: !!tk, account: tk ? tk.account : null, last_sync: getS('m365_last_sync'), last_error: getS('m365_last_error') || null,
       messages: db.prepare('SELECT COUNT(*) n FROM inbox_messages').get().n, redirect_uri: redirect(), scopes: SCOPES.split(' '),
       // Whether the owner has granted sending and deleting in Outlook. Until then, sends use the system's sender and deletes stay in the system.
-      outlook_send: !!tk && /Mail\.Send/.test(String(tk.scope || '')), outlook_write: !!tk && /Mail\.ReadWrite/.test(String(tk.scope || '')) });
+      outlook_send: !!tk && /Mail\.Send/.test(String(tk.scope || '')), outlook_write: !!tk && /Mail\.ReadWrite/.test(String(tk.scope || '')),
+      // Real-time state: when Microsoft's change notifications run out, and whether delta sync has its starting point.
+      realtime: { subscription_expires: (getSub() || {}).expires || null, delta_ready: !!getS(DELTA_KEY), subscription_error: getS('m365_subscription_error') || null, delta_error: getS('m365_delta_error') || null } });
+  });
+  // Microsoft's change-notification address. Microsoft calls it without a sign-in, so it answers the validation handshake and checks the secret.
+  // A valid notification only asks for an early sync; nothing is trusted from the body beyond that.
+  app.post(NOTIFY_PATH, (req, res) => {
+    if (req.query && req.query.validationToken) return res.status(200).type('text/plain').send(String(req.query.validationToken));
+    const secret = getS(NOTIFY_KEY), items = Array.isArray(req.body && req.body.value) ? req.body.value : [];
+    let accepted = 0;
+    for (const n of items) {
+      if (!secret || !n || n.clientState !== secret) continue;
+      accepted++;
+      // Lifecycle events: Microsoft wants the subscription renewed, or it has been removed and must be made again.
+      if (n.lifecycleEvent === 'reauthorizationRequired') { const cur = getSub(); if (cur && cur.id) setS(SUB_KEY, JSON.stringify({ id: cur.id, expires: '' })); }
+      if (n.lifecycleEvent === 'subscriptionRemoved') setS(SUB_KEY, '');
+    }
+    if (accepted) syncSoon();
+    res.status(202).json({ accepted });
   });
   app.post('/api/admin/m365/connect', auth, (req, res) => {
     if (!['owner', 'manager'].includes(roleOf(req))) return res.status(403).json({ error: 'Only an owner or manager can connect the company inbox.' });
@@ -230,9 +303,10 @@ module.exports = function mountM365(app, ctx) {
     } catch (e) { setS('m365_last_error', String(e.message).slice(0, 300)); return back(); }
   });
   app.post('/api/admin/m365/sync', auth, async (req, res) => { if (!tok()) return res.status(409).json({ error: 'The Outlook inbox is not connected.' }); res.json(await sync()); });
-  app.post('/api/admin/m365/disconnect', auth, (req, res) => {
+  app.post('/api/admin/m365/disconnect', auth, async (req, res) => {
     if (roleOf(req) !== 'owner') return res.status(403).json({ error: 'Only the owner can disconnect the company inbox.' });
-    db.prepare("DELETE FROM settings WHERE key IN ('m365_token')").run(); logAction(req, 'disconnected Outlook inbox', 'settings', 0, ''); res.json({ ok: true });
+    const sub = getSub(); if (sub && sub.id) { try { await graphWrite('DELETE', '/v1.0/subscriptions/' + encodeURIComponent(sub.id)); } catch (e) { /* already gone, or the token is no longer valid */ } }
+    db.prepare("DELETE FROM settings WHERE key IN ('m365_token','m365_subscription','m365_inbox_delta')").run(); logAction(req, 'disconnected Outlook inbox', 'settings', 0, ''); res.json({ ok: true });
   });
   // What the owner's sent mail shows about follow-ups: how many people were written to again, how long the owner waited, and whether they replied.
   app.get('/api/admin/sent-mail/summary', auth, (req, res) => {

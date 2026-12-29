@@ -30,7 +30,7 @@ db.prepare("INSERT INTO customers(id,email) VALUES(1,'ana@client.test')").run();
 
 // Mock of Microsoft Graph. Records every call; the test can deny sending or make a move fail.
 const calls = [];
-const state = { denySend: false, moveStatus: 200, threadDown: false, patchStatus: 200 };
+const state = { denySend: false, moveStatus: 200, threadDown: false, patchStatus: 200, subPatchStatus: 200, deltaCalls: 0, subPosts: 0, deltaReply: null };
 const ok = (status, json) => ({ status, ok: status >= 200 && status < 300, json: async () => json });
 global.fetch = async (url, opts = {}) => {
   const u = String(url), method = (opts.method || 'GET').toUpperCase(), body = opts.body ? (() => { try { return JSON.parse(opts.body); } catch (e) { return String(opts.body); } })() : undefined;
@@ -43,6 +43,14 @@ global.fetch = async (url, opts = {}) => {
   if (method === 'POST' && u.includes('/messages/draft-1/send')) return ok(202, {});
   if (method === 'POST' && u.endsWith('/v1.0/me/sendMail')) return state.denySend ? ok(403, { error: { code: 'ErrorAccessDenied', message: 'Access is denied.' } }) : ok(202, {});
   if (method === 'POST' && u.endsWith('/move')) return state.moveStatus === 200 ? ok(200, {}) : ok(state.moveStatus, { error: { message: 'gone' } });
+  if (method === 'POST' && u.endsWith('/v1.0/subscriptions')) { state.subPosts++; return ok(201, { id: 'sub-1', expirationDateTime: new Date(Date.now() + 4200 * 6e4).toISOString() }); }
+  if (method === 'PATCH' && u.includes('/v1.0/subscriptions/sub-1')) return state.subPatchStatus === 200 ? ok(200, {}) : ok(state.subPatchStatus, { error: { message: 'not found' } });
+  if (method === 'DELETE' && u.includes('/v1.0/subscriptions/')) return ok(204, {});
+  if (method === 'GET' && u.includes('/mailFolders/inbox/messages/delta')) {
+    state.deltaCalls++;
+    if (state.deltaReply) { const d = state.deltaReply; state.deltaReply = null; return ok(200, d); }
+    return ok(200, { value: [], '@odata.deltaLink': 'https://graph.test/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=D2' });
+  }
   if (method === 'GET' && u.includes('/mailFolders/inbox/messages') && u.includes('$select=id,subject')) {
     const when = new Date().toISOString();
     return ok(200, { value: [
@@ -70,6 +78,7 @@ const app = { locals: {}, get: (p, ...fns) => { routes['GET ' + p] = fns[fns.len
 const auth = (req, res, next) => next && next();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 (async () => {
+  process.env.MS365_NOTIFY_DEBOUNCE_MS = '0';
   require('../m365')(app, { db, auth, logAction: () => {}, adminEmail: 'owner@test' });
   const sentByMailer = [];
   const fakeMailer = { sendMail: async args => { sentByMailer.push(args); return { messageId: 'pm-1' }; } };
@@ -225,6 +234,45 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const lastScope = new URLSearchParams(String(tokenCalls[tokenCalls.length - 1].body)).get('scope');
   assert.strictEqual(lastScope, 'offline_access User.Read Mail.Read', 'refresh asks only for granted scopes');
 
+  {
+  // 17. Delta sync: a message held from more than 14 days ago gets its read state from Outlook, and a message Outlook removed is hidden.
+  db.prepare("INSERT INTO inbox_messages(graph_id,from_addr,from_name,subject,preview,received_at,created_at,is_read) VALUES('g-old-1','old@client.test','Old','Old thread','hi','2026-06-01T10:00:00Z','2026-06-01T10:00:00Z',0)").run();
+  const oldRow = db.prepare("SELECT id FROM inbox_messages WHERE graph_id='g-old-1'").get();
+  const row3b = db.prepare("SELECT id FROM inbox_messages WHERE graph_id='g-in-3'").get();
+  state.deltaReply = { value: [{ id: 'g-in-3', isRead: true }, { id: 'g-old-1', '@removed': { reason: 'deleted' } }], '@odata.deltaLink': 'https://graph.test/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=D3' };
+  await new Promise(resolve => routes['POST /api/admin/m365/sync']({ user: { email: 'owner@test' } }, { json: resolve, status: () => ({ json: resolve }) }));
+  assert.strictEqual(db.prepare('SELECT is_read FROM inbox_messages WHERE id=?').get(oldRow.id).is_read, 0);
+  assert.strictEqual(db.prepare('SELECT is_read FROM inbox_messages WHERE id=?').get(row3b.id).is_read, 1, 'Outlook read state is applied');
+  assert(db.prepare("SELECT 1 FROM email_deleted WHERE key=?").get('in-' + oldRow.id), 'the removed message is hidden');
+  assert.strictEqual(db.prepare("SELECT value FROM settings WHERE key='m365_inbox_delta'").get().value, '/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=D3', 'the delta position is kept');
+  // 18. Change notifications: the handshake is answered; only a notification with the secret asks for a sync.
+  const res = () => { const o = { code: 200, body: undefined, status(c) { o.code = c; return o; }, type() { return o; }, send(x) { o.body = x; return o; }, json(x) { o.body = x; return o; } }; return o; };
+  const hs = res(); routes['POST /api/m365/notify']({ query: { validationToken: 'abc123' }, body: {} }, hs);
+  assert.strictEqual(hs.body, 'abc123', 'validation handshake answered');
+  const secret = db.prepare("SELECT value FROM settings WHERE key='m365_notify_secret'").get().value;
+  const before = state.deltaCalls;
+  const bad = res(); routes['POST /api/m365/notify']({ query: {}, body: { value: [{ clientState: 'wrong', changeType: 'updated' }] } }, bad);
+  assert.strictEqual(bad.body.accepted, 0, 'a notification with the wrong secret is ignored');
+  await new Promise(r => setTimeout(r, 150));
+  assert.strictEqual(state.deltaCalls, before, 'no sync for an unknown notification');
+  const good = res(); routes['POST /api/m365/notify']({ query: {}, body: { value: [{ clientState: secret, changeType: 'updated' }] } }, good);
+  assert.strictEqual(good.code, 202); assert.strictEqual(good.body.accepted, 1);
+  await new Promise(r => setTimeout(r, 300));
+  assert(state.deltaCalls > before, 'a valid notification runs a sync at once');
+  // 19. Subscriptions: created when missing, renewed when close to expiry, and made again when Microsoft no longer has it.
+  const sub = JSON.parse(db.prepare("SELECT value FROM settings WHERE key='m365_subscription'").get().value);
+  assert.strictEqual(sub.id, 'sub-1', 'subscription recorded');
+  db.prepare("UPDATE settings SET value=? WHERE key='m365_subscription'").run(JSON.stringify({ id: 'sub-1', expires: new Date(Date.now() + 3600e3).toISOString() }));
+  const patchesSoFar = calls.filter(c => c.method === 'PATCH' && c.u.includes('/v1.0/subscriptions/sub-1')).length;
+  await new Promise(resolve => routes['POST /api/admin/m365/sync']({ user: { email: 'owner@test' } }, { json: resolve, status: () => ({ json: resolve }) }));
+  assert.strictEqual(calls.filter(c => c.method === 'PATCH' && c.u.includes('/v1.0/subscriptions/sub-1')).length, patchesSoFar + 1, 'renewed when close to expiry');
+  db.prepare("UPDATE settings SET value=? WHERE key='m365_subscription'").run(JSON.stringify({ id: 'sub-1', expires: new Date(Date.now() + 3600e3).toISOString() }));
+  state.subPatchStatus = 404; const postsBefore = state.subPosts;
+  await new Promise(resolve => routes['POST /api/admin/m365/sync']({ user: { email: 'owner@test' } }, { json: resolve, status: () => ({ json: resolve }) }));
+  state.subPatchStatus = 200;
+  assert.strictEqual(state.subPosts, postsBefore + 1, 'made again when Microsoft no longer has it');
+
+  }
   console.log('outlook-write-test: PASS');
   process.exit(0);
 })().catch(e => { console.error('outlook-write-test FAILED:', e); process.exit(1); });
