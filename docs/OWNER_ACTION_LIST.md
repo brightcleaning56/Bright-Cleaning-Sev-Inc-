@@ -1,7 +1,19 @@
 # Owner action list
 
 Items that need the owner before the system can move forward. Everything else is built and tested locally and listed in git history.
-Last updated: 2026-12-17.
+Last updated: 2026-12-29.
+
+## Today, 2026-12-29 (what needs you; the assistant keeps working on everything else)
+
+Live build 3d0e5d85f2ee (health OK, 0 errors in the last hour). Pushed today: email workspace (intent, work counts, appointment proposals, "Email work" card) and the admin toast and email-history fixes.
+
+1. **Reconnect Outlook.** It was disconnected at 20:51 UTC today by the owner account. Use Connect Outlook and sign in with Microsoft. Only you can do this sign-in.
+2. **Connect your own mailbox** and grant Mail.Send and Mail.ReadWrite if you want Outlook sending and write-back.
+3. **Check on live in your browser:** insurance certificate badge (add a test record, see the badge, remove it); extra-visit billing left blank bills nothing; the Email work card on the Email Center.
+4. **Phone feature.** The browser security policy still logs blocked-script reports from some visitors' browsers (Twilio on the admin page, Google analytics on public pages). The assistant checked both load in the owner's Chrome. If you want them chased, say which browser you use on the admin page.
+5. **Decisions recorded today:** Lead outreach stays on. The proposal list stays visible to everyone who can open the queue.
+6. **Proposal call-in items still open from earlier:** the "TEST - Waco Place" proposal (keep or delete), and the rate card and insurance placeholders (send real figures).
+7. **Release policy.** Commits are made and tested locally. Pushes to live still wait for your yes, so the assistant will batch finished, tested work and ask you once per batch.
 
 ## AI, email and calls, 2026-12-17 (owner decisions and steps)
 
