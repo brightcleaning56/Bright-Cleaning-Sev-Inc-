@@ -52,6 +52,10 @@ module.exports = function (app, { db, auth }) {
     const cache = new Map();
     const sent = safe("SELECT id, to_addr, subject, body, status, error, created_at, sent_by, provider_id, delivered_at, bounced_at, bounce_reason, opened_at, open_count, human_opened_at, human_open_count FROM email_log ORDER BY id DESC LIMIT 500");
     const inbound = safe("SELECT id, from_addr, from_name, subject, preview, received_at, lead_id, customer_id, conversation_id FROM " + require('./mail-triage').personMail(db) + " ORDER BY id DESC LIMIT 500");
+    // Mail the team sent from Outlook itself (the Outlook Sent Items copy, synced every few minutes). Mail the system sent through
+    // the same mailbox is already in email_log, so it is skipped here; the Outlook copy never shows twice.
+    const logged = new Set(safe('SELECT provider_id FROM email_log WHERE provider_id IS NOT NULL').map(r => r.provider_id));
+    const osent = safe('SELECT id, graph_id, to_addr, subject, preview, sent_at FROM sent_messages ORDER BY id DESC LIMIT 500').filter(s => !logged.has(s.graph_id));
     const suppressed = new Map(safe('SELECT address, reason FROM email_suppression').map(r => [low(r.address), r.reason]));
     const out = sent.map(m => {
       const addr = m.to_addr;
@@ -66,13 +70,24 @@ module.exports = function (app, { db, auth }) {
     const ins = inbound.map(m => {
       const addr = m.from_addr;
       const internal = isInternal(addr);
-      const answered = sent.some(s => low(s.to_addr) === low(addr) && String(s.created_at || '') > String(m.received_at || ''));
+      // Answered when the team wrote back, from the system or straight from Outlook.
+      const answered = sent.some(s => low(s.to_addr) === low(addr) && String(s.created_at || '') > String(m.received_at || ''))
+        || osent.some(s => low(s.to_addr) === low(addr) && String(s.sent_at || '') > String(m.received_at || ''));
       const row = { key: 'in-' + m.id, id: m.id, direction: 'in', source: 'mailbox', at: m.received_at, from: m.from_name || addr, to: 'Bright Clean', internal, subject: m.subject || '(no subject)', preview: m.preview || '', status: 'received', delivery: 'Received', reply: internal ? 'Internal' : answered ? 'Answered' : 'Needs reply', sent_by: '' };
       row.link = m.customer_id ? (linkFor(addr, cache) || { type: 'customer', id: m.customer_id }) : m.lead_id ? (linkFor(addr, cache) || { type: 'lead', id: m.lead_id }) : linkFor(addr, cache);
       row.category = categoryOf(row);
       return row;
     });
-    const all = [...out, ...ins].sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
+    const outlookRows = osent.map(s => {
+      const addr = s.to_addr;
+      const internal = isInternal(addr);
+      const replied = !internal && inbound.some(i => low(i.from_addr) === low(addr) && String(i.received_at || '') > String(s.sent_at || ''));
+      const row = { key: 'osent-' + s.id, id: s.id, direction: 'out', source: 'outlook', at: s.sent_at, from: 'Bright Clean', to: addr, internal, subject: s.subject || '(no subject)', preview: s.preview || '', status: 'sent', delivery: 'Sent from Outlook', reply: internal ? 'Internal' : replied ? 'Customer replied' : 'No reply yet', sent_by: 'Outlook' };
+      row.link = linkFor(addr, cache);
+      row.category = categoryOf(row);
+      return row;
+    });
+    const all = [...out, ...ins, ...outlookRows].sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
     const arch = new Set(safe('SELECT key FROM email_archive').map(r => r.key));
     const flags = new Map(safe('SELECT key, read_at, starred FROM email_flags').map(r => [r.key, r]));
     for (const m of all) { m.archived = arch.has(m.key); const f = flags.get(m.key); m.read = !!(f && f.read_at); m.starred = !!(f && f.starred); }
@@ -87,7 +102,7 @@ module.exports = function (app, { db, auth }) {
       'Estimates & proposals': live.filter(m => m.category === 'Estimates & proposals').length,
       'Contracts': live.filter(m => m.category === 'Contracts').length,
       'Invoices': live.filter(m => m.category === 'Invoices').length,
-      'Sent': live.filter(m => m.direction === 'out' && m.source === 'system').length,
+      'Sent': live.filter(m => m.direction === 'out' && (m.source === 'system' || m.source === 'outlook')).length,
       'Needs reply': live.filter(m => m.reply === 'Needs reply').length,
       'Internal': live.filter(m => m.internal).length,
       'Inbox': live.filter(m => m.direction === 'in' && !m.internal).length,
@@ -156,7 +171,7 @@ module.exports = function (app, { db, auth }) {
   // Read and star are kept for the team, per email. Opening an email does not mark it read; someone presses Mark read.
   app.post('/api/admin/email-center/:key/flags', auth, (req, res) => {
     const key = String(req.params.key);
-    if (!/^(out|in)-\d+$/.test(key)) return res.status(400).json({ error: 'Only received and sent emails can be marked.' });
+    if (!/^(out|in|osent)-\d+$/.test(key)) return res.status(400).json({ error: 'Only received and sent emails can be marked.' });
     const b = req.body || {};
     const cur = db.prepare('SELECT * FROM email_flags WHERE key=?').get(key) || { read_at: null, starred: 0 };
     const read_at = 'read' in b ? (b.read ? new Date().toISOString() : null) : cur.read_at;
@@ -166,7 +181,7 @@ module.exports = function (app, { db, auth }) {
   });
   app.post('/api/admin/email-center/:key/archive', auth, (req, res) => {
     const key = String(req.params.key);
-    if (!/^(out|in)-\d+$/.test(key)) return res.status(400).json({ error: 'Only received and sent emails can be archived.' });
+    if (!/^(out|in|osent)-\d+$/.test(key)) return res.status(400).json({ error: 'Only received and sent emails can be archived.' });
     if (req.body && req.body.archived === false) db.prepare('DELETE FROM email_archive WHERE key=?').run(key);
     else db.prepare('INSERT OR REPLACE INTO email_archive(key,archived_at,archived_by) VALUES(?,?,?)').run(key, new Date().toISOString(), who(req));
     res.json({ ok: true, archived: !(req.body && req.body.archived === false) });
@@ -183,6 +198,10 @@ module.exports = function (app, { db, auth }) {
     } else if (kind === 'in') {
       const r = db.prepare('SELECT * FROM inbox_messages WHERE id=?').get(id);
       if (r) m = { key: req.params.key, direction: 'in', at: r.received_at, from: r.from_name || r.from_addr, from_addr: r.from_addr, to: 'Bright Clean', subject: r.subject || '(no subject)', body: r.preview || '', status: 'received', sent_by: '' , lead_id: r.lead_id, customer_id: r.customer_id };
+    } else if (kind === 'osent') {
+      // Outlook sent items keep only the start of the text here; the full message is in Outlook.
+      const r = db.prepare('SELECT * FROM sent_messages WHERE id=?').get(id);
+      if (r) m = { key: req.params.key, direction: 'out', at: r.sent_at, from: 'Bright Clean', to: r.to_addr, subject: r.subject || '(no subject)', body: r.preview || '', status: 'sent', sent_by: 'Outlook', source: 'outlook', note: 'Sent from Outlook. Only the start of the message is copied here; the full message is in Outlook Sent Items.' };
     } else if (kind === 'draft') {
       const r = db.prepare('SELECT * FROM email_drafts WHERE id=?').get(id);
       if (r) m = { key: req.params.key, direction: 'out', at: r.updated_at, from: 'Bright Clean', to: r.to_addr || '', subject: r.subject || '(no subject)', body: r.body || '', status: 'draft', sent_by: r.created_by || '', draft_id: r.id, customer_id: r.customer_id || null };

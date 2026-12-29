@@ -7839,7 +7839,7 @@
     if (box === 'Drafts') return m.source === 'draft';
     if (m.source === 'draft') return false;
     if (box === 'All') return true;
-    if (box === 'Sent') return m.direction === 'out' && m.source === 'system';
+    if (box === 'Sent') return m.direction === 'out' && (m.source === 'system' || m.source === 'outlook');
     if (box === 'Needs reply') return m.reply === 'Needs reply';
     if (box === 'Scheduled') return m.source === 'scheduled';
     if (box === 'Drafts' || box === 'Archived') return false; // not saved yet
