@@ -126,4 +126,29 @@ ok('proposals never touch the calendar or the mailer', () => {
   assert.ok(!/graph|calendar|sendMail|getMailer|m365/i.test(src.replace(/\/\/.*$/gm, '')), 'no calendar, graph or mail call in the module');
 });
 
+// 11. Confirming opens one internal work item to book the visit; a repeat joins it, and dismissing opens none.
+ok('confirming opens one visit task and a repeat joins it', () => {
+  const id = email('ana@client.test', 'Visit for the office', 'Can we schedule a site visit for the office on Monday?', 'conv-6');
+  const p = AP.recordFromMessage(db, id, {});
+  const r = call(routes['POST /api/admin/appointment-proposals/:id/decide'], { params: { id: String(p.id) }, body: { action: 'confirm' }, user: { email: 'owner@test' } });
+  assert.strictEqual(r.status, 'confirmed');
+  assert.ok(r.work_item_id, 'a work item id is returned');
+  const item = db.prepare('SELECT * FROM work_items WHERE id=?').get(r.work_item_id);
+  assert.strictEqual(item.kind, 'message');
+  assert.strictEqual(item.ref_type, 'appointment_proposal');
+  assert.strictEqual(item.ref_id, p.id);
+  assert.match(item.title, /^Book visit: /);
+  const again = AP.createVisitTask(db, { ...p, status: 'confirmed' }, 'owner@test');
+  assert.strictEqual(again, r.work_item_id, 'the repeat joins the same item');
+  assert.strictEqual(db.prepare("SELECT COUNT(*) AS c FROM work_items WHERE ref_type='appointment_proposal' AND ref_id=?").get(p.id).c, 1);
+});
+ok('dismissing a proposal opens no work item', () => {
+  const id = email('ana@client.test', 'Garage visit', 'Can we schedule a site visit for the garage next Tuesday?', 'conv-7');
+  const p = AP.recordFromMessage(db, id, {});
+  const r = call(routes['POST /api/admin/appointment-proposals/:id/decide'], { params: { id: String(p.id) }, body: { action: 'dismiss' }, user: { email: 'owner@test' } });
+  assert.strictEqual(r.status, 'dismissed');
+  assert.strictEqual(r.work_item_id, undefined);
+  assert.strictEqual(db.prepare("SELECT COUNT(*) AS c FROM work_items WHERE ref_type='appointment_proposal' AND ref_id=?").get(p.id).c, 0);
+});
+
 console.log(`\n${pass} PASS`);

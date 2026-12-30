@@ -145,10 +145,17 @@ module.exports = function (app, { db, auth, getMailer }) {
   app.get('/api/admin/email-center', auth, (req, res) => res.json(build(isOwnerReq(req))));
   // Work counts for the email workspace. Read-only: computed from the same rows as the Email Center, never from sample numbers.
   app.get('/api/admin/email-workspace', auth, (req, res) => res.json({ ...require('./email-intent').workspaceCounts(build(false).messages), appointment_proposals_open: require('./appointment-proposals').openCount(db) }));
-  // Appointment proposals from email. Confirming records the team's decision only: no calendar event is written and nothing is sent.
+  // Appointment proposals from email. Confirming records the team's decision and opens one internal task: no calendar event is written and nothing is sent.
   app.get('/api/admin/appointment-proposals', auth, (req, res) => res.json({ proposals: require('./appointment-proposals').list(db) }));
   app.post('/api/admin/appointment-proposals/:id/decide', auth, (req, res) => {
-    try { res.json(require('./appointment-proposals').decide(db, req.params.id, String((req.body && req.body.action) || ''), who(req))); }
+    try {
+      const AP = require('./appointment-proposals');
+      const p = AP.decide(db, req.params.id, String((req.body && req.body.action) || ''), who(req));
+      // A confirmed proposal gets one internal work item to book the visit. Nothing is written to the calendar or sent.
+      // The decision is already saved, so a failure here must not turn into an error that a retry cannot fix.
+      if (p.status === 'confirmed') { try { p.work_item_id = AP.createVisitTask(db, p, who(req)); } catch (e) { p.work_item_error = e.message; console.error('visit task failed', e.message); } }
+      res.json(p);
+    }
     catch (e) { res.status(400).json({ error: e.message }); }
   });
 

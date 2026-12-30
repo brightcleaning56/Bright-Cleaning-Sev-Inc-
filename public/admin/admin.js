@@ -7827,7 +7827,7 @@
       + (rows.length ? '<div class="tablewrap" style="margin-top:10px"><table class="t"><thead><tr><th>Received</th><th>From</th><th>Request</th><th></th></tr></thead><tbody>' + rows.map(p => '<tr><td>' + esc(fmtWhen(p.created_at)) + '</td><td>' + esc(p.from_name || p.from_addr) + '</td><td>' + esc(p.summary || '') + '<small>' + (p.intent === 'appointment_change' ? 'Proposed change, not agreed' : 'Requested time, not agreed') + '</small></td><td><button type="button" class="btn small" data-apdecide="' + esc(String(p.id)) + ':confirm">Mark confirmed</button> <button type="button" class="btn small ghost" data-apdecide="' + esc(String(p.id)) + ':dismiss">Dismiss</button></td></tr>').join('') + '</tbody></table></div>' : '<p class="muted" style="margin-top:10px">No appointment proposals waiting.</p>');
     box.querySelectorAll('[data-apdecide]').forEach(b => b.onclick = async () => {
       const [id, action] = b.dataset.apdecide.split(':');
-      try { await api('/api/admin/appointment-proposals/' + encodeURIComponent(id) + '/decide', { method: 'POST', json: { action } }); toast(action === 'confirm' ? 'Marked confirmed. No calendar event was created.' : 'Dismissed'); await loadWorkspace(); }
+      try { const out = await api('/api/admin/appointment-proposals/' + encodeURIComponent(id) + '/decide', { method: 'POST', json: { action } }); toast(action === 'confirm' ? (out && out.work_item_id ? 'Confirmed. A task to book the visit is in the work queue. No calendar event was created.' : 'Marked confirmed. No calendar event was created.') : 'Dismissed'); await loadWorkspace(); }
       catch (err) { toast(err.message, true); }
     });
   }

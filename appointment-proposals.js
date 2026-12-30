@@ -1,6 +1,7 @@
 // Appointment proposals: an email that asks for a visit or a time change becomes one open proposal for the team to decide.
-// A proposal is never an agreed appointment. Confirming one records the team's decision only: nothing is written to the
-// calendar, nothing is sent to the customer, and no existing event is moved. Calendar writes wait for Outlook write access.
+// A proposal is never an agreed appointment. Confirming one records the team's decision and opens one internal work item
+// to book the visit. Nothing is written to the calendar, nothing is sent to the customer, and no existing event is moved.
+// Calendar writes wait for Outlook write access.
 // Duplicate guard: one open proposal per email conversation (or per sender when the conversation id is missing).
 const { classifyIntent } = require('./email-intent');
 
@@ -68,4 +69,13 @@ function openCount(db) {
   return db.prepare('SELECT COUNT(*) AS n FROM appointment_proposals WHERE status=?').get(OPEN).n;
 }
 
-module.exports = { ensureTables, recordFromMessage, list, decide, openCount, PROPOSAL_INTENTS, OPEN };
+// A confirmed proposal opens one work item so the team books the visit. The work item is internal: no calendar write, no mail.
+// The work engine joins an active item for the same proposal, so a repeat never makes a second one.
+function createVisitTask(db, p, by = null) {
+  const we = require('./work-engine');
+  const name = p.from_name || p.from_addr || 'customer';
+  const r = we.create(db, { kind: 'message', ref_type: 'appointment_proposal', ref_id: p.id, title: ('Book visit: ' + name).slice(0, 200), detail: p.summary || null, by });
+  return r.id;
+}
+
+module.exports = { ensureTables, recordFromMessage, list, decide, openCount, createVisitTask, PROPOSAL_INTENTS, OPEN };
