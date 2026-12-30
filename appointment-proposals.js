@@ -49,7 +49,15 @@ function recordFromMessage(db, messageId, msg = {}, at = new Date().toISOString(
 
 function list(db, { status = OPEN, limit = 100 } = {}) {
   ensureTables(db);
-  return db.prepare('SELECT * FROM appointment_proposals WHERE status=? ORDER BY created_at DESC, id DESC LIMIT ?').all(status, Math.min(Number(limit) || 100, 500));
+  // Each proposal carries the customer or lead its email is linked to (from the inbox row), so the team sees whose visit it is.
+  return db.prepare(`SELECT p.*, m.customer_id, m.lead_id,
+      c.name AS customer_name, c.company AS customer_company,
+      l.contact_name AS lead_name, l.company AS lead_company
+    FROM appointment_proposals p
+    LEFT JOIN inbox_messages m ON m.id = p.inbox_message_id
+    LEFT JOIN customers c ON c.id = m.customer_id
+    LEFT JOIN leads l ON l.id = m.lead_id
+    WHERE p.status=? ORDER BY p.created_at DESC, p.id DESC LIMIT ?`).all(status, Math.min(Number(limit) || 100, 500));
 }
 
 // The team's decision on one proposal. Only an open proposal can be decided, and only once.

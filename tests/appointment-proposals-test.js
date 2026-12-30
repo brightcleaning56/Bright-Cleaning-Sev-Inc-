@@ -151,4 +151,15 @@ ok('dismissing a proposal opens no work item', () => {
   assert.strictEqual(db.prepare("SELECT COUNT(*) AS c FROM work_items WHERE ref_type='appointment_proposal' AND ref_id=?").get(p.id).c, 0);
 });
 
+// 13. The open list shows the customer a proposal's email is linked to, so the team sees whose visit it is.
+ok('the list names the linked customer', () => {
+  const id = email('ana@client.test', 'Linked visit', 'Can we schedule a visit for the kitchen on Friday?', 'conv-8');
+  db.prepare('UPDATE inbox_messages SET customer_id=2 WHERE id=?').run(id);
+  AP.recordFromMessage(db, id, {});
+  const row = AP.list(db).find(x => x.inbox_message_id === id);
+  assert.strictEqual(row.customer_name, 'Ana Client');
+  assert.strictEqual(row.customer_company, 'Client Co');
+  assert.strictEqual(row.lead_name, null);
+});
+
 console.log(`\n${pass} PASS`);
