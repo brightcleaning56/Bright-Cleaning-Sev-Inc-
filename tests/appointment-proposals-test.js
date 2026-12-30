@@ -15,6 +15,7 @@ db.exec(`
   CREATE TABLE customers(id INTEGER PRIMARY KEY, name TEXT, company TEXT, email TEXT);
   CREATE TABLE estimates(id INTEGER PRIMARY KEY, email TEXT, project_name TEXT, status TEXT);
   CREATE TABLE admin_users(id INTEGER PRIMARY KEY, email TEXT, name TEXT, role TEXT);
+  CREATE TABLE projects(id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER, name TEXT, site_address TEXT, status TEXT, due_date TEXT, progress INTEGER DEFAULT 0);
 `);
 require(path.join(root, 'mail-triage.js')).ensureColumns(db);
 db.prepare("INSERT INTO customers(id,name,company,email) VALUES(2,'Ana Client','Client Co','ana@client.test')").run();
