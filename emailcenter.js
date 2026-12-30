@@ -8,7 +8,7 @@ module.exports = function (app, { db, auth, getMailer }) {
   try { db.exec('ALTER TABLE inbox_messages ADD COLUMN is_read INTEGER'); } catch (e) { /* already there */ }
   // Outlook is the source of truth for read state when it is connected. Otherwise the system's own flag is used.
   const outlookOn = () => !!(app.locals && app.locals.outlookConnected && app.locals.outlookConnected());
-  const MAILBOXES = ['All', 'Customer', 'Lead inquiries', 'Other', 'Estimates & proposals', 'Contracts', 'Invoices', 'Sent', 'Needs reply', 'Internal', 'Scheduled', 'Drafts', 'Owner mailbox', 'Archived'];
+  const MAILBOXES = ['All', 'Customer', 'Lead inquiries', 'Other', 'Estimates & proposals', 'Contracts', 'Invoices', 'Sent', 'Failed', 'Awaiting customer', 'Needs reply', 'Completed', 'Internal', 'Scheduled', 'Drafts', 'Owner mailbox', 'Archived'];
   // Our own company mail (system alerts, notices sent to info@ and staff addresses). It is never a customer reply and never gets a drafted reply.
   const INTERNAL_DOMAINS = ['brightclean.net'];
   const isInternal = s => { const a = low(s); const at = a.lastIndexOf('@'); return at > 0 && INTERNAL_DOMAINS.includes(a.slice(at + 1)); };
@@ -55,15 +55,15 @@ module.exports = function (app, { db, auth, getMailer }) {
 
   function build(ownerView) {
     const cache = new Map();
-    const sent = safe("SELECT id, to_addr, subject, body, status, error, created_at, sent_by, provider_id, delivered_at, bounced_at, bounce_reason, opened_at, open_count, human_opened_at, human_open_count FROM email_log ORDER BY id DESC LIMIT 500");
-    const inbound = safe("SELECT id, from_addr, from_name, subject, preview, received_at, lead_id, customer_id, conversation_id, is_read FROM " + require('./mail-triage').personMail(db) + " ORDER BY id DESC LIMIT 500");
+    const sent = safe("SELECT id, to_addr, subject, body, status, error, created_at, sent_by, provider_id, delivered_at, bounced_at, bounce_reason, opened_at, open_count, human_opened_at, human_open_count FROM email_log ORDER BY id DESC LIMIT 5000");
+    const inbound = safe("SELECT id, from_addr, from_name, subject, preview, received_at, lead_id, customer_id, conversation_id, is_read FROM " + require('./mail-triage').personMail(db) + " ORDER BY id DESC LIMIT 5000");
     // Mail the team sent from Outlook itself (the Outlook Sent Items copy, synced every few minutes). Mail the system sent through
     // the same mailbox is already in email_log, so it is skipped here; the Outlook copy never shows twice.
     const logged = new Set(safe('SELECT provider_id FROM email_log WHERE provider_id IS NOT NULL').map(r => r.provider_id));
     // A send made through Outlook is also logged by the system (same address, same subject, within two hours). That copy is kept.
     const sysSends = safe('SELECT to_addr, subject, created_at FROM email_log WHERE created_at IS NOT NULL').map(r => ({ to: low(r.to_addr), subject: low(r.subject), at: Date.parse(r.created_at) }));
     const alsoLogged = s => sysSends.some(r => r.to === low(s.to_addr) && r.subject === low(s.subject) && Math.abs(r.at - Date.parse(s.sent_at)) < 2 * 36e5);
-    const osent = safe('SELECT id, graph_id, to_addr, subject, preview, sent_at FROM sent_messages ORDER BY id DESC LIMIT 500').filter(s => !logged.has(s.graph_id) && !alsoLogged(s));
+    const osent = safe('SELECT id, graph_id, to_addr, subject, preview, sent_at FROM sent_messages ORDER BY id DESC LIMIT 5000').filter(s => !logged.has(s.graph_id) && !alsoLogged(s));
     const hiddenKeys = new Set(safe('SELECT key FROM email_deleted').map(r => r.key));
     const suppressed = new Map(safe('SELECT address, reason FROM email_suppression').map(r => [low(r.address), r.reason]));
     const out = sent.map(m => {
@@ -76,12 +76,20 @@ module.exports = function (app, { db, auth, getMailer }) {
       row.category = categoryOf(row);
       return row;
     });
+    // Every Outlook or Bright Clean send with its conversation, so a reply is matched to the thread it answers.
+    const sentAll = safe('SELECT to_addr, conversation_id, sent_at FROM sent_messages ORDER BY id DESC LIMIT 5000');
     const ins = inbound.map(m => {
       const addr = m.from_addr;
       const internal = isInternal(addr);
       // Answered when the team wrote back, from the system or straight from Outlook.
-      const answered = sent.some(s => low(s.to_addr) === low(addr) && String(s.created_at || '') > String(m.received_at || ''))
-        || osent.some(s => low(s.to_addr) === low(addr) && String(s.sent_at || '') > String(m.received_at || ''));
+      // A message in a known conversation is answered only by a send in that same conversation (or a system send to the address,
+      // which carries no conversation id). Without a conversation id, any send to the address answers it, as before.
+      const after = String(m.received_at || '');
+      const answered = m.conversation_id
+        ? sentAll.some(s => s.conversation_id === m.conversation_id && String(s.sent_at || '') > after)
+          || sent.some(s => low(s.to_addr) === low(addr) && String(s.created_at || '') > after)
+        : sent.some(s => low(s.to_addr) === low(addr) && String(s.created_at || '') > after)
+          || osent.some(s => low(s.to_addr) === low(addr) && String(s.sent_at || '') > after);
       const row = { key: 'in-' + m.id, id: m.id, direction: 'in', source: 'mailbox', at: m.received_at, is_read: m.is_read, from: m.from_name || addr, to: 'Bright Clean', internal, subject: m.subject || '(no subject)', preview: m.preview || '', status: 'received', delivery: 'Received', reply: internal ? 'Internal' : answered ? 'Answered' : 'Needs reply', sent_by: '' };
       row.link = m.customer_id ? (linkFor(addr, cache) || { type: 'customer', id: m.customer_id }) : m.lead_id ? (linkFor(addr, cache) || { type: 'lead', id: m.lead_id }) : linkFor(addr, cache);
       row.category = categoryOf(row);
@@ -107,6 +115,7 @@ module.exports = function (app, { db, auth, getMailer }) {
     const scheduled = safe("SELECT f.id, f.due_date, f.channel, f.message, f.estimate_id, e.email, e.project_name FROM proposal_followups f LEFT JOIN estimates e ON e.id=f.estimate_id WHERE f.status='Scheduled' AND f.channel='email' ORDER BY f.due_date");
     const drafts = safe('SELECT * FROM email_drafts ORDER BY updated_at DESC LIMIT 200').map(d => ({ key: 'draft-' + d.id, id: d.id, direction: 'out', source: 'draft', at: d.updated_at, from: 'Bright Clean', to: d.to_addr || '', subject: d.subject || '(no subject)', preview: String(d.body || '').slice(0, 160), body: d.body || '', status: 'draft', delivery: 'Draft', reply: '', sent_by: d.created_by || '', link: d.to_addr ? linkFor(d.to_addr, cache) : null, category: 'Drafts', archived: false }));
     const scheduledRows = scheduled.map(f => ({ key: 'sched-' + f.id, id: f.id, direction: 'out', source: 'scheduled', at: f.due_date + 'T00:00:00Z', from: 'Bright Clean', to: f.email || '', subject: 'Follow-up (' + (f.project_name || 'proposal') + ')', preview: f.message, status: 'scheduled', delivery: 'Scheduled for ' + f.due_date, reply: '', sent_by: 'Automatic', link: f.email ? linkFor(f.email, cache) : null, category: 'Scheduled', archived: false }));
+    const FAILED_DELIVERY = new Set(['Failed', 'Bounced']);
     const counts = {
       'All': live.filter(m => !m.own).length,
       'Owner mailbox': live.filter(m => m.own).length,
@@ -116,10 +125,17 @@ module.exports = function (app, { db, auth, getMailer }) {
       'Estimates & proposals': live.filter(m => m.category === 'Estimates & proposals').length,
       'Contracts': live.filter(m => m.category === 'Contracts').length,
       'Invoices': live.filter(m => m.category === 'Invoices').length,
-      'Sent': live.filter(m => m.direction === 'out' && (m.source === 'system' || m.source === 'outlook')).length,
+      // Sent means sent successfully. A failed or bounced send is Failed, never Sent.
+      'Sent': live.filter(m => m.direction === 'out' && (m.source === 'system' || m.source === 'outlook') && !FAILED_DELIVERY.has(m.delivery)).length,
+      'Failed': live.filter(m => m.direction === 'out' && FAILED_DELIVERY.has(m.delivery)).length,
+      // Our outbound mail (not internal) with no reply from the customer yet.
+      'Awaiting customer': live.filter(m => m.direction === 'out' && !m.internal && (m.source === 'system' || m.source === 'outlook') && m.reply === 'No reply yet').length,
+      // Inbound customer mail that we answered: nothing left to do.
+      'Completed': live.filter(m => m.direction === 'in' && !m.internal && !m.own && m.reply === 'Answered').length,
       'Needs reply': live.filter(m => m.reply === 'Needs reply').length,
       'Internal': live.filter(m => m.internal).length,
-      'Inbox': live.filter(m => m.direction === 'in' && !m.internal && !m.own).length,
+      // Inbox is every customer or lead message received, archived or not (archiving hides nothing from the total).
+      'Inbox': all.filter(m => m.direction === 'in' && !m.internal && !m.own).length,
       'Scheduled': scheduled.length,
       'Drafts': drafts.length,
       'Replied': live.filter(m => m.direction === 'in' && m.reply === 'Answered').length,

@@ -7789,7 +7789,7 @@
   async function loadEmails() {
     const [r, ms, sup, center] = await Promise.all([api('/api/admin/emails'), api('/api/admin/m365/status').catch(() => ({})), api('/api/admin/email-suppression').catch(() => ({ addresses: [] })), api('/api/admin/email-center').catch(() => ({ failed: true, counts: {}, mailboxes: [], messages: [] }))]); mailState.center = center; mailState.emails = r.emails; mailState.blocked = new Map((sup.addresses || []).map(a => [a.address, a]));
     const ecc = (mailState.center && mailState.center.counts) || {};
-    kpiTiles('#emailsKpis', [{ label: 'Inbox', sub: 'received, not internal', value: ecc['Inbox'] || 0 }, { label: 'Needs reply', value: ecc['Needs reply'] || 0, alert: (ecc['Needs reply'] || 0) > 0 }, { label: 'Unread', sub: 'received, not opened', value: ((mailState.center && mailState.center.unread) || {}).All || 0 }, { label: 'Replied', sub: 'answered', value: ecc['Replied'] || 0 }, { label: 'Follow-ups', value: ecc['Scheduled'] || 0 }, { label: 'Sent (30 days)', value: r.summary.sent_30d }]);
+    kpiTiles('#emailsKpis', [{ label: 'Inbox', sub: 'received, not internal', value: ecc['Inbox'] || 0 }, { label: 'Needs reply', value: ecc['Needs reply'] || 0, alert: (ecc['Needs reply'] || 0) > 0 }, { label: 'Unread', sub: 'received, not opened', value: ((mailState.center && mailState.center.unread) || {}).All || 0 }, { label: 'Replied', sub: 'answered', value: ecc['Replied'] || 0 }, { label: 'Awaiting customer', sub: 'we replied, no answer yet', value: ecc['Awaiting customer'] || 0 }, { label: 'Failed', sub: 'failed or bounced', value: ecc['Failed'] || 0, alert: (ecc['Failed'] || 0) > 0 }, { label: 'Follow-ups', value: ecc['Scheduled'] || 0 }, { label: 'Sent (30 days)', value: r.summary.sent_30d }]);
     $('#emOutlook').innerHTML = '<p class="muted" style="font-size:12px;margin:0 0 4px">Outlook inbox</p><button type="button" class="btn small ghost" id="emOutlookBtn">' + (ms.connected ? 'Connected' : ms.configured ? 'Connect Outlook' : 'Set up Outlook') + '</button>' + (ms.last_error ? '<p class="err" style="display:block;font-size:12px">' + esc(ms.last_error) + '</p>' : '');
     $('#emOutlookBtn').onclick = () => openM365(ms);
     loadReplyDrafts();
@@ -7905,12 +7905,17 @@
     if (box === 'Drafts') return m.source === 'draft';
     if (m.source === 'draft') return false;
     if (box === 'All') return true;
-    if (box === 'Sent') return m.direction === 'out' && (m.source === 'system' || m.source === 'outlook');
+    // Same rules as the counters: Sent is successful sends only; Failed is failed or bounced sends.
+    if (box === 'Sent') return m.direction === 'out' && (m.source === 'system' || m.source === 'outlook') && !FAILED_SEND.has(m.delivery);
+    if (box === 'Failed') return m.direction === 'out' && FAILED_SEND.has(m.delivery);
+    if (box === 'Awaiting customer') return m.direction === 'out' && !m.internal && (m.source === 'system' || m.source === 'outlook') && m.reply === 'No reply yet';
+    if (box === 'Completed') return m.direction === 'in' && !m.internal && !m.own && m.reply === 'Answered';
     if (box === 'Needs reply') return m.reply === 'Needs reply';
     if (box === 'Scheduled') return m.source === 'scheduled';
     if (box === 'Drafts' || box === 'Archived') return false; // not saved yet
     return m.category === box;
   }
+  const FAILED_SEND = new Set(['Failed', 'Bounced']);
   function renderEmailBoxes() {
     const C = mailState.center || { counts: {}, mailboxes: [] }; const box = mailState.box || 'All';
     $('#emBoxes').innerHTML = (C.mailboxes || []).map(name => '<button type="button" class="ccq' + (box === name ? ' on' : '') + '" data-mb="' + esc(name) + '"><span>' + esc(name) + '</span>' + ((C.unread || {})[name] ? '<i style="font-style:normal;background:#2563eb;color:#fff;border-radius:10px;padding:0 7px;font-size:12px;margin-right:6px" title="Not opened yet">' + C.unread[name] + ' new</i>' : '') + '<b>' + (C.counts[name] || 0) + '</b></button>').join('');

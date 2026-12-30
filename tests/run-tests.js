@@ -1922,7 +1922,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
   });
   await check('Email Center', 'Mailboxes and counts load; each email is linked and categorised; a message opens with its summary; unknown emails are 404', async () => {
     const em = await req('GET', '/api/admin/email-center', { token: T });
-    assert(em.status === 200 && Array.isArray(em.data.mailboxes) && em.data.mailboxes.length === 14 && em.data.mailboxes.includes('Owner mailbox') && em.data.mailboxes.includes('Internal') && em.data.mailboxes.includes('Other'), 'mailboxes should load: ' + em.status);
+    assert(em.status === 200 && Array.isArray(em.data.mailboxes) && em.data.mailboxes.length === 17 && em.data.mailboxes.includes('Failed') && em.data.mailboxes.includes('Awaiting customer') && em.data.mailboxes.includes('Completed') && em.data.mailboxes.includes('Owner mailbox') && em.data.mailboxes.includes('Internal') && em.data.mailboxes.includes('Other'), 'mailboxes should load: ' + em.status);
     const need = ['All', 'Customer', 'Lead inquiries', 'Estimates & proposals', 'Contracts', 'Invoices', 'Sent', 'Needs reply', 'Scheduled', 'Drafts', 'Archived'];
     assert(need.every(n => n in em.data.counts), 'every mailbox should have a count');
     const sample = em.data.messages.find(m => m.direction === 'out' && m.source === 'system');
@@ -1933,7 +1933,7 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     }
     const bad = await req('GET', '/api/admin/email-center/out-999999', { token: T });
     assert(bad.status === 404, 'unknown email should be 404, got ' + bad.status);
-    return 'eleven mailboxes with counts; a sent email opens with its summary and category; unknown email is 404';
+    return 'seventeen mailboxes with counts; a sent email opens with its summary and category; unknown email is 404';
   });
   await check('Client messages', 'Inbox loads; notes go to the lead history; a conversation needs messages; unknown numbers cannot take notes; unsigned texts are refused', async () => {
     const made = await req('POST', '/api/admin/leads', { token: T, json: { contact_name: 'Inbox Test', kind: 'inquiry', phone: '5155550222', details: 'Inbox test.' } });
