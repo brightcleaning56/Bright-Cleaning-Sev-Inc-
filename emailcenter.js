@@ -159,6 +159,13 @@ module.exports = function (app, { db, auth, getMailer }) {
     catch (e) { res.status(400).json({ error: e.message }); }
   });
 
+  // Complaints from email: each complaint email becomes one customer issue, on request. Internal only; nothing is sent.
+  app.get('/api/admin/email-complaints', auth, (req, res) => res.json({ complaints: require('./email-issue').candidates(db) }));
+  app.post('/api/admin/email-complaints/:id/issue', auth, (req, res) => {
+    try { const out = require('./email-issue').createFromMessage(db, req.params.id, who(req)); res.status(out.created ? 201 : 200).json(out); }
+    catch (e) { res.status(400).json({ error: e.message }); }
+  });
+
   // Postmark sends delivery and bounce events here. Set POSTMARK_WEBHOOK_TOKEN in Render and give it to Postmark as the HTTP Basic auth password (never in the URL).
   app.post('/api/webhooks/postmark', (req, res) => {
     const want = process.env.POSTMARK_WEBHOOK_TOKEN || '';

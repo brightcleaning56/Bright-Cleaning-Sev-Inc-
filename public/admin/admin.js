@@ -7819,6 +7819,9 @@
     if (!grid) return;
     let w, pr;
     try { [w, pr] = await Promise.all([api('/api/admin/email-workspace'), api('/api/admin/appointment-proposals')]); } catch { return; }
+    // Complaints from email: optional for this role. If it is refused, the rest of the card still shows.
+    let cp = { complaints: [] };
+    try { cp = await api('/api/admin/email-complaints'); } catch { /* not allowed for this role */ }
     let box = document.getElementById('emWorkspace');
     if (!box) { box = document.createElement('div'); box.id = 'emWorkspace'; box.className = 'card'; box.style.cssText = 'margin:14px 0;padding:14px'; grid.before(box); }
     const tile = (label, n) => '<div style="min-width:130px"><div style="font-size:12px;color:var(--muted,#667)">' + esc(label) + '</div><div style="font-size:22px;font-weight:600">' + Number(n || 0) + '</div></div>';
@@ -7830,6 +7833,14 @@
       try { const out = await api('/api/admin/appointment-proposals/' + encodeURIComponent(id) + '/decide', { method: 'POST', json: { action } }); toast(action === 'confirm' ? (out && out.work_item_id ? 'Confirmed. A task to book the visit is in the work queue. No calendar event was created.' : 'Marked confirmed. No calendar event was created.') : 'Dismissed'); await loadWorkspace(); }
       catch (err) { toast(err.message, true); }
     });
+    const cps = cp.complaints || [];
+    if (cps.length) {
+      box.insertAdjacentHTML('beforeend', '<h3 style="margin:14px 0 6px;font-size:15px">Complaints from email</h3><div class="tablewrap"><table class="t"><thead><tr><th>Received</th><th>From</th><th>Customer</th><th></th></tr></thead><tbody>' + cps.map(c => '<tr><td>' + esc(fmtWhen(c.received_at)) + '</td><td>' + esc(c.from) + '<small>' + esc(c.subject) + '</small></td><td>' + (c.customer_name ? esc(c.customer_name) : '<span class="muted">No customer linked</span>') + '</td><td>' + (c.issue_id ? '<span class="muted">Issue created</span>' : c.customer_id ? '<button type="button" class="btn small" data-cmpissue="' + esc(String(c.id)) + '">Create complaint issue</button>' : '<span class="muted">Link a customer first</span>') + '</td></tr>').join('') + '</tbody></table></div>');
+      box.querySelectorAll('[data-cmpissue]').forEach(b => b.onclick = async () => {
+        try { const out = await api('/api/admin/email-complaints/' + encodeURIComponent(b.dataset.cmpissue) + '/issue', { method: 'POST', json: {} }); toast(out.created ? 'Complaint issue created. Nothing was sent to the customer.' : 'This email already has a complaint issue.'); await loadWorkspace(); }
+        catch (err) { toast(err.message, true); }
+      });
+    }
   }
   function renderBlocked() {
     let bc = document.getElementById('blockedCard');

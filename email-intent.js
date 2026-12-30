@@ -11,6 +11,8 @@ const ESTIMATE_RE = /\b(estimates?|quotes?|bids?|pricing|how much|rfps?|rfqs?|(r
 const PROPOSAL_RE = /\b(proposal|the proposal|our proposal|your proposal)\b/i;
 const REQUEST_RE = /\b(request\w*|please send|can you send|could you send|send us|need (a |an |the )?(quote|estimate|proposal|bid|pricing)|how much)\b/i;
 const CONTRACT_RE = /\b(contracts?|agreements?|signature|amendment|msa)\b/i;
+// A customer unhappy with work already done. Checked before estimate and proposal words, so a complaint is not filed as a sales request.
+const COMPLAINT_RE = /\b(complain\w*|not (happy|satisfied|pleased)|unhappy|dissatisfied|still dirty|left (a |the )?mess|poor (job|service|work)|missed (a |the )?(spot|spots|area|areas|room|rooms)|(was|were) not cleaned)\b/i;
 const INVOICE_RE = /\b(invoices?|payments?|paid|receipts?|billing|balance|past due|overdue|refund)\b/i;
 const LEAD_RE = /\b(interested|new project|service request|need (a |your )?(cleaning|service)|looking for|can you (clean|help))\b/i;
 const QUESTION_RE = /\?|\b(question|wondering|could you (tell|let)|do you (offer|do|have))\b/i;
@@ -24,6 +26,7 @@ function classifyIntent(msg = {}) {
   }
   if (CONFIRM_RE.test(text) && APPT_RE.test(text)) return { intent: 'appointment_confirmation', urgent, needs_confirmation: false, reason: 'confirmed time' };
   if (APPT_RE.test(text)) return { intent: 'appointment_request', urgent, needs_confirmation: true, reason: 'requested time' };
+  if (COMPLAINT_RE.test(text)) return { intent: 'complaint', urgent, needs_confirmation: false, reason: 'customer complaint' };
   // A price request wins over a proposal mention ("request for a proposal" is an estimate request, "we accept the proposal" is a response).
   if (ESTIMATE_RE.test(text) && (REQUEST_RE.test(text) || !PROPOSAL_RE.test(text))) return { intent: 'estimate_request', urgent, needs_confirmation: false, reason: 'estimate or quote asked' };
   if (PROPOSAL_RE.test(text)) return { intent: 'proposal_response', urgent, needs_confirmation: false, reason: 'proposal mentioned' };
@@ -35,7 +38,7 @@ function classifyIntent(msg = {}) {
   return { intent: 'general', urgent, needs_confirmation: false, reason: 'no specific request found' };
 }
 
-const INTENTS = ['appointment_request', 'appointment_change', 'appointment_confirmation', 'estimate_request', 'proposal_response', 'contract', 'invoice', 'new_inquiry', 'question', 'general'];
+const INTENTS = ['appointment_request', 'appointment_change', 'appointment_confirmation', 'complaint', 'estimate_request', 'proposal_response', 'contract', 'invoice', 'new_inquiry', 'question', 'general'];
 
 // Counts for the workspace, from the Email Center rows. Only mail the team still has to answer is counted as "needs response";
 // every number is computed from the rows passed in, so an empty inbox shows zero.
