@@ -160,7 +160,10 @@ module.exports = function (app, { db, auth, getMailer }) {
   const isOwnerReq = req => !!(app.locals && app.locals.isOwnerRequest && app.locals.isOwnerRequest(req));
   app.get('/api/admin/email-center', auth, (req, res) => res.json(build(isOwnerReq(req))));
   // Work counts for the email workspace. Read-only: computed from the same rows as the Email Center, never from sample numbers.
-  app.get('/api/admin/email-workspace', auth, (req, res) => res.json({ ...require('./email-intent').workspaceCounts(build(false).messages), appointment_proposals_open: require('./appointment-proposals').openCount(db) }));
+  app.get('/api/admin/email-workspace', auth, (req, res) => {
+    const c = build(false);
+    res.json({ ...require('./email-intent').workspaceCounts(c.messages), awaiting_customer: c.counts['Awaiting customer'], appointment_proposals_open: require('./appointment-proposals').openCount(db) });
+  });
   // Appointment proposals from email. Confirming records the team's decision and opens one internal task: no calendar event is written and nothing is sent.
   app.get('/api/admin/appointment-proposals', auth, (req, res) => res.json({ proposals: require('./appointment-proposals').list(db) }));
   app.post('/api/admin/appointment-proposals/:id/decide', auth, (req, res) => {

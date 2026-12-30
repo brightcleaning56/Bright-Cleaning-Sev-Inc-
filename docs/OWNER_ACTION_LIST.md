@@ -7,7 +7,7 @@ Last updated: 2026-12-29.
 
 Live build 3d0e5d85f2ee (health OK, 0 errors in the last hour). Pushed today: email workspace (intent, work counts, appointment proposals, "Email work" card) and the admin toast and email-history fixes.
 
-1. **Reconnect Outlook.** It was disconnected at 20:51 UTC today by the owner account. Use Connect Outlook and sign in with Microsoft. Only you can do this sign-in.
+1. **Reconnect Outlook. DONE 2026-12-30:** the owner reports Outlook is connected and working. The assistant did not verify the live connection state.
 2. **Connect your own mailbox** and grant Mail.Send and Mail.ReadWrite if you want Outlook sending and write-back.
 3. **Check on live in your browser:** insurance certificate badge (add a test record, see the badge, remove it); extra-visit billing left blank bills nothing; the Email work card on the Email Center.
 4. **Phone feature.** The browser security policy still logs blocked-script reports from some visitors' browsers (Twilio on the admin page, Google analytics on public pages). The assistant checked both load in the owner's Chrome. If you want them chased, say which browser you use on the admin page.

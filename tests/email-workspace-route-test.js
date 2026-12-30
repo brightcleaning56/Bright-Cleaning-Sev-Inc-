@@ -56,4 +56,11 @@ ok('answered email is no longer counted', () => {
   assert.strictEqual(w.intents.estimate_request, 0);
 });
 
+// 4. Awaiting customer on the workspace card is the same number the Email Center shows.
+ok('awaiting customer matches the Email Center counter', () => {
+  const w = workspace();
+  const center = call(routes['/api/admin/email-center'], {});
+  assert.strictEqual(w.awaiting_customer, center.counts['Awaiting customer']);
+});
+
 console.log(`\n${pass} PASS`);
