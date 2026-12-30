@@ -275,22 +275,19 @@ module.exports = function (app, { db, auth, getMailer }) {
     res.json({ ok: true, archived: !(req.body && req.body.archived === false) });
   });
 
-  // The other copy of the same send: the system's record (email_log) and the Outlook Sent Items copy, same address and subject within two hours.
-  // Same rule as the list, which keeps one of the two.
-  function sentTwin(kind, id) {
-    if (kind === 'osent') {
-      const s = db.prepare('SELECT to_addr, subject, sent_at FROM sent_messages WHERE id=?').get(id);
-      if (!s) return null;
-      const t = db.prepare("SELECT id FROM email_log WHERE LOWER(to_addr)=? AND LOWER(subject)=? AND ABS(julianday(created_at)-julianday(?))*24 < 2 ORDER BY id DESC LIMIT 1").get(low(s.to_addr), low(s.subject), s.sent_at);
-      return t ? { key: 'out-' + t.id } : null;
-    }
-    if (kind === 'out') {
-      const s = db.prepare('SELECT to_addr, subject, created_at FROM email_log WHERE id=?').get(id);
-      if (!s) return null;
-      const t = db.prepare("SELECT id, graph_id FROM sent_messages WHERE LOWER(to_addr)=? AND LOWER(subject)=? AND ABS(julianday(sent_at)-julianday(?))*24 < 2 ORDER BY id DESC LIMIT 1").get(low(s.to_addr), low(s.subject), s.created_at);
-      return t ? { key: 'osent-' + t.id, graph_id: t.graph_id } : null;
-    }
-    return null;
+  // Every other copy of the same send: system records (email_log) and Outlook Sent Items copies with the same address and subject
+  // within two hours. A send can be logged twice (a retry or a double click), so all copies are found, not just one.
+  function sameSendCopies(kind, id) {
+    let base = null;
+    if (kind === 'osent') base = db.prepare('SELECT to_addr, subject, sent_at AS at FROM sent_messages WHERE id=?').get(id);
+    else if (kind === 'out') base = db.prepare('SELECT to_addr, subject, created_at AS at FROM email_log WHERE id=?').get(id);
+    if (!base || !base.at) return [];
+    const near = "LOWER(to_addr)=? AND LOWER(subject)=? AND ABS(julianday(%)-julianday(?))*24 < 2";
+    const logs = db.prepare('SELECT id FROM email_log WHERE ' + near.replace('%', 'created_at')).all(low(base.to_addr), low(base.subject), base.at)
+      .filter(r => !(kind === 'out' && r.id === id)).map(r => ({ key: 'out-' + r.id }));
+    const outl = db.prepare('SELECT id, graph_id FROM sent_messages WHERE ' + near.replace('%', 'sent_at')).all(low(base.to_addr), low(base.subject), base.at)
+      .filter(r => !(kind === 'osent' && r.id === id)).map(r => ({ key: 'osent-' + r.id, graph_id: r.graph_id }));
+    return [...logs, ...outl];
   }
 
   // Delete: an email received or sent from Outlook is moved to Outlook Deleted Items, so it is removed from Outlook too, and it is hidden here.
@@ -316,12 +313,11 @@ module.exports = function (app, { db, auth, getMailer }) {
     db.prepare('INSERT OR REPLACE INTO email_deleted(key,deleted_at,deleted_by,outlook_moved) VALUES(?,?,?,?)').run(key, new Date().toISOString(), who(req), moved ? 1 : 0);
     // The other copy of the same send (system record and Outlook Sent Items copy) is hidden too, so it does not come back in the list.
     let twinNote = '';
-    const twin = sentTwin(kind, id);
-    if (twin) {
+    for (const twin of sameSendCopies(kind, id)) {
       db.prepare('INSERT OR REPLACE INTO email_deleted(key,deleted_at,deleted_by,outlook_moved) VALUES(?,?,?,?)').run(twin.key, new Date().toISOString(), who(req), 0);
       if (twin.graph_id && app.locals.outlookConnected && app.locals.outlookConnected()) {
         try { await app.locals.outlookMove(twin.graph_id); db.prepare('UPDATE email_deleted SET outlook_moved=1 WHERE key=?').run(twin.key); }
-        catch (e) { if (e.status === 404) db.prepare('UPDATE email_deleted SET outlook_moved=1 WHERE key=?').run(twin.key); else twinNote = ' The Outlook Sent Items copy was hidden here but could not be moved in Outlook: ' + e.message; }
+        catch (e) { if (e.status === 404) db.prepare('UPDATE email_deleted SET outlook_moved=1 WHERE key=?').run(twin.key); else twinNote += ' The Outlook Sent Items copy was hidden here but could not be moved in Outlook: ' + e.message; }
       }
     }
     try { db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run(who(req) || 'admin', 'deleted email', 'email', id, moved ? 'moved to Outlook Deleted Items' : 'hidden in the system', new Date().toISOString()); } catch { /* audit is best effort */ }

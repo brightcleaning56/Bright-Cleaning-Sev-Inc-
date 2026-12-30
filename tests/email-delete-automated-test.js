@@ -81,5 +81,18 @@ const ins = (from, subject, triage, at = INBOX_OK) => db.prepare("INSERT INTO in
     assert.strictEqual(detail("osent-" + outlookCopy).status, 404, "Outlook copy of the same send is hidden too");
   });
 
+  // 5. A send logged twice by the system (retry or double click): deleting one copy hides every copy of that send.
+  const dupA = db.prepare("INSERT INTO email_log(to_addr,subject,body,status,created_at,provider_id) VALUES(?,?,?,?,?,?)")
+    .run("carol@customer.test", "Quote ready", "text", "sent", "2026-12-29T11:00:00Z", "pn4").lastInsertRowid;
+  const dupB = db.prepare("INSERT INTO email_log(to_addr,subject,body,status,created_at,provider_id) VALUES(?,?,?,?,?,?)")
+    .run("carol@customer.test", "Quote ready", "text", "sent", "2026-12-29T11:00:30Z", "pn5").lastInsertRowid;
+  await check("deleting one copy of a send logged twice hides the other copy too", async () => {
+    assert.ok(keys().includes("out-" + dupB), "second copy is listed before the delete");
+    const r = await del("out-" + dupA);
+    assert.strictEqual(r.status, 200);
+    assert.ok(!keys().includes("out-" + dupA), "deleted copy is gone");
+    assert.ok(!keys().includes("out-" + dupB), "the duplicate copy is hidden too");
+  });
+
   console.log("\n" + pass + " passed");
 })().catch(err => { console.error("FAIL", err.stack || err.message); process.exit(1); });
