@@ -59,6 +59,14 @@ function personMail(db) {
   return "(SELECT * FROM inbox_messages WHERE COALESCE(triage, 'person') = 'person')";
 }
 
+// Every received email, including automated and marketing mail, so the Email Center never hides a message because of its type.
+// Each row keeps its triage, and the Email Center files automated and marketing mail under its own category.
+function visibleMail(db) {
+  const cols = db.prepare('PRAGMA table_info(inbox_messages)').all().map(c => c.name);
+  if (!cols.includes('triage')) return "(SELECT *, 'person' AS triage_kind FROM inbox_messages)";
+  return "(SELECT *, COALESCE(triage, 'person') AS triage_kind FROM inbox_messages)";
+}
+
 function ensureColumns(db) {
   const cols = db.prepare('PRAGMA table_info(inbox_messages)').all().map(c => c.name);
   for (const [c, t] of [['triage', 'TEXT'], ['triage_role', 'TEXT'], ['triage_reason', 'TEXT']]) {
@@ -135,4 +143,4 @@ function suggestions(db) {
   return out;
 }
 
-module.exports = { classify, triageNew, backfill, ensureColumns, personMail, staffByRole, nameMap, suggestions, pick, ROUTES, AUTO_TEXT, AUTO_TEXT_WEAK, MARKETING_TEXT };
+module.exports = { classify, triageNew, backfill, ensureColumns, personMail, visibleMail, staffByRole, nameMap, suggestions, pick, ROUTES, AUTO_TEXT, AUTO_TEXT_WEAK, MARKETING_TEXT };

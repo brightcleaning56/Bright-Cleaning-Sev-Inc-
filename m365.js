@@ -511,15 +511,25 @@ module.exports = function mountM365(app, ctx) {
         fromOutlook = outlook.length > 0;
       } catch (e) { note = 'The full conversation could not be read from Outlook (' + e.message + '). Showing what the system has.'; }
     }
+    // Deleted emails stay out of the conversation, whether Outlook still holds them (Deleted Items) or the system does.
+    const deletedKeys = new Set(db.prepare('SELECT key FROM email_deleted').all().map(r => r.key));
+    const hiddenGids = new Set([
+      ...db.prepare("SELECT graph_id FROM inbox_messages WHERE id IN (SELECT CAST(SUBSTR(key,4) AS INTEGER) FROM email_deleted WHERE key LIKE 'in-%')").all().map(r => r.graph_id),
+      ...db.prepare("SELECT graph_id FROM sent_messages WHERE id IN (SELECT CAST(SUBSTR(key,7) AS INTEGER) FROM email_deleted WHERE key LIKE 'osent-%')").all().map(r => r.graph_id)
+    ]);
+    // Our own address (an internal notice) has no person history: only its own conversation is shown, never every notice sent to it.
+    const internalAddr = /@brightclean\.net$/i.test(addr);
     if (!outlook || !outlook.length) {
       // Without Outlook's copy: the emails the system has with this person, first lines only.
-      outlook = [
+      outlook = internalAddr ? [] : [
         ...db.prepare('SELECT graph_id, from_addr, from_name, subject, preview, received_at FROM inbox_messages WHERE LOWER(from_addr)=?').all(addr).map(r => ({ gid: r.graph_id, source: 'outlook', direction: 'in', at: r.received_at, from: r.from_name || r.from_addr, to: box, cc: '', subject: r.subject || '(no subject)', body: r.preview || '', body_complete: false, has_attachments: false })),
         ...db.prepare('SELECT graph_id, to_addr, subject, preview, sent_at FROM sent_messages WHERE LOWER(to_addr)=?').all(addr).map(r => ({ gid: r.graph_id, source: 'outlook', direction: 'out', at: r.sent_at, from: box, to: r.to_addr, cc: '', subject: r.subject || '(no subject)', body: r.preview || '', body_complete: false, has_attachments: false }))
       ];
     }
+    outlook = outlook.filter(o => !hiddenGids.has(o.gid));
     // The system's own sends are shown unless Outlook already holds the same message (same subject, same person, within two hours).
-    const system = db.prepare('SELECT id, to_addr, subject, body, created_at FROM email_log WHERE LOWER(to_addr)=? ORDER BY created_at DESC LIMIT 100').all(addr)
+    const system = (internalAddr ? [] : db.prepare('SELECT id, to_addr, subject, body, created_at FROM email_log WHERE LOWER(to_addr)=? ORDER BY created_at DESC LIMIT 100').all(addr))
+      .filter(s => !deletedKeys.has('out-' + s.id))
       .filter(s => !outlook.some(o => o.direction === 'out' && lo(o.subject) === lo(s.subject) && Math.abs(Date.parse(o.at) - Date.parse(s.created_at)) < 2 * 36e5))
       .map(s => ({ key: 'out-' + s.id, source: 'system', direction: 'out', at: s.created_at, from: 'Bright Clean', to: s.to_addr, cc: '', subject: s.subject || '(no subject)', body: String(s.body || '').slice(0, 50000), body_complete: true, has_attachments: false }));
     const messages = [...outlook, ...system].sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')));

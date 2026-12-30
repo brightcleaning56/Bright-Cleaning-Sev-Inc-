@@ -186,12 +186,13 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   let th = null;
   await routes['GET /api/admin/email-center/:key/thread']({ params: { key: 'in-' + row1.id }, user: { email: 'owner@test' } }, { json: d => { th = d; }, status: s => ({ json: d => { th = { status: s, ...d }; } }) });
   assert.strictEqual(th.source, 'outlook', JSON.stringify(th));
-  assert.strictEqual(th.messages.length, 2);
-  assert.strictEqual(th.messages[0].direction, 'in');
-  assert.strictEqual(th.messages[1].direction, 'out');
-  assert.match(th.messages[1].body, /Full text here/, 'the full text is shown, not the first lines');
-  assert.strictEqual(th.messages[1].has_attachments, true);
-  assert.strictEqual(th.messages[1].gid, 'g-out-thread');
+  // The received email was deleted in step 5, so the conversation shows only the reply (a deleted email does not come back).
+  assert.strictEqual(th.messages.length, 1, JSON.stringify(th.messages.map(m => m.gid)));
+  assert.strictEqual(th.messages[0].direction, 'out');
+  assert.match(th.messages[0].body, /Full text here/, 'the full text is shown, not the first lines');
+  assert.strictEqual(th.messages[0].has_attachments, true);
+  assert.strictEqual(th.messages[0].gid, 'g-out-thread');
+  assert.ok(!th.messages.some(m => m.gid === 'g-in-1'), 'the deleted received email is not in the conversation');
 
   // 12. If Outlook cannot be read, the system's own record is shown, with a note saying so.
   state.threadDown = true;
@@ -200,7 +201,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   state.threadDown = false;
   assert.strictEqual(th2.source, 'system');
   assert(th2.note && /could not be read/.test(th2.note), 'the note says Outlook could not be read');
-  assert(th2.messages.length >= 1, 'the system record is still shown');
+  assert(!th2.messages.some(m => m.gid === 'g-in-1'), 'the deleted email is not shown from the system record either');
 
   // 13. Read state is Outlook's. A new message from Outlook is opened in Bright Clean: it is marked read in Outlook too.
   db.prepare("INSERT INTO inbox_messages(graph_id,from_addr,from_name,subject,preview,received_at,created_at,is_read) VALUES('g-in-3','new@lead.test','New Lead','Quote?','Can you quote?','2026-12-29T07:00:00Z','2026-12-29T07:00:00Z',0)").run();

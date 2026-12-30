@@ -8,7 +8,7 @@ module.exports = function (app, { db, auth, getMailer }) {
   try { db.exec('ALTER TABLE inbox_messages ADD COLUMN is_read INTEGER'); } catch (e) { /* already there */ }
   // Outlook is the source of truth for read state when it is connected. Otherwise the system's own flag is used.
   const outlookOn = () => !!(app.locals && app.locals.outlookConnected && app.locals.outlookConnected());
-  const MAILBOXES = ['All', 'Customer', 'Lead inquiries', 'Other', 'Estimates & proposals', 'Contracts', 'Invoices', 'Sent', 'Failed', 'Awaiting customer', 'Needs reply', 'Completed', 'Internal', 'Scheduled', 'Drafts', 'Owner mailbox', 'Archived'];
+  const MAILBOXES = ['All', 'Customer', 'Lead inquiries', 'Other', 'Estimates & proposals', 'Contracts', 'Invoices', 'Sent', 'Failed', 'Awaiting customer', 'Needs reply', 'Completed', 'Internal', 'Automated & notifications', 'Scheduled', 'Drafts', 'Owner mailbox', 'Archived'];
   // Our own company mail (system alerts, notices sent to info@ and staff addresses). It is never a customer reply and never gets a drafted reply.
   const INTERNAL_DOMAINS = ['brightclean.net'];
   const isInternal = s => { const a = low(s); const at = a.lastIndexOf('@'); return at > 0 && INTERNAL_DOMAINS.includes(a.slice(at + 1)); };
@@ -40,9 +40,13 @@ module.exports = function (app, { db, auth, getMailer }) {
   }
 
   // Category: decided from the subject and the linked records, so each email lands in one mailbox.
+  // Automated and notification mail (system notices, no-reply senders, marketing) has its own category. It is visible, and never counted
+  // as needing a reply.
+  const AUTO = 'Automated & notifications';
   function categoryOf(m) {
     const s = String(m.subject || '');
     if (m.own) return 'Owner mailbox';
+    if (m.auto) return AUTO;
     if (m.internal) return 'Internal';
     if (m.link && m.link.proposal_id || /proposal|estimate|\bbid\b/i.test(s)) return 'Estimates & proposals';
     if (/contract|agreement|signature|amendment/i.test(s)) return 'Contracts';
@@ -56,7 +60,7 @@ module.exports = function (app, { db, auth, getMailer }) {
   function build(ownerView) {
     const cache = new Map();
     const sent = safe("SELECT id, to_addr, subject, body, status, error, created_at, sent_by, provider_id, delivered_at, bounced_at, bounce_reason, opened_at, open_count, human_opened_at, human_open_count FROM email_log ORDER BY id DESC LIMIT 5000");
-    const inbound = safe("SELECT id, from_addr, from_name, subject, preview, received_at, lead_id, customer_id, conversation_id, is_read FROM " + require('./mail-triage').personMail(db) + " ORDER BY id DESC LIMIT 5000");
+    const inbound = safe("SELECT id, from_addr, from_name, subject, preview, received_at, lead_id, customer_id, conversation_id, is_read, triage_kind FROM " + require('./mail-triage').visibleMail(db) + " ORDER BY id DESC LIMIT 5000");
     // Mail the team sent from Outlook itself (the Outlook Sent Items copy, synced every few minutes). Mail the system sent through
     // the same mailbox is already in email_log, so it is skipped here; the Outlook copy never shows twice.
     const logged = new Set(safe('SELECT provider_id FROM email_log WHERE provider_id IS NOT NULL').map(r => r.provider_id));
@@ -90,7 +94,9 @@ module.exports = function (app, { db, auth, getMailer }) {
           || sent.some(s => low(s.to_addr) === low(addr) && String(s.created_at || '') > after)
         : sent.some(s => low(s.to_addr) === low(addr) && String(s.created_at || '') > after)
           || osent.some(s => low(s.to_addr) === low(addr) && String(s.sent_at || '') > after);
-      const row = { key: 'in-' + m.id, id: m.id, direction: 'in', source: 'mailbox', at: m.received_at, is_read: m.is_read, from: m.from_name || addr, to: 'Bright Clean', internal, subject: m.subject || '(no subject)', preview: m.preview || '', status: 'received', delivery: 'Received', reply: internal ? 'Internal' : answered ? 'Answered' : 'Needs reply', sent_by: '' };
+      // Automated and marketing mail (triage) is not a request from a person: it is never counted as needing a reply.
+      const auto = !!m.triage_kind && m.triage_kind !== 'person';
+      const row = { key: 'in-' + m.id, id: m.id, direction: 'in', source: 'mailbox', at: m.received_at, is_read: m.is_read, from: m.from_name || addr, to: 'Bright Clean', internal, auto, subject: m.subject || '(no subject)', preview: m.preview || '', status: 'received', delivery: 'Received', reply: auto ? 'Automated' : internal ? 'Internal' : answered ? 'Answered' : 'Needs reply', sent_by: '' };
       row.link = m.customer_id ? (linkFor(addr, cache) || { type: 'customer', id: m.customer_id }) : m.lead_id ? (linkFor(addr, cache) || { type: 'lead', id: m.lead_id }) : linkFor(addr, cache);
       row.category = categoryOf(row);
       return row;
@@ -126,16 +132,17 @@ module.exports = function (app, { db, auth, getMailer }) {
       'Contracts': live.filter(m => m.category === 'Contracts').length,
       'Invoices': live.filter(m => m.category === 'Invoices').length,
       // Sent means sent successfully. A failed or bounced send is Failed, never Sent.
-      'Sent': live.filter(m => m.direction === 'out' && (m.source === 'system' || m.source === 'outlook') && !FAILED_DELIVERY.has(m.delivery)).length,
+      'Automated & notifications': live.filter(m => m.category === AUTO).length,
+      'Sent': live.filter(m => m.direction === 'out' && !m.auto && (m.source === 'system' || m.source === 'outlook') && !FAILED_DELIVERY.has(m.delivery)).length,
       'Failed': live.filter(m => m.direction === 'out' && FAILED_DELIVERY.has(m.delivery)).length,
       // Our outbound mail (not internal) with no reply from the customer yet.
       'Awaiting customer': live.filter(m => m.direction === 'out' && !m.internal && (m.source === 'system' || m.source === 'outlook') && m.reply === 'No reply yet').length,
       // Inbound customer mail that we answered: nothing left to do.
       'Completed': live.filter(m => m.direction === 'in' && !m.internal && !m.own && m.reply === 'Answered').length,
       'Needs reply': live.filter(m => m.reply === 'Needs reply').length,
-      'Internal': live.filter(m => m.internal).length,
+      'Internal': live.filter(m => m.internal && !m.auto).length,
       // Inbox is every customer or lead message received, archived or not (archiving hides nothing from the total).
-      'Inbox': all.filter(m => m.direction === 'in' && !m.internal && !m.own).length,
+      'Inbox': all.filter(m => m.direction === 'in' && !m.internal && !m.auto && !m.own).length,
       'Scheduled': scheduled.length,
       'Drafts': drafts.length,
       'Replied': live.filter(m => m.direction === 'in' && m.reply === 'Answered').length,
@@ -146,8 +153,9 @@ module.exports = function (app, { db, auth, getMailer }) {
     const inBox = {
       'All': () => true, 'Customer': m => m.category === 'Customer', 'Lead inquiries': m => m.category === 'Lead inquiries',
       'Other': m => m.category === 'Other', 'Estimates & proposals': m => m.category === 'Estimates & proposals',
-      'Contracts': m => m.category === 'Contracts', 'Invoices': m => m.category === 'Invoices', 'Internal': m => m.internal,
-      'Needs reply': m => m.reply === 'Needs reply', 'Inbox': m => !m.internal && !m.own, 'Owner mailbox': m => !!m.own
+      'Contracts': m => m.category === 'Contracts', 'Invoices': m => m.category === 'Invoices', 'Internal': m => m.internal && !m.auto,
+      'Automated & notifications': m => m.category === AUTO,
+      'Needs reply': m => m.reply === 'Needs reply', 'Inbox': m => !m.internal && !m.auto && !m.own, 'Owner mailbox': m => !!m.own
     };
     const unread = {};
     // "New" in All means customer, lead and other mail the team has not opened. Our own internal notices are not counted, as in the Inbox tile.
@@ -267,6 +275,24 @@ module.exports = function (app, { db, auth, getMailer }) {
     res.json({ ok: true, archived: !(req.body && req.body.archived === false) });
   });
 
+  // The other copy of the same send: the system's record (email_log) and the Outlook Sent Items copy, same address and subject within two hours.
+  // Same rule as the list, which keeps one of the two.
+  function sentTwin(kind, id) {
+    if (kind === 'osent') {
+      const s = db.prepare('SELECT to_addr, subject, sent_at FROM sent_messages WHERE id=?').get(id);
+      if (!s) return null;
+      const t = db.prepare("SELECT id FROM email_log WHERE LOWER(to_addr)=? AND LOWER(subject)=? AND ABS(julianday(created_at)-julianday(?))*24 < 2 ORDER BY id DESC LIMIT 1").get(low(s.to_addr), low(s.subject), s.sent_at);
+      return t ? { key: 'out-' + t.id } : null;
+    }
+    if (kind === 'out') {
+      const s = db.prepare('SELECT to_addr, subject, created_at FROM email_log WHERE id=?').get(id);
+      if (!s) return null;
+      const t = db.prepare("SELECT id, graph_id FROM sent_messages WHERE LOWER(to_addr)=? AND LOWER(subject)=? AND ABS(julianday(sent_at)-julianday(?))*24 < 2 ORDER BY id DESC LIMIT 1").get(low(s.to_addr), low(s.subject), s.created_at);
+      return t ? { key: 'osent-' + t.id, graph_id: t.graph_id } : null;
+    }
+    return null;
+  }
+
   // Delete: an email received or sent from Outlook is moved to Outlook Deleted Items, so it is removed from Outlook too, and it is hidden here.
   // Nothing is erased: Outlook keeps it in Deleted Items until someone empties that folder. Mail the system sent itself exists only here, so it is hidden here only.
   app.post('/api/admin/email-center/:key/delete', auth, async (req, res) => {
@@ -288,8 +314,18 @@ module.exports = function (app, { db, auth, getMailer }) {
       }
     }
     db.prepare('INSERT OR REPLACE INTO email_deleted(key,deleted_at,deleted_by,outlook_moved) VALUES(?,?,?,?)').run(key, new Date().toISOString(), who(req), moved ? 1 : 0);
+    // The other copy of the same send (system record and Outlook Sent Items copy) is hidden too, so it does not come back in the list.
+    let twinNote = '';
+    const twin = sentTwin(kind, id);
+    if (twin) {
+      db.prepare('INSERT OR REPLACE INTO email_deleted(key,deleted_at,deleted_by,outlook_moved) VALUES(?,?,?,?)').run(twin.key, new Date().toISOString(), who(req), 0);
+      if (twin.graph_id && app.locals.outlookConnected && app.locals.outlookConnected()) {
+        try { await app.locals.outlookMove(twin.graph_id); db.prepare('UPDATE email_deleted SET outlook_moved=1 WHERE key=?').run(twin.key); }
+        catch (e) { if (e.status === 404) db.prepare('UPDATE email_deleted SET outlook_moved=1 WHERE key=?').run(twin.key); else twinNote = ' The Outlook Sent Items copy was hidden here but could not be moved in Outlook: ' + e.message; }
+      }
+    }
     try { db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run(who(req) || 'admin', 'deleted email', 'email', id, moved ? 'moved to Outlook Deleted Items' : 'hidden in the system', new Date().toISOString()); } catch { /* audit is best effort */ }
-    res.json({ ok: true, outlook: moved ? 'moved to Outlook Deleted Items' : 'hidden in the system only' });
+    res.json({ ok: true, outlook: moved ? 'moved to Outlook Deleted Items' : 'hidden in the system only', ...(twinNote ? { warning: twinNote.trim() } : {}) });
   });
 
   // Reply and new email from the Email Center. Any sender can be answered, linked to a customer or lead or not. The mail goes out from the
@@ -335,6 +371,8 @@ module.exports = function (app, { db, auth, getMailer }) {
   // One message in full, with the record it belongs to and the team's history with that person.
   app.get('/api/admin/email-center/:key', auth, (req, res) => {
     const [kind, idRaw] = String(req.params.key).split('-'); const id = Number(idRaw);
+    // A deleted email is not opened from anywhere (the list, a conversation or a direct link).
+    if (db.prepare('SELECT 1 FROM email_deleted WHERE key=?').get(String(req.params.key))) return res.status(404).json({ error: 'That email was deleted.' });
     const cache = new Map();
     let m = null;
     if (kind === 'out') {
