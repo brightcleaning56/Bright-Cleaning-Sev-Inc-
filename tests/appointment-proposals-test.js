@@ -13,7 +13,7 @@ db.exec(`
   CREATE TABLE sent_messages(id INTEGER PRIMARY KEY AUTOINCREMENT, graph_id TEXT UNIQUE NOT NULL, to_addr TEXT, to_name TEXT, subject TEXT, preview TEXT, sent_at TEXT, conversation_id TEXT, lead_id INTEGER, customer_id INTEGER, created_at TEXT NOT NULL);
   CREATE TABLE leads(id INTEGER PRIMARY KEY, contact_name TEXT, company TEXT, email TEXT, status TEXT, customer_id INTEGER);
   CREATE TABLE customers(id INTEGER PRIMARY KEY, name TEXT, company TEXT, email TEXT);
-  CREATE TABLE estimates(id INTEGER PRIMARY KEY, email TEXT, project_name TEXT, status TEXT);
+  CREATE TABLE estimates(id INTEGER PRIMARY KEY, email TEXT, project_name TEXT, status TEXT, lead_id INTEGER, site_address TEXT, created_at TEXT);
   CREATE TABLE admin_users(id INTEGER PRIMARY KEY, email TEXT, name TEXT, role TEXT);
   CREATE TABLE projects(id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER, name TEXT, site_address TEXT, status TEXT, due_date TEXT, progress INTEGER DEFAULT 0);
 `);

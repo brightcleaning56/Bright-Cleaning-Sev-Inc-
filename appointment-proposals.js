@@ -60,7 +60,9 @@ function list(db, { status = OPEN, limit = 100 } = {}) {
     WHERE p.status=? ORDER BY p.created_at DESC, p.id DESC LIMIT ?`).all(status, Math.min(Number(limit) || 100, 500));
   // The customer's open projects, so the visit can be matched to the job it is for. Read-only.
   const EP = require('./email-projects');
-  return rows.map(r => ({ ...r, open_projects: EP.openProjectsFor(db, r.customer_id) }));
+  // The open estimates for the sender or lead, so the team sees the price the visit relates to. Read-only.
+  const EE = require('./email-estimates');
+  return rows.map(r => ({ ...r, open_projects: EP.openProjectsFor(db, r.customer_id), open_estimates: EE.openEstimatesFor(db, { email: r.from_addr, leadId: r.lead_id }) }));
 }
 
 // The team's decision on one proposal. Only an open proposal can be decided, and only once.
