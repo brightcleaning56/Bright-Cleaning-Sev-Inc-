@@ -6,8 +6,8 @@ Last updated: 2026-12-29.
 ## Email Phase 3, 2026-12-31 (owner decisions and steps)
 
 - **Bounce link fix is live (build e2258d90016f).** Outlook non-delivery notices mark the matching sent email Bounced and suppress that address. Checked live 2026-12-31: the earlier test email (out-877) now shows Bounced.
-- **Live test records to hide (optional).** The bounce tests left out-877 and out-878 (to bounce-test@example.invalid) and the notices in-7012 and in-7020. Say yes and they are hidden from the list the same way as the earlier test email.
-- **Restart during sync check: not run.** It needs a live server restart. Needs your yes.
+- **Live test records: done 2026-12-31.** out-877 and out-878 (to bounce-test@example.invalid) are hidden in the system only; their copies stay in Outlook Sent Items. The notice in-7020 was moved to Outlook Deleted Items (restorable there). The notice in-7012 never appeared in the list, so nothing was removed for it.
+- **Restart during sync: tested offline only (f7c2883).** A mocked check covers a sync stopped partway. The live server restart is not run; it needs a restart from the Render dashboard, which the assistant cannot do.
 - **Test mail delivered.** The Phase 3 test email reached ericd567@icloud.com. Deleting it in Bright Clean hid it only in the system; that inbox copy is not removed.
 ## Today, 2026-12-29 (what needs you; the assistant keeps working on everything else)
 
