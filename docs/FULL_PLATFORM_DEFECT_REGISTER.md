@@ -1,0 +1,28 @@
+# Full platform defect register (draft)
+
+Carried forward from earlier audits. Each has an ID, status and evidence level. Nothing is fixed in this draft.
+
+| ID | Area | Defect | Evidence | Status |
+|---|---|---|---|---|
+| C-1 | Calls: recording consent | The consent answer dropdown defaults to "Customer consent received" with no stored answer. admin.js ~6234. | CODE | Open |
+| C-2 | Calls: outcome | The outcome dropdown shows "Connected" when the stored outcome (e.g. "Dialing", "Answered") is not in its list. admin.js ~6126. Live sample call 227 is "Answered". | CODE; LIVE-READ of call 227 data | Open |
+| C-3 | Calls: phone controls | Phone controls are enabled on the live site. | LIVE-READ (control status endpoint) | Open (owner decision) |
+| C-4 | Calls: follow-up | "Set follow-up" sends two requests; the second can fail and leave a half-saved callback. admin.js ~6287. | CODE | Open |
+| C-5 | Calls: transfer | Transfer adds the new number before removing the staff member; no rollback if removal fails. call-control.js. | CODE | Open |
+| C-6 | Calls: controls documentation | call-control.js says controls are not verified on live calls, but they are enabled live. | CODE + LIVE-READ | Open (owner decision) |
+| C-7 | Client messages / texts | Duplicate-text check stopped working once a text was delivered. FIXED in a801524 (test sms-duplicate-test.js). | CODE + TEST | Fixed locally and pushed; live not re-tested |
+| E-1 | Email Center: delete | Tim Fung sent copy (osent-7060) remains listed; the server has no delete record for it. Cause not confirmed. | LIVE-READ + audit log | Open |
+| E-2 | Email Center: delete | Delete success message did not correspond to the record shown. Logging added in 5a15c41/50004ec. | CODE + LIVE-READ | Partly addressed; live check pending |
+
+## Confirmed in code only (not yet reproduced live)
+
+- None beyond the items above.
+
+## Found in the Communication Dashboard walkthrough (2026-12-31, read-only)
+
+| ID | Area | Defect | Evidence | Status |
+|---|---|---|---|---|
+| C-8 | Command Center: Alerts & Attention | "Call next steps past due" row shows "undefined". The server puts call_next_steps_past_due at the top of attention, but the alert list reads it from attention.parts, which does not contain it. Live value is 1. | LIVE-READ: /api/admin/command-center?days=30 returns call_next_steps_past_due: 1; page shows "undefined". CODE: command.js:92, admin.js:1023 | Open |
+| C-9 | Command Center: attention counts | The "Needs attention" KPI (272) and the Alerts list total (271) disagree. The KPI includes awaiting_approval (1); the alert list does not include it, and the list omits call_next_steps_past_due. Two separate sums of the same data. | LIVE-READ: attention.value 272 vs visible rows 264+6+0+1+0 = 271 (plus undefined). CODE: command.js:89-92 | Open |
+| C-10 | Command Center: lead counts | "Leads not contacted (2+ days)" is 264, while "New Leads" in the same 30-day period is 203. The stale count is not period-limited; this is probably intended, but the label does not say so. | LIVE-READ; CODE not yet traced for the period filter | Needs check |
+| C-11 | Command Center: Quality tile | "Autopilot: awaiting your decision" shows 3 on the page, while attention.parts.awaiting_approval is 1 in the API. Different sources; not yet traced. | LIVE-READ | Needs check |
