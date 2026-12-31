@@ -4,6 +4,8 @@
 
   // ---------- Helpers ----------
   const $ = (s, root = document) => root.querySelector(s);
+  // Bind a click handler only if the element is still on screen (a newer render may have replaced it).
+  const onBtn = (s, fn) => { const el = document.querySelector(s); if (el) el.onclick = fn; };
   const $$ = (s, root = document) => [...root.querySelectorAll(s)];
   const TOKEN_KEY = 'bc_admin_token';
   let token = null;
@@ -4698,7 +4700,7 @@
         if (c) { form.elements.customer_name.value = c.name || ''; form.elements.company.value = c.company || ''; }
       };
     }
-    $('#recSave').onclick = async () => {
+    onBtn('#recSave', async () => {
       const v = formObj(form);
       if (t === 'contracts' && !id && !v.customer_id) { delete v.customer_id; delete v.email; }
       if (t === 'invoices' && String(v.line_items || '').trim()) {
@@ -4723,7 +4725,7 @@
         load(state.view);
       } catch (err) { $('#recMsg').className = 'msg err'; $('#recMsg').textContent = err.message; }
       finally { const b = $('#recSave'); if (b) b.disabled = false; }
-    };
+    });
     if ($('#recDel')) $('#recDel').onclick = async () => {
       if (!await confirmBox(`Delete this ${cfg.label}? This can’t be undone.`)) return;
       try { await api(`/api/admin/${t}/${id}`, { method: 'DELETE' }); toast('Deleted'); closeDrawer(); state[t] = []; load(state.view); }
@@ -6232,14 +6234,14 @@
         <label for="ccEmSubj">Subject</label><input id="ccEmSubj" maxlength="200">
         <label for="ccEmBody">Message</label><textarea id="ccEmBody" rows="4" maxlength="10000"></textarea>
         <button type="button" class="btn small" id="ccEmSend" style="margin:6px 0">Send email</button>`;
-      $('#ccEmSend').onclick = async () => {
+      onBtn('#ccEmSend', async () => {
         const to = $('#ccEmTo').value, subject = $('#ccEmSubj').value.trim(), text = $('#ccEmBody').value.trim();
         if (!subject || !text) return toast('Write a subject and a message.', true);
         if (!await confirmBox('Send this email to ' + to + ' now?')) return;
         const path = m.type === 'customer' ? '/api/admin/customers/' + m.id + '/email' : '/api/admin/leads/' + m.id + '/email';
         try { await api(path, { method: 'POST', json: { to, subject, body: text } }); toast('Email sent'); renderCallPanel(c); }
         catch (err) { toast(err.message, true); }
-      };
+      });
     })();
     box.querySelectorAll('[data-open-lead]').forEach(b => b.onclick = () => openLead(Number(b.dataset.openLead)));
     const loadCcTab = async () => {
@@ -6341,7 +6343,7 @@
         + '</div>'
         + '<details><summary>Consent history (' + (d.history || []).length + ')</summary><ul>' + (hist || '<li class="muted">No consent recorded yet.</li>') + '</ul></details>'
         + '</div>';
-      $('#recSave').onclick = async () => {
+      onBtn('#recSave', async () => {
         if (!$('#recStatus').value) { toast('Choose a consent answer first.', true); return; }
         const body = { status: $('#recStatus').value, method: $('#recMethod').value, evidence: $('#recEvidence').value.trim() };
         try {
@@ -6349,7 +6351,7 @@
           toast(r.stop && !r.stop.ok ? 'Consent saved, but the recording could not be stopped at the phone provider. Stop it there directly.' : 'Consent saved');
           await renderRec();
         } catch (err) { toast(err.message, true); }
-      };
+      });
       if ($('#recStart')) $('#recStart').onclick = async () => { try { await api('/api/admin/calls/' + c.id + '/recording/start', { method: 'POST', json: {} }); toast('Recording started'); await renderRec(); } catch (err) { toast(err.message, true); } };
       if ($('#recStop')) $('#recStop').onclick = async () => { try { await api('/api/admin/calls/' + c.id + '/recording/stop', { method: 'POST', json: {} }); toast('Recording stopped'); await renderRec(); } catch (err) { toast(err.message, true); } };
     };
