@@ -60,3 +60,18 @@ Not yet walked: Issues (issues), Compose/New message forms, Templates, Automatio
 | Calls: work actions (handle, wait, cancel, schedule) | POST /api/admin/calls/:id/work (workqueue.js:721) | Traced; not run live. Schedule partial-save risk (C-4). |
 | Command Center Quick Add | admin.js:1033: New lead, Log call, Estimator, Add customer, Create task (opens work queue tasks), Upload drawings | Traced. Not executed. |
 | Command Center Quick Actions | admin.js:1064-1067: Send SMS opens Client messages; Create Estimate and New Proposal both open the estimator | Traced. C-15. |
+
+## CRM pass: Leads and Customers (2026-12-31, read-only)
+
+| Check | Evidence | Result |
+|---|---|---|
+| Leads page loads | Visible controls read; 470 "All Leads" tab | Loads |
+| Leads count vs API | /api/admin/leads: 567 total, 89 archived | Plausible (470 active, not confirmed by code) |
+| Follow-up count | Tab "Follow-Ups 468" = API stage followup 468 | Match |
+| Pipeline tiles | Won 0 on page vs 7 Won in API | Needs check (C-16) |
+| Customers page loads | 341 rows; footer "341 of 341" | Loads; count matches API (341 Active 340, Inactive 1) |
+| Lead delete | admin-ext.js:35; roles.js:84: DELETE on any route is owner or manager only | Code: correct role gate. Not run live. |
+| Lead bulk review | admin-ext.js:321: owner, manager, staff, sales | Code traced; not run |
+| Customer create | ops.js:165: validates name or company, email format, requires contact method, duplicate match returns 409 | Code traced; not run live |
+| Customer contacts, properties, notes, next action, email | crm.js:144-325 routes | Code traced; not run live |
+| Lead conversion (won, convert, confirm, retry) | lead-conversion.js:324-332, leadstage.js:190 | Code traced; not run live |

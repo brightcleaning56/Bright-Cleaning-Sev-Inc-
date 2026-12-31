@@ -46,3 +46,10 @@ Carried forward from earlier audits. Each has an ID, status and evidence level. 
 |---|---|---|---|---|
 | C-14 | Client messages: Automations drawer | "Automation settings" sets location to #settings, which opens the General tab, not the Automation tab. Same pattern as C-12. | CODE: admin.js:1394; tab list confirmed live | Needs check (may need a tab parameter) |
 | C-15 | Command Center: Quick Actions | "Create Estimate" and "New Proposal" both call openEstimator(). Two labels, one action, no visible difference. | CODE: admin.js:1066 | Nit |
+
+## CRM pass (2026-12-31, read-only, Leads and Customers)
+
+| ID | Area | Defect | Evidence | Status |
+|---|---|---|---|---|
+| C-16 | Leads: pipeline tiles | Pipeline tiles show "Won 0" while the API has 7 leads with status Won. The tiles may be limited to the selected period (Last 30 days). Not confirmed. | LIVE-READ: tiles vs /api/admin/leads (567 leads, Won 7); CODE not traced | Needs check |
+| C-17 | Customers: data hygiene | Live customer list includes test records: "TEST - delete after crew receipt te..." and "Owner test call (TEST)". No customer delete route exists, so these cannot be removed from the UI. | LIVE-READ; CODE: no DELETE route for /api/admin/customers | Owner decision |
