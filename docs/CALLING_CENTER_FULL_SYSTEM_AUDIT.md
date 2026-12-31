@@ -47,6 +47,13 @@ Database tables (from code): call_recording_consent, call_consent_history, conta
 - **Buttons to actions** (Complete & close, Wait, Schedule, Do not call, Cancel): the mapping from each button to its action was not traced in this pass. NOT VERIFIED.
 - **Live follow-up and completion:** not run. Needs approval and a test call.
 
+## 3b. Telephony controls (third pass)
+
+- **Server actions** (call-control.js): hold, resume, add, transfer. Each goes through one Twilio conference call. Transfer only to numbers on the approved list (PHONE_TRANSFER_NUMBERS). PARTIAL: the code exists; call-hold-test (8 checks in the chain) covers hold; transfer failure paths are barely covered.
+- **C-5 (FAIL, partial transfer):** transfer adds the new number first, then removes the staff member. If the removal fails, the new number stays in the call and the staff member stays too, with no rollback, and the error is what the employee sees. Fix: check and roll back the add when the removal fails. Test: force the removal to fail and assert the added leg is removed or reported.
+- **C-6 (documentation mismatch):** the header of call-control.js says "Not verified on live calls yet: check with a real call before turning it on." The live site has PHONE_CONTROLS_ENABLED on (C-3). The controls are therefore running live without the check the file asks for. This needs an owner decision.
+- **Mute and keypad:** no server action exists for either (ACTIONS = hold, resume, transfer, add). The UI contains "mute" in several places and "keypad" once, so they are most likely browser-side. NOT VERIFIED; needs a test with a real browser call, which is not authorized yet.
+
 ## 4. Not yet audited (required before any PASS)
 
 - Live call controls (mute, keypad, hold, transfer, add call) against the telephony provider.
