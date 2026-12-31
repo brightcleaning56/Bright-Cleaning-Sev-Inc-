@@ -33,3 +33,9 @@ Carried forward from earlier audits. Each has an ID, status and evidence level. 
 |---|---|---|---|---|
 | C-12 | Email Center: Email Settings button | The button sets the location to #settings, which opens System Settings. No Email section is confirmed there, so the button may not reach email settings. | CODE: admin.js:7798; live target not opened | Needs check |
 | C-13 | Issues: counters | The tabs show all-time totals ("Issues (2)", "Tasks (40)", "All items (43)") while the stat cards show open counts (8 open). The labels do not say which set is counted. | LIVE-READ: /api/admin/issues counts; CODE: issues.js:118 | Clarity issue (nit) |
+
+## C-12 resolved (2026-12-31, read-only)
+
+- Confirmed defect: the Email Center "Email Settings" button (admin.js:7798) opens System Settings at the General tab. Live tabs: General, Phone & Communication, AI Receptionist, Users & Access, Automation, Approval Rules, Integrations (API), Backups & Data, System health, Security. None is an email settings tab.
+- The Outlook connection is managed by the separate Outlook button (admin.js:7794, openM365), not from Settings.
+- Status: Open. Fix options for the owner's decision: point the button at the Outlook connection panel, or rename it to "System settings".

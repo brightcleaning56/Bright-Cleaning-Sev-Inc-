@@ -43,3 +43,5 @@ Not yet walked: Issues (issues), Compose/New message forms, Templates, Automatio
 | Email Center: Templates | admin.js:7797 reads GET /api/admin/conversations?box=All | Live: 4 templates returned | Loads |
 | Email Center: Block address | admin.js:7855 POST /api/admin/email-suppression; GET returns 200 | Not submitted | Code traced; GET loads |
 | Email Center: Email Settings | admin.js:7798 sets #settings | Not followed | Needs check (C-12) |
+
+- C-12 (Email Settings button): live check. Clicking the button opened System Settings at General; no email tab exists. Result: FAIL (wrong destination). Chrome tab closed after.
