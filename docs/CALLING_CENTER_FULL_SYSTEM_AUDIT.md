@@ -40,6 +40,13 @@ Database tables (from code): call_recording_consent, call_consent_history, conta
 - **C-2 (FAIL, UI):** the status badge shows the stored outcome ("Dialing", or a legacy value like "Answered"), but the outcome dropdown has no option for that value. Its markup (admin.js ~6126) marks an option "selected" only when it matches, so with no match the browser shows the first option, "Connected". The stored value and the dropdown can therefore disagree. Confirmed in code; live sample call 227 has stored outcome "Answered", which is not in the dropdown list. Fix: show the stored value as an explicit option, or show "Not set" until an employee chooses one. Test: for each stored outcome, the dropdown shows that outcome, or "Not set".
 - **C-3 (verified live, status only):** phone controls are enabled on the live site (GET /api/admin/calls/227/control returns enabled: true). Mute, hold, transfer and add call are therefore active. Their actions were not exercised.
 
+## 3a. Follow-up and call completion (second pass)
+
+- **Set follow-up (ccTaskSave):** the UI sends two requests, not one: first POST /calls/:id/work with action "schedule" (the date), then PATCH /calls/:id with the time, type and status. If the second request fails, the date is saved without the time or type, and the employee sees an error. **C-4 (FAIL, partial save):** fix with one server action that saves all three together. Test: force the second step to fail and assert nothing is left half-saved.
+- **Backend call actions** (work-engine.js: complete/handle, wait, schedule, cancel, reopen, do_not_call, assign): PARTIAL. Automated tests exist and are in the chain: call-queue-test (39 checks, including an impossible callback date refused and a guard on a call already scheduled) and work-engine-test (34 checks). These cover the engine, not the buttons.
+- **Buttons to actions** (Complete & close, Wait, Schedule, Do not call, Cancel): the mapping from each button to its action was not traced in this pass. NOT VERIFIED.
+- **Live follow-up and completion:** not run. Needs approval and a test call.
+
 ## 4. Not yet audited (required before any PASS)
 
 - Live call controls (mute, keypad, hold, transfer, add call) against the telephony provider.
