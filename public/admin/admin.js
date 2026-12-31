@@ -1036,7 +1036,7 @@
     const tiles = [
       { label: 'New Leads', sub: per, value: k.new_leads.value, change: k.new_leads.change, icon: 'leads', c: '#1f6fd1', to: 'leads', drill: 'new_leads' },
       { label: 'Proposals Sent', sub: per, value: k.proposals_sent.value, change: k.proposals_sent.change, icon: 'doc', c: '#7c4dd6', to: 'proposals' },
-      { label: 'Won / Closed', sub: k.won.amount ? money(k.won.amount) : per, value: k.won.value, change: k.won.change, icon: 'check', c: '#1f9d55', to: 'proposals' },
+      { label: 'Approved proposals', sub: k.won.amount ? money(k.won.amount) : per, value: k.won.value, change: k.won.change, icon: 'check', c: '#1f9d55', to: 'proposals' },
       { label: 'Revenue (Collected)', sub: per, value: money(k.collected_period.value), change: k.collected_period.change, icon: 'dollar', c: '#178a4c', to: 'invoices', drill: 'collected' },
       { label: 'Active Projects', value: k.active_projects.value, sub: 'no prior data', icon: 'cal', c: '#d68a1f', to: 'projects' },
       { label: 'Needs attention', value: k.attention.value, sub: 'no prior data', icon: 'alert', c: '#d64545', to: 'workqueue', alert: k.attention.value > 0 },

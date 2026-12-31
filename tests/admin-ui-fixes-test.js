@@ -38,3 +38,7 @@ console.log('ok - issue tab counts labelled; duplicate quick action removed (C-1
 const mkt = fs.readFileSync(path.join(__dirname, '..', 'public', 'assets', 'marketing.js'), 'utf8');
 assert.ok(/s\.provider==='search_console'\?' · connect only in this release, read on demand'/.test(mkt), 'Search Console says connect only (C-25)');
 console.log('ok - Search Console is labelled connect-only (C-25)');
+
+// Won mismatch: the Command Center Won figure is approved proposals; it is labelled so, not as the lead status Won.
+assert.ok(/label: 'Approved proposals'/.test(src) && /stage: 'Approved', n: won\.n/.test(fs.readFileSync(path.join(__dirname, '..', 'command.js'), 'utf8')), 'approved proposals are labelled as such');
+console.log('ok - Command Center Won figure is labelled as approved proposals');

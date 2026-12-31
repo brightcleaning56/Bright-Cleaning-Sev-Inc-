@@ -68,7 +68,7 @@ module.exports = function mountCommand(app, ctx) {
       { stage: 'Leads', ...one(`SELECT COUNT(*) n, 0 v FROM leads WHERE kind='bid' AND status NOT IN ('Won','Lost','Archived')`), valued: true },
       { stage: 'Qualified', ...one(`SELECT COUNT(*) n, COALESCE(SUM(proposal_total),0) v FROM estimates WHERE status IN ('Draft','Ready')`), valued: true },
       { stage: 'Proposal', ...one(`SELECT COUNT(*) n, COALESCE(SUM(proposal_total),0) v FROM estimates WHERE archived_at IS NULL AND status IN ('Sent','Viewed')`), valued: true },
-      { stage: 'Won', n: won.n, v: won.v, valued: true }
+      { stage: 'Approved', n: won.n, v: won.v, valued: true }
     ];
 
     const scopes = one(`SELECT COUNT(*) total, SUM(CASE WHEN pricing_method='hourly' THEN (production_rate IS NULL OR production_rate<=0) ELSE unit_price IS NULL END) missing FROM scope_items WHERE active=1`);
