@@ -133,3 +133,14 @@ Not yet walked live: an individual lead detail page and the conversion steps on 
 | Invoice write routes | invoices/:id/payment, send, void-reason, refund, credit-note, tax, override, review, earn, move-project | Route paths exist (see roles.js money rules); not run live |
 | Payment delete | app.delete('/api/admin/payments/:id') | Route exists; the role rule allows only owner or manager (roles.js:84) |
 | Expenses, job costing, reconciliation, ledger, accounting settings, reports | Not walked in this pass | Not yet tested |
+
+## Finance pass 2: accounting tabs (2026-12-31, read-only)
+
+| Tab | Live check | Code check | Result |
+|---|---|---|---|
+| Expenses | Tabs: Workspace 9, Paid 4, Open 2, Void 3, Company bills 5, Job expenses 1. GET /api/admin/expenses (route returns "bills"): 9 bills, Paid 4, Open 2, Void 3 | Bill actions exist (approve, pay, receipt, void) | Counts match. Overview "Total expenses $3,646.44" not reconciled to bills ($2,712.67 incl. voids) and job costs. Needs check |
+| Job costing | Loads; task budget lookup by project number | Route under owner or manager gate (roles.js:139) | Loads; lookup not run |
+| Reconciliation | Loads: unreconciled 0; import, match, adjust, complete steps | Bank routes owner or manager (bank-connections.js) | Loads; import and match not run |
+| Ledger & Audit | Journal loads, latest entry #54 Paid bill $322.00; export CSV controls; adjust, reverse, close-period controls | roles.js:143 adjustments and reversals owner or manager; roles.js:153 close period owner only; roles.js:139 ledger reads owner or manager | Loads; write actions not run |
+| Accounting settings | Burden, sales tax and overtime rate with Save buttons; text says only the owner can change them | roles.js:154 rates owner only | Loads; not changed |
+| Reports | Run report for 9 report types, period presets | Not traced | Loads; reports not run |
