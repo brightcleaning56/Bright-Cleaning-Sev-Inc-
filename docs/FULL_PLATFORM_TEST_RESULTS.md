@@ -88,3 +88,21 @@ Not yet walked: Issues (issues), Compose/New message forms, Templates, Automatio
 | Customer contacts, properties, notes, next action, email | crm.js:144-325 | Code traced; not run live |
 
 Not yet walked live: an individual lead detail page and the conversion steps on it. Both need a lead to be opened, and conversion actions would change records, so they stay untested.
+
+## Sales pass: estimates, proposals, contracts, takeoffs, scopes (2026-12-31, read-only)
+
+| Check | Evidence | Result |
+|---|---|---|
+| Proposals page loads | Visible controls read; 10 detail rows visible | Loads |
+| Proposals pending count | Page "Proposals pending 6 $574,779.84"; Command Center shows 6 and $574,779.84; API Sent 3 + Viewed 3 | Match |
+| Estimate status counts | GET /api/admin/estimates: 27 rows (Approved 9, Superseded 6, Sent 3, Viewed 3, Withdrawn 3, Ready 1, Draft 2) | Read; status tabs not counted live |
+| Contract list counts | Page tabs "All (4) Active (4)" from non-archived rows. API: 10 contracts, 6 archived, 4 live (all Active, $203,247.22) | Match. Tab counts exclude archived (admin.js:4604, documented in code) |
+| Contract totals | contracts2 KPI executed 4 / $203,247.22 | Match |
+| Takeoffs page | Loads; priced rows #33 and #34 | Loads |
+| Scopes page | Loads; import price book, add, search, category and show filters visible | Loads; import not run |
+| Send estimate | server.js:139 PATCH blocks Approved/Declined unless the client approved online; send checks insurance and flags | Code traced; not run live |
+| Record approval | server.js:212: owner or manager only | Code traced |
+| Approve | approvals.js:89: owner or manager only | Code traced |
+| Follow-ups | followups.js:229-256: create, cancel, send | Code traced; not run live |
+| Estimate delete | admin-ext.js:155: DELETE owner or manager only (roles.js:84) | Code traced |
+| Create contract | server.js:235 POST create-contract | Code traced |

@@ -55,3 +55,9 @@ Carried forward from earlier audits. Each has an ID, status and evidence level. 
 | C-17 | Customers: data hygiene | Live customer list includes test records: "TEST - delete after crew receipt te..." and "Owner test call (TEST)". No customer delete route exists, so these cannot be removed from the UI. | LIVE-READ; CODE: no DELETE route for /api/admin/customers | Owner decision |
 
 No new defects found in the customer detail or lead conversion code reads. C-16 and C-17 still stand.
+
+## Sales pass (2026-12-31)
+
+No new defects confirmed. Checked and cleared:
+- Contract tab counts exclude archived contracts (documented in code), so they are not a defect.
+- Estimate PATCH cannot set Approved or Declined without the client's own decision.
