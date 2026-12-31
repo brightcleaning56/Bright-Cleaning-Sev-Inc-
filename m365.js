@@ -542,6 +542,8 @@ module.exports = function mountM365(app, ctx) {
   app.locals.outlookSetRead = outlookSetRead;
   app.locals.outlookConnected = () => !!tok();
   app.locals.outlookPermissionMissing = permissionMissing;
+  // The connected Outlook mailbox address, or null when it was not recorded (the sign-in stores 'connected' then).
+  app.locals.outlookAccount = () => { const t = tok(); return t && t.account && t.account !== 'connected' ? String(t.account) : null; };
   // The owner's own mailbox is shown only to the owner. The Email Center asks here.
   app.locals.isOwnerRequest = req => roleOf(req) === 'owner';
 };

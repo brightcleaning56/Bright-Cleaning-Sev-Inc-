@@ -20,13 +20,20 @@ require(path.join(root, 'mail-triage.js')).ensureColumns(db);
 // Outlook stand-in: the test decides whether Outlook is connected and what a move returns.
 let connected = true;
 let moveError = null;
+let account = 'ops-test@example.test';
 const moves = [];
+
+// Historical audit evidence written by the older code. It must come through every change unchanged.
+db.prepare("INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)")
+  .run('owner', 'deleted email', 'email', 1234, 'moved to Outlook Deleted Items', '2026-12-29T10:00:00.000Z');
+const historyBefore = db.prepare("SELECT * FROM audit_log WHERE action='deleted email'").all();
 
 const routes = {};
 const app = { locals: {}, get: (p, ...fns) => { routes[p] = fns[fns.length - 1]; }, post: (p, ...fns) => { routes['POST ' + p] = fns[fns.length - 1]; }, delete: () => {}, put: () => {}, patch: () => {} };
 app.locals.outlookConnected = () => connected;
 app.locals.outlookMove = async gid => { moves.push(gid); if (moveError) throw moveError; return {}; };
 app.locals.outlookPermissionMissing = e => !!e && (e.status === 401 || e.status === 403);
+app.locals.outlookAccount = () => account;
 require(path.join(root, 'emailcenter.js'))(app, { db, auth: (req, res, next) => next && next(), getMailer: () => null });
 
 const center = () => { let out = null; routes['/api/admin/email-center']({}, { json: d => { out = d; } }); return out; };
@@ -39,7 +46,7 @@ const ins = (graph, subject) => db.prepare("INSERT INTO inbox_messages(graph_id,
 const sent = (graph, subject, to) => db.prepare("INSERT INTO sent_messages(graph_id,to_addr,subject,preview,sent_at,created_at) VALUES(?,?,?,?,?,?)")
   .run(graph, to, subject, 'text', '2026-12-30T13:00:00Z', '2026-12-30T13:00:00Z').lastInsertRowid;
 const sysSent = (subject, to) => db.prepare("INSERT INTO email_log(to_addr,subject,body,status,created_at) VALUES(?,?,?,?,?)")
-  .run(to, subject, 'text', 'sent', '2026-12-30T14:00:00Z').lastInsertRowid;
+  .run(to, subject, 'SECRET BODY TEXT', 'sent', '2026-12-30T14:00:00Z').lastInsertRowid;
 
 let pass = 0;
 const check = async (name, fn) => { await fn(); pass++; console.log('PASS', name); };
@@ -76,7 +83,7 @@ const check = async (name, fn) => { await fn(); pass++; console.log('PASS', name
     const log = auditFor('in-' + failId);
     assert.strictEqual(log[0].outcome, 'failed: outlook rejected the move');
     assert.strictEqual(log[0].graph_status, 500);
-    assert.strictEqual(log[0].subject, 'Shipping notice B');
+    assert.ok(!('subject' in log[0]), 'the subject is not stored in the audit entry');
   });
 
   // 3. Permission missing: 409 with the permission flag, row stays visible, logged.
@@ -147,6 +154,56 @@ const check = async (name, fn) => { await fn(); pass++; console.log('PASS', name
     assert.strictEqual(r.outlook, 'hidden in the system only');
     assert.ok(!keys().includes('out-' + sysId), 'hidden');
     assert.strictEqual(auditFor('out-' + sysId)[0].outlook, 'hidden in the system only');
+  });
+
+  // 10. The audit holds no subject and no body, in any entry, including failures.
+  await check('audit entries contain no subject or body text', () => {
+    const all = db.prepare("SELECT details FROM audit_log WHERE action='email delete request'").all().map(r => r.details).join('\n');
+    assert.ok(all.length > 0, 'there are entries to check');
+    assert.ok(!/Shipping notice/.test(all), 'no subject in the audit');
+    assert.ok(!/Quote ready/.test(all), 'no system-send subject in the audit');
+    assert.ok(!/SECRET BODY/.test(all), 'no body in the audit');
+  });
+
+  // 11. The mailbox is the connected account, recorded as it is; it is not hardcoded anywhere.
+  await check('mailbox identity: connected account recorded; stated reason when unknown or not applicable', async () => {
+    const okRows = auditFor('in-' + okId);
+    assert.strictEqual(okRows[0].mailbox, 'ops-test@example.test', 'the connected account is recorded');
+    account = 'other-mailbox@example.test';
+    const r = await del('in-' + ins('g-mb', 'Mailbox check'));
+    assert.strictEqual(r.status, 200);
+    const newId = db.prepare("SELECT MAX(id) AS id FROM inbox_messages").get().id;
+    assert.strictEqual(auditFor('in-' + newId)[0].mailbox, 'other-mailbox@example.test', 'a different account is recorded as that account');
+    account = null;
+    const unknownId = ins('g-unknown', 'Unknown account check');
+    const r2 = await del('in-' + unknownId);
+    assert.strictEqual(r2.status, 200);
+    assert.strictEqual(auditFor('in-' + unknownId)[0].mailbox, 'not determined', 'unknown account is stated, not guessed');
+    account = 'ops-test@example.test';
+    connected = false;
+    const nc = ins('g-nc2', 'Not connected check');
+    await del('in-' + nc);
+    connected = true;
+    assert.strictEqual(auditFor('in-' + nc)[0].mailbox, 'not connected');
+    assert.strictEqual(auditFor('out-' + sysId)[0].mailbox, 'not applicable: system-only send');
+  });
+
+  // 12. A failed request that carries an email address in its error text has the address removed from the audit.
+  await check('error text in the audit has email addresses removed', async () => {
+    const id = ins('g-addr', 'Address check');
+    moveError = Object.assign(new Error('Mailbox bob@customer.test is over quota'), { status: 500 });
+    const r = await del('in-' + id);
+    moveError = null;
+    assert.strictEqual(r.status, 502);
+    const det = auditFor('in-' + id)[0];
+    assert.ok(!/bob@customer\.test/.test(det.error), 'address removed from the audit');
+    assert.ok(/\[address\]/.test(det.error), 'a marker shows where it was');
+  });
+
+  // 13. Historical audit rows are unchanged.
+  await check('historical audit rows are untouched', () => {
+    const historyAfter = db.prepare("SELECT * FROM audit_log WHERE action='deleted email'").all();
+    assert.deepStrictEqual(historyAfter, historyBefore);
   });
 
   console.log('\n' + pass + ' passed');

@@ -297,8 +297,16 @@ module.exports = function (app, { db, auth, getMailer }) {
     const actor = who(req) || 'admin';
     // Every request is recorded, refusals and failures included, so a delete that did not happen still leaves a trace:
     // the key asked for, the outcome, the Outlook (Graph) status and message when there was one.
+    // The audit entry holds no subject and no body. It records the mailbox the delete was for: the connected Outlook account,
+    // or a stated reason when there is none. Error text is trimmed and email addresses are removed from it.
+    const mailbox = key.startsWith('out-') ? 'not applicable: system-only send'
+      : !(app.locals.outlookConnected && app.locals.outlookConnected()) ? 'not connected'
+      : ((app.locals.outlookAccount && app.locals.outlookAccount()) || 'not determined');
+    const safeErr = m => String(m || '').replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, '[address]').slice(0, 160);
     const log = (outcome, extra = {}) => {
-      try { db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run(actor, 'email delete request', 'email', key, JSON.stringify({ outcome, ...extra }), new Date().toISOString()); }
+      if (extra.error) extra.error = safeErr(extra.error);
+      if (extra.twin_warning) extra.twin_warning = safeErr(extra.twin_warning);
+      try { db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run(actor, 'email delete request', 'email', key, JSON.stringify({ outcome, mailbox, ...extra }), new Date().toISOString()); }
       catch { /* logging is best effort; the response still says what happened */ }
     };
     if (!/^(in|osent|out)-\d+$/.test(key)) { log('refused: not a deletable email'); return res.status(400).json({ error: 'Only received and sent emails can be deleted.', key }); }
@@ -313,12 +321,12 @@ module.exports = function (app, { db, auth, getMailer }) {
     const graphId = row.graph_id || null;
     let moved = false; let outlookNote = null;
     if (graphId) {
-      if (!(app.locals.outlookConnected && app.locals.outlookConnected())) { log('refused: outlook not connected', { subject }); return res.status(409).json({ error: 'Not deleted: Outlook is not connected, so the email would stay in Outlook. Connect Outlook in Settings first.', key }); }
+      if (!(app.locals.outlookConnected && app.locals.outlookConnected())) { log('refused: outlook not connected'); return res.status(409).json({ error: 'Not deleted: Outlook is not connected, so the email would stay in Outlook. Connect Outlook in Settings first.', key }); }
       try { await app.locals.outlookMove(graphId); moved = true; }
       catch (e) {
         if (e.status === 404) { moved = true; outlookNote = 'Outlook no longer had this message'; } // already gone from Outlook
-        else if (app.locals.outlookPermissionMissing && app.locals.outlookPermissionMissing(e)) { log('failed: outlook permission missing', { subject, graph_status: e.status, error: e.message }); return res.status(409).json({ error: 'Not deleted: the system is not allowed to move mail in Outlook yet. The owner grants that in Azure and reconnects Outlook in Settings.', permission: true, key }); }
-        else { log('failed: outlook rejected the move', { subject, graph_status: e.status || null, error: e.message }); return res.status(502).json({ error: 'Not deleted: Outlook said: ' + e.message, key }); }
+        else if (app.locals.outlookPermissionMissing && app.locals.outlookPermissionMissing(e)) { log('failed: outlook permission missing', { graph_status: e.status || null, error: e.message }); return res.status(409).json({ error: 'Not deleted: the system is not allowed to move mail in Outlook yet. The owner grants that in Azure and reconnects Outlook in Settings.', permission: true, key }); }
+        else { log('failed: outlook rejected the move', { graph_status: e.status || null, error: e.message }); return res.status(502).json({ error: 'Not deleted: Outlook said: ' + safeErr(e.message), key }); }
       }
     }
     db.prepare('INSERT OR REPLACE INTO email_deleted(key,deleted_at,deleted_by,outlook_moved) VALUES(?,?,?,?)').run(key, new Date().toISOString(), who(req), moved ? 1 : 0);
@@ -333,7 +341,7 @@ module.exports = function (app, { db, auth, getMailer }) {
       }
     }
     const outlook = moved ? 'moved to Outlook Deleted Items' : 'hidden in the system only';
-    log('deleted', { subject, outlook, outlook_note: outlookNote, twins, ...(twinNote ? { twin_warning: twinNote.trim() } : {}) });
+    log('deleted', { outlook, outlook_note: outlookNote, twins, ...(twinNote ? { twin_warning: twinNote.trim() } : {}) });
     res.json({ ok: true, key, subject, outcome: 'deleted', outlook, ...(twinNote ? { warning: twinNote.trim() } : {}) });
   });
 
