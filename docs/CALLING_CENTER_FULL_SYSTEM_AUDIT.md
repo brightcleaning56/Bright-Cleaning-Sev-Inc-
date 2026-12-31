@@ -37,7 +37,8 @@ Database tables (from code): call_recording_consent, call_consent_history, conta
 ## 3. Defects confirmed by code reading
 
 - **C-1 (FAIL, UI):** the consent answer defaults to "Customer consent received". An employee who saves without choosing will record a consent answer. The evidence check blocks saving with no evidence, but the default is still misleading. Fix: no default selection; the choice must be made explicitly. Test: render with no stored consent and assert no option is pre-selected.
-- **C-2 (FAIL, design):** call outcome and call state come from separate sources. Fix needs a call-state trace. Test: a call in each state shows one consistent label.
+- **C-2 (FAIL, UI):** the status badge shows the stored outcome ("Dialing", or a legacy value like "Answered"), but the outcome dropdown has no option for that value. Its markup (admin.js ~6126) marks an option "selected" only when it matches, so with no match the browser shows the first option, "Connected". The stored value and the dropdown can therefore disagree. Confirmed in code; live sample call 227 has stored outcome "Answered", which is not in the dropdown list. Fix: show the stored value as an explicit option, or show "Not set" until an employee chooses one. Test: for each stored outcome, the dropdown shows that outcome, or "Not set".
+- **C-3 (verified live, status only):** phone controls are enabled on the live site (GET /api/admin/calls/227/control returns enabled: true). Mute, hold, transfer and add call are therefore active. Their actions were not exercised.
 
 ## 4. Not yet audited (required before any PASS)
 
