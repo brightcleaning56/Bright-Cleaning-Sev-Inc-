@@ -380,6 +380,8 @@
     localStorage.removeItem(TOKEN_KEY);
     try { $('#tbName').textContent = '—'; $('#tbRole').textContent = ''; } catch { /* */ }
     closeDrawer();
+    // Every popup too (call, Today’s work, email, special handling): nothing from the last screen stays visible behind the sign-in.
+    document.querySelectorAll('.callPopup').forEach(el => { el.hidden = true; });
     $('#app').hidden = true;
     $('#login').hidden = false;
     $('#loginStatus').textContent = message || '';
