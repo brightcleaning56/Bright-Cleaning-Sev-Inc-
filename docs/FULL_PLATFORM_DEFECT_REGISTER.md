@@ -61,3 +61,10 @@ No new defects found in the customer detail or lead conversion code reads. C-16 
 No new defects confirmed. Checked and cleared:
 - Contract tab counts exclude archived contracts (documented in code), so they are not a defect.
 - Estimate PATCH cannot set Approved or Declined without the client's own decision.
+
+## Operations pass (2026-12-31, read-only)
+
+| ID | Area | Defect | Evidence | Status |
+|---|---|---|---|---|
+| C-18 | Documents: category tabs | The library has 430 files, but the tabs (Drawings 19, Specifications, Addenda, Finish schedules, Photos 405) add up to 424. The 6 files of kinds Other (2), Proposal (3) and Customer upload (1) have no tab of their own. They appear only under "All current" and by search. | LIVE-READ: /api/admin/docs/library kinds; page tabs | Minor (needs check that search finds them) |
+| C-19 | Quality: inspection tab label | The tab reads "All inspections (4)" while the page is about complaint cases (2 in the API). The count source is not confirmed. | LIVE-READ; API /api/admin/quality/complaints returns 2 | Needs check |

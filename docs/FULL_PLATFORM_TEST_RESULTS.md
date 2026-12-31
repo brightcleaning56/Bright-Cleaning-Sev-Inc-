@@ -106,3 +106,17 @@ Not yet walked live: an individual lead detail page and the conversion steps on 
 | Follow-ups | followups.js:229-256: create, cancel, send | Code traced; not run live |
 | Estimate delete | admin-ext.js:155: DELETE owner or manager only (roles.js:84) | Code traced |
 | Create contract | server.js:235 POST create-contract | Code traced |
+
+## Operations pass: projects, scheduling, quality, documents (2026-12-31, read-only)
+
+| Check | Evidence | Result |
+|---|---|---|
+| Projects page loads | 4 non-archived projects; tab counts Contracted 2, Active 1, Completed 1, Archived 6 | Match the API statuses (In Progress shown as Active) |
+| Projects contract value | Page $203,247.22 | Matches contract KPI from the Sales pass |
+| Projects delete | No delete route exists for projects; archive only | Code: safe by design |
+| Scheduling page loads | Calendar, Dispatch board, Employees, Time sheets; today's jobs 0 | Loads. Counts not compared to the API |
+| Quality page loads | Complaint stages and tabs; Pending 1 | Loads. Complaint API 2 (closed 1, escalated 1); Command Center shows 1 open and 1 escalated, consistent |
+| Quality "All inspections (4)" | Not traced | Needs check (C-19) |
+| Documents page loads | 430 files; Drawings 19; Photos 405 | Loads; category totals miss 6 files (C-18) |
+| Inspection and complaint writes | Routes exist: inspections POST/PATCH/DELETE, quality complaints stage, reinspection, corrective, notes | Code traced; not run live |
+| Employee and crew writes | Routes exist for employees, PIN, onboarding, time off, crew messages | Code traced; not run live |
