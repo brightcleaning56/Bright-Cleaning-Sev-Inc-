@@ -26,3 +26,10 @@ Carried forward from earlier audits. Each has an ID, status and evidence level. 
 | C-9 | Command Center: attention counts | The "Needs attention" KPI (272) and the Alerts list total (271) disagree. The KPI includes awaiting_approval (1); the alert list does not include it, and the list omits call_next_steps_past_due. Two separate sums of the same data. | LIVE-READ: attention.value 272 vs visible rows 264+6+0+1+0 = 271 (plus undefined). CODE: command.js:89-92 | Open |
 | C-10 | Command Center: lead counts | "Leads not contacted (2+ days)" is 264, while "New Leads" in the same 30-day period is 203. The stale count is not period-limited; this is probably intended, but the label does not say so. | LIVE-READ; CODE not yet traced for the period filter | Needs check |
 | C-11 | Command Center: Quality tile | "Autopilot: awaiting your decision" shows 3 on the page, while attention.parts.awaiting_approval is 1 in the API. Different sources; not yet traced. | LIVE-READ | Needs check |
+
+## Found in the Issues, Calls and Email Center controls pass (2026-12-31, read-only)
+
+| ID | Area | Defect | Evidence | Status |
+|---|---|---|---|---|
+| C-12 | Email Center: Email Settings button | The button sets the location to #settings, which opens System Settings. No Email section is confirmed there, so the button may not reach email settings. | CODE: admin.js:7798; live target not opened | Needs check |
+| C-13 | Issues: counters | The tabs show all-time totals ("Issues (2)", "Tasks (40)", "All items (43)") while the stat cards show open counts (8 open). The labels do not say which set is counted. | LIVE-READ: /api/admin/issues counts; CODE: issues.js:118 | Clarity issue (nit) |

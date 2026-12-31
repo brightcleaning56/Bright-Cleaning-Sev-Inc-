@@ -29,3 +29,17 @@ Method: signed-in Chrome tab on brightclean.net/admin, page text and control lis
 | Email Center (emails) | Yes | 40+ | Earlier passes (see defect register) | Counts on page: 1845 all, 1583 sent, 22 failed, 4 scheduled | Loads; earlier delete work covered |
 
 Not yet walked: Issues (issues), Compose/New message forms, Templates, Automations, Email Settings, block-address form, Voicemail playback, AI call approvals, the Command Center "New" menu and Quick Add destinations. No submit or send was performed for any of these.
+
+## Issues, Calls actions, Email Center forms: read-only pass (2026-12-31)
+
+| Control | Traced to code | Live data checked | Result |
+|---|---|---|---|
+| Issues: Create new item | admin.js:8492 opens the issue form; POST /api/admin/issues (issues.js:167) | Not submitted | Code traced; not verified end to end |
+| Issues: Export CSV | admin.js:8493 | Not run | Code traced; not verified |
+| Issues: tabs and filters | admin.js:8517; GET /api/admin/issues (200, 8 open, 43 total) | Counts compared | Loads. Counter labels unclear (C-13) |
+| Issues: delete | issues.js:294: only notes can be deleted, only by author or owner; others are closed | Not run | Guard reads correctly in code; not tested live |
+| Calls: Approve / Reject (on AI call lessons) | admin.js:5437 to POST /api/admin/call-learning/:id/approve or reject (ai.js:395), owner or manager only, logged | Not run | Code traced; not verified |
+| Email Center: Compose | admin.js:7799 opens the compose form; POST /api/admin/email-center/compose (emailcenter.js:383) sends a real email | Not opened or submitted (would send email) | Code traced only |
+| Email Center: Templates | admin.js:7797 reads GET /api/admin/conversations?box=All | Live: 4 templates returned | Loads |
+| Email Center: Block address | admin.js:7855 POST /api/admin/email-suppression; GET returns 200 | Not submitted | Code traced; GET loads |
+| Email Center: Email Settings | admin.js:7798 sets #settings | Not followed | Needs check (C-12) |

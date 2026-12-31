@@ -51,3 +51,11 @@ All views above except where noted in the defect register. Live page reads: to b
 | Issues | Not yet walked | |
 
 Every control listed above is recorded as "visible". None is marked PASS: the requirement is that each control's full behaviour is verified, and that has not happened yet.
+
+## Update 2026-12-31: Issues and Email Center forms
+
+- Issues: loads (8 open, 43 total). Create, export and delete traced to code; none run live. See defect C-13.
+- Email Center Templates: loads with 4 templates. Compose is traced to code only, because submitting it sends a real email and is not permitted in this pass.
+- Email Center block-address form: traced; GET loads; not submitted.
+- Email Settings button: may not reach email settings (C-12, needs check).
+- Calls Approve/Reject: traced to the AI call-lesson review (owner or manager only). Not run live.
