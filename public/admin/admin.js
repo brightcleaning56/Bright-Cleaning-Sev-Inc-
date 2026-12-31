@@ -1062,7 +1062,7 @@
     $('#ccAct').innerHTML = renderActivity(cc.activity) || '<p class="empty">No activity yet.</p>';
     const QA = [
       ['New Lead', 'user', () => newLead()], ['Log Call', 'calls', () => logCall()], ['Send Email', 'emails', () => go('emails')],
-      ['Send SMS', 'calls', () => go('clientmsgs')], ['Create Estimate', 'doc', () => openEstimator()], ['New Proposal', 'doc', () => openEstimator()],
+      ['Send SMS', 'calls', () => go('clientmsgs')], ['Create Estimate', 'doc', () => openEstimator()],
       ['Create Task', 'alert', () => { wq.dept = 'tasks'; go('workqueue'); }], ['Add Customer', 'customers', () => { go('customers'); setTimeout(() => $('#custAdd').click(), 300); }],
       ['Upload Drawings', 'layers', () => uploadDocs()]
     ];
@@ -8542,7 +8542,8 @@
     const issView = (st, pri = '') => { $('#issStatus').value = st; $('#issPri').value = pri; loadIssues(); };
     wireTiles('#issKpis', { 'Open issues': () => issView('open'), 'High priority': () => issView('open', 'High'), 'Due today': () => issView('today'), 'Overdue': () => issView('overdue'), 'Resolved (this month)': () => issView('done') });
     $('#issTabs').innerHTML = [['', 'All items', k.all_n], ['issues', 'Issues', k.n_issues], ['tasks', 'Tasks', k.n_tasks], ['notes', 'Notes', k.n_notes], ['requests', 'Requests', k.n_requests], ['incidents', 'Incidents', k.n_incidents]]
-      .map(([g, l, c]) => `<button role="tab" data-g="${g}" class="${issState.group === g ? 'on' : ''}">${l} (${c})</button>`).join('');
+      .map(([g, l, c]) => `<button role="tab" data-g="${g}" class="${issState.group === g ? 'on' : ''}">${l} (${c})</button>`).join('')
+      + '<small class="muted" style="align-self:center;margin-left:6px">Tab counts cover all time; the cards above show open items.</small>';
     $$('#issTabs button').forEach(b => b.onclick = () => { issState.group = b.dataset.g; issState.page = 1; loadIssues(); });
     renderIssues();
   }

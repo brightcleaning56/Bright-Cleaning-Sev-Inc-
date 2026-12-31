@@ -30,3 +30,7 @@ console.log('ok - documents have an Other tab (C-18)');
 // C-27, C-28: the activity log pages back and counts today from the whole day, not only the newest 250.
 assert.ok(/audit-log\?limit=1000&since=/.test(src) && /id="actOlder"/.test(src), 'activity log counts today from the full day and can load older events (C-27, C-28)');
 console.log('ok - activity log loads older events and counts today from the whole day (C-27, C-28)');
+// C-13: Issues tab counts say they are all time. C-15: one quick action for estimates/proposals, not two that do the same.
+assert.ok(/Tab counts cover all time; the cards above show open items\./.test(src), 'issue tab counts say they are all time (C-13)');
+assert.ok(!/\['New Proposal', 'doc'/.test(src), 'duplicate New Proposal quick action removed (C-15)');
+console.log('ok - issue tab counts labelled; duplicate quick action removed (C-13, C-15)');

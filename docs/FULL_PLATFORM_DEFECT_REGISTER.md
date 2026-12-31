@@ -32,7 +32,7 @@ Carried forward from earlier audits. Each has an ID, status and evidence level. 
 | ID | Area | Defect | Evidence | Status |
 |---|---|---|---|---|
 | C-12 | Email Center: Email Settings button | The button sets the location to #settings, which opens System Settings. No Email section is confirmed there, so the button may not reach email settings. | CODE: admin.js:7798; live target not opened | Needs check |
-| C-13 | Issues: counters | The tabs show all-time totals ("Issues (2)", "Tasks (40)", "All items (43)") while the stat cards show open counts (8 open). The labels do not say which set is counted. | LIVE-READ: /api/admin/issues counts; CODE: issues.js:118 | Clarity issue (nit) |
+| C-13 | Issues: counters | The tabs show all-time totals ("Issues (2)", "Tasks (40)", "All items (43)") while the stat cards show open counts (8 open). The labels do not say which set is counted. | LIVE-READ: /api/admin/issues counts; CODE: issues.js:118 | Fixed: Issues tab counts are labelled as all time; the cards show open items. Live check pending |
 
 ## C-12 resolved (2026-12-31, read-only)
 
@@ -45,7 +45,7 @@ Carried forward from earlier audits. Each has an ID, status and evidence level. 
 | ID | Area | Defect | Evidence | Status |
 |---|---|---|---|---|
 | C-14 | Client messages: Automations drawer | "Automation settings" sets location to #settings, which opens the General tab, not the Automation tab. Same pattern as C-12. | CODE: admin.js:1394; tab list confirmed live | Needs check (may need a tab parameter) |
-| C-15 | Command Center: Quick Actions | "Create Estimate" and "New Proposal" both call openEstimator(). Two labels, one action, no visible difference. | CODE: admin.js:1066 | Nit |
+| C-15 | Command Center: Quick Actions | "Create Estimate" and "New Proposal" both call openEstimator(). Two labels, one action, no visible difference. | CODE: admin.js:1066 | Fixed: the duplicate New Proposal quick action is removed; Create Estimate remains |
 
 ## CRM pass (2026-12-31, read-only, Leads and Customers)
 
@@ -89,7 +89,7 @@ Marketing is a separate page at /admin/marketing (marketing.js:344), not part of
 
 | ID | Area | Defect | Evidence | Status |
 |---|---|---|---|---|
-| C-24 | Marketing: attribution | Every CRM lead (567) is unattributed; attributed leads and qualified leads are both 0. Either attribution is not capturing source data, or nothing is linked yet. | LIVE-READ: /api/admin/marketing/summary (attributed 0, qualified 0, unattributed 567) | Needs check (could be data not yet collected) |
+| C-24 | Marketing: attribution | Every CRM lead (567) is unattributed; attributed leads and qualified leads are both 0. Either attribution is not capturing source data, or nothing is linked yet. | LIVE-READ: /api/admin/marketing/summary (attributed 0, qualified 0, unattributed 567) | Explained by code: attribution reads UTM and campaign_id only (public/assets/attribution.js) and ignores gclid/fbclid by design. Google Ads auto-tagging uses gclid, so those leads stay unattributed unless the ads use UTM tags. Owner decision: add UTM tags to ads, or change the capture policy |
 | C-25 | Marketing: Search Console | The Search Console connection shows "connected" but has never synced (last_sync_at null). Google Ads synced today. | LIVE-READ: /api/admin/marketing/connections | Explained by code, not a sync fault: Search Console is connect-only in this release (marketing-providers.js), and performance is read on demand. Owner decision: show it as connect-only instead of never synced |
 | C-26 | Marketing: page window | The page opens on "Last 7 days" while the summary endpoint with no window returns all time, so figures on the page and in the API are not comparable without the same window. Labels do not show the window in the figure. | LIVE-READ | Clarity (needs check of the page's window) |
 
