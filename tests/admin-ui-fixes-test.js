@@ -34,3 +34,7 @@ console.log('ok - activity log loads older events and counts today from the whol
 assert.ok(/Tab counts cover all time; the cards above show open items\./.test(src), 'issue tab counts say they are all time (C-13)');
 assert.ok(!/\['New Proposal', 'doc'/.test(src), 'duplicate New Proposal quick action removed (C-15)');
 console.log('ok - issue tab counts labelled; duplicate quick action removed (C-13, C-15)');
+// C-25: Search Console is shown as connect-only, not as a sync that never ran.
+const mkt = fs.readFileSync(path.join(__dirname, '..', 'public', 'assets', 'marketing.js'), 'utf8');
+assert.ok(/s\.provider==='search_console'\?' · connect only in this release, read on demand'/.test(mkt), 'Search Console says connect only (C-25)');
+console.log('ok - Search Console is labelled connect-only (C-25)');

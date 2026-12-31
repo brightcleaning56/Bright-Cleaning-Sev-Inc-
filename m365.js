@@ -55,16 +55,18 @@ module.exports = function mountM365(app, ctx) {
   // Microsoft throttles with 429 and may answer 503 briefly. Both mean "not processed, try again": wait the Retry-After delay
   // (1 to 30 seconds, 1 if none is given), then try again. At most two retries; the last answer is what the caller sees (Phase 3, item 3).
   const retryWait = r => { const s = Number(r.headers && r.headers.get ? r.headers.get('retry-after') : 0); return Math.min(Math.max(s || 1, 1), 30) * 1000; };
-  const withRetry = async doFetch => {
+  // Writes (send, move, draft) retry only on 429, which Microsoft sends when a request was not processed. A 503 on a write may
+  // have been processed, so it is not retried, to avoid sending the same mail twice.
+  const withRetry = async (doFetch, retryOn = [429, 503]) => {
     let r = await doFetch();
-    for (let n = 0; n < 2 && (r.status === 429 || r.status === 503); n++) { await new Promise(res => setTimeout(res, retryWait(r))); r = await doFetch(); }
+    for (let n = 0; n < 2 && retryOn.includes(r.status); n++) { await new Promise(res => setTimeout(res, retryWait(r))); r = await doFetch(); }
     return r;
   };
   const graph = async path => { const at = await accessToken(), r = await withRetry(() => fetch(cfg().graph + path, { headers: { Authorization: 'Bearer ' + at, Prefer: 'outlook.body-content-type="text"' } })); const j = await r.json().catch(() => ({})); if (!r.ok) { const e = new Error((j.error && j.error.message) || 'Microsoft Graph ' + r.status); e.status = r.status; throw e; } return j; };
   // Write calls (send, move). A 401/403 means the owner has not granted the permission yet; the caller decides what to do.
   const graphWrite = async (method, path, body) => {
     const at = await accessToken();
-    const r = await withRetry(() => fetch(cfg().graph + path, { method, headers: { Authorization: 'Bearer ' + at, 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }));
+    const r = await withRetry(() => fetch(cfg().graph + path, { method, headers: { Authorization: 'Bearer ' + at, 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }), [429]);
     if (r.status === 202 || r.status === 204) return {};
     const j = await r.json().catch(() => ({}));
     if (!r.ok) { const e = new Error((j.error && j.error.message) || 'Microsoft Graph ' + r.status); e.status = r.status; e.code = j.error && j.error.code; throw e; }

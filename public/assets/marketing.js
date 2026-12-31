@@ -264,7 +264,7 @@ function roi(){return Promise.all([api('/summary'),api('/results')]).then(([s,rs
 const PROVIDER_CHANNEL={google_ads:'google_ads',meta_ads:'meta_ads'};
 function providerBox(s){
   const badge=s.connected?status('connected'):(s.configured?'<span class="status gray">Not connected</span>':'<span class="status amber">Not set up</span>');
-  const meta=s.connected?`${esc(s.account_label||'Account connected')}${s.last_sync_at?' · last sync '+fmtWhen(s.last_sync_at):' · not synced yet'}`:(s.configured?'No account connected yet.':'Needs client ID, client secret and the token key set in Render.');
+  const meta=s.connected?`${esc(s.account_label||'Account connected')}${s.last_sync_at?' · last sync '+fmtWhen(s.last_sync_at):(s.provider==='search_console'?' · connect only in this release, read on demand':' · not synced yet')}`:(s.configured?'No account connected yet.':'Needs client ID, client secret and the token key set in Render.');
   const err=s.last_error?`<div class="notice warning" style="margin-top:8px"><strong>Last error:</strong> ${esc(s.last_error)}</div>`:'';
   const btns=!s.configured?`<span class="help">Set up in Render first. See docs/MARKETING_PROVIDER_SETUP.md.</span>`
     :s.connected?`<button type="button" class="button button-primary" data-prov-sync="${esc(s.provider)}">Sync spend now</button> <button type="button" class="button button-secondary" data-prov-disc="${esc(s.provider)}">Disconnect</button>`
