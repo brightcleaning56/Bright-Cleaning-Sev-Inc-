@@ -4799,10 +4799,14 @@
   }
 
   // ---------- Activity ----------
-  let actEvents = [];
+  let actEvents = [], actHasOlder = false;
+  // Today's counts come from every event since midnight, not from the newest 250 shown in the table (C-27, C-28).
+  const actDayStart = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.toISOString(); };
   async function loadActivity() {
-    actEvents = (await api('/api/admin/audit-log')).events || [];
-    const t = todayISO(), isToday = e => localISO(new Date(e.created_at)) === t, today = actEvents.filter(isToday);
+    const [list, dayList] = await Promise.all([api('/api/admin/audit-log'), api('/api/admin/audit-log?limit=1000&since=' + encodeURIComponent(actDayStart()))]);
+    actEvents = list.events || [];
+    actHasOlder = actEvents.length >= 250;
+    const t = todayISO(), isToday = e => localISO(new Date(e.created_at)) === t, today = (dayList.events || []).filter(isToday);
     $('#actKpis').innerHTML = [kt('reports', 'blue', "Today's events", today.length, `${actEvents.length} loaded`), kt('customers', 'navy', 'Sign-ins today', today.filter(e => /sign|log(ged)? ?in/i.test(e.action)).length, ''),
       kt('proposals', 'purple', 'Changes today', today.filter(e => /creat|updat|edit|delet|archiv|chang|sent|sign/i.test(e.action)).length, ''), kt('leads', 'teal', 'From customers / website', actEvents.filter(e => /^customer|website|public/i.test(e.actor || '')).length, 'signatures, views, forms'),
       kt('calls', 'amber', 'Phone system', actEvents.filter(e => e.actor === 'phone system').length, 'captured calls'), kt('check', 'green', 'People active', new Set(today.map(e => e.actor).filter(Boolean)).size, 'today')].join('');
@@ -4811,7 +4815,19 @@
   function renderActRows() {
     const q = ($('#actSearch').value || '').trim().toLowerCase();
     const rows = q ? actEvents.filter(e => [e.actor, e.action, e.entity, e.details].join(' ').toLowerCase().includes(q)) : actEvents;
-    $('#activityRows').innerHTML = renderActivity(rows) || `<p class="empty">${q ? 'No activity matches your search.' : 'No activity recorded yet.'}</p>`;
+    const more = actHasOlder && !q ? '<p style="text-align:center;margin:12px 0"><button type="button" class="btn ghost" id="actOlder">Load older events</button></p>' : '';
+    $('#activityRows').innerHTML = (renderActivity(rows) || `<p class="empty">${q ? 'No activity matches your search.' : 'No activity recorded yet.'}</p>`) + more;
+    const ob = $('#actOlder');
+    if (ob) ob.onclick = async () => {
+      try {
+        const last = actEvents[actEvents.length - 1];
+        const r = await api('/api/admin/audit-log?limit=250&before=' + (last ? last.id : 0));
+        const older = r.events || [];
+        actEvents = actEvents.concat(older);
+        actHasOlder = older.length >= 250;
+        renderActRows();
+      } catch (err) { toast(err.message, true); }
+    };
   }
   $('#actSearch').addEventListener('input', () => renderActRows());
   $('#actRefresh').addEventListener('click', async () => { try { await loadActivity(); toast('Activity refreshed'); } catch (err) { toast(err.message, true); } });
@@ -6976,7 +6992,10 @@
 
   // ---------- Drawings & documents (revision control + blueprint reading) ----------
   const docState = { documents: [], kinds: [], tab: 'all', sel: null, lib: null };
-  const DTABS = [['all', 'All current'], ['Drawings', 'Drawings'], ['Specifications', 'Specifications'], ['Addendum', 'Addenda'], ['Finish schedule', 'Finish schedules'], ['Photos', 'Photos'], ['Superseded', 'Superseded'], ['Archived', 'Archived']];
+  const DTABS = [['all', 'All current'], ['Drawings', 'Drawings'], ['Specifications', 'Specifications'], ['Addendum', 'Addenda'], ['Finish schedule', 'Finish schedules'], ['Photos', 'Photos'], ['Other', 'Other'], ['Superseded', 'Superseded'], ['Archived', 'Archived']];
+  // Current files of a kind that has no tab of its own (proposals, customer uploads, anything else) show under Other (C-18).
+  const DOC_NAMED_KINDS = ['Drawings', 'Specifications', 'Addendum', 'Finish schedule', 'Photos'];
+  const docInTab = (d, k) => k === 'Superseded' || k === 'Archived' ? d.status === k : d.status === 'Current' && (k === 'all' || (k === 'Other' ? !DOC_NAMED_KINDS.includes(d.kind) : d.kind === k));
   $('#documentsAdd').addEventListener('click', () => uploadDocs());
   ['#docSearch', '#docProj', '#docKind'].forEach(x => $(x).addEventListener(x === '#docSearch' ? 'input' : 'change', () => renderDocs()));
   async function loadDocuments() {
@@ -6989,8 +7008,8 @@
   }
   function renderDocs() {
     const all = docState.documents, t = docState.tab, q = $('#docSearch').value.trim().toLowerCase(), pr = $('#docProj').value;
-    const match = d => t === 'Superseded' || t === 'Archived' ? d.status === t : d.status === 'Current' && (t === 'all' || d.kind === t);
-    $('#docTabs').innerHTML = DTABS.map(([k, l]) => `<button data-dt="${esc(k)}" class="${t === k ? 'on' : ''}">${l} (${all.filter(d => k === 'Superseded' || k === 'Archived' ? d.status === k : d.status === 'Current' && (k === 'all' || d.kind === k)).length})</button>`).join('');
+    const match = d => docInTab(d, t);
+    $('#docTabs').innerHTML = DTABS.map(([k, l]) => `<button data-dt="${esc(k)}" class="${t === k ? 'on' : ''}">${l} (${all.filter(d => docInTab(d, k)).length})</button>`).join('');
     $$('#docTabs button').forEach(b => b.onclick = () => { docState.tab = b.dataset.dt; renderDocs(); });
     const rows = all.filter(d => match(d) && (!pr || String(d.project_id) === pr) && (!q || [d.title, d.file_name, d.project_name, d.customer_company, d.customer_name, d.revision, d.tags].join(' ').toLowerCase().includes(q)));
     $('#documentsRows').innerHTML = rows.length ? rows.map(d => `<tr class="click" data-dsel="${d.id}"><td><b>${esc(d.title)}</b><small>${esc(d.file_name || '')}${d.size ? ' · ' + (d.size / 1048576).toFixed(1) + ' MB' : ''}</small></td><td>${esc(d.kind)}</td><td>${esc(d.revision || '—')}<small>v${d.version || 1}</small></td><td>${esc(d.project_name || d.customer_company || d.customer_name || '—')}</td><td>${d.sheet_count || '—'}</td>

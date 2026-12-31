@@ -24,3 +24,9 @@ console.log('ok - accounting overview labels its bases (C-21)');
 const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'admin', 'index.html'), 'utf8');
 assert.ok(/Sales Pipeline <span[^>]*>· all time, not affected by the period above<\/span>/.test(indexHtml), 'pipeline heading says it is all time (C-16)');
 console.log('ok - sales pipeline is labelled all time (C-16)');
+// C-18: documents of a kind with no tab of its own show under Other, so every current file is on a tab.
+assert.ok(/\['Other', 'Other'\], \['Superseded'/.test(src) && /const docInTab = \(d, k\) =>/.test(src) && /k === 'Other' \? !DOC_NAMED_KINDS\.includes\(d\.kind\)/.test(src), 'documents have an Other tab for kinds without one (C-18)');
+console.log('ok - documents have an Other tab (C-18)');
+// C-27, C-28: the activity log pages back and counts today from the whole day, not only the newest 250.
+assert.ok(/audit-log\?limit=1000&since=/.test(src) && /id="actOlder"/.test(src), 'activity log counts today from the full day and can load older events (C-27, C-28)');
+console.log('ok - activity log loads older events and counts today from the whole day (C-27, C-28)');

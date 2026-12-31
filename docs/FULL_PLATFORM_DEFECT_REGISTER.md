@@ -66,7 +66,7 @@ No new defects confirmed. Checked and cleared:
 
 | ID | Area | Defect | Evidence | Status |
 |---|---|---|---|---|
-| C-18 | Documents: category tabs | The library has 430 files, but the tabs (Drawings 19, Specifications, Addenda, Finish schedules, Photos 405) add up to 424. The 6 files of kinds Other (2), Proposal (3) and Customer upload (1) have no tab of their own. They appear only under "All current" and by search. | LIVE-READ: /api/admin/docs/library kinds; page tabs | Minor (needs check that search finds them) |
+| C-18 | Documents: category tabs | The library has 430 files, but the tabs (Drawings 19, Specifications, Addenda, Finish schedules, Photos 405) add up to 424. The 6 files of kinds Other (2), Proposal (3) and Customer upload (1) have no tab of their own. They appear only under "All current" and by search. | LIVE-READ: /api/admin/docs/library kinds; page tabs | Fixed: added an Other tab for current files whose kind has no tab (proposals, customer uploads). Tabs now add up to every current file. Test: tests/admin-ui-fixes-test.js |
 | C-19 | Quality: inspection tab label | The tab reads "All inspections (4)" while the page is about complaint cases (2 in the API). The count source is not confirmed. | LIVE-READ; API /api/admin/quality/complaints returns 2 | Explained by code: the tab counts inspections (qc), not complaints; complaints are a separate list. Live count to confirm |
 
 ## Finance pass (2026-12-31, read-only)
@@ -90,13 +90,13 @@ Marketing is a separate page at /admin/marketing (marketing.js:344), not part of
 | ID | Area | Defect | Evidence | Status |
 |---|---|---|---|---|
 | C-24 | Marketing: attribution | Every CRM lead (567) is unattributed; attributed leads and qualified leads are both 0. Either attribution is not capturing source data, or nothing is linked yet. | LIVE-READ: /api/admin/marketing/summary (attributed 0, qualified 0, unattributed 567) | Needs check (could be data not yet collected) |
-| C-25 | Marketing: Search Console | The Search Console connection shows "connected" but has never synced (last_sync_at null). Google Ads synced today. | LIVE-READ: /api/admin/marketing/connections | Needs check |
+| C-25 | Marketing: Search Console | The Search Console connection shows "connected" but has never synced (last_sync_at null). Google Ads synced today. | LIVE-READ: /api/admin/marketing/connections | Explained by code, not a sync fault: Search Console is connect-only in this release (marketing-providers.js), and performance is read on demand. Owner decision: show it as connect-only instead of never synced |
 | C-26 | Marketing: page window | The page opens on "Last 7 days" while the summary endpoint with no window returns all time, so figures on the page and in the API are not comparable without the same window. Labels do not show the window in the figure. | LIVE-READ | Clarity (needs check of the page's window) |
 
 ## Settings and Administration pass (2026-12-31, read-only)
 
 | ID | Area | Defect | Evidence | Status |
 |---|---|---|---|---|
-| C-27 | Activity log: history limit | The activity log shows "250 loaded" and the audit endpoint returns 250 events, while audit ids reach 11,708. Older entries cannot be reached from the page (no load-more or date range was seen). | LIVE-READ: /api/admin/audit-log returns 250; activity page "250 loaded"; CODE: server.js:161 | Needs check (may be a deliberate cap) |
-| C-28 | Activity log: sign-ins | "Sign-ins today 0" while the owner signed in today. Sign-in events may not be recorded. | LIVE-READ | Needs check |
-| C-29 | Backups | The newest backup is 2026-12-30 08:06 UTC, about 24 hours before this pass. The backup schedule was not checked. | LIVE-READ: /api/admin/backups (14 kept, encrypted) | Needs check |
+| C-27 | Activity log: history limit | The activity log shows "250 loaded" and the audit endpoint returns 250 events, while audit ids reach 11,708. Older entries cannot be reached from the page (no load-more or date range was seen). | LIVE-READ: /api/admin/audit-log returns 250; activity page "250 loaded"; CODE: server.js:161 | Fixed: activity log accepts before= paging (250 per page, max 1000) and a Load older events button. Test: tests/audit-log-paging-test.js. Live check pending |
+| C-28 | Activity log: sign-ins | "Sign-ins today 0" while the owner signed in today. Sign-in events may not be recorded. | LIVE-READ | Fixed as a consequence of C-27: sign-ins were logged (action signed in) but fell outside the newest 250 shown, so the count was 0. Today counts now come from every event since midnight. Live check pending |
+| C-29 | Backups | The newest backup is 2026-12-30 08:06 UTC, about 24 hours before this pass. The backup schedule was not checked. | LIVE-READ: /api/admin/backups (14 kept, encrypted) | Explained by code: the daily backup runs from the automation tick when the newest backup is 0.95 days old (ops.js:387). Newest backup 2026-12-30 08:06 UTC is one day old, so the next tick should create one. Live last_run check needed |
