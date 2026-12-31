@@ -2992,8 +2992,8 @@
     const margin = pl.gross_margin_pct;
     const met = margin != null && margin >= ACC_GOAL_MARGIN;
     const kpis = [
-      kt('money', 'navy', 'Total revenue', money(revenue), 'posted to the ledger'),
-      kt('clock', 'amber', 'Invoices outstanding', money(owed), revenue ? Math.round(owed / revenue * 100) + '% of revenue' : 'no revenue yet'),
+      kt('money', 'navy', 'Revenue (before tax)', money(revenue), 'posted to the ledger, sales tax excluded'),
+      kt('clock', 'amber', 'Invoices outstanding (incl. tax)', money(owed), revenue ? 'compare with revenue before tax: ' + Math.round(owed / revenue * 100) + '%' : 'no revenue yet'),
       kt('money', 'blue', 'Total expenses', money(expTotal), 'job costs and operating expenses'),
       kt('check', 'green', 'Gross margin', money(pl.gross_profit), margin == null ? '' : margin + '% margin'),
       kt('check', met ? 'green' : 'amber', 'Margin vs target', margin == null ? '—' : margin + '%', `Goal ${ACC_GOAL_MARGIN}% · ${met ? 'met' : 'not met'}`)

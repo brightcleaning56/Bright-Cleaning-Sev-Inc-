@@ -17,3 +17,6 @@ assert.ok(/<option value="" disabled selected>Choose an answer<\/option><option 
 assert.ok(/if \(!\$\('#recStatus'\)\.value\) \{ toast\('Choose a consent answer first\.', true\); return; \}/.test(src), 'consent must be chosen before saving (C-1)');
 assert.ok(/<option value="" disabled selected>Not set<\/option>/.test(src), 'outcome shows Not set when none is stored (C-2)');
 console.log('ok - email settings opens the Outlook connection; automation link opens the Automation tab');
+// C-21: the accounting overview says which basis each figure uses.
+assert.ok(/Revenue \(before tax\)/.test(src) && /Invoices outstanding \(incl\. tax\)/.test(src), 'overview labels revenue before tax and receivables including tax (C-21)');
+console.log('ok - accounting overview labels its bases (C-21)');
