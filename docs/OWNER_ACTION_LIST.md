@@ -44,7 +44,7 @@ Live build 3d0e5d85f2ee (health OK, 0 errors in the last hour). Pushed today: em
 - **AI provider for marketing drafts.** Not chosen. Needs your choice and billing.
 - **Google Ads and Meta Ads accounts.** Connections are not set up. See the Google marketing section above for the Google steps.
 - **Prospect data source.** Prospects are entered by hand. Say whether to use a list source and which one.
-- **Voice vendor.** Not chosen. Phone outreach stays off until then. Twilio is also inactive (see the item above).
+- **Voice vendor.** Not chosen. Phone outreach stays off until then. Twilio texting is active again (see the Twilio item below).
 - **Pricing learned from proposals.** Not built. Needs your approved pricing rules first.
 
 ## Google Ads sync failing, found 2026-12-03
