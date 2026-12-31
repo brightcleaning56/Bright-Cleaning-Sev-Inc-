@@ -3,6 +3,12 @@
 Items that need the owner before the system can move forward. Everything else is built and tested locally and listed in git history.
 Last updated: 2026-12-29.
 
+## Email Phase 3, 2026-12-31 (owner decisions and steps)
+
+- **Bounce link fix is local, not live.** Outlook non-delivery notices now mark the matching sent email Bounced and suppress that address. It takes effect only after a push and deploy, which needs your go-ahead.
+- **Live test records to hide (optional).** The bounce test left out-877 (to bounce-test@example.invalid) and in-7012 (the Undeliverable notice). Say yes and they are hidden from the list the same way as the earlier test email.
+- **Restart during sync check: not run.** It needs a live server restart. Needs your yes.
+- **Test mail delivered.** The Phase 3 test email reached ericd567@icloud.com. Deleting it in Bright Clean hid it only in the system; that inbox copy is not removed.
 ## Today, 2026-12-29 (what needs you; the assistant keeps working on everything else)
 
 Live build 3d0e5d85f2ee (health OK, 0 errors in the last hour). Pushed today: email workspace (intent, work counts, appointment proposals, "Email work" card) and the admin toast and email-history fixes.
