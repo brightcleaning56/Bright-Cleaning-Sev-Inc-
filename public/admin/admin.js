@@ -7751,7 +7751,8 @@
       json = act === 'schedule' ? { due_date: date } : { assigned_to: owner };
     }
     const nextItem = nextWqItem(d, id);
-    const showingThis = act === 'schedule' && wcKey && String(wcKey.id) === String(id) && wcKey.d === d && callPopupOpen();
+    // The popup shows this item: a call panel shows its call id in callState.selId; other kinds use wcKey.
+    const showingThis = act === 'schedule' && callPopupOpen() && (d === 'calls' ? String(callState.selId) === String(id) : !!wcKey && String(wcKey.id) === String(id) && wcKey.d === d);
     await api(url, { method, json });
     toast(act === 'schedule' ? 'Scheduled' : act === 'assign' ? 'Owner saved' : 'Saved');
     await loadWorkQueue();
