@@ -22,7 +22,7 @@ function closeoutExceptions(db, { date, overrunPct = OVERRUN_TOLERANCE_PCT, expi
 
   const overdue = count(`SELECT COUNT(*) n FROM invoices
       WHERE status NOT IN ('Paid','Void','Draft') AND due_date IS NOT NULL AND due_date <> '' AND due_date < ?
-        AND ((COALESCE(amount,0)+COALESCE(tax_amount,0)) - COALESCE(paid_amount,0)) > 0.005`, date);
+        AND (${require("./invoice-owed").balanceSql(require("./invoice-owed").hasTaxColumn(db))}) > 0.005`, date);
   add('overdue_invoices', overdue, overdue + ' invoice(s) past due with a balance still owed');
 
   const until = addDays(date, expiryDays);

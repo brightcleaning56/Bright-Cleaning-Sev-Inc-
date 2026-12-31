@@ -95,7 +95,7 @@ module.exports = function (app, { db, auth, logAction, clean }) {
     if (custId) {
       const cu = dir.custById.get(custId);
       const projects = db.prepare("SELECT COUNT(*) n FROM projects WHERE customer_id=? AND status NOT IN ('Completed','Closed','Customer accepted','Archived')").get(custId).n;
-      const inv = db.prepare("SELECT COUNT(*) n, COALESCE(SUM((COALESCE(amount,0)+COALESCE(tax_amount,0)) - COALESCE(paid_amount,0)),0) balance FROM invoices WHERE customer_id=? AND status NOT IN ('Paid','Void')").get(custId);
+      const inv = db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(${require("./invoice-owed").balanceSql(require("./invoice-owed").hasTaxColumn(db))}),0) balance FROM invoices WHERE customer_id=? AND status NOT IN ('Paid','Void')`).get(custId);
       const issues = db.prepare("SELECT COUNT(*) n FROM customer_issues WHERE customer_id=? AND status NOT IN ('Resolved','Verified','Closed')").get(custId).n;
       const callbacks = db.prepare("SELECT COUNT(*) n FROM calls WHERE customer_id=? AND follow_up_done=0 AND follow_up_date IS NOT NULL AND follow_up_date<>''").get(custId).n;
       const lastProject = db.prepare('SELECT name FROM projects WHERE customer_id=? ORDER BY id DESC LIMIT 1').get(custId);
