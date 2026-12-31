@@ -53,3 +53,5 @@ Carried forward from earlier audits. Each has an ID, status and evidence level. 
 |---|---|---|---|---|
 | C-16 | Leads: pipeline tiles | Pipeline tiles show "Won 0" while the API has 7 leads with status Won. The tiles may be limited to the selected period (Last 30 days). Not confirmed. | LIVE-READ: tiles vs /api/admin/leads (567 leads, Won 7); CODE not traced | Needs check |
 | C-17 | Customers: data hygiene | Live customer list includes test records: "TEST - delete after crew receipt te..." and "Owner test call (TEST)". No customer delete route exists, so these cannot be removed from the UI. | LIVE-READ; CODE: no DELETE route for /api/admin/customers | Owner decision |
+
+No new defects found in the customer detail or lead conversion code reads. C-16 and C-17 still stand.

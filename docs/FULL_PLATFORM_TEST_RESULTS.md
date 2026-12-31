@@ -75,3 +75,16 @@ Not yet walked: Issues (issues), Compose/New message forms, Templates, Automatio
 | Customer create | ops.js:165: validates name or company, email format, requires contact method, duplicate match returns 409 | Code traced; not run live |
 | Customer contacts, properties, notes, next action, email | crm.js:144-325 routes | Code traced; not run live |
 | Lead conversion (won, convert, confirm, retry) | lead-conversion.js:324-332, leadstage.js:190 | Code traced; not run live |
+
+## CRM pass: customer detail and lead conversion (2026-12-31, read-only)
+
+| Check | Evidence | Result |
+|---|---|---|
+| Customer detail opens | Opened customer 69 (Nelson Construction & Development) from the list; tabs read | Loads |
+| Customer detail counts vs API | Page tabs vs GET /api/admin/customers/69/profile: contacts 1, properties 1, notes 1, calls 2, emails 0, issues 0, estimates 0, proposals 1, contracts 0, projects 0, invoices 0, documents 0 | All match |
+| Lead history on customer | Profile lead_history 1; leads 3 | Consistent with the page; not compared row by row |
+| Conversion routes | lead-conversion.js:324-332: won, owner, notes, retry, confirm (all role-gated via canWork); customer link is owner or manager only (canLink) and recorded | Code traced; not run live |
+| Customer-match redaction | lead-conversion.js:318: error text that names candidate customers is shown only to owner and manager | Code traced |
+| Customer contacts, properties, notes, next action, email | crm.js:144-325 | Code traced; not run live |
+
+Not yet walked live: an individual lead detail page and the conversion steps on it. Both need a lead to be opened, and conversion actions would change records, so they stay untested.
