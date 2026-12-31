@@ -81,6 +81,12 @@ module.exports = function (app, { db, auth, logAction, clean }) {
     res.json({ calls: rows, queues: QUEUES, queue_counts: counts, outcomes: OUTCOMES });
   });
 
+  // The lead calling queue, shown on the Calls screen. Read-only: it reads lead and call records and writes nothing,
+  // and it does not run ensureMissedCallbacks (that route writes). Same sign-in requirement as the calls screen.
+  app.get('/api/admin/calling-queue', auth, (req, res) => {
+    res.json(require('./calling-queue').screenView(db));
+  });
+
   // Everything the team needs about the caller, in one response.
   app.get('/api/admin/calls/:id/context', auth, (req, res) => {
     const c = db.prepare('SELECT * FROM calls WHERE id=?').get(Number(req.params.id));

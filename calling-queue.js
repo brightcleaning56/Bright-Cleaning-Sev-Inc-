@@ -152,4 +152,59 @@ function nextLead(db, opts = {}) {
   return q.ready[0] || null;
 }
 
-module.exports = { STATUS, TERMINAL_STAGES, DEFAULT_WINDOW, IN_FLIGHT_MINUTES, inCallingWindow, classify, buildQueue, nextLead };
+// Lead details for the queue rows: name, company, phone, assigned employee and the last call attempt. Read-only.
+function leadDetails(db, ids) {
+  const out = new Map();
+  const list = [...new Set(ids.map(Number))].filter(Number.isFinite);
+  if (!list.length) return out;
+  const ph = list.map(() => '?').join(',');
+  for (const l of db.prepare(`SELECT id, contact_name, company, phone, assigned_to FROM leads WHERE id IN (${ph})`).all(...list)) {
+    out.set(Number(l.id), { contact_name: l.contact_name || '', company: l.company || '', phone: l.phone || '', assigned_to: l.assigned_to || '', last_attempt: null });
+  }
+  try {
+    const last = db.prepare(`SELECT c.lead_id, c.outcome, c.created_at FROM calls c
+      JOIN (SELECT lead_id, MAX(id) mid FROM calls WHERE lead_id IN (${ph}) GROUP BY lead_id) m ON c.id = m.mid`).all(...list);
+    for (const r of last) {
+      const d = out.get(Number(r.lead_id));
+      if (d) d.last_attempt = { outcome: r.outcome || '', at: r.created_at || '' };
+    }
+  } catch { /* no calls table yet: no attempts to show */ }
+  return out;
+}
+
+// What the Calls screen shows: counts for the whole queue, and the first rows of each group with their details.
+// Read-only. It reads leads and calls; it writes nothing. rowLimit caps the rows returned per group, not the counts.
+function screenView(db, opts = {}) {
+  const rowLimit = Number.isFinite(opts.rowLimit) ? opts.rowLimit : 50;
+  const q = buildQueue(db, { ...opts, limit: 1e9 });
+  const byPriority = p => q.ready.filter(r => r.priority === p).length;
+  const counts = {
+    ready: q.ready.length,
+    callbacks_due: byPriority(1),
+    followups_due: byPriority(2),
+    new_leads: byPriority(3),
+    retries_due: byPriority(4),
+    scheduled: q.scheduled.length,
+    human: q.human.length,
+    calling: q.calling.length,
+    closed: q.closed.length,
+    dnc: q.dnc.length,
+  };
+  const capped = list => list.slice(0, rowLimit);
+  const shown = [...capped(q.ready), ...capped(q.scheduled), ...capped(q.human), ...capped(q.calling)];
+  const details = leadDetails(db, shown.map(r => r.lead_id));
+  const add = r => ({ ...r, ...(details.get(r.lead_id) || { contact_name: '', company: '', phone: '', assigned_to: '', last_attempt: null }) });
+  return {
+    today: q.today,
+    now: q.now,
+    placeable: q.placeable,
+    window: { ...DEFAULT_WINDOW, business_tz: bizdate.TZ },
+    counts,
+    ready: capped(q.ready).map(add),
+    scheduled: capped(q.scheduled).map(add),
+    human: capped(q.human).map(add),
+    calling: capped(q.calling).map(add),
+  };
+}
+
+module.exports = { STATUS, TERMINAL_STAGES, DEFAULT_WINDOW, IN_FLIGHT_MINUTES, inCallingWindow, classify, buildQueue, nextLead, leadDetails, screenView };

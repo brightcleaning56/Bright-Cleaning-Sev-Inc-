@@ -5440,6 +5440,7 @@
     $('#ccTabHist').onclick = () => { setTab('ccTabHist'); callState.queue = 'All'; $('#callFollow').checked = false; $('#callVm').checked = false; renderCalls(); };
     $('#navCalls').hidden = !r.follow_ups_due; $('#navCalls').textContent = r.follow_ups_due;
     renderCalls();
+    loadLeadQueue();
     loadCallLessons();
     refreshLiveCalls();
     if (!callsPanelTimer) callsPanelTimer = setInterval(() => { const v = document.getElementById('v-calls'); if (v && v.offsetParent !== null) refreshLiveCalls(); }, 4000);
@@ -5447,6 +5448,38 @@
       el.innerHTML = `<div class="st"><span>Phone capture</span><b style="font-size:15px;color:${x.connected ? '#17904c' : '#a06a00'}">${x.connected ? 'Connected (Twilio)' : 'Not connected'}</b><small>${x.connected ? (x.forwarding ? 'calls ring your phone, log automatically' : 'calls go to voicemail, log automatically') : 'calls are logged by hand'}</small>${x.connected ? '' : `<small style="word-break:break-all">Twilio voice URL: ${esc(x.voice_url || '')}</small>`}</div>
         ${x.receptionist ? `<div class="st" style="cursor:pointer" data-go-settings title="Change in Settings → Phone"><span>AI receptionist</span><b style="font-size:15px;color:${x.receptionist.answering_now ? '#17904c' : '#a06a00'}">${x.receptionist.mode === 'off' ? 'Off' : !x.receptionist.key ? 'Needs AI key' : x.receptionist.answering_now ? 'On' : 'Waiting (business hours)'}</b><small>${esc({ off: 'people and voicemail only', no_answer: 'answers when no one picks up', after_hours: 'answers after hours', always: 'answers every call first' }[x.receptionist.mode] || '')}</small></div>` : ''}        <div class="st"><span>Last 30 days</span><b>${x.total_30}</b><small>${x.missed_30} missed</small></div>${x.by_intent.slice(0, 3).map(i => `<div class="st"><span>${esc(i.k)}</span><b>${i.n}</b><small>calls (AI)</small></div>`).join('')}
         <div class="st"><span>Hot leads (score 70+)</span><b>${x.hot_leads.length}</b><small>${x.hot_leads.slice(0, 2).map(h => esc(h.company || h.contact_name || '')).join(', ')}</small></div>`; el.querySelectorAll('[data-go-settings]').forEach(b => b.onclick = () => { location.hash = '#settings'; }); }).catch(() => {});
+  }
+  // Lead calling queue, shown on the Call Queue tab of the Calls screen. Read-only: it shows the queue engine's view and
+  // changes nothing. Calls are placed only inside calling hours; the queue itself builds around the clock.
+  function syncLeadQueueView() {
+    const box = $('#leadQueue'); if (!box) return;
+    const onQueueTab = !!($('#ccTabQueue') && $('#ccTabQueue').classList.contains('on'));
+    box.hidden = !onQueueTab;
+  }
+  async function loadLeadQueue() {
+    const box = $('#leadQueue'); if (!box) return;
+    syncLeadQueueView();
+    if (box.hidden) return;
+    let q;
+    try { q = await api('/api/admin/calling-queue'); }
+    catch { box.innerHTML = '<h3 class="secth">Lead calling queue</h3><p class="muted">The lead calling queue could not be loaded.</p>'; return; }
+    const c = q.counts;
+    const tile = (label, n) => `<div class="st"><span>${esc(label)}</span><b>${esc(String(n))}</b></div>`;
+    const who = r => esc(r.contact_name || r.company || ('Lead #' + r.lead_id));
+    const last = r => r.last_attempt ? `${esc(r.last_attempt.outcome || 'Call')} · ${esc(String(r.last_attempt.at || '').slice(0, 10))}` : '—';
+    const table = (rows, headers, cells) => rows.length
+      ? `<div class="tablewrap" style="margin-top:6px"><table class="t isst"><thead><tr>${headers.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${cells(r).map(x => `<td>${x}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
+      : '<p class="muted" style="margin:6px 0">None right now.</p>';
+    const readyCells = r => [who(r), esc(r.phone || '—'), esc(r.assigned_to || 'Unassigned'), esc(r.follow_up_date || 'Now'), last(r), esc(r.reason || '')];
+    const schedCells = r => [who(r), esc(r.phone || '—'), esc(r.assigned_to || 'Unassigned'), esc(r.follow_up_date || '—'), last(r), esc(r.reason || '')];
+    box.innerHTML = `<h3 class="secth">Lead calling queue</h3>
+      <p class="muted" style="margin:4px 0 8px">Read-only view of the lead queue. ${q.placeable ? 'Inside calling hours: calls may be placed.' : 'Outside calling hours: nothing is placed until the window opens (Mon–Fri, 9 AM–5 PM business time).'}</p>
+      <div class="kpis small k6">${tile('Ready to call', c.ready)}${tile('Callbacks due', c.callbacks_due)}${tile('Overdue follow-ups', c.followups_due)}${tile('Scheduled', c.scheduled)}${tile('Retries due', c.retries_due)}${tile('Closed', c.closed)}</div>
+      <h4 class="secth" style="margin-top:10px">Ready to call (${c.ready})</h4>
+      ${table(q.ready, ['Lead', 'Phone', 'Assigned to', 'Next call', 'Last attempt', 'Reason'], readyCells)}
+      <h4 class="secth" style="margin-top:10px">Scheduled (${c.scheduled})</h4>
+      ${table(q.scheduled, ['Lead', 'Phone', 'Assigned to', 'Date', 'Last attempt', 'Reason'], schedCells)}
+      ${c.human ? `<h4 class="secth" style="margin-top:10px">Awaiting a person (${c.human})</h4>${table(q.human, ['Lead', 'Phone', 'Assigned to', 'Date', 'Last attempt', 'Reason'], schedCells)}` : ''}`;
   }
   // AI call lessons waiting for approval. Owner and manager only; the AI uses a lesson only after it is approved.
   function loadCallLessons() {
@@ -5767,6 +5800,7 @@
     return m ? (m.type === 'customer' ? custBtn({ customer_id: m.id, company: m.company, customer_name: m.name, email: '' }, m.company || m.name) : '<button type="button" class="linklike" data-cc-lead="' + m.id + '">' + esc(m.company || m.name || 'Lead') + '</button>') : esc(c.contact_name || c.company || 'Unknown caller');
   }
   function renderCalls() {
+    syncLeadQueueView();
     const cc = callState.cc || { calls: [], queue_counts: {}, queues: CC_QUEUES, outcomes: [] };
     const q = $('#callSearch').value.trim().toLowerCase(), due = $('#callFollow').checked, vm = !!($('#callVm') && $('#callVm').checked), t = todayISO();
     const sel = callState.queue || 'All';
