@@ -24,8 +24,8 @@ Carried forward from earlier audits. Each has an ID, status and evidence level. 
 |---|---|---|---|---|
 | C-8 | Command Center: Alerts & Attention | "Call next steps past due" row shows "undefined". The server puts call_next_steps_past_due at the top of attention, but the alert list reads it from attention.parts, which does not contain it. Live value is 1. | LIVE-READ: /api/admin/command-center?days=30 returns call_next_steps_past_due: 1; page shows "undefined". CODE: command.js:92, admin.js:1023 | Open |
 | C-9 | Command Center: attention counts | The "Needs attention" KPI (272) and the Alerts list total (271) disagree. The KPI includes awaiting_approval (1); the alert list does not include it, and the list omits call_next_steps_past_due. Two separate sums of the same data. | LIVE-READ: attention.value 272 vs visible rows 264+6+0+1+0 = 271 (plus undefined). CODE: command.js:89-92 | Open |
-| C-10 | Command Center: lead counts | "Leads not contacted (2+ days)" is 264, while "New Leads" in the same 30-day period is 203. The stale count is not period-limited; this is probably intended, but the label does not say so. | LIVE-READ; CODE not yet traced for the period filter | Needs check |
-| C-11 | Command Center: Quality tile | "Autopilot: awaiting your decision" shows 3 on the page, while attention.parts.awaiting_approval is 1 in the API. Different sources; not yet traced. | LIVE-READ | Needs check |
+| C-10 | Command Center: lead counts | "Leads not contacted (2+ days)" is 264, while "New Leads" in the same 30-day period is 203. The stale count is not period-limited; this is probably intended, but the label does not say so. | LIVE-READ; CODE not yet traced for the period filter | Needs owner decision (label now says all time; windowing not changed) |
+| C-11 | Command Center: Quality tile | "Autopilot: awaiting your decision" shows 3 on the page, while attention.parts.awaiting_approval is 1 in the API. Different sources; not yet traced. | LIVE-READ | Explained by code, not a bug: the Quality tile is Autopilot decisions (ops_actions needs_approval, 3); attention awaiting_approval is estimates needing approval (approvals.pendingCount, 1). Different metrics. Live numbers to confirm |
 
 ## Found in the Issues, Calls and Email Center controls pass (2026-12-31, read-only)
 
@@ -51,7 +51,7 @@ Carried forward from earlier audits. Each has an ID, status and evidence level. 
 
 | ID | Area | Defect | Evidence | Status |
 |---|---|---|---|---|
-| C-16 | Leads: pipeline tiles | Pipeline tiles show "Won 0" while the API has 7 leads with status Won. The tiles may be limited to the selected period (Last 30 days). Not confirmed. | LIVE-READ: tiles vs /api/admin/leads (567 leads, Won 7); CODE not traced | Needs check |
+| C-16 | Leads: pipeline tiles | Pipeline tiles show "Won 0" while the API has 7 leads with status Won. The tiles may be limited to the selected period (Last 30 days). Not confirmed. | LIVE-READ: tiles vs /api/admin/leads (567 leads, Won 7); CODE not traced | Explained and labelled: KPI tiles follow the period picker (last 30 days by created date), the Sales Pipeline counts are all time. Pipeline heading now says so. Live check pending |
 | C-17 | Customers: data hygiene | Live customer list includes test records: "TEST - delete after crew receipt te..." and "Owner test call (TEST)". No customer delete route exists, so these cannot be removed from the UI. | LIVE-READ; CODE: no DELETE route for /api/admin/customers | Owner decision |
 
 No new defects found in the customer detail or lead conversion code reads. C-16 and C-17 still stand.
@@ -67,7 +67,7 @@ No new defects confirmed. Checked and cleared:
 | ID | Area | Defect | Evidence | Status |
 |---|---|---|---|---|
 | C-18 | Documents: category tabs | The library has 430 files, but the tabs (Drawings 19, Specifications, Addenda, Finish schedules, Photos 405) add up to 424. The 6 files of kinds Other (2), Proposal (3) and Customer upload (1) have no tab of their own. They appear only under "All current" and by search. | LIVE-READ: /api/admin/docs/library kinds; page tabs | Minor (needs check that search finds them) |
-| C-19 | Quality: inspection tab label | The tab reads "All inspections (4)" while the page is about complaint cases (2 in the API). The count source is not confirmed. | LIVE-READ; API /api/admin/quality/complaints returns 2 | Needs check |
+| C-19 | Quality: inspection tab label | The tab reads "All inspections (4)" while the page is about complaint cases (2 in the API). The count source is not confirmed. | LIVE-READ; API /api/admin/quality/complaints returns 2 | Explained by code: the tab counts inspections (qc), not complaints; complaints are a separate list. Live count to confirm |
 
 ## Finance pass (2026-12-31, read-only)
 

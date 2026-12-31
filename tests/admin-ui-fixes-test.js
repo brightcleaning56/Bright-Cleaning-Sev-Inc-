@@ -20,3 +20,7 @@ console.log('ok - email settings opens the Outlook connection; automation link o
 // C-21: the accounting overview says which basis each figure uses.
 assert.ok(/Revenue \(before tax\)/.test(src) && /Invoices outstanding \(incl\. tax\)/.test(src), 'overview labels revenue before tax and receivables including tax (C-21)');
 console.log('ok - accounting overview labels its bases (C-21)');
+// C-16: the Sales Pipeline counts are all time, so its heading says so (the period picker only changes the cards above it).
+const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'admin', 'index.html'), 'utf8');
+assert.ok(/Sales Pipeline <span[^>]*>· all time, not affected by the period above<\/span>/.test(indexHtml), 'pipeline heading says it is all time (C-16)');
+console.log('ok - sales pipeline is labelled all time (C-16)');
