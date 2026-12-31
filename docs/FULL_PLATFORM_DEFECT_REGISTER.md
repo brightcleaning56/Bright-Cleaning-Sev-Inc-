@@ -39,3 +39,10 @@ Carried forward from earlier audits. Each has an ID, status and evidence level. 
 - Confirmed defect: the Email Center "Email Settings" button (admin.js:7798) opens System Settings at the General tab. Live tabs: General, Phone & Communication, AI Receptionist, Users & Access, Automation, Approval Rules, Integrations (API), Backups & Data, System health, Security. None is an email settings tab.
 - The Outlook connection is managed by the separate Outlook button (admin.js:7794, openM365), not from Settings.
 - Status: Open. Fix options for the owner's decision: point the button at the Outlook connection panel, or rename it to "System settings".
+
+## Communication pass, remaining controls (2026-12-31, code trace)
+
+| ID | Area | Defect | Evidence | Status |
+|---|---|---|---|---|
+| C-14 | Client messages: Automations drawer | "Automation settings" sets location to #settings, which opens the General tab, not the Automation tab. Same pattern as C-12. | CODE: admin.js:1394; tab list confirmed live | Needs check (may need a tab parameter) |
+| C-15 | Command Center: Quick Actions | "Create Estimate" and "New Proposal" both call openEstimator(). Two labels, one action, no visible difference. | CODE: admin.js:1066 | Nit |

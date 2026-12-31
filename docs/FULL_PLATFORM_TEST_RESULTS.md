@@ -45,3 +45,18 @@ Not yet walked: Issues (issues), Compose/New message forms, Templates, Automatio
 | Email Center: Email Settings | admin.js:7798 sets #settings | Not followed | Needs check (C-12) |
 
 - C-12 (Email Settings button): live check. Clicking the button opened System Settings at General; no email tab exists. Result: FAIL (wrong destination). Chrome tab closed after.
+
+## Communication pass: remaining controls (2026-12-31)
+
+| Control | Route (server) | Result |
+|---|---|---|
+| Client messages: New message | admin.js:1396; POST /api/admin/messages/sms (followups.js:280) | Traced. Sends a real text on submit, so not submitted. Duplicate rule fixed (C-7). |
+| Client messages: Templates | admin.js:1388; list from GET /api/admin/conversations | Traced; live list returns 4 templates. |
+| Client messages: Automations | admin.js:1392 static text drawer | Traced. Text is descriptive only. Settings link C-14. |
+| Client messages: Conversation state (Open/Waiting/Closed, owner, follow-up) | POST /api/admin/conversations/:key/state (clientmsgs.js:176); syncs the work queue | Traced; not changed live. |
+| Client messages: internal note | POST /api/admin/conversations/:key/note (clientmsgs.js:194) | Traced; not written live. |
+| Calls: detail panel | GET /api/admin/calls/:id/detail, /customer, /issue, /transcribe, /transcribe-status (all routes exist) | Traced; not run live. |
+| Calls: recording playback | GET /api/admin/calls/:id/recording (calls2.js:844), owner or manager only, consent checked, every attempt logged | Traced; not played live. |
+| Calls: work actions (handle, wait, cancel, schedule) | POST /api/admin/calls/:id/work (workqueue.js:721) | Traced; not run live. Schedule partial-save risk (C-4). |
+| Command Center Quick Add | admin.js:1033: New lead, Log call, Estimator, Add customer, Create task (opens work queue tasks), Upload drawings | Traced. Not executed. |
+| Command Center Quick Actions | admin.js:1064-1067: Send SMS opens Client messages; Create Estimate and New Proposal both open the estimator | Traced. C-15. |
