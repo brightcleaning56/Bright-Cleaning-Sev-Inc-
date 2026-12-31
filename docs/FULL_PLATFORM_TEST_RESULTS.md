@@ -144,3 +144,17 @@ Not yet walked live: an individual lead detail page and the conversion steps on 
 | Ledger & Audit | Journal loads, latest entry #54 Paid bill $322.00; export CSV controls; adjust, reverse, close-period controls | roles.js:143 adjustments and reversals owner or manager; roles.js:153 close period owner only; roles.js:139 ledger reads owner or manager | Loads; write actions not run |
 | Accounting settings | Burden, sales tax and overtime rate with Save buttons; text says only the owner can change them | roles.js:154 rates owner only | Loads; not changed |
 | Reports | Run report for 9 report types, period presets | Not traced | Loads; reports not run |
+
+## Workforce pass: employees, crew facts, users (2026-12-31, read-only)
+
+| Check | Evidence | Result |
+|---|---|---|
+| Employees list (Schedule, Employees tab) | Page shows 3 named crew rows with Edit, Message, Time off, Onboarding, Crew link, Crew PIN. GET /api/admin/employees: 4 total, 3 active, 1 inactive | Loads. Shows 3 rows; the inactive one is not visible on the page (needs check: how to view inactive staff) |
+| Crew facts | Loads. GET /api/admin/crew-metrics?days=30 (the page's endpoint): 3 crew rows | Loads; count matches active crew |
+| Crew facts gate | roles.js:126: owner only | Code: correct |
+| Users list | GET /api/admin/users: 200, 2 users | Loads; visible only to owner and manager (roles.js:132) |
+| Add or remove user | roles.js:127: owner only | Code: correct; not run |
+| Change role | admin-ext.js:490: owner only, valid roles checked | Code: correct; not run |
+| Reset password | POST /api/admin/users/:id/reset-password | Route exists; not run (would change credentials) |
+| Employee add or edit | POST /api/admin/employees; PATCH /api/admin/employees/:id | Routes exist; not run |
+| Crew PIN, onboarding, time off | POST routes exist | Routes exist; not run |
