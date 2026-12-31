@@ -10,3 +10,15 @@ Priority order for the Communication area, based on the defect register. Nothing
 6. E-2: live check of the new delete logging with one approved test record (needs your approval).
 
 Each correction needs a failing test before the fix, a passing test after, and owner approval before a push.
+
+## Added after the full read-only pass (2026-12-31)
+
+Priority A, confirmed by code and live data (fix with failing test first, then owner approval before push):
+1. C-20: include tax in the receivable on the Command Center and in the QuickBooks invoice export (Balance = total owed, not amount minus paid). Regression: invoice with tax shows $584.22 on every surface.
+2. C-8 and C-9: read call_next_steps_past_due from the right place; make the Needs attention total equal the sum of the alert rows. Regression: the tile equals the rows on the live fixture.
+3. C-12: point the Email Settings button at the Outlook connection panel, or rename it. Regression: the button opens the email connection.
+4. C-21: label the basis (before or after tax) on the accounting overview and P&L; owner decides which.
+
+Priority B (confirm before fixing): C-10, C-11, C-14, C-16, C-19, C-23 to C-29.
+
+Priority C (owner decisions): C-6 phone controls on live; C-17 and C-22 test records on live.
