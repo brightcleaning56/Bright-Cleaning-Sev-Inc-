@@ -66,3 +66,19 @@ Baseline: docs/EMAIL_PHASE1_PHASE2_AUDIT_2026-12-30.md (commit 4ff708c, local on
 1. Code changes to items 1-8 (local commits, tests in the chain, no push).
 2. Push of approved commits to production (each push deploys; needs your go-ahead).
 3. Any live check in item 9 (sends or deletes on a test address need your OK).
+
+## Status, 2026-12-31 (evidence from the automated suite; live checks not run)
+
+| Item | Status | Evidence |
+|---|---|---|
+| 1. Failed delete not shown as success | PASS (automated) | tests/email-delete-request-test.js: 13 passed. The server answers only after hiding; the box shows the subject and deletion time. |
+| 2. Stable Outlook identifiers after move | PASS (automated) | tests/email-phase3-test.js: "A moved message keeps the new Outlook id". |
+| 3. Graph 429/503 retry | PASS (automated) | tests/email-phase3-test.js: 429 retried after Retry-After; repeated 503 stops after two retries and reports. |
+| 4. Bounces change reply status | PASS (automated) | tests/email-phase3-test.js: "A bounced send shows Bounced, not No reply yet". |
+| 5. Conversation-level Needs reply | PASS (automated) | tests/email-phase3-test.js: three messages count as one; a reply clears it. |
+| 6. Suggested vs confirmed appointment | PASS (automated) | tests/appointment-proposals-test.js: 15 passed, a proposal stays `proposed`, never touches the calendar or mailer. The row reads "Requested time, not agreed". |
+| 7. Accepted vs Delivered | PASS (automated) | tests/email-phase3-test.js: "A send the provider accepted ... shows Accepted by provider". |
+| 8. Threading and reply through Outlook | PASS with mocks | tests/outlook-write-test.js passes. A live check needs owner approval (item 9). |
+| 9. Live checks | NOT RUN | Each needs owner approval: delete a test message, refresh, restart during sync, bounce a test address. |
+
+Test-run note: outlook-write-test prints "no such column: id" and "no such table: vendors" from background triage and matching. Those errors are caught and logged, and the test's minimal database lacks those tables. The live schema has them.
