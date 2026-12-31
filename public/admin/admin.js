@@ -6160,8 +6160,42 @@
           <div id="ccSmsThread" class="cp-thread"><p class="muted">Loading…</p></div>
           ${c.phone ? smsTemplateBar() : ''}
           ${c.phone ? `<label for="ccSms">Message to ${esc(c.phone)}</label><textarea id="ccSms" rows="3" maxlength="320" placeholder="Short, clear message"></textarea><div class="cp-count"><span id="ccSmsCount">0</span> / 320</div><button type="button" class="btn small" id="ccSend" style="margin:6px 0">Send text</button>` : '<p class="muted">No phone number on this call, so there is nothing to text.</p>'}
+          <div class="formsection">Email</div>
+          <div id="ccEmailBox"><p class="muted">Loading…</p></div>
         </section>
       </div>`;
+    // Email from the call: the addresses come from the customer or lead record, and the send uses the same routes as their pages.
+    (async () => {
+      const emHost = $('#ccEmailBox'); if (!emHost) return;
+      let addrs = [];
+      if (m) {
+        try {
+          if (m.type === 'customer') {
+            const p = await api('/api/admin/customers/' + m.id + '/profile');
+            addrs = [p.customer && p.customer.email, ...((p.contacts || []).map(x => x.email))];
+          } else {
+            const r = await api('/api/admin/leads/' + m.id + '/emails');
+            addrs = [r.primary, ...((r.emails || []).map(x => x.email))];
+          }
+        } catch (e) { addrs = []; }
+      }
+      if (callState.selId !== c.id) return;
+      addrs = [...new Set(addrs.map(a => String(a || '').trim()).filter(Boolean))];
+      if (!m) { emHost.innerHTML = '<p class="muted">Email can be sent once this caller is linked to a customer or lead.</p>'; return; }
+      if (!addrs.length) { emHost.innerHTML = '<p class="muted">No email address on this record. Add one on the customer or lead first.</p>'; return; }
+      emHost.innerHTML = `<label for="ccEmTo">To</label><select id="ccEmTo">${addrs.map(a => `<option>${esc(a)}</option>`).join('')}</select>
+        <label for="ccEmSubj">Subject</label><input id="ccEmSubj" maxlength="200">
+        <label for="ccEmBody">Message</label><textarea id="ccEmBody" rows="4" maxlength="10000"></textarea>
+        <button type="button" class="btn small" id="ccEmSend" style="margin:6px 0">Send email</button>`;
+      $('#ccEmSend').onclick = async () => {
+        const to = $('#ccEmTo').value, subject = $('#ccEmSubj').value.trim(), text = $('#ccEmBody').value.trim();
+        if (!subject || !text) return toast('Write a subject and a message.', true);
+        if (!await confirmBox('Send this email to ' + to + ' now?')) return;
+        const path = m.type === 'customer' ? '/api/admin/customers/' + m.id + '/email' : '/api/admin/leads/' + m.id + '/email';
+        try { await api(path, { method: 'POST', json: { to, subject, body: text } }); toast('Email sent'); renderCallPanel(c); }
+        catch (err) { toast(err.message, true); }
+      };
+    })();
     box.querySelectorAll('[data-open-lead]').forEach(b => b.onclick = () => openLead(Number(b.dataset.openLead)));
     const loadCcTab = async () => {
       const body = $('#ccTabBody'); if (!body) return;
