@@ -5787,6 +5787,21 @@
   // The call panel opens in a popup over the list, not beside it. Escape or the background closes it.
   const callPopupOpen = () => { const p = document.getElementById('callPopup'); return !!p && !p.hidden; };
   function closeCallPopup() { const p = document.getElementById('callPopup'); if (p) p.hidden = true; }
+  // The call after this one in the list on screen (null when there is none, or the list is not on screen).
+  function nextCallId(fromId) {
+    const ids = [...document.querySelectorAll('#callsRows [data-call]')].map(r => Number(r.dataset.call));
+    const i = ids.indexOf(fromId);
+    return i >= 0 && i + 1 < ids.length ? ids[i + 1] : null;
+  }
+  // After a follow-up or schedule is saved, the panel moves to the next call in the list, or closes when none is left.
+  async function moveToNextCall(nextId) {
+    await loadCalls();
+    const ids = [...document.querySelectorAll('#callsRows [data-call]')].map(r => Number(r.dataset.call));
+    const pick = ids.includes(nextId) ? nextId : ids[0];
+    if (pick == null) { closeCallPopup(); return; }
+    callState.selId = pick; callState.panelTab = 'activity';
+    await loadCalls();
+  }
   // Today’s work: a call row opens the same call and text popup as the Calls page.
   async function openCallFromQueue(id) {
     let d; try { d = await api(`/api/admin/calls/${id}/detail`); } catch (e) { return toast(e.message, true); }
@@ -6218,7 +6233,7 @@
         if (!holder.querySelector('li')) holder.insertAdjacentHTML('afterbegin', '<p class="muted">No calls, texts or emails yet. Notes are in the Notes tab.</p>');
       }
     };
-    const workCall = (action, title, sub, defs, done) => openForm({ title, sub, defs, submit: f => api('/api/admin/calls/' + c.id + '/work', { method: 'POST', json: { action, ...f } }), after: () => { toast(done); loadCalls(); } });
+    const workCall = (action, title, sub, defs, done) => { const nextId = nextCallId(c.id); return openForm({ title, sub, defs, submit: f => api('/api/admin/calls/' + c.id + '/work', { method: 'POST', json: { action, ...f } }), after: () => { toast(done); if (action === 'schedule') moveToNextCall(nextId); else loadCalls(); } }); };
     if ($('#ccComplete')) $('#ccComplete').onclick = () => workCall('complete', 'Complete this call', 'The note is kept with the call and in its history.', [{ name: 'note', label: 'Completion note (what was done)', type: 'textarea', wide: true }], 'Call completed');
     if ($('#ccWait')) $('#ccWait').onclick = () => workCall('wait', 'Put this call on hold', 'Say what it is waiting on and when to follow up.', [{ name: 'waiting_on', label: 'What it is waiting on', type: 'text', wide: true }, { name: 'date', label: 'Follow up on', type: 'date' }], 'Call on hold');
     if ($('#ccDnc')) $('#ccDnc').onclick = () => workCall('do_not_call', 'Mark do not call', 'Calls from this number will go to the Do not call list and stay out of the queue.', [{ name: 'reason', label: 'Reason (for example: asked us to stop calling)', type: 'textarea', wide: true }], 'Marked do not call');
@@ -6342,7 +6357,8 @@
     $('#ccTaskSave').onclick = async () => {
       const d = $('#ccTask').value; if (!d) return toast('Pick the callback date.', true);
       const t = $('#ccTaskTime').value || null;
-      try { await api('/api/admin/calls/' + c.id + '/work', { method: 'POST', json: { action: 'schedule', date: d, time: t } }); toast('Callback task set for ' + fmtDate(d) + (t ? ' at ' + t : '')); loadCalls(); }
+      const nextId = nextCallId(c.id);
+      try { await api('/api/admin/calls/' + c.id + '/work', { method: 'POST', json: { action: 'schedule', date: d, time: t } }); toast('Callback task set for ' + fmtDate(d) + (t ? ' at ' + t : '')); moveToNextCall(nextId); }
       catch (err) { toast(err.message, true); }
     };
     if ($('#ccEst')) $('#ccEst').onclick = () => { if (ld) openEstimator(null, ld); else openEstimator(null, { contact_name: name, company: cu.company, email: cu.email }); };
