@@ -170,3 +170,16 @@ Not yet walked live: an individual lead detail page and the conversion steps on 
 | Exports (accounting, payroll) | admin-ext.js:405-449: money exports for managers and office staff; pay exports for owner and manager; payroll file-number summary owner only | Gates correct in code. Not downloaded (needs your permission) |
 | QuickBooks invoice export | admin-ext.js:411-420: Balance = amount - paid (no tax) | Defect (extends C-20) |
 | AI "What the results suggest" | Reports "1 decided proposal" | Needs check (C-23) |
+
+## Marketing pass (2026-12-31, read-only)
+
+| Check | Evidence | Result |
+|---|---|---|
+| Marketing page loads | /admin/marketing: 15 sections (Overview, AI Autopilot, Campaigns, AI Studio, Keyword intelligence, Sales learning, Prospects, Content calendar, Social publishing, Google Ads, Meta Ads, Local SEO, Lead attribution, Performance and ROI, Settings and connections) | Loads, no console errors checked |
+| Campaigns | GET /api/admin/marketing/campaigns: 2 (1 active, 1 paused) | Matches summary (total 2, active 1) |
+| Spend | Summary spend $51.87 (all time) | Not compared to the Google Ads account |
+| Contracts and payments from marketing | Summary: contracts 2; payments 1 for $10,194.96 | Matches the Sales and Finance figures |
+| Connections | Google Ads connected, synced today; Search Console connected, never synced | C-25 |
+| Campaign create | POST /api/admin/marketing/campaigns: created as a draft with no approval | Code traced |
+| Budget, status, approve, provider connect | roles.js:146 owner only | Code traced; not run |
+| Prospects approve, lead, outreach | roles.js:149 owner only | Code traced; not run |

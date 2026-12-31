@@ -82,3 +82,13 @@ No new defects confirmed. Checked and cleared:
 - C-20 extended (confirmed in code, not downloaded): the QuickBooks invoice export (admin-ext.js:411-420) writes Amount as the pre-tax amount and Balance as amount minus paid. Tax is left out, so the exported balance of BC-2026-0003 is 546.00, not the 584.22 owed. This goes to the accountant, so it matters more than the dashboard figure. Not downloaded, because downloads need your permission.
 - C-21 extended (confirmed live): Profit & loss shows "Invoiced (revenue) $10,074.00" beside "Collected on those $10,194.96". Collected includes tax and invoiced does not, so collected exceeds invoiced on the same report.
 - C-23 (needs a check): Reports "What the results suggest" reports "1 decided proposal, 100% won, 1.9 days on average"; the estimate table shows 9 Approved and 0 Declined over all time. The window used has not been traced.
+
+## Marketing pass (2026-12-31, read-only)
+
+Marketing is a separate page at /admin/marketing (marketing.js:344), not part of the main navigation. Owner and manager only (roles.js:150); budgets, approvals, spend, provider connections and content approval are owner only (roles.js:146).
+
+| ID | Area | Defect | Evidence | Status |
+|---|---|---|---|---|
+| C-24 | Marketing: attribution | Every CRM lead (567) is unattributed; attributed leads and qualified leads are both 0. Either attribution is not capturing source data, or nothing is linked yet. | LIVE-READ: /api/admin/marketing/summary (attributed 0, qualified 0, unattributed 567) | Needs check (could be data not yet collected) |
+| C-25 | Marketing: Search Console | The Search Console connection shows "connected" but has never synced (last_sync_at null). Google Ads synced today. | LIVE-READ: /api/admin/marketing/connections | Needs check |
+| C-26 | Marketing: page window | The page opens on "Last 7 days" while the summary endpoint with no window returns all time, so figures on the page and in the API are not comparable without the same window. Labels do not show the window in the figure. | LIVE-READ | Clarity (needs check of the page's window) |
