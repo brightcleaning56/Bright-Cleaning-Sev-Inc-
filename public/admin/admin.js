@@ -5818,6 +5818,22 @@
     s.textContent = '.wc{display:flex;flex-direction:column;gap:10px;min-width:0}.wc-head{display:flex;gap:16px;flex-wrap:wrap;justify-content:space-between;align-items:flex-start}.wc-head>div{min-width:0}.wc-facts{display:grid;gap:4px;font-size:13px}.wc-tabs{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--line,#ddd);padding-bottom:6px}.wc-tabs button{border:0;background:none;padding:6px 10px;border-radius:6px;cursor:pointer;color:inherit}.wc-tabs button.on{background:var(--accent-soft,#e8f0ff);font-weight:600}.wc-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.wc-body{min-height:160px;min-width:0}.wc-body input,.wc-body select,.wc-body textarea{max-width:100%}';
     document.head.appendChild(s);
   }
+  // Opens one Today’s-work item in the popup that fits its kind (calls, leads, tasks, emails, other work).
+  function openWqItem(d, id) {
+    return d === 'calls' ? openCallFromQueue(id)
+      : (d === 'leads' || d === 'tasks') ? openCommForQueueItem(d, id)
+      : d === 'emails' ? Promise.resolve(openEmailPopup('in-' + id))
+      : d === 'sent' ? Promise.resolve(openEmailPopup('out-' + id))
+      : openWorkDetail(d, id);
+  }
+  // The next Today’s-work item of the same kind after this one, in the list on screen (null when there is none).
+  function nextWqItem(d, id) {
+    const els = [...document.querySelectorAll('#wqRows [data-wq-open]')];
+    const i = els.findIndex(b => b.dataset.wqOpen === d && String(b.dataset.id) === String(id));
+    if (i < 0) return null;
+    const nxt = els.slice(i + 1).find(b => b.dataset.wqOpen === d);
+    return nxt ? { d, id: nxt.dataset.id } : null;
+  }
   function wcReload() {
     loadWorkQueue();
     if (wcKey && callPopupOpen()) openCommForQueueItem(wcKey.d, wcKey.id, wcKey.tab);
@@ -7353,12 +7369,7 @@
     // Each kind of item opens its own popup. Emails open the email popup (one email view everywhere).
     $('#wqRows').querySelectorAll('[data-wq-open]').forEach(b => b.onclick = () => {
       const d = b.dataset.wqOpen, id = b.dataset.id;
-      const run = d === 'calls' ? openCallFromQueue(id)
-        : (d === 'leads' || d === 'tasks') ? openCommForQueueItem(d, id)
-        : d === 'emails' ? Promise.resolve(openEmailPopup('in-' + id))
-        : d === 'sent' ? Promise.resolve(openEmailPopup('out-' + id))
-        : openWorkDetail(d, id);
-      return run.catch(err => toast(err.message, true));
+      return openWqItem(d, id).catch(err => toast(err.message, true));
     });
     $$('#wqRows .wqpick').forEach(x => x.onchange = wqBulkSync); wqBulkSync();
     $('#wqCount').textContent = `${shown.length} item${shown.length === 1 ? '' : 's'}${j.items.length === 500 ? ' (first 500 shown)' : ''}`;
@@ -7723,9 +7734,12 @@
       url = `/api/admin/tasks/${id}/work`;
       json = act === 'schedule' ? { due_date: date } : { assigned_to: owner };
     }
+    const nextItem = nextWqItem(d, id);
+    const showingThis = act === 'schedule' && wcKey && String(wcKey.id) === String(id) && wcKey.d === d && callPopupOpen();
     await api(url, { method, json });
     toast(act === 'schedule' ? 'Scheduled' : act === 'assign' ? 'Owner saved' : 'Saved');
     await loadWorkQueue();
+    if (showingThis) { if (nextItem) openWqItem(nextItem.d, nextItem.id).catch(err => toast(err.message, true)); else closeCallPopup(); }
   }
 
   async function openCloseout() {
