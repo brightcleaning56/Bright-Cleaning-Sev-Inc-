@@ -1,0 +1,60 @@
+# Calling Center: read-only system audit (first pass), 2026-12-31
+
+Scope: code and database schema review only. No live calls, texts, recordings, consent saves, or deployments were made. Status key: PASS = implemented and verified by an automated test or a live check (none yet in this pass); PARTIAL = implemented with gaps; FAIL = found not to work as intended in code; NOT IMPLEMENTED; NOT VERIFIED = code exists but no evidence it works end to end. Nothing here is a PASS yet.
+
+## 1. Architecture map (from code)
+
+| Area | Files | Routes (main) |
+|---|---|---|
+| Call workspace, live controls | calls2.js (1459 lines), callcenter.js | /api/admin/calls/live, /live/:sid/{whisper,listen,hear,accept,take-over,hand-back,end}, /calls/phone/hangup, /calls/:id/control |
+| Dialing and browser calls | calls2.js | /api/admin/calls/dial, /calls/browser-start, /test-call |
+| Call records and detail | suite.js, calls2.js, callcenter.js | /api/admin/calls, /calls/:id/detail, /calls/:id/context, /calls/:id/customer, /calls/:id/lead |
+| Recording and consent | recording-consent.js, calls2.js 793-845 | /calls/:id/recording-consent (GET, POST), /recording/start, /recording/stop, /recording (GET, plays from provider) |
+| Provider webhooks | calls2.js | /api/webhooks/twilio/{call-notice,recording,callback-dial} |
+| Follow-ups and callbacks | followups.js, calls2.js 1322-1352 | /outbound-callbacks, /leads/:id/callback-request, /calls/:id/work |
+| Transcripts and AI | calls2.js 1415-1445, ai.js 364-408, call-review.js | /calls/:id/{ai-notes,ai-script,transcribe,transcribe-status}, /calls/:id/transcript, /call-learning, /call-review |
+| SMS | comms.js | (see section 4) |
+| Issues from calls | issues.js 191 | /calls/:id/issue |
+
+Database tables (from code): call_recording_consent, call_consent_history, contact_consent (recording-consent.js); call records (suite.js `calls` table). Not inspected in detail in this pass.
+
+## 2. The screenshot controls
+
+| Control | What the code does | Status |
+|---|---|---|
+| Consent answer dropdown | The select always lists "Customer consent received" first, and no option is selected from the stored status. The form therefore shows "consented" as the answer even when nothing has been recorded. | **FAIL (UI defect):** default looks like a recorded answer. Cause: admin.js ~6234 renders the select with no `selected` based on `d.consent.status`. |
+| Consent status line ("not yet requested") | Shown from stored state (`RC.getConsent`, default status `not_asked`). | Consistent with the code. |
+| Evidence field (empty) | Save is refused unless evidence is 3-300 characters (recording-consent.js:53). | PASS in code (refusal exists). Not verified live. |
+| Save consent | POST /recording-consent: writes call_recording_consent, call_consent_history and contact_consent; logs access. | NOT VERIFIED (no live save). |
+| Recording: Available / Start recording disabled | Start is refused when `RC.startBlock` returns a reason (recording disabled, AI-handled, conference, not live, no consent). The screenshot's disabled button matches a block reason, which the UI shows only under the button. | Logic present. Which block applied in the screenshot is NOT VERIFIED. |
+| Recording enabled setting | The recording message says recording is disabled until counsel approves wording and the owner enables it. | Owner decision; not a defect. |
+| Outcome "Dialing" vs dropdown "Connected" | Two separate values. The top status and the outcome dropdown are not derived from one call-state model. | **FAIL (design):** inconsistent state sources. Cause not yet traced to a specific field pair; needs live call-state trace. |
+| Follow-up date/time and Set follow-up | Route for callback requests exists (leads/:id/callback-request, outbound-callbacks). Persistence not traced in this pass. | NOT VERIFIED. |
+| Complete & close, Wait, Schedule, Do not call, Cancel | Control route /calls/:id/control exists (GET and POST). Action set not traced. | NOT VERIFIED. |
+| Mute, keypad, hold, transfer, add call | Provider-side controls; not found as separate routes in this pass. | NOT VERIFIED. Needs telephony trace. |
+| Text messaging (templates, send, delivery) | See section 4. | NOT VERIFIED. |
+
+## 3. Defects confirmed by code reading
+
+- **C-1 (FAIL, UI):** the consent answer defaults to "Customer consent received". An employee who saves without choosing will record a consent answer. The evidence check blocks saving with no evidence, but the default is still misleading. Fix: no default selection; the choice must be made explicitly. Test: render with no stored consent and assert no option is pre-selected.
+- **C-2 (FAIL, design):** call outcome and call state come from separate sources. Fix needs a call-state trace. Test: a call in each state shows one consistent label.
+
+## 4. Not yet audited (required before any PASS)
+
+- Live call controls (mute, keypad, hold, transfer, add call) against the telephony provider.
+- Call outcomes (connected, no answer, voicemail, callback, not interested, DNC) and their database writes.
+- Follow-up persistence and callback creation.
+- Call notes: enter, save, edit, retrieve; AI drafting.
+- SMS: templates, send, provider response, delivery status, history (comms.js is 81 lines; its send path needs review).
+- Files upload and association; customer timeline.
+- Concurrency, refresh, navigation, duplicate clicks, server restart during a call (the required test scenarios).
+
+## 5. Required tests before any PASS
+
+For each control: UI result, API result, database result, provider result, audit result, and the scenarios listed in the owner's directive (success, missing data, invalid input, network loss, provider failure, duplicate click, refresh, navigate away, two employees on one customer, unexpected disconnect, server restart). None have been run in this pass.
+
+## 6. What is NOT claimed
+
+- No control in the screenshot is marked PASS.
+- No live call, text, recording or consent was tested.
+- Telephony and SMS provider behavior is not verified.
