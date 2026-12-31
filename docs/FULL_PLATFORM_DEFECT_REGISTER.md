@@ -92,3 +92,11 @@ Marketing is a separate page at /admin/marketing (marketing.js:344), not part of
 | C-24 | Marketing: attribution | Every CRM lead (567) is unattributed; attributed leads and qualified leads are both 0. Either attribution is not capturing source data, or nothing is linked yet. | LIVE-READ: /api/admin/marketing/summary (attributed 0, qualified 0, unattributed 567) | Needs check (could be data not yet collected) |
 | C-25 | Marketing: Search Console | The Search Console connection shows "connected" but has never synced (last_sync_at null). Google Ads synced today. | LIVE-READ: /api/admin/marketing/connections | Needs check |
 | C-26 | Marketing: page window | The page opens on "Last 7 days" while the summary endpoint with no window returns all time, so figures on the page and in the API are not comparable without the same window. Labels do not show the window in the figure. | LIVE-READ | Clarity (needs check of the page's window) |
+
+## Settings and Administration pass (2026-12-31, read-only)
+
+| ID | Area | Defect | Evidence | Status |
+|---|---|---|---|---|
+| C-27 | Activity log: history limit | The activity log shows "250 loaded" and the audit endpoint returns 250 events, while audit ids reach 11,708. Older entries cannot be reached from the page (no load-more or date range was seen). | LIVE-READ: /api/admin/audit-log returns 250; activity page "250 loaded"; CODE: server.js:161 | Needs check (may be a deliberate cap) |
+| C-28 | Activity log: sign-ins | "Sign-ins today 0" while the owner signed in today. Sign-in events may not be recorded. | LIVE-READ | Needs check |
+| C-29 | Backups | The newest backup is 2026-12-30 08:06 UTC, about 24 hours before this pass. The backup schedule was not checked. | LIVE-READ: /api/admin/backups (14 kept, encrypted) | Needs check |

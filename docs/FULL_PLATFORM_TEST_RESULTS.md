@@ -183,3 +183,18 @@ Not yet walked live: an individual lead detail page and the conversion steps on 
 | Campaign create | POST /api/admin/marketing/campaigns: created as a draft with no approval | Code traced |
 | Budget, status, approve, provider connect | roles.js:146 owner only | Code traced; not run |
 | Prospects approve, lead, outreach | roles.js:149 owner only | Code traced; not run |
+
+## Settings and Administration pass (2026-12-31, read-only)
+
+| Check | Evidence | Result |
+|---|---|---|
+| System Settings: all 10 tabs | General 92 controls, Phone 24, AI Receptionist 34, Users 19, Automation 16, Approval Rules 16, Integrations (API) 13, Backups 26, System health 14, Security 24 | All tabs open; text not fully read |
+| System health | /api/admin/system-health: 24-hour window, 0 errors | Loads |
+| Backups | /api/admin/backups: 14 kept, encrypted; latest 2026-12-30 08:06 UTC | Loads; freshness C-29 |
+| MFA | /api/admin/mfa: enabled and required for the owner | Matches the security requirement |
+| API keys | /api/admin/api-keys: 3 keys | Loads; create and revoke owner-only (roles.js) |
+| Approval rules | /api/admin/approval-rules: loads with can_change | Loads |
+| Settings read | /api/admin/settings: business, settings, email configured, schedule, log | Loads |
+| Activity log | Page: 250 loaded, 8 events today, sign-ins today 0 | Loads; C-27, C-28 |
+| Automation endpoint | /api/admin/automation returns 404 | Not a defect if the page uses another path; not traced |
+| Settings writes | roles.js: system settings owner or manager; backups, API keys, users, role changes owner only | Code correct; not run |
