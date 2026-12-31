@@ -120,3 +120,16 @@ Not yet walked live: an individual lead detail page and the conversion steps on 
 | Documents page loads | 430 files; Drawings 19; Photos 405 | Loads; category totals miss 6 files (C-18) |
 | Inspection and complaint writes | Routes exist: inspections POST/PATCH/DELETE, quality complaints stage, reinspection, corrective, notes | Code traced; not run live |
 | Employee and crew writes | Routes exist for employees, PIN, onboarding, time off, crew messages | Code traced; not run live |
+
+## Finance pass: invoices, subscriptions, accounting overview (2026-12-31, read-only)
+
+| Check | Evidence | Result |
+|---|---|---|
+| Invoices page loads | 5 invoices; tabs All 5, Sent 1, Paid 1, Void 3 | Loads; counts match the API |
+| Billed, collected, outstanding | Billed $10,779.18 = non-void amount + tax (546 + 38.22 + 9528 + 666.96); collected $10,194.96 = paid; outstanding $584.22 = 546 + 38.22 | Match the invoice data, tax-inclusive |
+| Accounting overview totals | Revenue $10,074.00 = 546 + 9528 (before tax) | Match; basis differs from outstanding (C-21) |
+| Command Center outstanding | Shows $546.00 | Mismatch with $584.22 (C-20) |
+| Subscriptions page | 1 subscription, Cancelled ("ZZ TEST Subscription"); "Create draft invoices" control present | Loads. Create draft invoices not run |
+| Invoice write routes | invoices/:id/payment, send, void-reason, refund, credit-note, tax, override, review, earn, move-project | Route paths exist (see roles.js money rules); not run live |
+| Payment delete | app.delete('/api/admin/payments/:id') | Route exists; the role rule allows only owner or manager (roles.js:84) |
+| Expenses, job costing, reconciliation, ledger, accounting settings, reports | Not walked in this pass | Not yet tested |

@@ -68,3 +68,11 @@ No new defects confirmed. Checked and cleared:
 |---|---|---|---|---|
 | C-18 | Documents: category tabs | The library has 430 files, but the tabs (Drawings 19, Specifications, Addenda, Finish schedules, Photos 405) add up to 424. The 6 files of kinds Other (2), Proposal (3) and Customer upload (1) have no tab of their own. They appear only under "All current" and by search. | LIVE-READ: /api/admin/docs/library kinds; page tabs | Minor (needs check that search finds them) |
 | C-19 | Quality: inspection tab label | The tab reads "All inspections (4)" while the page is about complaint cases (2 in the API). The count source is not confirmed. | LIVE-READ; API /api/admin/quality/complaints returns 2 | Needs check |
+
+## Finance pass (2026-12-31, read-only)
+
+| ID | Area | Defect | Evidence | Status |
+|---|---|---|---|---|
+| C-20 | Command Center vs Invoices: outstanding receivable | The Command Center "Outstanding invoices" shows $546.00, but the invoice itself is owed $584.22 (the Invoices page and the Accounting overview). The Command Center query uses the amount before tax (command.js:137); the Invoices page includes tax_amount $38.22. The Command Center understates receivables by the tax. | LIVE-READ: invoice BC-2026-0003 amount 546, tax 38.22, balance 584.22; CODE: command.js:137 | Confirmed defect |
+| C-21 | Accounting: basis labels | Accounting overview shows "Total revenue $10,074.00" (before tax) beside "Invoices outstanding $584.22" (with tax). The two use different bases on the same page. Labels do not say so. | LIVE-READ | Clarity (needs owner's basis decision) |
+| C-22 | Invoices: test records | The live invoice list includes "TEST-SEND-0001" (Test Recipient, $25, void). Test data on the live site, as with C-17. | LIVE-READ | Owner decision |
