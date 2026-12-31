@@ -8293,7 +8293,7 @@
         if (mailState.center.messages.some(m => m.key === key)) { box.innerHTML = '<p class="muted">Not deleted: this email is still in the list (' + esc(key) + '). Please report this key.</p>'; return toast('Still listed after delete (' + key + ')', true); }
         const what = r.outcome === 'already deleted' ? 'Already deleted' : (r.outlook === 'moved to Outlook Deleted Items' ? 'Moved to Outlook Deleted Items' : 'Removed from this list');
         toast(what);
-        box.innerHTML = '<p class="muted">Deleted: ' + esc(r.subject || key) + '. ' + esc(r.outlook || '') + '.</p>';
+        box.innerHTML = '<p class="muted">Deleted: ' + esc(r.subject || key) + (r.deleted_at ? ' at ' + esc(new Date(r.deleted_at).toLocaleString()) : '') + '. ' + esc(r.outlook || '') + '.</p>';
       } catch (err) { toast(err.message, true); }
     };
     if ($('#emSaveDraft')) $('#emSaveDraft').onclick = async () => {

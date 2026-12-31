@@ -52,11 +52,19 @@ module.exports = function mountM365(app, ctx) {
     const nt = { ...t, at: j.access_token, rt: j.refresh_token || t.rt, exp: Date.now() + (Number(j.expires_in) || 3600) * 1000 };
     setS('m365_token', enc(nt)); return nt.at;
   }
-  const graph = async path => { const at = await accessToken(), r = await fetch(cfg().graph + path, { headers: { Authorization: 'Bearer ' + at, Prefer: 'outlook.body-content-type="text"' } }); const j = await r.json().catch(() => ({})); if (!r.ok) { const e = new Error((j.error && j.error.message) || 'Microsoft Graph ' + r.status); e.status = r.status; throw e; } return j; };
+  // Microsoft throttles with 429 and may answer 503 briefly. Both mean "not processed, try again": wait the Retry-After delay
+  // (1 to 30 seconds, 1 if none is given), then try again. At most two retries; the last answer is what the caller sees (Phase 3, item 3).
+  const retryWait = r => { const s = Number(r.headers && r.headers.get ? r.headers.get('retry-after') : 0); return Math.min(Math.max(s || 1, 1), 30) * 1000; };
+  const withRetry = async doFetch => {
+    let r = await doFetch();
+    for (let n = 0; n < 2 && (r.status === 429 || r.status === 503); n++) { await new Promise(res => setTimeout(res, retryWait(r))); r = await doFetch(); }
+    return r;
+  };
+  const graph = async path => { const at = await accessToken(), r = await withRetry(() => fetch(cfg().graph + path, { headers: { Authorization: 'Bearer ' + at, Prefer: 'outlook.body-content-type="text"' } })); const j = await r.json().catch(() => ({})); if (!r.ok) { const e = new Error((j.error && j.error.message) || 'Microsoft Graph ' + r.status); e.status = r.status; throw e; } return j; };
   // Write calls (send, move). A 401/403 means the owner has not granted the permission yet; the caller decides what to do.
   const graphWrite = async (method, path, body) => {
     const at = await accessToken();
-    const r = await fetch(cfg().graph + path, { method, headers: { Authorization: 'Bearer ' + at, 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const r = await withRetry(() => fetch(cfg().graph + path, { method, headers: { Authorization: 'Bearer ' + at, 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }));
     if (r.status === 202 || r.status === 204) return {};
     const j = await r.json().catch(() => ({}));
     if (!r.ok) { const e = new Error((j.error && j.error.message) || 'Microsoft Graph ' + r.status); e.status = r.status; e.code = j.error && j.error.code; throw e; }
@@ -87,7 +95,14 @@ module.exports = function mountM365(app, ctx) {
     db.prepare('UPDATE inbox_messages SET is_read=? WHERE graph_id=?').run(isRead ? 1 : 0, String(graphId));
   }
   async function outlookMove(graphId) {
-    return graphWrite('POST', '/v1.0/me/messages/' + encodeURIComponent(graphId) + '/move', { destinationId: 'deleteditems' });
+    const moved = await graphWrite('POST', '/v1.0/me/messages/' + encodeURIComponent(graphId) + '/move', { destinationId: 'deleteditems' });
+    // Outlook gives a moved message a new id. Keep the id it returns, so the next sync still matches the local copy (Phase 3, item 2).
+    // Reads keep their current id format: switching them to immutable ids would make every stored id stop matching.
+    if (moved && moved.id && String(moved.id) !== String(graphId)) {
+      db.prepare('UPDATE inbox_messages SET graph_id=? WHERE graph_id=?').run(String(moved.id), String(graphId));
+      db.prepare('UPDATE sent_messages SET graph_id=? WHERE graph_id=?').run(String(moved.id), String(graphId));
+    }
+    return moved;
   }
   // Mail that was moved out of the Outlook Inbox (by the owner or an Outlook rule) is hidden in the system too.
   // Only runs when the whole recent Inbox list was read; a partial list never hides anything.

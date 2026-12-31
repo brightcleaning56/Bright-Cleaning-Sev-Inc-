@@ -75,7 +75,7 @@ module.exports = function (app, { db, auth, getMailer }) {
       const bounced = !!m.bounced_at || suppressed.get(low(addr)) === 'bounced';
       const internal = isInternal(addr);
       const replied = !internal && inbound.some(i => low(i.from_addr) === low(addr) && String(i.received_at || '') > String(m.created_at || ''));
-      const row = { key: 'out-' + m.id, id: m.id, direction: 'out', source: 'system', at: m.created_at, from: 'Bright Clean', to: addr, internal, subject: m.subject || '(no subject)', status: m.status, delivery: m.status === 'failed' ? 'Failed' : bounced ? 'Bounced' : m.delivered_at ? 'Delivered' : 'Sent', opened: openLabelOf(m), opened_at: m.human_opened_at || null, scanner_opens: m.opened_at && !m.human_opened_at ? (m.open_count || 1) : 0, reply: internal ? 'Internal' : replied ? 'Customer replied' : 'No reply yet', sent_by: m.sent_by || 'System' };
+      const row = { key: 'out-' + m.id, id: m.id, direction: 'out', source: 'system', at: m.created_at, from: 'Bright Clean', to: addr, internal, subject: m.subject || '(no subject)', status: m.status, delivery: m.status === 'failed' ? 'Failed' : bounced ? 'Bounced' : m.delivered_at ? 'Delivered' : m.provider_id ? 'Accepted by provider' : 'Sent', opened: openLabelOf(m), opened_at: m.human_opened_at || null, scanner_opens: m.opened_at && !m.human_opened_at ? (m.open_count || 1) : 0, reply: internal ? 'Internal' : bounced ? 'Bounced' : replied ? 'Customer replied' : 'No reply yet', sent_by: m.sent_by || 'System' };
       row.link = linkFor(addr, cache);
       row.category = categoryOf(row);
       return row;
@@ -96,7 +96,7 @@ module.exports = function (app, { db, auth, getMailer }) {
           || osent.some(s => low(s.to_addr) === low(addr) && String(s.sent_at || '') > after);
       // Automated and marketing mail (triage) is not a request from a person: it is never counted as needing a reply.
       const auto = !!m.triage_kind && m.triage_kind !== 'person';
-      const row = { key: 'in-' + m.id, id: m.id, direction: 'in', source: 'mailbox', at: m.received_at, is_read: m.is_read, from: m.from_name || addr, to: 'Bright Clean', internal, auto, subject: m.subject || '(no subject)', preview: m.preview || '', status: 'received', delivery: 'Received', reply: auto ? 'Automated' : internal ? 'Internal' : answered ? 'Answered' : 'Needs reply', sent_by: '' };
+      const row = { key: 'in-' + m.id, id: m.id, conv: m.conversation_id || ('addr:' + low(addr)), direction: 'in', source: 'mailbox', at: m.received_at, is_read: m.is_read, from: m.from_name || addr, to: 'Bright Clean', internal, auto, subject: m.subject || '(no subject)', preview: m.preview || '', status: 'received', delivery: 'Received', reply: auto ? 'Automated' : internal ? 'Internal' : answered ? 'Answered' : 'Needs reply', sent_by: '' };
       row.link = m.customer_id ? (linkFor(addr, cache) || { type: 'customer', id: m.customer_id }) : m.lead_id ? (linkFor(addr, cache) || { type: 'lead', id: m.lead_id }) : linkFor(addr, cache);
       row.category = categoryOf(row);
       return row;
@@ -139,7 +139,8 @@ module.exports = function (app, { db, auth, getMailer }) {
       'Awaiting customer': live.filter(m => m.direction === 'out' && !m.internal && (m.source === 'system' || m.source === 'outlook') && m.reply === 'No reply yet').length,
       // Inbound customer mail that we answered: nothing left to do.
       'Completed': live.filter(m => m.direction === 'in' && !m.internal && !m.own && m.reply === 'Answered').length,
-      'Needs reply': live.filter(m => m.reply === 'Needs reply').length,
+      // One conversation that is waiting for a reply counts once, however many messages it has (Phase 3, item 5).
+      'Needs reply': new Set(live.filter(m => m.reply === 'Needs reply').map(m => m.conv || m.key)).size,
       'Internal': live.filter(m => m.internal && !m.auto).length,
       // Inbox is every customer or lead message received, archived or not (archiving hides nothing from the total).
       'Inbox': all.filter(m => m.direction === 'in' && !m.internal && !m.auto && !m.own).length,
@@ -329,7 +330,8 @@ module.exports = function (app, { db, auth, getMailer }) {
         else { log('failed: outlook rejected the move', { graph_status: e.status || null, error: e.message }); return res.status(502).json({ error: 'Not deleted: Outlook said: ' + safeErr(e.message), key }); }
       }
     }
-    db.prepare('INSERT OR REPLACE INTO email_deleted(key,deleted_at,deleted_by,outlook_moved) VALUES(?,?,?,?)').run(key, new Date().toISOString(), who(req), moved ? 1 : 0);
+    const deletedAt = new Date().toISOString();
+    db.prepare('INSERT OR REPLACE INTO email_deleted(key,deleted_at,deleted_by,outlook_moved) VALUES(?,?,?,?)').run(key, deletedAt, who(req), moved ? 1 : 0);
     // The other copy of the same send (system record and Outlook Sent Items copy) is hidden too, so it does not come back in the list.
     let twinNote = ''; const twins = [];
     for (const twin of sameSendCopies(kind, id)) {
@@ -342,7 +344,7 @@ module.exports = function (app, { db, auth, getMailer }) {
     }
     const outlook = moved ? 'moved to Outlook Deleted Items' : 'hidden in the system only';
     log('deleted', { outlook, outlook_note: outlookNote, twins, ...(twinNote ? { twin_warning: twinNote.trim() } : {}) });
-    res.json({ ok: true, key, subject, outcome: 'deleted', outlook, ...(twinNote ? { warning: twinNote.trim() } : {}) });
+    res.json({ ok: true, key, subject, deleted_at: deletedAt, outcome: 'deleted', outlook, ...(twinNote ? { warning: twinNote.trim() } : {}) });
   });
 
   // Reply and new email from the Email Center. Any sender can be answered, linked to a customer or lead or not. The mail goes out from the
