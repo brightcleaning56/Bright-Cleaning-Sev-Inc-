@@ -131,7 +131,7 @@ Live build 3d0e5d85f2ee (health OK, 0 errors in the last hour). Pushed today: em
 - **QC-1001 and QC-1002 are overdue.** Approve the corrective-cleaning visits, and approve the customer reply for QC-1001. QC-1002 is linked to a ZZ TEST customer and needs the real customer.
 - **Two customers left Active on purpose:** "Eric Moore" (info@compass.com) and "Cutler Construction". Set them Inactive?
 - **Twilio account is not active, so texts and phone calls fail.** A test text to 469-267-8472 on 2026-12-06 was rejected by Twilio: the account is not active (Twilio status 4). Log in to Twilio, check the account status and billing, and fix it. Then send a test text from the admin to confirm.
-- **Microsoft 365 inbox** needs an app registration on your Microsoft account.
+- **Microsoft 365 inbox: connected.** Checked live 2026-12-31: the mailbox is connected and syncing (no sync error). Nothing needed unless it disconnects.
 - **Customer auto-replies are on but idle until the inbox is connected.** The switch "Reply to existing customers' emails automatically" is on (set 2026-12-06). It only acts on new mail the inbox sync reads, and the Microsoft 365 connection is not configured yet, so no replies go out. Finish the app registration above and connect the inbox in Settings. Until then nothing is sent.
 - **Overdue follow-ups:** "Call back Danielle Kelly" (due Nov 11) is done (see below). "Call back TEST" (due Nov 5) was a test record and was closed on 2026-11-19 with the other test records.
 - **Automated follow-up email to a customer.** On Nov 11 the system emailed josh.wallace@robinsmorton.com a follow-up on the Terrell proposal ($291,652.56). The proposal follow-up rule is on in Settings. Keep it on, or turn it off?
