@@ -158,3 +158,15 @@ Not yet walked live: an individual lead detail page and the conversion steps on 
 | Reset password | POST /api/admin/users/:id/reset-password | Route exists; not run (would change credentials) |
 | Employee add or edit | POST /api/admin/employees; PATCH /api/admin/employees/:id | Routes exist; not run |
 | Crew PIN, onboarding, time off | POST routes exist | Routes exist; not run |
+
+## Reports pass (2026-12-31, read-only)
+
+| Check | Evidence | Result |
+|---|---|---|
+| Reports page loads | Overview, P&L, A/R aging, Labor, Project profitability, Scheduled reports; period presets; AI question box | Loads |
+| P&L arithmetic | Invoiced $10,074.00 - recorded costs $1,195.66 = job margin $8,878.34; minus operating expenses $2,450.78 = net profit $6,427.56 | Arithmetic correct |
+| P&L vs accounting overview | Costs $1,195.66 + $2,450.78 = $3,646.44 (the accounting overview's total expenses) | Match |
+| P&L collected vs invoiced | Collected $10,194.96 vs invoiced $10,074.00 | Basis mismatch (C-21) |
+| Exports (accounting, payroll) | admin-ext.js:405-449: money exports for managers and office staff; pay exports for owner and manager; payroll file-number summary owner only | Gates correct in code. Not downloaded (needs your permission) |
+| QuickBooks invoice export | admin-ext.js:411-420: Balance = amount - paid (no tax) | Defect (extends C-20) |
+| AI "What the results suggest" | Reports "1 decided proposal" | Needs check (C-23) |

@@ -76,3 +76,9 @@ No new defects confirmed. Checked and cleared:
 | C-20 | Command Center vs Invoices: outstanding receivable | The Command Center "Outstanding invoices" shows $546.00, but the invoice itself is owed $584.22 (the Invoices page and the Accounting overview). The Command Center query uses the amount before tax (command.js:137); the Invoices page includes tax_amount $38.22. The Command Center understates receivables by the tax. | LIVE-READ: invoice BC-2026-0003 amount 546, tax 38.22, balance 584.22; CODE: command.js:137 | Confirmed defect |
 | C-21 | Accounting: basis labels | Accounting overview shows "Total revenue $10,074.00" (before tax) beside "Invoices outstanding $584.22" (with tax). The two use different bases on the same page. Labels do not say so. | LIVE-READ | Clarity (needs owner's basis decision) |
 | C-22 | Invoices: test records | The live invoice list includes "TEST-SEND-0001" (Test Recipient, $25, void). Test data on the live site, as with C-17. | LIVE-READ | Owner decision |
+
+## Reports pass (2026-12-31, read-only)
+
+- C-20 extended (confirmed in code, not downloaded): the QuickBooks invoice export (admin-ext.js:411-420) writes Amount as the pre-tax amount and Balance as amount minus paid. Tax is left out, so the exported balance of BC-2026-0003 is 546.00, not the 584.22 owed. This goes to the accountant, so it matters more than the dashboard figure. Not downloaded, because downloads need your permission.
+- C-21 extended (confirmed live): Profit & loss shows "Invoiced (revenue) $10,074.00" beside "Collected on those $10,194.96". Collected includes tax and invoiced does not, so collected exceeds invoiced on the same report.
+- C-23 (needs a check): Reports "What the results suggest" reports "1 decided proposal, 100% won, 1.9 days on average"; the estimate table shows 9 Approved and 0 Declined over all time. The window used has not been traced.
