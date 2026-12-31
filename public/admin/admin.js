@@ -6221,8 +6221,8 @@
           ${!m ? `<p class="muted">No customer or lead has this number yet.</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn small" id="ccNewLead">Create lead</button><button type="button" class="btn small ghost" id="ccNewCust">Create customer</button></div>` : ''}
           <div class="formsection">Work and deals</div><div id="ccRelated"><p class="muted">Loading…</p></div>
           <div class="formsection">Next action</div>
-          <label for="ccTask">Follow-up date</label>
-          <div style="display:flex;gap:8px;flex-wrap:wrap"><input type="date" id="ccTask" aria-label="Next action date" value="${esc(c.next_action_date || c.follow_up_date || tomorrow)}"><input type="time" id="ccTaskTime" aria-label="Next action time" value="${esc(c.next_action_time || '')}"><button type="button" class="btn small ghost" id="ccTaskSave">Set follow-up</button></div><small class="muted">Time is Central unless set otherwise. Leave the time empty for a date-only follow-up.</small>
+          ${c.follow_up_done ? '<p class="muted" id="ccTaskClosed">This call is closed, so it has no follow-up. Reopen it first, then set the follow-up date.</p>' : `<label for="ccTask">Follow-up date</label>
+          <div style="display:flex;gap:8px;flex-wrap:wrap"><input type="date" id="ccTask" aria-label="Next action date" value="${esc(c.next_action_date || c.follow_up_date || tomorrow)}"><input type="time" id="ccTaskTime" aria-label="Next action time" value="${esc(c.next_action_time || '')}"><button type="button" class="btn small ghost" id="ccTaskSave">Set follow-up</button></div><small class="muted">Time is Central unless set otherwise. Leave the time empty for a date-only follow-up.</small>`}
           <div class="formsection">Related</div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">${m ? '<button type="button" class="btn small ghost" id="ccEst">New estimate</button>' : ''}<button type="button" class="btn small ghost" id="ccDetails">Call details</button></div>
         </section>
@@ -6434,7 +6434,7 @@
         toast('Note saved'); loadCalls();
       } catch (err) { toast(err.message, true); }
     };
-    $('#ccTaskSave').onclick = async () => {
+    if ($('#ccTaskSave')) $('#ccTaskSave').onclick = async () => {
       const d = $('#ccTask').value; if (!d) return toast('Pick the callback date.', true);
       const t = $('#ccTaskTime').value || null;
       const nextId = nextCallId(c.id);
