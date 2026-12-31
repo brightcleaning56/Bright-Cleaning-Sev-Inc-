@@ -136,12 +136,16 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const center = require('../emailcenter').build();
   assert(!center.messages.some(m => m.key === 'in-' + row1.id), 'deleted email is hidden in the Email Center');
 
-  // 7. If Outlook refuses the move, the email is not hidden here.
+  // 7. This message was already moved out of the Outlook Inbox, so it is hidden here already. Asking to delete it again
+  // reports "already deleted" and does not ask Outlook to move it again. (A refused move on a visible email is covered by
+  // tests/email-delete-request-test.js.)
   state.moveStatus = 500;
+  const movesBefore = state.moves ? state.moves.length : null;
   let failed = null;
   await routes['POST /api/admin/email-center/:key/delete']({ params: { key: 'in-' + row2.id }, user: { email: 'owner@test' } }, { json: d => { failed = d; }, status: s => ({ json: d => { failed = { status: s, ...d }; } }) });
   state.moveStatus = 200;
-  assert.strictEqual(failed.status, 502, 'a failed move is reported');
+  assert.strictEqual(failed.outcome, 'already deleted', 'already hidden is reported as such');
+  if (movesBefore !== null) assert.strictEqual(state.moves.length, movesBefore, 'Outlook is not asked to move it again');
   assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM email_deleted WHERE key=?').get('in-' + row2.id).n, 1, 'row already hidden by the Outlook sync stays hidden');
 
   // 8. Replying to a received email sends to its sender, asks for an Outlook reply threaded under it, and says so.
