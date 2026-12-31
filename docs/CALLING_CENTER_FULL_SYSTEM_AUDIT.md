@@ -54,6 +54,14 @@ Database tables (from code): call_recording_consent, call_consent_history, conta
 - **C-6 (documentation mismatch):** the header of call-control.js says "Not verified on live calls yet: check with a real call before turning it on." The live site has PHONE_CONTROLS_ENABLED on (C-3). The controls are therefore running live without the check the file asks for. This needs an owner decision.
 - **Mute and keypad:** no server action exists for either (ACTIONS = hold, resume, transfer, add). The UI contains "mute" in several places and "keypad" once, so they are most likely browser-side. NOT VERIFIED; needs a test with a real browser call, which is not authorized yet.
 
+## 3c. Notes, texts, files (fourth pass)
+
+- **Call notes (ccNoteSave):** a note goes to the customer's notes, the lead's activity, or appends to the call summary when there is neither. Retrieval is through the communication history (comms.js). PARTIAL: the save paths exist; no test covers them, and no live save was made. Save and edit of an existing note were not traced.
+- **AI call drafting (ai-notes, ai-script, transcribe):** routes exist (calls2.js 1415-1445). NOT VERIFIED: no test, and output quality was not checked.
+- **Texts from a call (POST /api/admin/messages/sms, followups.js:280):** the route checks the body, the number, and whether texting is set up; it refuses a repeat of the same text to the same number within 10 minutes, records every attempt, and writes the result into the call history. Delivery receipts go to /api/webhooks/twilio/sms-status (clientmsgs.js:233), which updates the stored status. PARTIAL: no automated test covers SMS (no sms test file in the chain).
+- **C-7 (FAIL, duplicate protection):** the send route stores a new text as status "Sent" (capital S). The delivery receipt then changes the status to lowercase, for example "delivered". The 10-minute duplicate check looks only for "Sent", so once a text is delivered, the same text to the same number is no longer refused. Whether a double click gets through depends on timing, but the protection is lost after delivery. Fix: check all non-failed statuses. Test: send, mark delivered, send again, and assert a refusal.
+- **Call files (upload, view, download, associate):** no call-specific file route was found in this pass. NOT IMPLEMENTED for calls unless the customer file routes are reached from a call; not traced.
+
 ## 4. Not yet audited (required before any PASS)
 
 - Live call controls (mute, keypad, hold, transfer, add call) against the telephony provider.
@@ -67,6 +75,25 @@ Database tables (from code): call_recording_consent, call_consent_history, conta
 ## 5. Required tests before any PASS
 
 For each control: UI result, API result, database result, provider result, audit result, and the scenarios listed in the owner's directive (success, missing data, invalid input, network loss, provider failure, duplicate click, refresh, navigate away, two employees on one customer, unexpected disconnect, server restart). None have been run in this pass.
+
+## 5a. Status summary (end of first full pass)
+
+| Area | Status | Defects |
+|---|---|---|
+| Recording consent answer | FAIL | C-1 |
+| Call outcome display | FAIL | C-2 |
+| Phone controls (live) | PARTIAL, enabled live without the check the code asks for | C-3, C-6 |
+| Set follow-up | FAIL | C-4 |
+| Call completion engine | PARTIAL (tests in chain) | none found in code |
+| Transfer | FAIL on failure path | C-5 |
+| Mute, keypad | NOT VERIFIED (browser side) | none |
+| Call notes | PARTIAL | none found in code |
+| AI call drafting | NOT VERIFIED | none |
+| Texts from a call | FAIL on duplicate protection | C-7 |
+| Call files | NOT IMPLEMENTED for calls (not traced) | none |
+| Live tests of any control | NOT RUN | none |
+
+Priority order for corrections: C-7 (duplicate texts), C-5 (transfer), C-4 (partial follow-up save), C-1 and C-2 (default values shown as answers), C-6 (decision on live controls).
 
 ## 6. What is NOT claimed
 
