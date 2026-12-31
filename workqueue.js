@@ -723,7 +723,21 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
     if (!db.prepare('SELECT id FROM calls WHERE id=?').get(id)) return res.status(404).json({ error: 'Call not found.' });
     const b = req.body || {}, action = clean(b.action, 30), who = (req.user && req.user.email) || 'admin';
     try {
-      const item = require('./work-engine').applyCallAction(db, id, { ...b, action }, who);
+      // A callback with a time is saved in one step: the date (work queue) and the time (call) commit together, or neither does (C-4).
+      const tx = db.transaction(() => {
+        const item = require('./work-engine').applyCallAction(db, id, { ...b, action }, who);
+        if (action === 'schedule' && b.time) {
+          const NA = require('./call-next-action');
+          const na = NA.checkNextAction({ next_action_time: b.time, next_action_type: 'Callback', next_action_status: 'Open' });
+          if (na.error) throw new Error(na.error);
+          const vals = { ...na.values, next_action_type: 'Callback', next_action_status: 'Open' };
+          const cols = Object.keys(vals);
+          db.prepare(`UPDATE calls SET ${cols.map(c => c + '=?').join(',')} WHERE id=?`).run(...cols.map(c => vals[c]), id);
+          NA.recordNextAction(db, id, who, new Date().toISOString());
+        }
+        return item;
+      });
+      const item = tx();
       logAction(req, `call ${action}`, 'call', id, b.date ? `callback ${b.date}` : (b.assigned_to ? `assigned to ${b.assigned_to}` : (b.note || b.reason || '')).slice(0, 200));
       res.json({ ok: true, item });
     } catch (e) { res.status(400).json({ error: e.message }); }

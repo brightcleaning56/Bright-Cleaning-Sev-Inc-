@@ -1391,7 +1391,7 @@
   };
   $('#cmAutomations').onclick = () => {
     openDrawer({ title: 'Automations', sub: 'What the system does on its own', body: '<ul><li>Two business days after a proposal is sent, a follow-up is scheduled. It goes out automatically unless you cancel it.</li><li>An inbound text or portal message that a customer sends reopens a closed conversation.</li><li>Nothing is sent to a customer without a person pressing Send, except the scheduled follow-ups above.</li></ul><p class="muted">Change automation settings in Settings → Automation.</p>', footer: '<button class="btn ghost" data-close>Close</button><button class="btn" id="cmAutoSettings">Open Settings</button>' });
-    $('#cmAutoSettings').onclick = () => { closeDrawer(); location.hash = '#settings'; };
+    $('#cmAutoSettings').onclick = () => { closeDrawer(); openSettingsTab('automation'); };
   };
   $('#cmNew').onclick = async () => {
     let custs = []; try { custs = (await api('/api/admin/customers')).customers || []; } catch { /* list optional */ }
@@ -4847,6 +4847,12 @@
     document.querySelectorAll('#v-settings .sp').forEach(p => { p.hidden = !(p.dataset.panels || '').split(/\s+/).includes(name); });
     try { sessionStorage.setItem('bcSettingsTab', name); } catch (e) { /* private window */ }
   }
+  // Opens Settings on a named tab from elsewhere in the app (C-14): remember the tab, go to Settings, and select it now if Settings is already built.
+  function openSettingsTab(name) {
+    try { sessionStorage.setItem('bcSettingsTab', name); } catch (e) { /* private window */ }
+    location.hash = '#settings';
+    const bar = document.getElementById('sTabs'); if (bar && bar.dataset.ready) setSettingsTab(name);
+  }
   function initSettingsTabs() {
     const bar = document.getElementById('sTabs'); if (!bar || bar.dataset.ready) return; bar.dataset.ready = '1';
     bar.querySelectorAll('.stab').forEach(b => b.addEventListener('click', () => setSettingsTab(b.dataset.stab)));
@@ -6123,7 +6129,7 @@
             <button type="button" class="btn small ghost" id="ccAdd" disabled title="Add call works on a live call on the browser phone">Add call</button>
           </div>
           <label for="ccOutcome">Call outcome</label>
-          <select id="ccOutcome" aria-label="Call outcome">${outcomes.map(o => `<option value="${esc(o)}"${shownOutcome === o ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>
+          <select id="ccOutcome" aria-label="Call outcome">${!shownOutcome ? '<option value="" disabled selected>Not set</option>' : ''}${shownOutcome && !outcomes.includes(shownOutcome) ? `<option value="${esc(shownOutcome)}" selected>${esc(shownOutcome)}</option>` : ''}${outcomes.map(o => `<option value="${esc(o)}"${shownOutcome === o ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>
           <div class="formsection">Live call notes</div>
           <textarea id="ccNote" rows="3" placeholder="What was said, and what happens next"></textarea>
           <button type="button" class="btn small ghost" id="ccNoteSave" style="margin:6px 0">Save note</button><div style="display:flex;gap:6px;flex-wrap:wrap;margin:4px 0"><button type="button" class="btn small ghost" id="ccAiNotes">Draft notes with AI</button><button type="button" class="btn small ghost" id="ccAiScript">AI call script</button></div><div id="ccAiOut"></div>
@@ -6231,7 +6237,7 @@
         + (d.contact ? '<p class="muted">Saved to the contact record: ' + esc(RECL[d.contact.status] || d.contact.status) + '</p>' : '')
         + (d.ai_handled ? '<p class="muted"><strong>AI disclosure:</strong> ' + (d.ai_disclosure ? esc(d.ai_disclosure) : 'Not yet approved by counsel. The AI must not record this call.') + '</p>' : '')
         + '<div style="display:grid;gap:6px;margin:6px 0">'
-        + '<label>Consent answer <select id="recStatus"><option value="consented">Customer consent received</option><option value="declined">Consent declined</option><option value="withdrawn">Consent withdrawn</option></select></label>'
+        + '<label>Consent answer <select id="recStatus"><option value="" disabled selected>Choose an answer</option><option value="consented">Customer consent received</option><option value="declined">Consent declined</option><option value="withdrawn">Consent withdrawn</option></select></label>'
         + '<label>How it was obtained <select id="recMethod">' + d.methods.map(m => '<option value="' + m + '">' + esc(METHL[m] || m) + '</option>').join('') + '</select></label>'
         + '<label>Evidence (email message id, time in the call, form reference) <input id="recEvidence" maxlength="300" placeholder="Required: what proves consent"></label>'
         + '<div>' + '<button type="button" class="btn small" id="recSave">Save consent</button> '
@@ -6241,6 +6247,7 @@
         + '<details><summary>Consent history (' + (d.history || []).length + ')</summary><ul>' + (hist || '<li class="muted">No consent recorded yet.</li>') + '</ul></details>'
         + '</div>';
       $('#recSave').onclick = async () => {
+        if (!$('#recStatus').value) { toast('Choose a consent answer first.', true); return; }
         const body = { status: $('#recStatus').value, method: $('#recMethod').value, evidence: $('#recEvidence').value.trim() };
         try {
           const r = await api('/api/admin/calls/' + c.id + '/recording-consent', { method: 'POST', json: body });
@@ -6285,7 +6292,7 @@
     $('#ccTaskSave').onclick = async () => {
       const d = $('#ccTask').value; if (!d) return toast('Pick the callback date.', true);
       const t = $('#ccTaskTime').value || null;
-      try { await api('/api/admin/calls/' + c.id + '/work', { method: 'POST', json: { action: 'schedule', date: d } }); if (t) await api('/api/admin/calls/' + c.id, { method: 'PATCH', json: { next_action_time: t, next_action_type: 'Callback', next_action_status: 'Open' } }); toast('Callback task set for ' + fmtDate(d) + (t ? ' at ' + t : '')); loadCalls(); }
+      try { await api('/api/admin/calls/' + c.id + '/work', { method: 'POST', json: { action: 'schedule', date: d, time: t } }); toast('Callback task set for ' + fmtDate(d) + (t ? ' at ' + t : '')); loadCalls(); }
       catch (err) { toast(err.message, true); }
     };
     if ($('#ccEst')) $('#ccEst').onclick = () => { if (ld) openEstimator(null, ld); else openEstimator(null, { contact_name: name, company: cu.company, email: cu.email }); };
@@ -7795,7 +7802,8 @@
     loadReplyDrafts();
     $$('#emTabs [data-emtab]').forEach(b => b.onclick = () => { mailState.box = b.dataset.emtab; $$('#emTabs [data-emtab]').forEach(x => x.classList.toggle('on', x === b)); renderEmails(); });
     $('#emTplBtn').onclick = async () => { let t = []; try { t = (await api('/api/admin/conversations?box=All')).templates || []; } catch { t = []; } openDrawer({ title: 'Email templates', sub: 'Approved wording. Copy into a reply and edit before you send.', body: t.map(x => '<div class="card" style="margin:8px 0"><b>' + esc(x.name) + '</b><div class="pre" style="white-space:pre-wrap;margin-top:6px">' + esc(x.body) + '</div></div>').join('') || '<p class="muted">No templates yet.</p>', footer: '<button class="btn ghost" data-close>Close</button>' }); };
-    $('#emSettings').onclick = () => { location.hash = '#settings'; };
+    // The email settings button opens the mailbox connection (Outlook), not the general settings page (C-12).
+    $('#emSettings').onclick = () => openM365(ms);
     $('#emCompose').onclick = () => openEmailCompose({});
     $('#navEmails').hidden = !r.summary.failed_30d; $('#navEmails').textContent = r.summary.failed_30d;
     { const sf = v => { $('#emailStatus').value = v; renderEmails(); }; wireTiles('#emailsKpis', { 'Sent (30 days)': () => sf('sent'), 'Failed (30 days)': () => sf('failed'), 'Total (30 days)': () => sf('') }); }

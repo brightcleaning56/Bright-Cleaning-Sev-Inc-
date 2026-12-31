@@ -53,8 +53,18 @@ async function run(cfg, action, leg, target) {
   // transfer: bring the new number in, then take the staff member out of the conference.
   if (!isE164(target) || !transferNumbers().includes(target)) throw new Error('That number is not on the approved transfer list.');
   if (!leg.agentSid) throw new Error('Your phone leg is not in this conference.');
-  await twilio(cfg, 'POST', `/Conferences/${leg.conf}/Participants.json`, { From: leg.from, To: target, Label: 'transfer' });
-  await twilio(cfg, 'DELETE', `/Conferences/${leg.conf}/Participants/${leg.agentSid}.json`);
+  const added = await twilio(cfg, 'POST', `/Conferences/${leg.conf}/Participants.json`, { From: leg.from, To: target, Label: 'transfer' });
+  try {
+    await twilio(cfg, 'DELETE', `/Conferences/${leg.conf}/Participants/${leg.agentSid}.json`);
+  } catch (e) {
+    // The staff member is still on the call: take the new number back out so nobody is added without the transfer finishing (C-5).
+    const newSid = added && (added.call_sid || added.callSid);
+    let undone = false;
+    if (newSid) { try { await twilio(cfg, 'DELETE', `/Conferences/${leg.conf}/Participants/${newSid}.json`); undone = true; } catch { undone = false; } }
+    throw new Error(undone
+      ? 'The transfer did not finish, so the new number was taken off the call. You are still on the call. ' + e.message
+      : 'The transfer did not finish, and the new number could not be taken off the call. Remove it in the phone provider. ' + e.message);
+  }
   return { state: { transferred: true } };
 }
 
