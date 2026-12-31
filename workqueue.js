@@ -728,7 +728,7 @@ module.exports = function (app, { db, auth, logAction, clean, getMailer }) {
         const item = require('./work-engine').applyCallAction(db, id, { ...b, action }, who);
         if (action === 'schedule' && b.time) {
           const NA = require('./call-next-action');
-          const na = NA.checkNextAction({ next_action_time: b.time, next_action_type: 'Callback', next_action_status: 'Open' });
+          const na = NA.checkNextAction({ next_action_date: b.date, next_action_time: b.time, next_action_type: 'Callback', next_action_status: 'Open' });
           if (na.error) throw new Error(na.error);
           const vals = { ...na.values, next_action_type: 'Callback', next_action_status: 'Open' };
           const cols = Object.keys(vals);
