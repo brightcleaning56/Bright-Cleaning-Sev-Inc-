@@ -293,35 +293,48 @@ module.exports = function (app, { db, auth, getMailer }) {
   // Delete: an email received or sent from Outlook is moved to Outlook Deleted Items, so it is removed from Outlook too, and it is hidden here.
   // Nothing is erased: Outlook keeps it in Deleted Items until someone empties that folder. Mail the system sent itself exists only here, so it is hidden here only.
   app.post('/api/admin/email-center/:key/delete', auth, async (req, res) => {
-    const key = String(req.params.key);
-    if (!/^(in|osent|out)-\d+$/.test(key)) return res.status(400).json({ error: 'Only received and sent emails can be deleted.' });
+    const key = String(req.params.key).slice(0, 40);
+    const actor = who(req) || 'admin';
+    // Every request is recorded, refusals and failures included, so a delete that did not happen still leaves a trace:
+    // the key asked for, the outcome, the Outlook (Graph) status and message when there was one.
+    const log = (outcome, extra = {}) => {
+      try { db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run(actor, 'email delete request', 'email', key, JSON.stringify({ outcome, ...extra }), new Date().toISOString()); }
+      catch { /* logging is best effort; the response still says what happened */ }
+    };
+    if (!/^(in|osent|out)-\d+$/.test(key)) { log('refused: not a deletable email'); return res.status(400).json({ error: 'Only received and sent emails can be deleted.', key }); }
     const [kind, idRaw] = key.split('-'); const id = Number(idRaw);
-    let graphId = null;
-    if (kind === 'in') { const r = db.prepare('SELECT graph_id FROM inbox_messages WHERE id=?').get(id); if (!r) return res.status(404).json({ error: 'That email was not found.' }); graphId = r.graph_id; }
-    else if (kind === 'osent') { const r = db.prepare('SELECT graph_id FROM sent_messages WHERE id=?').get(id); if (!r) return res.status(404).json({ error: 'That email was not found.' }); graphId = r.graph_id; }
-    else if (!db.prepare('SELECT id FROM email_log WHERE id=?').get(id)) return res.status(404).json({ error: 'That email was not found.' });
-    let moved = false;
+    // Asking again for an email that is already hidden changes nothing and is not an error.
+    if (db.prepare('SELECT 1 FROM email_deleted WHERE key=?').get(key)) { log('already deleted'); return res.json({ ok: true, key, outcome: 'already deleted', outlook: 'already deleted' }); }
+    const row = kind === 'in' ? db.prepare('SELECT graph_id, subject FROM inbox_messages WHERE id=?').get(id)
+      : kind === 'osent' ? db.prepare('SELECT graph_id, subject FROM sent_messages WHERE id=?').get(id)
+      : db.prepare('SELECT subject FROM email_log WHERE id=?').get(id);
+    if (!row) { log('not found'); return res.status(404).json({ error: 'That email was not found.', key }); }
+    const subject = row.subject || '(no subject)';
+    const graphId = row.graph_id || null;
+    let moved = false; let outlookNote = null;
     if (graphId) {
-      if (!(app.locals.outlookConnected && app.locals.outlookConnected())) return res.status(409).json({ error: 'Not deleted: Outlook is not connected, so the email would stay in Outlook. Connect Outlook in Settings first.' });
+      if (!(app.locals.outlookConnected && app.locals.outlookConnected())) { log('refused: outlook not connected', { subject }); return res.status(409).json({ error: 'Not deleted: Outlook is not connected, so the email would stay in Outlook. Connect Outlook in Settings first.', key }); }
       try { await app.locals.outlookMove(graphId); moved = true; }
       catch (e) {
-        if (e.status === 404) moved = true; // already gone from Outlook
-        else if (app.locals.outlookPermissionMissing && app.locals.outlookPermissionMissing(e)) return res.status(409).json({ error: 'Not deleted: the system is not allowed to move mail in Outlook yet. The owner grants that in Azure and reconnects Outlook in Settings.', permission: true });
-        else return res.status(502).json({ error: 'Not deleted: Outlook said: ' + e.message });
+        if (e.status === 404) { moved = true; outlookNote = 'Outlook no longer had this message'; } // already gone from Outlook
+        else if (app.locals.outlookPermissionMissing && app.locals.outlookPermissionMissing(e)) { log('failed: outlook permission missing', { subject, graph_status: e.status, error: e.message }); return res.status(409).json({ error: 'Not deleted: the system is not allowed to move mail in Outlook yet. The owner grants that in Azure and reconnects Outlook in Settings.', permission: true, key }); }
+        else { log('failed: outlook rejected the move', { subject, graph_status: e.status || null, error: e.message }); return res.status(502).json({ error: 'Not deleted: Outlook said: ' + e.message, key }); }
       }
     }
     db.prepare('INSERT OR REPLACE INTO email_deleted(key,deleted_at,deleted_by,outlook_moved) VALUES(?,?,?,?)').run(key, new Date().toISOString(), who(req), moved ? 1 : 0);
     // The other copy of the same send (system record and Outlook Sent Items copy) is hidden too, so it does not come back in the list.
-    let twinNote = '';
+    let twinNote = ''; const twins = [];
     for (const twin of sameSendCopies(kind, id)) {
+      twins.push(twin.key);
       db.prepare('INSERT OR REPLACE INTO email_deleted(key,deleted_at,deleted_by,outlook_moved) VALUES(?,?,?,?)').run(twin.key, new Date().toISOString(), who(req), 0);
       if (twin.graph_id && app.locals.outlookConnected && app.locals.outlookConnected()) {
         try { await app.locals.outlookMove(twin.graph_id); db.prepare('UPDATE email_deleted SET outlook_moved=1 WHERE key=?').run(twin.key); }
         catch (e) { if (e.status === 404) db.prepare('UPDATE email_deleted SET outlook_moved=1 WHERE key=?').run(twin.key); else twinNote += ' The Outlook Sent Items copy was hidden here but could not be moved in Outlook: ' + e.message; }
       }
     }
-    try { db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)').run(who(req) || 'admin', 'deleted email', 'email', id, moved ? 'moved to Outlook Deleted Items' : 'hidden in the system', new Date().toISOString()); } catch { /* audit is best effort */ }
-    res.json({ ok: true, outlook: moved ? 'moved to Outlook Deleted Items' : 'hidden in the system only', ...(twinNote ? { warning: twinNote.trim() } : {}) });
+    const outlook = moved ? 'moved to Outlook Deleted Items' : 'hidden in the system only';
+    log('deleted', { subject, outlook, outlook_note: outlookNote, twins, ...(twinNote ? { twin_warning: twinNote.trim() } : {}) });
+    res.json({ ok: true, key, subject, outcome: 'deleted', outlook, ...(twinNote ? { warning: twinNote.trim() } : {}) });
   });
 
   // Reply and new email from the Email Center. Any sender can be answered, linked to a customer or lead or not. The mail goes out from the
