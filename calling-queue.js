@@ -166,7 +166,8 @@ function leadDetails(db, ids) {
       JOIN (SELECT lead_id, MAX(id) mid FROM calls WHERE lead_id IN (${ph}) GROUP BY lead_id) m ON c.id = m.mid`).all(...list);
     for (const r of last) {
       const d = out.get(Number(r.lead_id));
-      if (d) d.last_attempt = { outcome: r.outcome || '', at: r.created_at || '' };
+      // day is the business-time date of the call, so an evening call is shown on the day it was made.
+      if (d) d.last_attempt = { outcome: r.outcome || '', at: r.created_at || '', day: r.created_at ? bizdate.today(new Date(r.created_at)) : '' };
     }
   } catch { /* no calls table yet: no attempts to show */ }
   return out;

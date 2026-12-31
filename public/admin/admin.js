@@ -684,6 +684,8 @@
     el.querySelectorAll('.card, .pipeblock').forEach(card => {
       // The Today’s work side cards are rebuilt from live data, so they are not collapsible (a closed rebuilt card would hide its own content).
       if (card.closest('#leadWorkspace, .lppane, .tablewrap, dialog, [role="dialog"], .drawer, #drawer, .lpcard, .wqside')) return;
+      // The lead calling queue is the work on this tab, so it stays open (a tall card would otherwise start closed).
+      if (card.id === 'leadQueue') return;
       const head = card.firstElementChild;
       if (!head || card.children.length < 2) return;
       if (!(head.tagName === 'H2' || head.tagName === 'H3' || head.classList.contains('secth') || head.classList.contains('cardhead'))) return;
@@ -5464,9 +5466,9 @@
     try { q = await api('/api/admin/calling-queue'); }
     catch { box.innerHTML = '<h3 class="secth">Lead calling queue</h3><p class="muted">The lead calling queue could not be loaded.</p>'; return; }
     const c = q.counts;
-    const tile = (label, n) => `<div class="st"><span>${esc(label)}</span><b>${esc(String(n))}</b></div>`;
     const who = r => esc(r.contact_name || r.company || ('Lead #' + r.lead_id));
-    const last = r => r.last_attempt ? `${esc(r.last_attempt.outcome || 'Call')} · ${esc(String(r.last_attempt.at || '').slice(0, 10))}` : '—';
+    // The day is the business day from the server, so an evening call shows the day it was made.
+    const last = r => r.last_attempt ? `${esc(r.last_attempt.outcome || 'Call')} · ${esc(r.last_attempt.day || '')}` : '—';
     const table = (rows, headers, cells) => rows.length
       ? `<div class="tablewrap" style="margin-top:6px"><table class="t isst"><thead><tr>${headers.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${cells(r).map(x => `<td>${x}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
       : '<p class="muted" style="margin:6px 0">None right now.</p>';
@@ -5474,12 +5476,21 @@
     const schedCells = r => [who(r), esc(r.phone || '—'), esc(r.assigned_to || 'Unassigned'), esc(r.follow_up_date || '—'), last(r), esc(r.reason || '')];
     box.innerHTML = `<h3 class="secth">Lead calling queue</h3>
       <p class="muted" style="margin:4px 0 8px">Read-only view of the lead queue. ${q.placeable ? 'Inside calling hours: calls may be placed.' : 'Outside calling hours: nothing is placed until the window opens (Mon–Fri, 9 AM–5 PM business time).'}</p>
-      <div class="kpis small k6">${tile('Ready to call', c.ready)}${tile('Callbacks due', c.callbacks_due)}${tile('Overdue follow-ups', c.followups_due)}${tile('Scheduled', c.scheduled)}${tile('Retries due', c.retries_due)}${tile('Closed', c.closed)}</div>
+      <div class="kpis small k6" id="leadQueueKpis"></div>
       <h4 class="secth" style="margin-top:10px">Ready to call (${c.ready})</h4>
       ${table(q.ready, ['Lead', 'Phone', 'Assigned to', 'Next call', 'Last attempt', 'Reason'], readyCells)}
       <h4 class="secth" style="margin-top:10px">Scheduled (${c.scheduled})</h4>
       ${table(q.scheduled, ['Lead', 'Phone', 'Assigned to', 'Date', 'Last attempt', 'Reason'], schedCells)}
       ${c.human ? `<h4 class="secth" style="margin-top:10px">Awaiting a person (${c.human})</h4>${table(q.human, ['Lead', 'Phone', 'Assigned to', 'Date', 'Last attempt', 'Reason'], schedCells)}` : ''}`;
+    // The counts use the same tiles as the rest of the Calls screen.
+    kpiTiles('#leadQueueKpis', [
+      { label: 'Ready to call', value: c.ready },
+      { label: 'Callbacks due', value: c.callbacks_due },
+      { label: 'Overdue follow-ups', value: c.followups_due },
+      { label: 'Scheduled', value: c.scheduled },
+      { label: 'Retries due', value: c.retries_due, alert: c.retries_due > 0 },
+      { label: 'Closed', value: c.closed },
+    ]);
   }
   // AI call lessons waiting for approval. Owner and manager only; the AI uses a lesson only after it is approved.
   function loadCallLessons() {

@@ -41,6 +41,9 @@ const snapshot = () => JSON.stringify({
   activity: db.prepare('SELECT * FROM lead_activity ORDER BY id').all(),
 });
 
+// A newer evening call: 22:04 Central on Dec 29 is 04:04 UTC on Dec 30. Its day must be Dec 29, not the UTC day.
+db.prepare("INSERT INTO calls(direction,phone,lead_id,outcome,source,follow_up_done,created_at) VALUES('Outbound','+15550000101',1,'No answer','Browser',1,'2026-12-30T04:04:00Z')").run();
+
 // 1. Shape: counts for the whole queue, and rows with lead details.
 const before = snapshot();
 const view = get();
@@ -58,7 +61,8 @@ assert.strictEqual(ana.contact_name, 'Ana Ruiz');
 assert.strictEqual(ana.company, 'Ridge Dental');
 assert.strictEqual(ana.phone, '+15550000101');
 assert.strictEqual(ana.assigned_to, 'ana@bc.test');
-assert.strictEqual(ana.last_attempt.outcome, 'Missed', 'the last attempt is shown');
+assert.strictEqual(ana.last_attempt.outcome, 'No answer', 'the last attempt is shown');
+assert.strictEqual(ana.last_attempt.day, '2026-12-29', 'the attempt day is the business day (Central), not the UTC day');
 assert.ok(ana.reason && ana.reason.length > 0, 'a reason is given');
 console.log('PASS  rows carry lead details, last attempt and reason');
 
@@ -91,6 +95,8 @@ assert.strictEqual((html.match(/id="leadQueue"/g) || []).length, 1, 'the Calls s
 assert.ok(js.includes("api('/api/admin/calling-queue')"), 'admin.js loads the queue from the read-only route');
 assert.ok(js.includes('function loadLeadQueue') && js.includes('function syncLeadQueueView'), 'the queue loader and tab sync exist');
 assert.ok(/loadLeadQueue\(\);\s*\n\s*loadCallLessons\(\);/.test(js), 'the Calls screen loads the queue with its other panels');
+assert.ok(js.includes("kpiTiles('#leadQueueKpis'"), 'the counts use the existing KPI tiles');
+assert.ok(js.includes("if (card.id === 'leadQueue') return;"), 'the queue panel is not auto-collapsed as a tall card');
 console.log('PASS  the Calls screen shows the queue in the existing Call Queue tab');
 
 console.log('\nAll calling-queue route tests passed.');
