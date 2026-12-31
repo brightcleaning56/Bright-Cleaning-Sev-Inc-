@@ -2105,7 +2105,10 @@
       if ($('#cuNaSave')) $('#cuNaSave').onclick = async () => {
         const date = $('#cuNaDate').value;
         if (!date) return toast('Choose a date for the next action.', true);
-        try { await api(`/api/admin/customers/${c.id}/next-action`, { method: 'POST', json: { date, type: $('#cuNaType').value, owner: $('#cuNaOwner').value.trim(), note: $('#cuNaNote').value.trim() } }); toast('Next action saved'); loadCustomerPage(); }
+        // The next customer in the list on screen moves up after a next action is saved; with none left, the page stays on this one.
+        const rowIds = [...document.querySelectorAll('#custRows [data-cust]')].map(r => Number(r.dataset.cust));
+        const ci = rowIds.indexOf(c.id), nextCust = ci >= 0 && ci + 1 < rowIds.length ? rowIds[ci + 1] : null;
+        try { await api(`/api/admin/customers/${c.id}/next-action`, { method: 'POST', json: { date, type: $('#cuNaType').value, owner: $('#cuNaOwner').value.trim(), note: $('#cuNaNote').value.trim() } }); toast('Next action saved'); if (nextCust) openCustomerPage(nextCust); else loadCustomerPage(); }
         catch (e) { toast(e.message, true); }
       };
       if ($('#cuNaDone')) $('#cuNaDone').onclick = () => openForm({ title: 'Complete this next action', sub: 'The note is kept in the customer log.', defs: [{ name: 'note', label: 'What was done', type: 'textarea', wide: true }],
@@ -5789,18 +5792,29 @@
   function closeCallPopup() { const p = document.getElementById('callPopup'); if (p) p.hidden = true; }
   // The call after this one in the list on screen (null when there is none, or the list is not on screen).
   function nextCallId(fromId) {
-    const ids = [...document.querySelectorAll('#callsRows [data-call]')].map(r => Number(r.dataset.call));
+    const ids = callIdsOnScreen();
     const i = ids.indexOf(fromId);
     return i >= 0 && i + 1 < ids.length ? ids[i + 1] : null;
   }
   // After a follow-up or schedule is saved, the panel moves to the next call in the list, or closes when none is left.
   async function moveToNextCall(nextId) {
+    // Today’s work lists calls too: there the next call opens directly, and the list refreshes.
+    if (!document.querySelector('#callsRows')) {
+      if (document.querySelector('#wqRows')) loadWorkQueue().catch(() => {});
+      if (nextId != null) return openCallFromQueue(nextId);
+      closeCallPopup(); return;
+    }
     await loadCalls();
-    const ids = [...document.querySelectorAll('#callsRows [data-call]')].map(r => Number(r.dataset.call));
+    const ids = callIdsOnScreen();
     const pick = ids.includes(nextId) ? nextId : ids[0];
     if (pick == null) { closeCallPopup(); return; }
     callState.selId = pick; callState.panelTab = 'activity';
     await loadCalls();
+  }
+  // The call ids in the list on screen: the Calls page list, or the calls in Today’s work.
+  function callIdsOnScreen() {
+    const rows = document.querySelector('#callsRows') ? document.querySelectorAll('#callsRows [data-call]') : document.querySelectorAll('#wqRows [data-wq-open="calls"]');
+    return [...rows].map(r => Number(r.dataset.call || r.dataset.id));
   }
   // Today’s work: a call row opens the same call and text popup as the Calls page.
   async function openCallFromQueue(id) {
@@ -6486,7 +6500,7 @@
       b.disabled = false; b.textContent = 'Transcribe recording';
     };
     act('#callAnalyze', async () => { const b = $('#callAnalyze'); b.disabled = true; b.textContent = 'Analyzing…'; try { await api(`/api/admin/ai/calls/${c.id}/analyze`, { method: 'POST', json: { transcript: $('#callTr').value } }); toast('Call analyzed'); loadCalls(); openCall(c); } catch (e) { toast(e.message, true); b.disabled = false; b.textContent = 'Analyze with AI'; } });
-    act('#callUseFu', async () => { try { await api('/api/admin/calls/' + c.id + '/work', { method: 'POST', json: { action: 'schedule', date: a.follow_up_date } }); toast('Follow-up set for ' + a.follow_up_date); loadCalls(); openCall(c); } catch (e) { toast(e.message, true); } });
+    act('#callUseFu', async () => { const nextCall = nextCallId(c.id); try { await api('/api/admin/calls/' + c.id + '/work', { method: 'POST', json: { action: 'schedule', date: a.follow_up_date } }); toast('Follow-up set for ' + a.follow_up_date); loadCalls(); if (nextCall) { closeDrawer(); openCallFromQueue(nextCall); } else openCall(c); } catch (e) { toast(e.message, true); } });
     act('#callCopy', async () => { try { await navigator.clipboard.writeText(a.reply_draft); toast('Reply copied'); } catch { toast('Select the text to copy', true); } });
     $$('#drawerRoot [data-close]').forEach(el => el.onclick = closeDrawer);
   }
@@ -8308,11 +8322,13 @@
     const emId = Number(String(key).replace(/^in-/, ''));
     const draftBox = $('#emDraft');
     if (draftBox) draftBox.addEventListener('input', () => { localStorage.setItem(draftKey, draftBox.value); const s = $('#emDraftState'); if (s) s.textContent = 'Unsent draft kept on this device.'; });
-    const emWork = async (label, fn) => { try { await fn(); toast(label); mailState.center = await api('/api/admin/email-center').catch(() => null); renderEmPopList(); renderEmailView(key); } catch (err) { toast(err.message, true); } };
+    // The email after this one in the list on screen, so a follow-up or hold moves the popup on to it.
+    const nextEmailKey = () => { const keys = [...document.querySelectorAll('#emPopList [data-emp-key]')].map(b => b.dataset.empKey); const i = keys.indexOf(key); return i >= 0 && i + 1 < keys.length ? keys[i + 1] : null; };
+    const emWork = async (label, fn, nextKey = null) => { try { await fn(); toast(label); mailState.center = await api('/api/admin/email-center').catch(() => null); if (nextKey) mailState.selKey = nextKey; renderEmPopList(); renderEmailView(nextKey || key); } catch (err) { toast(err.message, true); } };
     if ($('#emDone')) $('#emDone').onclick = async () => { const note = await askText('How it ended (what was done)'); if (!note || !note.trim()) return; emWork('Completed', () => api(`/api/admin/inbox/${emId}/state`, { method: 'POST', json: { action: 'handle', note: note.trim() } })); };
-    if ($('#emWait')) $('#emWait').onclick = async () => { const date = $('#emSchedDate').value; if (!date) return toast('Choose the review date first.', true); const reason = await askText('What it is waiting on'); if (!reason || !reason.trim()) return; emWork('On hold until the review date', () => api(`/api/admin/inbox/${emId}/state`, { method: 'POST', json: { action: 'waiting', waiting_on: reason.trim(), date } })); };
+    if ($('#emWait')) $('#emWait').onclick = async () => { const date = $('#emSchedDate').value; if (!date) return toast('Choose the review date first.', true); const reason = await askText('What it is waiting on'); if (!reason || !reason.trim()) return; emWork('On hold until the review date', () => api(`/api/admin/inbox/${emId}/state`, { method: 'POST', json: { action: 'waiting', waiting_on: reason.trim(), date } }), nextEmailKey()); };
     if ($('#emAssign')) $('#emAssign').onclick = async () => { const who = await askText('Assign to (staff email)'); if (!who || !who.trim()) return; emWork('Assigned', () => api(`/api/admin/inbox/${emId}/state`, { method: 'POST', json: { action: 'assign', assigned_to: who.trim() } })); };
-    if ($('#emSchedule')) $('#emSchedule').onclick = () => { const date = $('#emSchedDate').value; if (!date) return toast('Choose a date first.', true); emWork('Follow-up scheduled', () => api(`/api/admin/inbox/${emId}/state`, { method: 'POST', json: { action: 'schedule', date } })); };
+    if ($('#emSchedule')) $('#emSchedule').onclick = () => { const date = $('#emSchedDate').value; if (!date) return toast('Choose a date first.', true); emWork('Follow-up scheduled', () => api(`/api/admin/inbox/${emId}/state`, { method: 'POST', json: { action: 'schedule', date } }), nextEmailKey()); };
     box.querySelectorAll('[data-em-lead]').forEach(b => b.onclick = () => openLead(Number(b.dataset.emLead)));
     box.querySelectorAll('[data-em-est]').forEach(b => b.onclick = () => openEstimate(Number(b.dataset.emEst)));
     // History is kept on the customer or lead record. The server does not look up by address, so an unlinked sender gets a note instead of a failed request.
