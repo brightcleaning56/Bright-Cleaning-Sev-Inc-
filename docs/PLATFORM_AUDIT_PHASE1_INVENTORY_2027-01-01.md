@@ -193,3 +193,28 @@ Method: each view was opened by hash and its interactive elements read (read_pag
 ## 10. Settings sub-tabs
 
 - Not opened in this pass. Tab list confirmed: General, Phone & Communication, AI Receptionist, Users & Access, Automation, Approval Rules, Integrations (API), Backups & Data, System health, Security.
+
+## 11. Sub-tab results (read-only, 2027-01-01, second pass)
+
+Accounting (each tab clicked and read after a 6-second wait):
+- **Expenses & receipts:** 6 bills; 1 waiting approval ($19.53); 1 approved not paid ($21.36); 4 paid ($2,450.42); weekly close shows 0 duplicates, 1 bill with no category. Controls present: Upload receipt, Scan, New bill, Review & approve batch, New monthly bill.
+- **Job Costing:** task budget lookup (Show tasks) and a "Recorded costs changed after posting" list with two entries (project-cost:1 and project-cost:862, both deleted after posting to the ledger). Needs a ledger-integrity check in Phase 2.
+- **Reconciliation:** 0 unreconciled; receivables tie-out $0.00; books open; bank reconciliation has no runs yet.
+- **Ledger & Audit:** journal loads (see section 9).
+
+Settings (each tab clicked and read):
+- **General:** W-9 on file (634 KB, Nov 22, 2026); business profile form with Save profile.
+- **Phone & Communication:** calls to the business line ring the phones listed and the browser phone; Save ring phones; Save; Run health check.
+- **AI Receptionist:** panel loads (text cut off in read).
+- **Users & Access:** people list. Eric Moore (Owner) and **Test Account** (ericd567@icloud.com, role Inspector, last signed in Nov 22, 2026). A test staff account exists on LIVE. Owner decision needed (keep or remove). Controls: Set temporary password, Remove, role selector. Not clicked.
+- **Automation:** email set up; approved-proposal handoff section (text cut off in read).
+- **Approval Rules:** proposal approval rules panel (rules list cut off in read).
+- **Integrations (API):** New API key (keys are shown once; not created).
+- **Backups & Data:** Database backups section (contents collapsed; not opened).
+- **System health:** server errors "Nothing recorded." Repeated refusal: GET /api/admin/comms returns 400 "Give a customer or a lead" 41 times in the last 7 days. Phase 2 should determine whether this is a real bug or expected validation from a client.
+- **Security:** change password, sign out other devices, two-step sign-in (On, required for the owner role), login activity "Not available yet".
+
+### Phase 1 status after this pass
+
+- All 25 views surface-checked and control-inventoried (section 8); accounting and settings sub-tabs now read.
+- Still open: full per-view control lists (capped), role gating (needs a synthetic manager account, not live), Backups and Approval Rules contents.
