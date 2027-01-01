@@ -382,6 +382,7 @@
     closeDrawer();
     // Every popup too (call, Today’s work, email, special handling): nothing from the last screen stays visible behind the sign-in.
     document.querySelectorAll('.callPopup').forEach(el => { el.hidden = true; });
+    try { closeLeadWorkspace(); closeWorkDetail(); } catch { /* the sign-in screen still shows */ }
     $('#app').hidden = true;
     $('#login').hidden = false;
     $('#loginStatus').textContent = message || '';
