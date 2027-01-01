@@ -8,7 +8,7 @@ Status words: **Resolved** = code and a passing automated test exist. **Still op
 
 | Gap row (phase 2) | Was | Now | Evidence |
 |---|---|---|---|
-| Rate-limit handling | OPEN | Resolved | m365.js retries Graph 429 and 503 with Retry-After. tests/email-phase3-test.js: 429 retried after Retry-After. (Phase 3 item 3) |
+| Rate-limit handling | OPEN | Resolved | m365.js retries reads on 429 and 503, and writes (send, move, draft) on 429 only, waiting the Retry-After delay, at most two retries. Writes are not retried on 503 to avoid duplicate mail. tests/email-phase3-test.js: 429 retried after Retry-After. (Phase 3 item 3) |
 | Stable identity across folder moves | OPEN | Resolved | A moved message keeps its id; outlookMove updates graph_id. tests/email-phase3-test.js. (Item 2) |
 | Message deletion and archive | PARTIAL | Resolved | Outlook delete moves to Deleted Items; local hide. Live: two test messages removed, audit confirmed. (Item 9, delete) |
 | Delivery status (bounce) | not in gap list | Resolved | Bounced shows in Failed; live test sent and cleared. (Item 4, item 9) |
@@ -20,8 +20,8 @@ Status words: **Resolved** = code and a passing automated test exist. **Still op
 
 | Gap row | Status | What is left |
 |---|---|---|
-| Attachment sync (store) | Partial | Outbound attachments are sent through Graph (m365.js outlookSend). Inbound attachments are still read on request, not stored. |
-| Participants and CC | Partial | Outbound CC is sent (outlookSend cc). Inbound CC is not stored. |
+| Attachment sync (store) | Partial | outlookSend accepts attachments and uploads them through Graph. No production caller passes attachments yet (only tests). Inbound attachments are still read on request, not stored. |
+| Participants and CC | Partial | outlookSend accepts cc, but no production caller passes it yet (only tests). Inbound CC is not stored. |
 | Threaded send and reply through Outlook | Partial | Mocked only (tests/outlook-write-test.js). Live check is item 9 and has not been run for threaded reply. |
 | Sent copy vs system send | Partial | Outlook copy hidden by a 2-hour same-subject rule; can hide a real second send (phase 1 D2). |
 | Duplicate synchronization jobs | Partial | One in-process syncing flag. Multiple processes not considered. |
