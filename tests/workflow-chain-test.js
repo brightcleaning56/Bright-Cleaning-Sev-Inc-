@@ -73,7 +73,7 @@ async function waitHealthy() {
     assert(r.status === 201, 'create ' + r.status + ' ' + JSON.stringify(r.body).slice(0, 220));
     est = r.body.estimate || r.body;
     assert(est.id, 'estimate id');
-    assert(r.body.notice && /You entered \$6200\.00/.test(r.body.notice) && /uses \$1661\.85/.test(r.body.notice), 'price notice: ' + r.body.notice);
+    assert(r.body.notice && /You entered \$6200\.00/.test(r.body.notice) && /uses \$1761\.56/.test(r.body.notice), 'price notice: ' + r.body.notice);
     assert((r.body.flags || []).some(x => x.level === 'warn' && /Below the typical cleaning price/.test(x.text)), 'per-sq-ft warning shown');
     const back = await req('GET', '/api/admin/estimates/' + est.id, owner); est = back.body.estimate || back.body;
     assert((est.flags || []).some(x => x.level === 'warn' && /Below the typical cleaning price/.test(x.text)), 'GET estimate carries the warning');
@@ -240,9 +240,11 @@ async function waitHealthy() {
     const list = await req('GET', '/api/admin/invoices', owner);
     const inv = (list.body.invoices || []).find(x => x.id === b.body.invoice_id);
     assert(inv, 'invoice in the list');
-    assert(Number(inv.amount) === Number(crow.value) || Number(inv.amount) === Number(est.proposal_total), 'handoff bills the contract value: billed ' + inv.amount + ', contract value ' + crow.value);
+    // The invoice amount is before tax; the tax is its own line (tax_amount). Subtotal plus tax must equal the contract value.
+    const billedTotal = Math.round((Number(inv.amount) + Number(inv.tax_amount || 0)) * 100) / 100;
+    assert(billedTotal === Number(crow.value) || billedTotal === Number(est.proposal_total), 'handoff bills the contract value: billed ' + billedTotal + ' (subtotal ' + inv.amount + ' + tax ' + inv.tax_amount + '), contract value ' + crow.value);
     assert(inv.status === 'Draft', 'invoice status ' + inv.status);
-    assert(Number(inv.amount) === Number(est.proposal_total), 'invoice equals the approved proposal total: ' + inv.amount + ' vs ' + est.proposal_total);
+    assert(Math.round((Number(inv.amount) + Number(inv.tax_amount || 0)) * 100) / 100 === Number(est.proposal_total), 'invoice equals the approved proposal total: ' + inv.amount + ' + tax ' + inv.tax_amount + ' vs ' + est.proposal_total);
     assert(!inv.sent_at, 'not sent');
     const again = await req('POST', `/api/admin/pm/projects/${prj.id}/billing-handoff`, owner, {});
     assert(again.status === 409, 'second handoff ' + again.status);
