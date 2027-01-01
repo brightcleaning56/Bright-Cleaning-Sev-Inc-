@@ -86,3 +86,13 @@ Remaining files with fewer routes are not listed here.
 
 - No live writes, sends, or deletions were done for this inventory.
 - Counts may include duplicates or test-only routes; verify before using them as a final number.
+
+## 6. Route protection (static scan, 2027-01-01)
+
+- Admin API: every `/api/admin/*` request passes the guard in server.js:83 (`app.use('/api/admin', ...)`) before any admin route runs. Routes under it are protected by that guard. Not yet verified per role.
+- Crew routes (`/api/crew/...`, crew-units.js): each handler calls `crewAuth` first (crew-units.js:148 onward). Protected by token.
+- Webhooks (Twilio, Plaid, Outlook notify): no session auth by design. calls2.js uses `hook(...)` for Twilio; m365.js:362 checks the notify secret. Signature checks not yet verified one by one.
+- Public token pages and APIs, no session auth by design: `/api/contract/:token` (view, PDF, sign, decline), `/api/proposal/:token/pdf`, `/change-order/:token`, `/api/quotes`, `/api/quote-schema`, `/api/integrations/leads`, `/t/o/:file` (email open tracking), `/api/csp-report`, `/health`, `/api/health`.
+- Login: `/api/admin/login/mfa` has its own rate limit (mfa.js:72).
+
+Still to verify in Phase 2: each token route rejects a wrong or expired token, and the sign and decline routes cannot be replayed.
