@@ -3124,9 +3124,9 @@ await check('Proposals', 'Customer view carries every line item (description, qu
     const clean = await req('POST', `/api/admin/qc/inspections/${w3}/accept`, { token: T, json: { name: 'Pat Client', title: 'Office manager' } });
     const proj = (await req('GET', '/api/admin/pm/projects/' + pr, { token: T })).data.project;
     const pdf = await fetch(B + `/api/admin/qc/inspections/${w1}/pdf`, { headers: { Authorization: 'Bearer ' + T } }); const pt = Buffer.from(await pdf.arrayBuffer()).toString('latin1');
-    const dash = (await req('GET', '/api/admin/qc/dashboard?from=2026-01-01&to=2027-01-01', { token: T })).data;
-    const byCust = (await req('GET', '/api/admin/qc/report?by=customer&from=2026-01-01&to=2027-01-01', { token: T })).data.rows.find(r => r.key === 'QC Customer');
-    const byCat = (await req('GET', '/api/admin/qc/report?by=category&from=2026-01-01&to=2027-01-01', { token: T })).data.rows;
+    const dash = (await req('GET', '/api/admin/qc/dashboard?from=2026-01-01&to=2030-01-01', { token: T })).data;
+    const byCust = (await req('GET', '/api/admin/qc/report?by=customer&from=2026-01-01&to=2030-01-01', { token: T })).data.rows.find(r => r.key === 'QC Customer');
+    const byCat = (await req('GET', '/api/admin/qc/report?by=category&from=2026-01-01&to=2030-01-01', { token: T })).data.rows;
     assert(blocked.status === 409 && blocked.data.outstanding.length === 1 && exc.status === 200 && exc.data.inspection.status === 'Accepted with exceptions' && clean.data.inspection.status === 'Customer accepted' && proj.signoff_name === 'Pat Client' && pt.startsWith('%PDF') && pt.includes('Trash left in office 3') && dash.kpis.completed >= 4 && dash.deficiencies.length && dash.repeat_failures.some(r => r.where === 'QC Customer' && r.n >= 2) && dash.by_project.some(p => p.project === 'QC project') && byCust && byCust.inspections >= 4 && byCat.length >= 1, JSON.stringify({ pdf: pdf.status, pdfHas: pt.includes('Trash left in office 3'), pdfHead: pt.slice(0, 8), byCust, byCat, bp: dash.by_project }));
     return `acceptance blocked with 1 open deficiency (409); "with exceptions" recorded; clean walkthrough accepted → project sign-off "Pat Client"; PDF has the comment; KPIs avg ${dash.kpis.avg}%, failed ${dash.kpis.failed}; repeat failure flagged at QC Customer (${dash.repeat_failures[0].n}×); report by customer ${byCust.avg}% avg`;
   });
