@@ -96,3 +96,48 @@ Remaining files with fewer routes are not listed here.
 - Login: `/api/admin/login/mfa` has its own rate limit (mfa.js:72).
 
 Still to verify in Phase 2: each token route rejects a wrong or expired token, and the sign and decline routes cannot be replayed.
+
+## 7. Live view walk (read-only, surface pass, 2027-01-01)
+
+Method: the owner signed in on Chrome tab 1635758299. Each of the 25 views was opened by its hash (`/admin/#<view>`) and its page text was read. No buttons were clicked, nothing was submitted, and no downloads were triggered. Control-level detail (every button, form and API call) is NOT yet captured for any view, so each view below is PARTIAL.
+
+| View | Loaded | Notes from page text (read-only) |
+|---|---|---|
+| overview (Command Center) | yes | KPI tiles; "Needs attention" 169; "Leads not contacted" 266; Autopilot awaiting decision 1; Revenue (collected) $6,261.46. Tile totals differ from CRM view (New 121 vs New 2), so period/definition must be checked. |
+| workqueue (Today's Work) | yes | Table header only; no items in the text read. Partial. |
+| leads (CRM) | yes | Header says "Showing 1–25 of 98" while the tab says "All Leads 480" and the KPI says "Total Leads 200". Three different counts; needs a defect check. |
+| customers | yes | List shows "Choose a customer" with no rows in the text read. Partial. |
+| issues | yes | 44 items; Open 8; Overdue 6. Customer filter lists a record named "TEST - delete after crew receipt test" and "Owner test call (TEST)". Test records are present on live. |
+| calls | yes | 231 calls; 11 live queue. Test row "Owner test call (TEST)" present (Dec 24, 2026). |
+| emails | yes | Email Center header loaded; list body empty in text read. Partial. |
+| clientmsgs | yes | Empty state ("Select a conversation"). Partial. |
+| proposals | yes | 21 proposals; per-row Details/Edit. Status counts consistent with header. |
+| contracts | yes | 4 active; contract "TEST crew receipt job - delete after test" ($60, Draft, Not sent) and "ZZ TEST live flow job" ($2,000, Active) are on live. |
+| projects | yes | 4 projects; PJT-2026-1011 contracted, $52,002. |
+| invoices | yes | 5 invoices incl. TEST-SEND-0001 ($25, Void, "TEST - not a real customer"). Payments are recorded only, not processed. |
+| subscriptions | yes | 1 subscription "ZZ TEST Subscription" (Cancelled) on live. |
+| schedule | yes | "Nothing scheduled in this range" for the default range. |
+| quality | yes | 1 complaint case (QC-1001) escalated, overdue since Nov 7, 2026. |
+| reports | yes | Partial; "1 of 5 decided proposals needed" message; paid revenue by lead source shows "api" $9,528. |
+| crewfacts | yes | Owner-only view. Three crew rows with completion and on-time rates. Not used for decisions per its own note. |
+| accounting | yes | Revenue (before tax) $10,074; expenses $3,646.44; margin 88.13%. Sub-tabs (Expenses, Job Costing, Reconciliation, Ledger & Audit, Settings) not yet opened. |
+| documents | yes | 430 files, 851 MB; 12 awaiting AI reading. |
+| takeoffs | yes | 2 AI takeoffs, both "Estimated". One shows 0 building SF and 0 lines. Needs check. |
+| scopes | yes | 96 scope items; "Need a price" 0. Partial. |
+| website | yes | Gallery 31; 11 shown on site. Partial. |
+| activity | yes | 29 events today; 2:22 PM sign-in with two-step code (owner sign-in). |
+| insurance | yes | Empty state ("No certificates yet"). |
+| settings | yes | System status "All systems operational"; W-9 on file; Save profile form present. Sub-tabs not yet opened. |
+
+### Findings from the walk (to verify, not yet defects)
+
+1. Test records are on the live system: issues (TEST customer), calls (Owner test call), contracts (TEST crew receipt job; ZZ TEST live flow job), invoices (TEST-SEND-0001), subscriptions (ZZ TEST Subscription). The earlier owner-action list covers some of these. Each needs an owner decision before deletion. No deletion was done.
+2. Lead count mismatch: overview 121 new, CRM "Total Leads 200", CRM "All Leads 480", CRM list "Showing 1–25 of 98". Likely different definitions; must be confirmed in Phase 2 before a defect is logged.
+3. Quality case QC-1001 is overdue (respond-by Nov 7, 2026). Owner decision needed on the case.
+4. Takeoff with 0 building SF and 0 lines (takeoffs view). Needs check.
+
+### Still to do in Phase 1
+
+- Open each view's primary controls (read_page interactive) and record buttons, forms and API calls.
+- Check role gating by comparing owner and manager views (no staff or manager accounts created on live).
+- Open accounting sub-tabs and settings sub-tabs.
