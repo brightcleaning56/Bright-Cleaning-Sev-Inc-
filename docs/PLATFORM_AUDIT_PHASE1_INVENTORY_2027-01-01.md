@@ -182,3 +182,14 @@ Method: each view was opened by hash and its interactive elements read (read_pag
 - Full control lists (the interactive read was capped per view).
 - Role gating: compare owner against a manager account (only on the synthetic database, not live).
 - Accounting and settings sub-tabs (not opened).
+
+## 9. Accounting sub-tabs (read-only, 2027-01-01)
+
+- Expenses, Job Costing, Reconciliation and Ledger & Audit were each opened by clicking the tab (no form fields touched, no save, no sync).
+- The first three showed "Loading the books…" for at least one read. The Ledger & Audit view loaded a journal after about 5 seconds (latest entries Dec 29, 2026, e.g. #54 "Paid bill 3 to AmTrust Financial Services Inc." $322.00). Initial load is slow and the loading state needs a timeout check in Phase 2.
+- Content of Expenses, Job Costing and Reconciliation was NOT captured. Re-read with a longer wait before recording them as PASS or defects.
+- "Run ledger sync" is a write-type control. Not clicked.
+
+## 10. Settings sub-tabs
+
+- Not opened in this pass. Tab list confirmed: General, Phone & Communication, AI Receptionist, Users & Access, Automation, Approval Rules, Integrations (API), Backups & Data, System health, Security.
