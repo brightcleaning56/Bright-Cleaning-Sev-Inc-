@@ -1,0 +1,75 @@
+# Platform audit, Phase 2: functional test results (2027-01-01)
+
+Scope: functional checks run against an isolated temporary database and a local test mailbox. No live writes, sends, deletions, downloads or deploys. Node 22 (v22.24.0). Build fingerprint 217bba82f953 (code unchanged since the deployed build; the Phase 1 commits are docs only).
+
+## 1. Workflow chain (contract to project to billing)
+
+Source: tests/workflow-chain-test.js, run once on 2027-01-01 with `node tests/workflow-chain-test.js`. Log: scratchpad `p2-chain.log`.
+
+Result: **13 of 15 PASS, 2 FAIL, exit 1.**
+
+| # | Check | Result |
+|---|---|---|
+| 1 | Priced proposal for a general contractor | FAIL (see defect D1) |
+| 2 | Proposal sent by email; status Sent | PASS |
+| 3 | Customer approval needs signer name and agreement | PASS |
+| 4 | Customer approves; draft contract and planning project created | PASS |
+| 5 | Second approval refused; no second contract | PASS |
+| 6 | Contract needs dates before sending for signature | PASS |
+| 7 | Sales cannot countersign; owner countersigns; contract Active, project Contracted | PASS |
+| 8 | Dispatch refused until all readiness items confirmed | PASS |
+| 9 | All six readiness items confirmed; dispatch approved | PASS |
+| 10 | Sales cannot approve dispatch (403); billing refused until job complete (409) | PASS |
+| 11 | One-time visit scheduled | PASS |
+| 12 | Project In Progress; open task blocks completion | PASS |
+| 13 | Task verified; inspection signed; customer sign-off recorded | PASS |
+| 14 | Project completes; draft invoice equals contract value | FAIL (see defect D2) |
+| 15 | Completed project cannot be reopened from the status control | PASS |
+
+## 2. Defect candidates from this run
+
+**D1. Proposal price differs from the test's expected price (P2, to verify).**
+- Evidence: notice says "You entered $6200.00 ... the proposal uses $1761.56". The test expects "uses $1661.85".
+- The same inputs produce a different calculated price than the one the test was written against (Dec 6, 2026). Either the pricing rules changed, or the test expectation is stale.
+- Not yet determined which. Check the pricing change history before fixing either side.
+
+**D2. Invoice amount does not match contract value (P1 candidate, to verify).**
+- Evidence: invoice billed 1661.85; contract value 1761.56. Difference 99.71.
+- Pattern matches D1: the invoice uses the older stored figure and the contract uses the recalculated figure. If confirmed, the customer would be billed less than the signed contract value.
+- Must be root-caused before it is marked as a defect. Compare the estimate's stored proposal_total, the contract value and the invoice amount for the same project.
+
+**Gating note:** tests/workflow-chain-test.js is NOT in the npm test chain (package.json does not reference it), so these failures did not block the last full-chain run (1,821 PASS). Add it to the chain after D1 and D2 are resolved, or mark it as a known-failing check.
+
+## 3. Status of the November 2026 end-to-end gaps
+
+The earlier run (docs/audit/workflow-end-to-end.md, 2026-11-17) listed nine gaps. This run did not repeat that harness, so none is re-verified here. Current evidence:
+
+| Gap | Status |
+|---|---|
+| 1. Proposal send has no email fallback | Not re-verified. The workflow test sends by email on a local test mailbox. |
+| 2. Owner-recorded approval loses the signer name | Not re-verified. |
+| 3. Typed price replaced by calculated price | Confirmed behavior (D1 notice). The app states this openly. Design decision pending. |
+| 4. No email means no customer contact | Not re-verified. |
+| 5. Crew assignment onboarding gate | Not re-verified. |
+| 6. Customer sign-off accepted before any work | Not re-verified. |
+| 7. Manual payment needs a sent invoice | Not re-verified. |
+| 8. Labor and profitability with real hours | Not re-verified. |
+| 9. Countersign on an owner-recorded approval | Not re-verified. |
+
+## 4. Not covered in Phase 2 so far (remain NOT VERIFIED)
+
+- Role gating across all 25 views (needs a synthetic manager account).
+- Real email, SMS, voice and Twilio webhook behavior (no providers configured by design).
+- Public customer portal login and MFA.
+- Payments (Stripe and manual) end to end.
+- PDF output for proposals, contracts and invoices.
+- Failure conditions (network loss, duplicate submissions, restart during sync).
+
+## 5. Next steps
+
+1. Root-cause D1 and D2 (read pricing history and the billing-handoff code; no changes yet).
+2. Decide the D1 expected value with the owner.
+3. Re-run the gap checks listed in section 3 on the same isolated harness.
+4. Live items still pending owner decision: the Test Account staff login on live, and which TEST records to delete.
+
+Nothing in this file has been marked PASS for a live feature.
