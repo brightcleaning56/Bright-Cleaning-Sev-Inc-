@@ -67,7 +67,7 @@ Baseline: docs/EMAIL_PHASE1_PHASE2_AUDIT_2026-12-30.md (commit 4ff708c, local on
 2. Push of approved commits to production (each push deploys; needs your go-ahead).
 3. Any live check in item 9 (sends or deletes on a test address need your OK).
 
-## Status, 2026-12-31 (evidence from the automated suite; live checks not run)
+## Status, 2026-12-31 (evidence from the automated suite; item 9 partly run live)
 
 | Item | Status | Evidence |
 |---|---|---|
@@ -79,6 +79,6 @@ Baseline: docs/EMAIL_PHASE1_PHASE2_AUDIT_2026-12-30.md (commit 4ff708c, local on
 | 6. Suggested vs confirmed appointment | PASS (automated) | tests/appointment-proposals-test.js: 15 passed, a proposal stays `proposed`, never touches the calendar or mailer. The row reads "Requested time, not agreed". |
 | 7. Accepted vs Delivered | PASS (automated) | tests/email-phase3-test.js: "A send the provider accepted ... shows Accepted by provider". |
 | 8. Threading and reply through Outlook | PASS with mocks | tests/outlook-write-test.js passes. A live check needs owner approval (item 9). |
-| 9. Live checks | NOT RUN | Each needs owner approval: delete a test message, refresh, restart during sync, bounce a test address. |
+| 9. Live checks | PARTIAL | 2026-12-31, live site, owner-approved. Delete: two test messages removed through the Delete button (Outlook one moved to Deleted Items; system one hidden only); API showed no "Phase 3 test" rows left. Bounce: test send to ericdmoorenah@mae.com shows "Bounced" in Failed (22 to 23); the test row was then removed from the list (hidden only). Restart: Render restart of brightclean-web succeeded, health OK on build 8ff6fe9fefb9. Not yet done: refresh, and a restart during an active sync (the restart above was not timed to a sync). |
 
 Test-run note: outlook-write-test prints "no such column: id" and "no such table: vendors" from background triage and matching. Those errors are caught and logged, and the test's minimal database lacks those tables. The live schema has them.
