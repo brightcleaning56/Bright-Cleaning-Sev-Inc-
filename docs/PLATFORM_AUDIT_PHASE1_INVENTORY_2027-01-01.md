@@ -141,3 +141,44 @@ Method: the owner signed in on Chrome tab 1635758299. Each of the 25 views was o
 - Open each view's primary controls (read_page interactive) and record buttons, forms and API calls.
 - Check role gating by comparing owner and manager views (no staff or manager accounts created on live).
 - Open accounting sub-tabs and settings sub-tabs.
+
+## 8. Control inventory pass (read-only, interactive elements, 2027-01-01)
+
+Method: each view was opened by hash and its interactive elements read (read_page, filter "interactive"). The left navigation (17 buttons plus header/search/Quick Add) repeats on every view and is not listed again. Output was capped per view, so the lists below are the first controls shown, not a complete inventory. Nothing was clicked.
+
+- **overview:** period selector (7/30/90/365 days); KPI tiles are buttons (New Leads, Proposals Sent, Approved, Revenue, Active Projects, Needs attention); Sales Pipeline toggle; Quick Actions toggle; "AI handoffs" toggle (live setting, NOT touched).
+- **workqueue:** Add Work Item; End-of-day report; filter chips (Needs attention, Due today, Overdue, Waiting, Scheduled, Completed); My work / All work; Type filter (Emails 91 and others).
+- **leads:** period selector (30 / 7 / all); Export CSV; stage buttons (New, Contacting, Site Walkthrough, Proposal in Progress, Proposal Sent, Won, Lost); My Leads / Overdue / Not contacted / Follow-Ups; search; status filter (Open, Needs review, Being worked, Waiting on customer, ...).
+- **customers:** New customer; search; status filter; sort (Recent, Name, Balance); row buttons; Call; Actions menu (Log call, New note).
+- **issues:** Create new item; Export CSV; tabs (All, Issues, Tasks, Notes, Requests, Incidents); search; status, category, priority, assignee, source, customer filters.
+- **calls:** Log call; Call a number; queue tabs (Call Queue, All Calls, Voicemails, Communication History); AI / Human / Escalations filters; search; AI handoffs toggle (NOT touched).
+- **emails:** Compose; Email Settings; folders (Inbox, Sent, Drafts, Scheduled, Archived, Templates); scope tabs (All, Customer, Lead inquiries); search; delivery-status filter.
+- **clientmsgs:** Templates; Automations; New Message; queue filters (Unread, Needs Reply, Follow-ups, Closed); Open / Closed checkboxes.
+- **proposals:** New estimate; AI estimate; Export CSV; tabs (Overview, Estimates, Proposals, Bids GC, Contracts); search; status and service filters.
+- **contracts:** New contract; status tabs (All, Draft, Review, Active, Renewal Due, Closed); search; status filter; sort.
+- **projects:** New project; Export CSV; status tabs (All, Planning, Contracted, Awaiting approval, Ready to mobilize, Active, On hold, Completed, Archived); service and manager filters.
+- **invoices:** New invoice; status tabs (All, Draft, Sent, Partially Paid, Overdue, Paid, Void); search; status filter; row actions (History, Record payment).
+- **subscriptions:** Billing-month field; Create draft invoices; New subscription; row open.
+- **schedule:** Crew messages; Schedule job; Add employee; Calendar / Dispatch board / Employees / Time sheets; List/Week view; range selector.
+- **quality:** New inspection; Inspection templates; Export CSV; case stage filters (Open, Information needed, Investigating, Corrective action, Reinspection, Customer confirmation, Escalated, Resolved, Closed).
+- **reports:** Export CSV; period selector (6 / 12 / 24 months); report tabs (Invoices for QuickBooks, Payments for QuickBooks, Payroll hours, Pay preview and ADP totals).
+- **crewfacts:** period selector (30 / 90 / 180 business days). Owner-only label present.
+- **accounting:** sub-tabs (Overview, Reports, Expenses, Job Costing, Reconciliation, Ledger & Audit, Settings); Run ledger sync; quick actions (Create invoice, Record payment, Add expense, Attach receipt, Run profitability report).
+- **documents:** Upload files; category tabs (All, Drawings, Specifications, Addenda, Finish schedules, Photos, Other, Superseded, Archived).
+- **takeoffs:** New takeoff; status summary; list rows with Price action.
+- **scopes:** Import price book; Add scope item; category and status filters.
+- **website:** Add photo or video; per-item Edit / Hide / Delete / reorder controls. Delete is a destructive control on a public site and must not be used in testing without owner approval.
+- **activity:** Refresh; Export CSV; event list.
+- **insurance:** Add certificate.
+- **settings:** tabs (General, Phone & Communication, AI Receptionist, Users & Access, Automation, Approval Rules, Integrations (API), Backups & Data, System health, Security); Company W-9 upload; business profile form with Save profile.
+
+### Notes from this pass
+
+- Counts shifted during the walk (for example New Leads 121 → 133; Revenue collected $6,261.46 → $6,857.94; Needs attention 169 → 185), so live figures move. Any audit number must be recorded with its timestamp.
+- Destructive or public-facing controls identified for Phase 2 with owner approval only: website Delete, invoice Record payment, subscription Create draft invoices, bulk deletes in issues, and any Send/Submit control.
+
+### Still open for Phase 1
+
+- Full control lists (the interactive read was capped per view).
+- Role gating: compare owner against a manager account (only on the synthetic database, not live).
+- Accounting and settings sub-tabs (not opened).
