@@ -412,7 +412,8 @@ module.exports = function mountSuite(app, ctx) {
   db.exec(`CREATE TABLE IF NOT EXISTS takeoffs(id INTEGER PRIMARY KEY AUTOINCREMENT, document_id INTEGER, project_id INTEGER, customer_id INTEGER,
     name TEXT NOT NULL, category TEXT NOT NULL, building_sf REAL, lines TEXT NOT NULL DEFAULT '[]', questions TEXT, estimate_id INTEGER,
     status TEXT NOT NULL DEFAULT 'Draft', created_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS email_log(id INTEGER PRIMARY KEY AUTOINCREMENT, to_addr TEXT, subject TEXT, body TEXT, status TEXT NOT NULL, error TEXT, provider TEXT, created_at TEXT NOT NULL);`);
+    CREATE TABLE IF NOT EXISTS email_log(id INTEGER PRIMARY KEY AUTOINCREMENT, to_addr TEXT, subject TEXT, body TEXT, status TEXT NOT NULL, error TEXT, provider TEXT, created_at TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS email_log_to_lower ON email_log(lower(to_addr), id);`);
   const METHODS = ['Measured', 'From schedule', 'Entered', 'Inferred'];
   const CATS = ['construction', 'multifamily', 'janitorial', 'specialty'];
   function takeoffValidate(b, cur) {
