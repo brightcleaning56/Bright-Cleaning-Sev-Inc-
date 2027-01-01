@@ -8307,6 +8307,7 @@
       <h3 style="margin:0;overflow-wrap:anywhere">${esc(m.subject)}</h3>
       <p class="muted" style="margin:4px 0">${m.direction === 'in' ? 'From' : 'To'} ${esc(who)} · ${esc(fmtWhen(m.at))}${m.sent_by ? ' · ' + esc(m.sent_by) : ''} · <span class="badge ${m.status === 'failed' ? 'red' : ''}">${esc(delivery)}</span></p>
       <p style="margin:4px 0">Linked: ${linked}${proposal}</p>
+      <p style="margin:4px 0"><button type="button" class="btn small ghost danger" id="emDeleteTop">Delete</button></p>
       ${m.error ? '<p class="err" style="display:block">' + esc(m.error) + '</p>' : ''}
       ${/^(in|osent|out)-/.test(key) ? '<div id="emThread"><p class="muted">Loading the conversation…</p></div>' : '<div class="pre" style="white-space:pre-wrap;background:#f6f9fc;border-radius:8px;padding:12px;max-height:260px;overflow:auto">' + esc(m.body || '(no text saved for this email)') + '</div>'}
       ${m.direction === 'in' ? `<label for="emDraft" style="margin-top:12px">Reply</label>
@@ -8365,6 +8366,8 @@
       try { await api('/api/admin/email-center/' + encodeURIComponent(key) + '/archive', { method: 'POST', json: { archived: !m.archived } }); toast(m.archived ? 'Moved back to the inbox' : 'Archived'); mailState.center = await api('/api/admin/email-center').catch(() => null); renderEmails(); renderEmailView(key); }
       catch (err) { toast(err.message, true); }
     };
+    // Delete is also offered at the top of the email, so it does not depend on the collapsed More section. Both run the same handler below.
+    if ($('#emDeleteTop')) $('#emDeleteTop').onclick = () => { if ($('#emDelete')) $('#emDelete').click(); };
     if ($('#emDelete')) $('#emDelete').onclick = async () => {
       const inOutlook = /^(in|osent)-/.test(key);
       if (!await confirmBox(inOutlook ? 'Delete this email? It moves to Outlook Deleted Items, so it leaves Outlook and this list. Outlook Deleted Items keeps it until it is emptied.' : 'Remove this email from this list? It was sent by the system, so it is only removed here.')) return;
