@@ -10,7 +10,7 @@ Result: **13 of 15 PASS, 2 FAIL, exit 1.**
 
 | # | Check | Result |
 |---|---|---|
-| 1 | Priced proposal for a general contractor | FAIL (see defect D1) |
+| 1 | Priced proposal for a general contractor | FAIL (stale expectation, see D1) |
 | 2 | Proposal sent by email; status Sent | PASS |
 | 3 | Customer approval needs signer name and agreement | PASS |
 | 4 | Customer approves; draft contract and planning project created | PASS |
@@ -23,20 +23,20 @@ Result: **13 of 15 PASS, 2 FAIL, exit 1.**
 | 11 | One-time visit scheduled | PASS |
 | 12 | Project In Progress; open task blocks completion | PASS |
 | 13 | Task verified; inspection signed; customer sign-off recorded | PASS |
-| 14 | Project completes; draft invoice equals contract value | FAIL (see defect D2) |
+| 14 | Project completes; draft invoice equals contract value | FAIL (check compares pre-tax amount, see D2) |
 | 15 | Completed project cannot be reopened from the status control | PASS |
 
 ## 2. Defect candidates from this run
 
-**D1. Proposal price differs from the test's expected price (P2, to verify).**
-- Evidence: notice says "You entered $6200.00 ... the proposal uses $1761.56". The test expects "uses $1661.85".
-- The same inputs produce a different calculated price than the one the test was written against (Dec 6, 2026). Either the pricing rules changed, or the test expectation is stale.
-- Not yet determined which. Check the pricing change history before fixing either side.
+**D1. Not a pricing defect. The test's expected value is stale (root-caused 2027-01-01).**
+- `estimating.js` `estimateMath` returns `proposal_total = price × (1 + tax_pct/100)`, so the customer-facing proposal total includes sales tax. The notice in `server.js` (estimates POST) reports that same tax-inclusive total.
+- $1,661.85 is the pre-tax price. $1,661.85 × 1.06 = $1,761.56 exactly, so the 6% is the tax line. The test (line 76) expects the pre-tax figure and does not set `tax_pct`, so the app default applies.
+- Open question for the owner: confirm that the tax-inclusive total is the intended customer price (it is what the code does today).
 
-**D2. Invoice amount does not match contract value (P1 candidate, to verify).**
-- Evidence: invoice billed 1661.85; contract value 1761.56. Difference 99.71.
-- Pattern matches D1: the invoice uses the older stored figure and the contract uses the recalculated figure. If confirmed, the customer would be billed less than the signed contract value.
-- Must be root-caused before it is marked as a defect. Compare the estimate's stored proposal_total, the contract value and the invoice amount for the same project.
+**D2. Not a billing defect. The test compares a pre-tax amount to a tax-inclusive value (root-caused 2027-01-01).**
+- `pm.js` `billingDraftFor` (lines 456–490) sets `amount` = due ÷ (1 + tax), stores the tax in `tax_amount`, and the code comments say the invoice shows subtotal, tax and total. Invoice amount $1,661.85 + tax $99.71 = $1,761.56 = contract value.
+- Check 14 (line 243) compares `inv.amount` alone with `contract.value`. It should compare `amount + tax_amount`. The billing is correct; the check is wrong.
+- Proposed fix (not made yet, needs approval): update tests/workflow-chain-test.js lines 76 and 243 to the tax-inclusive comparison, then add the test to the npm chain.
 
 **Gating note:** tests/workflow-chain-test.js is NOT in the npm test chain (package.json does not reference it), so these failures did not block the last full-chain run (1,821 PASS). Add it to the chain after D1 and D2 are resolved, or mark it as a known-failing check.
 
