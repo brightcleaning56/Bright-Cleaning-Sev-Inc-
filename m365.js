@@ -18,6 +18,8 @@ module.exports = function mountM365(app, ctx) {
     CREATE INDEX IF NOT EXISTS owner_mail_at ON owner_mail(received_at);`);
   // Outlook's own read flag for each received message (1 = read in Outlook). Outlook is the source of truth for read state.
   try { db.exec('ALTER TABLE inbox_messages ADD COLUMN is_read INTEGER'); } catch (e) { /* already there */ }
+  // Who was copied on an inbound message (comma-separated, lower case). Stored only; nothing reads it yet, so no screen changes.
+  try { db.exec('ALTER TABLE inbox_messages ADD COLUMN cc_addr TEXT'); } catch (e) { /* already there */ }
   require('./mail-triage').ensureColumns(db); // triage columns, before any screen reads mail
   const cfg = () => ({ id: process.env.MS365_CLIENT_ID || '', secret: process.env.MS365_CLIENT_SECRET || '', tenant: process.env.MS365_TENANT_ID || 'organizations',
     login: (process.env.MS365_LOGIN_BASE || 'https://login.microsoftonline.com').replace(/\/$/, ''), graph: (process.env.MS365_GRAPH_BASE || 'https://graph.microsoft.com').replace(/\/$/, '') });
@@ -228,12 +230,13 @@ module.exports = function mountM365(app, ctx) {
     if (syncing || !configured() || !tok()) return { skipped: true }; syncing = true;
     try {
       const since = getS('m365_last_received') || new Date(Date.now() - 14 * 864e5).toISOString();
-      const q = `/v1.0/me/mailFolders/inbox/messages?$top=50&$orderby=receivedDateTime asc&$select=id,subject,from,receivedDateTime,bodyPreview,conversationId,webLink,isRead&$filter=receivedDateTime ge ${since}`;
+      const q = `/v1.0/me/mailFolders/inbox/messages?$top=50&$orderby=receivedDateTime asc&$select=id,subject,from,receivedDateTime,bodyPreview,conversationId,webLink,isRead,ccRecipients&$filter=receivedDateTime ge ${since}`;
       const j = await graph(q); let added = 0, last = since;
       for (const m of j.value || []) {
         const from = (m.from && m.from.emailAddress) || {}, mm = match(from.address);
-        const r = db.prepare('INSERT OR IGNORE INTO inbox_messages(graph_id,from_addr,from_name,subject,preview,received_at,conversation_id,web_link,lead_id,customer_id,created_at,is_read) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
-          .run(String(m.id).slice(0, 300), String(from.address || '').toLowerCase().slice(0, 254), String(from.name || '').slice(0, 150), String(m.subject || '').slice(0, 300), String(m.bodyPreview || '').slice(0, 1000), m.receivedDateTime, m.conversationId || null, /^https:\/\//.test(m.webLink || '') ? m.webLink : null, mm.lead_id, mm.customer_id, now(), m.isRead ? 1 : 0);
+        const ccAddr = (m.ccRecipients || []).map(x => String((x.emailAddress && x.emailAddress.address) || '').toLowerCase()).filter(Boolean).join(', ').slice(0, 1000);
+        const r = db.prepare('INSERT OR IGNORE INTO inbox_messages(graph_id,from_addr,from_name,subject,preview,received_at,conversation_id,web_link,lead_id,customer_id,created_at,is_read,cc_addr) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)')
+          .run(String(m.id).slice(0, 300), String(from.address || '').toLowerCase().slice(0, 254), String(from.name || '').slice(0, 150), String(m.subject || '').slice(0, 300), String(m.bodyPreview || '').slice(0, 1000), m.receivedDateTime, m.conversationId || null, /^https:\/\//.test(m.webLink || '') ? m.webLink : null, mm.lead_id, mm.customer_id, now(), m.isRead ? 1 : 0, ccAddr);
         if (!r.changes) db.prepare('UPDATE inbox_messages SET is_read=? WHERE graph_id=?').run(m.isRead ? 1 : 0, String(m.id).slice(0, 300));
         // Triage: a new email is classed as a person, automated or marketing. Only a person's email gets a task, an owner and any reply.
         // A failed triage leaves the message visible as a person's mail and does not stop the sync.
