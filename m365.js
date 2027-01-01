@@ -428,7 +428,9 @@ module.exports = function mountM365(app, ctx) {
   });
   app.get('/api/admin/inbox', auth, (req, res) => {
     const w = [], a = []; for (const k of ['lead_id', 'customer_id']) if (req.query[k]) { w.push(`${k}=?`); a.push(Number(req.query[k])); }
-    res.json({ messages: db.prepare(`SELECT id, from_addr, from_name, subject, preview, received_at, web_link, lead_id, customer_id FROM ${require('./mail-triage').personMail(db)} ${w.length ? 'WHERE ' + w.join(' AND ') : ''} ORDER BY received_at DESC LIMIT 200`).all(...a) });
+    // Deleted emails (Email Center Delete) stay hidden here too, so a message moved to Outlook Deleted Items does not come back in this card.
+    w.push("id NOT IN (SELECT CAST(SUBSTR(key,4) AS INTEGER) FROM email_deleted WHERE key LIKE 'in-%')");
+    res.json({ messages: db.prepare(`SELECT id, from_addr, from_name, subject, preview, received_at, web_link, lead_id, customer_id FROM ${require('./mail-triage').personMail(db)} ${'WHERE ' + w.join(' AND ')} ORDER BY received_at DESC LIMIT 200`).all(...a) });
   });
   // Attachments are read from Outlook when someone asks for them; nothing is copied to the server.
   const inboxGraphId = id => db.prepare('SELECT graph_id FROM inbox_messages WHERE id=?').get(Number(id));
