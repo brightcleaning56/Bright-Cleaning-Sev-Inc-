@@ -14,3 +14,10 @@ Not verified on 2027-01-02:
 - **Comms 400 "Give a customer or a lead" (41 in 7 days):** code read only. comms.js returns 400 when neither the customer nor the lead id resolves. The admin UI guards its calls, so the likely source is a stale id on a deleted or converted record. Needs the live request log to name the caller.
 - **Ledger "costs changed after posting" (project-cost:1 and project-cost:862):** code read only. pm.js deletes a posted cost and reverses its ledger entry in the same step, so the books and project agree. The drift view lists the removal for review. Needs a read-only live check of those two entries.
 - **Weekend follow-up failures in the full chain:** unchanged. They pass on a weekday.
+
+## 6. Read-only live check, 2027-01-02 (Chrome, Accounting tab; no clicks that save or post)
+
+- **Ledger drift, project-cost:1 and project-cost:862:** the Job Costing sub-tab flags both as "deleted after it posted to the ledger".
+- **Journal:** project-cost:862 posted as burden entry #30 ($57.60, Nov 26). Entry #41 reversed it ("Test record reversed at owner request", Dec 21), and entry #45 reposted it ("restored at owner request", Dec 22). The journal for #1 is not in the latest 30 entries.
+- **Pattern:** the owner's Dec 21 deletions were reversed, then the Dec 22 reposts put the same amounts back on the ledger. Entries #44 to #47 restore test labor ($288), test burden ($57.60), manual labor ($200) and burden ($40). The project cost rows were deleted, so the ledger and the projects now disagree.
+- **Owner decision needed:** whether the reposted amounts should stay on the ledger. No entries were changed in this check.
