@@ -42,19 +42,19 @@ Result: **13 of 15 PASS, 2 FAIL, exit 1.**
 
 ## 3. Status of the November 2026 end-to-end gaps
 
-The earlier run (docs/audit/workflow-end-to-end.md, 2026-11-17) listed nine gaps. This run did not repeat that harness, so none is re-verified here. Current evidence:
+The earlier run (docs/audit/workflow-end-to-end.md, 2026-11-17) listed nine gaps. This run did not repeat that harness. The status below is from a static read of the current code on docs/platform-audit-phase1 (no run, no live calls). Static reads are not PASS evidence; a gap is only marked closed if code shows the fix, and it still needs a test before it counts as verified.
 
-| Gap | Status |
+| Gap | Status (static read of current code) |
 |---|---|
-| 1. Proposal send has no email fallback | Not re-verified. The workflow test sends by email on a local test mailbox. |
-| 2. Owner-recorded approval loses the signer name | Not re-verified. |
+| 1. Proposal send has no email fallback | Still open. server.js proposal send returns 503 when no mailer is configured, while contract send returns the signing link (emailed=false). Not run. |
+| 2. Owner-recorded approval loses the signer name | Still open by design. record-approval (server.js ~213) takes only a note and does not take or store a signer name. Not run. |
 | 3. Typed price replaced by calculated price | Confirmed behavior (D1 notice). The app states this openly. Design decision pending. |
-| 4. No email means no customer contact | Not re-verified. |
-| 5. Crew assignment onboarding gate | Not re-verified. |
-| 6. Customer sign-off accepted before any work | Not re-verified. |
-| 7. Manual payment needs a sent invoice | Not re-verified. |
+| 4. No email means no customer contact | Still open. Contract send returns the link to staff only; no alternative delivery. Not run. |
+| 5. Crew assignment onboarding gate | Intended. Gate still in place. Not run. |
+| 6. Customer sign-off accepted before any work | Code now fixed: pm.js ~413 requires owner role and a completed visit (status Done or completed_at) before sign-off. No test found that covers it, so not verified. |
+| 7. Manual payment needs a sent invoice | Still open. admin-ext.js:206 refuses payments on Draft invoices with the same message. Not run. |
 | 8. Labor and profitability with real hours | Not re-verified. |
-| 9. Countersign on an owner-recorded approval | Not re-verified. |
+| 9. Countersign on an owner-recorded approval | Still open. contracts2.js ~106–120: approvedOnline lets a contract be countersigned without a customer signature on the contract. Not run. |
 
 ## 4. Not covered in Phase 2 so far (remain NOT VERIFIED)
 
