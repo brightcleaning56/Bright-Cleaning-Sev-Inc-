@@ -103,7 +103,10 @@ module.exports = function mountContracts(app, ctx) {
     if (k.archived_at) return res.status(409).json({ error: 'This contract is archived. Restore it before doing this.' });
     if (!['owner', 'manager'].includes(roleOf(req))) return res.status(403).json({ error: 'Only an owner or manager can countersign contracts.' });
     // A client's online proposal approval only stands for the original contract; amendments and renewals need their own signature.
-    const approvedOnline = k.proposal_status === 'Approved' && !k.parent_id && (k.kind || 'Contract') === 'Contract';
+    // Gap 9 (Nov 2026): only a customer's own online acceptance (the estimate has signed_at) stands in for the contract signature.
+    // A proposal approved by hand (owner-recorded, no signed_at) needs the customer's signature on the contract first.
+    const approvedBy = k.estimate_id ? db.prepare('SELECT signed_at FROM estimates WHERE id=?').get(k.estimate_id) : null;
+    const approvedOnline = k.proposal_status === 'Approved' && !k.parent_id && (k.kind || 'Contract') === 'Contract' && !!(approvedBy && approvedBy.signed_at);
     // M1: a superseded, closed or voided version can never become Active again, and an executed contract keeps its first countersignature.
     if (['Superseded', 'Closed', 'Void'].includes(k.status)) return res.status(409).json({ error: `This contract is ${k.status.toLowerCase()}. Countersign the current version instead.` });
     if (k.countersigned_at) return res.status(409).json({ error: 'This contract has already been countersigned.' });
