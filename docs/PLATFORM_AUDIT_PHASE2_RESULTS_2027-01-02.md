@@ -21,3 +21,9 @@ Not verified on 2027-01-02:
 - **Journal:** project-cost:862 posted as burden entry #30 ($57.60, Nov 26). Entry #41 reversed it ("Test record reversed at owner request", Dec 21), and entry #45 reposted it ("restored at owner request", Dec 22). The journal for #1 is not in the latest 30 entries.
 - **Pattern:** the owner's Dec 21 deletions were reversed, then the Dec 22 reposts put the same amounts back on the ledger. Entries #44 to #47 restore test labor ($288), test burden ($57.60), manual labor ($200) and burden ($40). The project cost rows were deleted, so the ledger and the projects now disagree.
 - **Owner decision needed:** whether the reposted amounts should stay on the ledger. No entries were changed in this check.
+
+## 7. Shared address linking (owner decision)
+
+- **Code:** emailcenter.js linkFor() (around line 32) links an address to the lowest-id customer with that email (ORDER BY id LIMIT 1). A lead and proposal with the same address are also linked, the most recent one.
+- **Risk:** an address shared by several customers (for example an office mailbox) attributes every email to one customer.
+- **Options for the owner:** (a) keep the current rule and add a "shared address: N customers" marker; (b) show the mail as unlinked until staff pick the customer; (c) link by proposal or thread id where one exists. Option (a) is the smallest reversible change.
