@@ -27,3 +27,12 @@ Not verified on 2027-01-02:
 - **Code:** emailcenter.js linkFor() (around line 32) links an address to the lowest-id customer with that email (ORDER BY id LIMIT 1). A lead and proposal with the same address are also linked, the most recent one.
 - **Risk:** an address shared by several customers (for example an office mailbox) attributes every email to one customer.
 - **Options for the owner:** (a) keep the current rule and add a "shared address: N customers" marker; (b) show the mail as unlinked until staff pick the customer; (c) link by proposal or thread id where one exists. Option (a) is the smallest reversible change.
+
+## 8. Local browser check of gap 2 and gap 7 admin UI (not completed)
+
+- Started an isolated local server (127.0.0.1:3995, temp DB, no mail, build fcaff2e0ffb3) and opened the admin UI in the built-in browser.
+- Signing in with the local test owner account reached "Two-step sign-in is required for your account." The test owner has MFA enforced, so the admin views could not be reached.
+- The check was stopped there. No MFA bypass, no session token minted by hand, no codes entered.
+- Result: the admin.js signer-name prompt (gap 2) and the record-sent button (gap 7) are still NOT VERIFIED in a browser. Their server routes are covered by tests/gap-checks-test.js, tests/role-gating-test.js, and tests/workflow-chain-test.js.
+- To finish: a test owner without MFA on the isolated DB, or a seeded MFA secret the owner supplies. Owner decision needed.
+- Local server stopped afterwards.
