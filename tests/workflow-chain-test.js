@@ -261,7 +261,10 @@ async function waitHealthy() {
     assert(rs2.status === 200 && rs2.body.invoice && rs2.body.invoice.status === 'Sent', 'record-sent ' + rs2.status + ' ' + JSON.stringify(rs2.body).slice(0, 160));
     const payOk = await req('POST', `/api/admin/invoices/${inv.id}/payment`, owner, { amount: 1 });
     assert(payOk.status === 200 || payOk.status === 201, 'payment after record-sent ' + payOk.status + ' ' + JSON.stringify(payOk.body).slice(0, 160));
-    // PDF output: the invoice PDF is a real PDF, and it carries the invoice number in its text.
+    // Duplicate submission: the same amount again within a minute (a double click or retry) is refused, not recorded twice.
+    const payDup = await req('POST', `/api/admin/invoices/${inv.id}/payment`, owner, { amount: 1 });
+    assert(payDup.status === 409, 'duplicate payment ' + payDup.status + ' ' + JSON.stringify(payDup.body).slice(0, 160));
+    // PDF output: the invoice download is served as a PDF (content type and %PDF header). Its text is not checked.
     const pdfRes = await fetch(BASE + `/api/admin/invoices/${inv.id}/pdf`, { headers: { Authorization: 'Bearer ' + owner } });
     const pdfBuf = Buffer.from(await pdfRes.arrayBuffer());
     assert(pdfRes.status === 200 && /application\/pdf/.test(pdfRes.headers.get('content-type') || ''), 'invoice pdf ' + pdfRes.status + ' ' + pdfRes.headers.get('content-type'));
