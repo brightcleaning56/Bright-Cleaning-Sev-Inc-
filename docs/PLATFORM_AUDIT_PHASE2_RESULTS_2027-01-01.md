@@ -51,8 +51,8 @@ The earlier run (docs/audit/workflow-end-to-end.md, 2026-11-17) listed nine gaps
 | 3. Typed price replaced by calculated price | Confirmed behavior (D1 notice). The app states this openly. Design decision pending. |
 | 4. No email means no customer contact | Still open. Contract send returns the link to staff only; no alternative delivery. Not run. |
 | 5. Crew assignment onboarding gate | Intended. Gate still in place. Not run. |
-| 6. Customer sign-off accepted before any work | Code now fixed: pm.js ~413 requires owner role and a completed visit (status Done or completed_at) before sign-off. No test found that covers it, so not verified. |
-| 7. Manual payment needs a sent invoice | Still open. admin-ext.js:206 refuses payments on Draft invoices with the same message. Not run. |
+| 6. Customer sign-off accepted before any work | Refusal verified. Workflow chain check 13 (tests/workflow-chain-test.js, Node 22, 15/15 PASS on feature/gap-checks-nov-2026): sign-off before a completed visit returns 409. The fix is in pm.js ~413. |
+| 7. Manual payment needs a sent invoice | Refusal verified. Workflow chain check 14: a payment on the Draft invoice returns 409 "Send this invoice before recording a payment on it." Not yet a "send then pay" success test. |
 | 8. Labor and profitability with real hours | Not re-verified. |
 | 9. Countersign on an owner-recorded approval | Still open. contracts2.js ~106–120: approvedOnline lets a contract be countersigned without a customer signature on the contract. Not run. |
 
