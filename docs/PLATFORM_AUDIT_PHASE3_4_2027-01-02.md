@@ -26,7 +26,7 @@ Status key: FIXED (code changed, test PASS), DECISION (owner must choose), OPEN 
 
 ## 2. Not verified (no PASS claimed)
 
-- Stripe payment success path (webhook refusals are PASS; the success path is not).
+- Stripe live payment (the success path is PASS on the isolated database with locally signed events: tests/stripe-success-test.js 7/7; no live Stripe payment has been made).
 - Invoice PDF text content (PDF is served as application/pdf with a %PDF header; the text is not checked).
 - Sales sign-off on a real project (needs a real project).
 - Restart during a sync, network loss, and duplicate submissions other than payments.
