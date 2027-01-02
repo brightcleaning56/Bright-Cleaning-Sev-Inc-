@@ -11,10 +11,10 @@ Status key: FIXED (code changed, test PASS), DECISION (owner must choose), OPEN 
 | G2 | P2 | Proposals | Owner-recorded approval lost the customer name | FIXED | tests/gap-ui-test.js 7/7 PASS (page + server) |
 | G3 | P2 | Pricing | Typed price is replaced by the calculated price (tax-inclusive $1,761.56 shown) | DECISION | Behaviour confirmed (workflow D1); owner must confirm the correct customer price |
 | G4 | P2 | Customers | No customer contact path when proposal mail is off | FIXED (with G1) | tests/gap-checks-test.js PASS; delivery still depends on staff sharing the link |
-| G5 | P2 | Crew onboarding | Gate is intended but not re-run | NOT VERIFIED | no test run |
+| G5 | P2 | Crew onboarding | New employee with open onboarding cannot be assigned to a visit | PASS | tests/g5-g8-checks-test.js (409 names the onboarding items) |
 | G6 | P1 | Project sign-off | Sign-off could be recorded before work was complete | FIXED | workflow-chain check 13 PASS (409 "completed visit") |
 | G7 | P1 | Invoices | Manual payment accepted on a Draft invoice; no no-mail path to mark sent | FIXED | chain check 14 PASS; gap-ui-test 12/12 PASS (page record-sent path) |
-| G8 | P2 | Labor | Labor report with real hours | PARTLY VERIFIED | chain check 16 PASS (report totals); clock-in/out on crew page and project actual cost NOT VERIFIED |
+| G8 | P2 | Labor | Labor report with real hours; manual time entry | PARTLY VERIFIED | chain check 16 PASS (report totals); tests/g5-g8-checks-test.js PASS (valid entry 201, overlap 409, end-before-start 400); crew-page clock-in/out and project actual cost NOT VERIFIED |
 | G9 | P1 | Contracts | Countersign allowed without a customer signature | FIXED | tests/gap-checks-test.js PASS (409) |
 | L1 | P1 | Ledger | Project costs 1 and 862 were deleted on Dec 21, but Dec 22 reposts restored their amounts to the ledger. Ledger and project disagree | DECISION | Read-only check, doc section 6; nothing changed on live |
 | L2 | P2 | Email Center | Shared mailboxes are attributed to the lowest-id customer (emailcenter.js linkFor) | DECISION | doc section 7 (three options) |
