@@ -4755,7 +4755,9 @@
     // The address box starts with the Billing email shown on this form (what the owner sees), then the saved invoice email.
     if ($('#recSend')) $('#recSend').onclick = async () => { const shown = $('#recForm') && $('#recForm').elements.email ? $('#recForm').elements.email.value.trim() : ''; const to = await askText('Send the invoice (PDF attached) to:', { value: shown || rec.email || '' }); if (!to) return; let body = { to };
       try { let r; try { r = await api(`/api/admin/invoices/${id}/send`, { method: 'POST', json: body }); }
-        catch (e) { if (/above the contract value/.test(e.message)) { const reason = await askText(e.message + '\n\nOwner/manager: give the reason to bill above the contract (e.g. approved change order #):'); if (!reason) return; r = await api(`/api/admin/invoices/${id}/send`, { method: 'POST', json: { ...body, over_contract_reason: reason } }); } else throw e; }
+        catch (e) { if (/above the contract value/.test(e.message)) { const reason = await askText(e.message + '\n\nOwner/manager: give the reason to bill above the contract (e.g. approved change order #):'); if (!reason) return; r = await api(`/api/admin/invoices/${id}/send`, { method: 'POST', json: { ...body, over_contract_reason: reason } }); }
+          else if (/Email is not set up/.test(e.message)) { const note = await askText('Email is not set up, so this invoice cannot be emailed from here. How did the customer receive it? (kept on record, for example: mailed paper copy)'); if (!note || note.trim().length < 5) return; await api(`/api/admin/invoices/${id}/record-sent`, { method: 'POST', json: { note: note.trim() } }); toast('Invoice recorded as sent'); closeDrawer(); loadRegister('invoices'); return; }
+          else throw e; }
         toast(`Invoice ${r.resend ? 're-sent' : 'sent'} to ${r.to}`); closeDrawer(); loadRegister('invoices'); } catch (e) { toast(e.message, true); } };
   }
 
