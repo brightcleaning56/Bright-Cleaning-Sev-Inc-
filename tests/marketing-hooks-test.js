@@ -94,6 +94,11 @@ async function check(name, fn) { try { const ev = await fn(); results.push(1); c
       const db = dbRead();
       const n = db.prepare("SELECT COUNT(*) n FROM marketing_events WHERE event_type='proposal_sent' AND source_record_id=? AND lead_id=?").get('estimate:' + sentId, approvalLead).n;
       db.close();
+      // Mail off (gap 1): the proposal is marked Sent and the link is returned, but no email goes out, so no event is recorded.
+      if (sent.status === 200 && sent.data && sent.data.emailed === false) {
+        assert(n === 0, 'no email went out, but ' + n + ' proposal-sent event(s) recorded');
+        return 'mail off: link returned, no event';
+      }
       if (sent.status === 200) {
         const again = await api('POST', `/api/admin/estimates/${sentId}/send`, {}, T);
         const db2 = dbRead();

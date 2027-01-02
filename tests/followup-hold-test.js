@@ -36,6 +36,10 @@ const raw = { sendMail: async m => { sent.push(m); return { messageId: 'x' }; } 
 const app = express();
 require('../followups')(app, { db, auth: (req, res, next) => next(), logAction: () => {}, clean: s => String(s || ''), getMailer: () => ctx.guardMailer(raw, db) });
 const run = () => app.locals.runFollowupsDue();
+// Follow-ups go out on weekdays only (followups.js: nothing is sent on a Saturday or Sunday). On a weekend the run is a no-op,
+// so each check expects the held result for that day; on a weekday it expects the normal result. Both branches are asserted.
+const wd = new Date(bizdate.today() + "T12:00:00Z").getUTCDay();
+const WEEKEND = wd === 0 || wd === 6;
 
 (async () => {
   let failed = 0;
@@ -49,12 +53,13 @@ const run = () => app.locals.runFollowupsDue();
     process.env.CONTACT_EMAIL_PAUSE = '';
     await run();
     const f = fu(stopEst);
-    assert.strictEqual(f.status, 'Cancelled', 'status ' + f.status);
-    assert.match(f.result, /asked us to stop/, 'reason: ' + f.result);
+    if (WEEKEND) assert.strictEqual(f.status, 'Scheduled', 'weekend: held, status ' + f.status);
+    else { assert.strictEqual(f.status, 'Cancelled', 'status ' + f.status); assert.match(f.result, /asked us to stop/, 'reason: ' + f.result); }
     assert.ok(!sent.some(m => m.to === 'stop@ridge.test'), 'nothing sent to the stop address');
   });
 
   await check('a clean address gets its follow-up and it is marked Sent', async () => {
+    if (WEEKEND) { assert.strictEqual(fu(clean1).status, 'Scheduled', 'weekend: held'); assert.ok(!sent.some(m => m.to === 'clean@ridge.test'), 'nothing sent on a weekend'); return; }
     assert.strictEqual(fu(clean1).status, 'Sent', 'status ' + fu(clean1).status + ' ' + fu(clean1).result);
     assert.ok(sent.some(m => m.to === 'clean@ridge.test'), 'sent to clean address');
   });
@@ -73,7 +78,8 @@ const run = () => app.locals.runFollowupsDue();
 
   await check('after the pause is lifted the held follow-up goes out', async () => {
     await run();
-    assert.strictEqual(fu(paused).status, 'Sent', 'status ' + fu(paused).status);
+    const want = WEEKEND ? 'Scheduled' : 'Sent';
+    assert.strictEqual(fu(paused).status, want, 'status ' + fu(paused).status + ' (expected ' + want + ')');
   });
 
   console.log(failed ? `\n${failed} failed` : '\nall follow-up hold checks passed');
