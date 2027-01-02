@@ -21,6 +21,7 @@ Status key: FIXED (code changed, test PASS), DECISION (owner must choose), OPEN 
 | C1 | P2 | Comms | GET /api/admin/comms returned 400 "Give a customer or a lead" (41 times in 7 days) | OPEN | code read only (comms.js); caller not identified, needs live request logs |
 | T1 | P1 | Texting | Twilio error 30034 blocks SMS; balance top-up needed | OPEN (owner action) | docs/OWNER_ACTION_LIST.md; workaround: Portal Message or Email Center |
 | F1 | P3 | Follow-ups | Follow-ups send on weekdays only; tests expected weekend sends | FIXED (test) | tests/followup-hold-test.js passes on Saturday and on a fixed Monday |
+| D1 | P3 | Duplicate submits | Two record-sent calls at the same moment both succeed: send_count becomes 2 and two audit entries are written. Approval, proposal send and double submits otherwise stay consistent | OPEN (decision) | tests/duplicate-submit-test.js 6/6 PASS; the fix needs a rule for when a repeat is a duplicate rather than a resend |
 | P1 | P3 | Tests | Two stale test expectations (price notice, pre-tax vs tax-inclusive total) | FIXED (test) | workflow-chain D1 and D2 corrected in b0fb33e |
 | P2c | P3 | Tests | Earlier full-chain pass count was 1817 and is now 1821; cause unexplained | OPEN | not investigated |
 
@@ -28,6 +29,7 @@ Status key: FIXED (code changed, test PASS), DECISION (owner must choose), OPEN 
 
 - Stripe live payment (the success path is PASS on the isolated database with locally signed events: tests/stripe-success-test.js 7/7; no live Stripe payment has been made).
 - Invoice PDF text content (PDF is served as application/pdf with a %PDF header; the text is not checked).
+- Duplicate submissions: covered for proposal approval, invoice record-sent and proposal send (D1 above). Payments were covered earlier.
 - Sales sign-off on a real project (needs a real project).
 - Restart during a sync, network loss, and duplicate submissions other than payments.
 - Live email and SMS providers end to end.
