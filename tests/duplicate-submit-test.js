@@ -45,9 +45,8 @@ const check = (name, ok, detail = '') => { results.push(ok); console.log(`${ok ?
       api('POST', `/api/admin/invoices/${inv}/record-sent`, { note: 'Mailed paper copy' }, T)]);
     check('invoice record-sent sent twice: no server error', r1.s < 500 && r2.s < 500, 'statuses ' + r1.s + ' and ' + r2.s);
     const d2 = dbr(); const i2 = d2.prepare('SELECT status, send_count FROM invoices WHERE id=?').get(inv); d2.close();
-    check('invoice record-sent sent twice: status is Sent', i2.status === 'Sent', JSON.stringify(i2));
-    // Observation, not a pass/fail: a second record-sent is a second recorded send (send_count counts every recording).
-    console.log(`NOTE  invoice send_count after two record-sent calls = ${i2.send_count} (observation; a duplicate is recorded twice when both calls succeed)`);
+    check('invoice record-sent sent twice: status is Sent and one send is recorded', i2.status === 'Sent' && i2.send_count === 1, JSON.stringify(i2));
+    check('the second record-sent is reported as a duplicate', [r1.d, r2.d].some(x => x && x.duplicate === true), JSON.stringify([r1.d.duplicate, r2.d.duplicate]));
 
     // 3. Proposal: send twice at the same moment with mail off (no email goes out, so no event may be written twice).
     const e3 = await mk('Dup Three');

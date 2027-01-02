@@ -32,7 +32,12 @@ module.exports = function (app, { db, auth, getMailer }) {
     const cu = db.prepare('SELECT id, name, company FROM customers WHERE lower(email)=? ORDER BY id LIMIT 1').get(a);
     const ld = db.prepare("SELECT id, contact_name, company, status FROM leads WHERE lower(email)=? ORDER BY id DESC LIMIT 1").get(a);
     const es = db.prepare('SELECT id, project_name, status FROM estimates WHERE lower(email)=? ORDER BY id DESC LIMIT 1').get(a);
-    if (cu) link = { type: 'customer', id: cu.id, name: cu.name || cu.company, company: cu.company || '' };
+    if (cu) {
+      link = { type: 'customer', id: cu.id, name: cu.name || cu.company, company: cu.company || '' };
+      // Shared address (owner decision, option a): the mail still goes to the lowest-id customer, but the count is shown so staff can see it is shared.
+      const shared = db.prepare('SELECT COUNT(*) n FROM customers WHERE lower(email)=?').get(a).n;
+      if (shared > 1) link.shared_customers = shared;
+    }
     else if (ld) link = { type: 'lead', id: ld.id, name: ld.contact_name || ld.company, company: ld.company || '', status: ld.status };
     if (es) link = { ...(link || {}), proposal_id: es.id, proposal_status: es.status, proposal_name: es.project_name || ('Proposal #' + es.id) };
     cache.set(a, link);

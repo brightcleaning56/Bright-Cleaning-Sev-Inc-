@@ -218,6 +218,8 @@ module.exports = function mountInvoices(app, ctx) {
     if (!inv.sent_at && !inv.reviewed_at) return res.status(409).json({ error: 'Review the invoice before recording it as sent. An owner or manager marks it reviewed first.' });
     const note = clean((req.body || {}).note, 500);
     if (!note || note.length < 5) return res.status(400).json({ error: 'Say how the customer received it (for example: mailed paper copy, or emailed from the office mailbox). It is kept on record.' });
+    // Duplicate submit (D1): a second record-sent within 60 seconds of the first (double click or retry) changes nothing.
+    if (inv.status === 'Sent' && inv.sent_at && (Date.now() - Date.parse(inv.sent_at)) < 60000) return res.json({ ok: true, duplicate: true, invoice: get(inv.id) });
     const t = now();
     db.prepare("UPDATE invoices SET status=CASE WHEN status IN ('Draft') THEN 'Sent' ELSE status END, sent_at=COALESCE(sent_at,?), send_count=COALESCE(send_count,0)+1, issue_date=COALESCE(issue_date,?) WHERE id=?").run(t, today(), inv.id);
     try { require('./invoice-ledger').runSync(db, 'invoice recorded sent'); } catch (e) { console.error('ledger post after record-sent failed', e.message); }

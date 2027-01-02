@@ -17,12 +17,12 @@ Status key: FIXED (code changed, test PASS), DECISION (owner must choose), OPEN 
 | G8 | P2 | Labor | Labor report with real hours; manual time entry | PARTLY VERIFIED | chain check 16 PASS (report totals); tests/g5-g8-checks-test.js PASS (valid entry 201, overlap 409, end-before-start 400); crew-page clock-in/out and project actual cost NOT VERIFIED |
 | G9 | P1 | Contracts | Countersign allowed without a customer signature | FIXED | tests/gap-checks-test.js PASS (409) |
 | L1 | P1 | Ledger | Project costs 1 and 862 were deleted on Dec 21, but Dec 22 reposts restored their amounts to the ledger. Ledger and project disagree | DECISION | Read-only check, doc section 6; nothing changed on live |
-| L2 | P2 | Email Center | Shared mailboxes are attributed to the lowest-id customer (emailcenter.js linkFor) | DECISION | doc section 7 (three options) |
+| L2 | P2 | Email Center | Shared mailboxes are attributed to the lowest-id customer (emailcenter.js linkFor) | FIXED (option a) | emailcenter.js adds shared_customers when 2+ customers share an address; tests/shared-address-test.js 6/6 PASS. The app itself refuses duplicate customer emails, so sharing comes from legacy or imported data |
 | C1 | P2 | Comms | GET /api/admin/comms returned 400 "Give a customer or a lead" (41 times in 7 days) | OPEN | code read only (comms.js); caller not identified, needs live request logs |
 | T1 | P1 | Texting | Twilio error 30034 blocks SMS; balance top-up needed | OPEN (owner action) | docs/OWNER_ACTION_LIST.md; workaround: Portal Message or Email Center |
 | F1 | P3 | Follow-ups | Follow-ups send on weekdays only; tests expected weekend sends | FIXED (test) | tests/followup-hold-test.js passes on Saturday and on a fixed Monday |
 | D2 | P3 | Mail triage | The restart-sync test logs "mail triage failed: no such column: id" during runs that still pass. Cause not investigated | OPEN | tests/restart-sync-test.js 4/4 PASS; log lines printed |
-| D1 | P3 | Duplicate submits | Two record-sent calls at the same moment both succeed: send_count becomes 2 and two audit entries are written. Approval, proposal send and double submits otherwise stay consistent | OPEN (decision) | tests/duplicate-submit-test.js 6/6 PASS; the fix needs a rule for when a repeat is a duplicate rather than a resend |
+| D1 | P3 | Duplicate submits | Two record-sent calls at the same moment both succeeded (send_count 2, two audit entries) | FIXED | invoices2.js: a record-sent within 60 seconds of the first returns duplicate:true and records nothing; tests/duplicate-submit-test.js 7/7 PASS |
 | P1 | P3 | Tests | Two stale test expectations (price notice, pre-tax vs tax-inclusive total) | FIXED (test) | workflow-chain D1 and D2 corrected in b0fb33e |
 | P2c | P3 | Tests | Earlier full-chain pass count was 1817 and is now 1821; cause unexplained | OPEN | not investigated |
 
