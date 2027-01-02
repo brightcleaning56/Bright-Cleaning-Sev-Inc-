@@ -252,6 +252,15 @@ async function waitHealthy() {
     // Gap 7 (Nov 2026): a manual payment on a Draft invoice is refused. The refusal writes nothing.
     const payDraft = await req('POST', `/api/admin/invoices/${inv.id}/payment`, owner, { amount: 1 });
     assert(payDraft.status === 409 && /Send this invoice/.test(payDraft.body.error || ''), 'payment on draft ' + payDraft.status);
+    // Gap 7 path: with no mail, the owner records the invoice as sent outside email (note required); then a payment is accepted.
+    const rv = await req('POST', `/api/admin/invoices/${inv.id}/review`, owner, {});
+    assert(rv.status === 200, 'review ' + rv.status + ' ' + JSON.stringify(rv.body).slice(0, 160));
+    const rs = await req('POST', `/api/admin/invoices/${inv.id}/record-sent`, owner, {});
+    assert(rs.status === 400 && /Say how/.test(rs.body.error || ''), 'record-sent needs a note ' + rs.status);
+    const rs2 = await req('POST', `/api/admin/invoices/${inv.id}/record-sent`, owner, { note: 'Mailed paper copy to the customer' });
+    assert(rs2.status === 200 && rs2.body.invoice && rs2.body.invoice.status === 'Sent', 'record-sent ' + rs2.status + ' ' + JSON.stringify(rs2.body).slice(0, 160));
+    const payOk = await req('POST', `/api/admin/invoices/${inv.id}/payment`, owner, { amount: 1 });
+    assert(payOk.status === 200 || payOk.status === 201, 'payment after record-sent ' + payOk.status + ' ' + JSON.stringify(payOk.body).slice(0, 160));
     const again = await req('POST', `/api/admin/pm/projects/${prj.id}/billing-handoff`, owner, {});
     assert(again.status === 409, 'second handoff ' + again.status);
     return `draft invoice ${inv.invoice_number} for $${inv.amount}, not sent; second handoff refused`;

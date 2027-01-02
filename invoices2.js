@@ -206,6 +206,24 @@ module.exports = function mountInvoices(app, ctx) {
     logAction(req, resend ? 'resent invoice' : 'sent invoice', 'invoice', inv.id, `${inv.invoice_number} ${money(inv.amount)} to ${to}${chk.ok ? '' : ' (above contract value — reason recorded)'}`);
     res.json({ ok: true, to, resend, invoice: get(inv.id) });
   }));
+  // Gap 7 (Nov 2026): with no mail set up the invoice cannot be emailed, so an owner or manager can record that it was sent another way.
+  // The note is kept on the audit log. The same invoice rules apply as for sending: reviewed, due date, amount, not void or paid.
+  app.post('/api/admin/invoices/:id/record-sent', auth, (req, res) => {
+    const inv = get(req.params.id); if (!inv) return res.status(404).json({ error: 'Invoice not found.' });
+    if (!['owner', 'manager'].includes(roleOf(req))) return res.status(403).json({ error: 'Only an owner or manager can record an invoice as sent outside email.' });
+    if (inv.status === 'Void') return res.status(409).json({ error: 'This invoice is void and cannot be marked sent.' });
+    if (inv.status === 'Paid') return res.status(409).json({ error: 'This invoice is already paid.' });
+    if (!(Number(inv.amount) > 0)) return res.status(400).json({ error: 'The invoice amount must be greater than $0.' });
+    if (!inv.due_date) return res.status(400).json({ error: 'Set a due date before recording it as sent.' });
+    if (!inv.sent_at && !inv.reviewed_at) return res.status(409).json({ error: 'Review the invoice before recording it as sent. An owner or manager marks it reviewed first.' });
+    const note = clean((req.body || {}).note, 500);
+    if (!note || note.length < 5) return res.status(400).json({ error: 'Say how the customer received it (for example: mailed paper copy, or emailed from the office mailbox). It is kept on record.' });
+    const t = now();
+    db.prepare("UPDATE invoices SET status=CASE WHEN status IN ('Draft') THEN 'Sent' ELSE status END, sent_at=COALESCE(sent_at,?), send_count=COALESCE(send_count,0)+1, issue_date=COALESCE(issue_date,?) WHERE id=?").run(t, today(), inv.id);
+    try { require('./invoice-ledger').runSync(db, 'invoice recorded sent'); } catch (e) { console.error('ledger post after record-sent failed', e.message); }
+    logAction(req, 'recorded invoice sent outside email', 'invoice', inv.id, `${inv.invoice_number}: ${note}`);
+    res.json({ ok: true, invoice: get(inv.id) });
+  });
   // Online card payments held for the owner (audit MF-5): money received that was not applied, because the payment was more than
   // the balance or the invoice was Draft or Void. The owner refunds these at Stripe. Owner or manager only.
   app.get('/api/admin/invoices/needs-refund', auth, (req, res) => {
