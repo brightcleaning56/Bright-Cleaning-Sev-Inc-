@@ -219,6 +219,9 @@ async function waitHealthy() {
     assert(signed.status === 200, 'sign ' + signed.status + ' ' + JSON.stringify(signed.body).slice(0, 160));
     // The crew completes the visit in the field (checklist, office review, time closed out). This test sets the visit Done directly,
     // as the other suites do, because the field steps are covered elsewhere. Sign-off needs a completed visit on the project.
+    // Gap 6 (Nov 2026): sign-off before any completed visit is refused. The refusal writes nothing.
+    const early6 = await req('POST', `/api/admin/pm/projects/${prj.id}/signoff`, owner, { name: 'Dana Builder', title: 'Site manager' });
+    assert(early6.status === 409 && /completed visit/.test(early6.body.error || ''), 'sign-off before work ' + early6.status + ' ' + JSON.stringify(early6.body).slice(0, 160));
     { const w = new Database(path.join(env.DATA_DIR, 'brightclean.db')); const at = new Date().toISOString(); w.prepare("UPDATE visits SET status='Done', completed_at=?, updated_at=? WHERE project_id=?").run(at, at, prj.id); w.close(); }
     const so = await req('POST', `/api/admin/pm/projects/${prj.id}/signoff`, owner, { name: 'Dana Builder', title: 'Site manager' });
     assert(so.status === 200, 'sign-off ' + so.status + ' ' + JSON.stringify(so.body).slice(0, 160));
@@ -244,6 +247,9 @@ async function waitHealthy() {
     assert(inv.status === 'Draft', 'invoice status ' + inv.status);
     assert(Number(inv.amount) === Number(est.proposal_total), 'invoice equals the approved proposal total: ' + inv.amount + ' vs ' + est.proposal_total);
     assert(!inv.sent_at, 'not sent');
+    // Gap 7 (Nov 2026): a manual payment on a Draft invoice is refused. The refusal writes nothing.
+    const payDraft = await req('POST', `/api/admin/invoices/${inv.id}/payment`, owner, { amount: 1 });
+    assert(payDraft.status === 409 && /Send this invoice/.test(payDraft.body.error || ''), 'payment on draft ' + payDraft.status);
     const again = await req('POST', `/api/admin/pm/projects/${prj.id}/billing-handoff`, owner, {});
     assert(again.status === 409, 'second handoff ' + again.status);
     return `draft invoice ${inv.invoice_number} for $${inv.amount}, not sent; second handoff refused`;
