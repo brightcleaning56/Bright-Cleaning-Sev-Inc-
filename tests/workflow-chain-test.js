@@ -272,6 +272,25 @@ async function waitHealthy() {
     return '409: ' + r.body.error.slice(0, 100);
   });
 
+  await check('16 Labor with real hours: an approved hour entry on the job shows its hours and cost in the labor report (gap 8)', async () => {
+    // Gap 8 (Nov 2026): earlier runs had check-in and check-out seconds apart, so no hours or cost were produced. Here one approved
+    // entry of one hour, priced at $30, is written for the job (the way the time sheet stores it), then the labor report is read.
+    const now = Date.now(), inAt = new Date(now - 2 * 3600e3).toISOString(), outAt = new Date(now - 3600e3).toISOString();
+    const ce = await req('POST', '/api/admin/employees', owner, { name: 'Labor Test Crew', role: 'Crew', hourly_rate: 30 });
+    assert(ce.status === 201 || ce.status === 200, 'create employee ' + ce.status + ' ' + JSON.stringify(ce.body).slice(0, 160));
+    { const w = new Database(path.join(env.DATA_DIR, 'brightclean.db')); const emp = { id: ce.body.id || (ce.body.employee && ce.body.employee.id) || w.prepare("SELECT id FROM employees WHERE name='Labor Test Crew'").get().id };
+      assert(emp.id, 'employee id'); const at = new Date().toISOString();
+      w.prepare("INSERT INTO time_entries(employee_id, project_id, clock_in, clock_out, minutes, source, approved_by, approved_at, labor_cost, created_at) VALUES(?,?,?,?,60,'test','Test Owner',?,30,?)").run(emp.id, prj.id, inAt, outAt, at, at);
+      w.close(); }
+    const day = d => new Date(now + d * 86400e3).toISOString().slice(0, 10);
+    const lr = await req('GET', `/api/admin/reports/labor?from=${day(-3)}&to=${day(2)}`, owner);
+    assert(lr.status === 200, 'labor report ' + lr.status + ' ' + JSON.stringify(lr.body).slice(0, 160));
+    const tot = lr.body.totals || {};
+    assert(Number(tot.hours) >= 1, 'total hours ' + tot.hours);
+    assert(Math.abs(Number(tot.cost) - 30) < 0.01, 'total cost ' + tot.cost);
+    return `labor report: ${tot.hours} hour(s), $${tot.cost} approved cost`;
+  });
+
   stop();
   await new Promise(r => setTimeout(r, 500));
   try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}

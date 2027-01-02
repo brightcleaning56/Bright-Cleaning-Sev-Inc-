@@ -53,7 +53,7 @@ The earlier run (docs/audit/workflow-end-to-end.md, 2026-11-17) listed nine gaps
 | 5. Crew assignment onboarding gate | Intended. Gate still in place. Not run. |
 | 6. Customer sign-off accepted before any work | Refusal verified. Workflow chain check 13 (tests/workflow-chain-test.js, Node 22, 15/15 PASS on feature/gap-checks-nov-2026): sign-off before a completed visit returns 409. The fix is in pm.js ~413. |
 | 7. Manual payment needs a sent invoice | Refusal verified. Workflow chain check 14: a payment on the Draft invoice returns 409 "Send this invoice before recording a payment on it." Not yet a "send then pay" success test. |
-| 8. Labor and profitability with real hours | Not re-verified. |
+| 8. Labor and profitability with real hours | Labor report path verified: workflow chain check 16 writes one approved hour at $30 and the labor report shows 1 hour and $30 approved cost (Node 22, 16/16). Not yet verified: clock-in and clock-out through the crew page, and the project actual-cost figure. |
 | 9. Countersign on an owner-recorded approval | Still open. contracts2.js ~106–120: approvedOnline lets a contract be countersigned without a customer signature on the contract. Not run. |
 
 ## 4. Not covered in Phase 2 so far (remain NOT VERIFIED)
