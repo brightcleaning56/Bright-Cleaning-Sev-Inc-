@@ -1,0 +1,16 @@
+
+## 5. Checks added on 2027-01-02 (isolated, Node 22)
+
+| Area | Check | Result |
+|---|---|---|
+| Role gating | tests/role-gating-test.js: labor report (owner/manager allowed, sales 403), hand-approval recording (sales 403), countersign on a hand-approved contract (sales 403; owner and manager reach the signature rule, 409), invoice record-sent (sales 403), staff creation (owner only) | 5/5 PASS |
+| Stripe webhook | tests/webhook-refusal-test.js: no signature, wrong signature, old timestamp, signature for another body refused (400); a correctly signed current event accepted | 5/5 PASS |
+| Invoice PDF | workflow chain: invoice PDF served as application/pdf with a %PDF header | PASS (content not read) |
+| Duplicate submission | workflow chain: the same payment again within a minute is refused (409) | PASS |
+| Labor report with real hours | workflow chain check 16 | PASS |
+
+Not verified on 2027-01-02:
+- **Sales on sign-off:** the sign-off probe needs a real project; the chain covers the owner path only.
+- **Comms 400 "Give a customer or a lead" (41 in 7 days):** code read only. comms.js returns 400 when neither the customer nor the lead id resolves. The admin UI guards its calls, so the likely source is a stale id on a deleted or converted record. Needs the live request log to name the caller.
+- **Ledger "costs changed after posting" (project-cost:1 and project-cost:862):** code read only. pm.js deletes a posted cost and reverses its ledger entry in the same step, so the books and project agree. The drift view lists the removal for review. Needs a read-only live check of those two entries.
+- **Weekend follow-up failures in the full chain:** unchanged. They pass on a weekday.
