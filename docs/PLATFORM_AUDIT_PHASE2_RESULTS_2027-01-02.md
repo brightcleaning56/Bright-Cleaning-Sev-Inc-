@@ -36,3 +36,11 @@ Not verified on 2027-01-02:
 - Result: the admin.js signer-name prompt (gap 2) and the record-sent button (gap 7) are still NOT VERIFIED in a browser. Their server routes are covered by tests/gap-checks-test.js, tests/role-gating-test.js, and tests/workflow-chain-test.js.
 - To finish: a test owner without MFA on the isolated DB, or a seeded MFA secret the owner supplies. Owner decision needed.
 - Local server stopped afterwards.
+
+## 9. Gap 2 and gap 7 admin page checks (PASS, local isolated server)
+
+- tests/gap-ui-test.js (jsdom, signs in through tests/mfa-helper.js, no mail, temp DB): 12/12 PASS on Node 22.
+- Gap 2: owner records a proposal approved outside the portal; the page asks the reason, then the customer name. Server keeps signer_name, no signature time is invented.
+- Gap 7: invoice send with email off now offers "record as sent" in the page (admin.js). The invoice ends Sent with a sent date. Before this change the page had no path to the record-sent route.
+- Earlier "not completed" note in section 8 is superseded by this section. The MFA stop was real for the owner test account, so the test uses the project's own MFA helper on the isolated database.
+- Not yet covered: sales role seeing the fallback (server refuses with 403), browser rather than jsdom rendering.

@@ -52,7 +52,7 @@ const check = (what, ok, detail = '') => { out.push(ok); console.log(`${ok ? 'PA
       // askText renders a dialog with a textarea and OK. Answer the reason, then the customer name.
       const answer = async value => {
         for (let i = 0; i < 40 && !d.querySelector('[data-ask] textarea'); i++) await sleep(100);
-        const ta = d.querySelector('[data-ask] textarea'); if (!ta) throw new Error('no dialog');
+        const ta = d.querySelector('[data-ask] textarea'); if (!ta) throw new Error('no dialog; dialogs=' + d.querySelectorAll('[data-ask]').length + ' errors=' + errors.slice(0,3).join(' / ') + ' sendOnclick=' + typeof sendBtn.onclick);
         ta.value = value; d.querySelector('[data-ask] [data-yes]').click(); await sleep(150);
       };
       offline.click();
@@ -64,6 +64,39 @@ const check = (what, ok, detail = '') => { out.push(ok); console.log(`${ok ? 'PA
       check('the proposal is Approved after the page records it', e.status === 'Approved', 'status ' + e.status);
       check('the customer name from the page is kept on the proposal', e.signer_name === 'Dana Builder', 'signer_name ' + e.signer_name);
       check('no customer signature timestamp is invented', !e.signed_at, 'signed_at ' + e.signed_at);
+    }
+    // Gap 7 page path: invoice send with email off offers "record as sent", which needs a note and records the invoice.
+    // The invoice is seeded straight into the temp database (as other tests do), then reviewed through the API.
+    const Database = require('better-sqlite3');
+    const seed = new Database(path.join(work, 'data', 'brightclean.db'));
+    const invId = Number(seed.prepare("INSERT INTO invoices(invoice_number,customer_name,company,email,amount,paid_amount,due_date,status,created_at) VALUES('GAPUI-1','Dana Builder','Riverside Builders',?,500,0,'2027-02-28','Draft',?)").run('dana.builder@example.test', new Date().toISOString()).lastInsertRowid);
+    seed.close();
+    const rv = await api('POST', `/api/admin/invoices/${invId}/review`, null, T);
+    check('gap 7 setup: the invoice is reviewed', rv.s === 200, 'review ' + rv.s);
+    await api('POST', '/api/admin/company/w9', { file: 'data:application/pdf;base64,' + Buffer.from('%PDF-1.4 test w-9').toString('base64') }, T);
+    const nav2 = d.querySelector('#nav [data-view="invoices"]'); if (nav2) nav2.click();
+    await sleep(1500);
+    const irow = d.querySelector(`[data-rec="invoices:${invId}"]`);
+    check('gap 7: the invoice row is on the Invoices page', !!irow);
+    if (irow) irow.click();
+    await sleep(1800);
+    const sendBtn = d.querySelector('#recSend');
+    check('gap 7: the invoice drawer has a Send invoice button', !!sendBtn);
+    if (sendBtn) {
+      const answer2 = async value => {
+        for (let i = 0; i < 40 && !d.querySelector('[data-ask] textarea'); i++) await sleep(100);
+        const ta = d.querySelector('[data-ask] textarea'); if (!ta) throw new Error('no dialog; dialogs=' + d.querySelectorAll('[data-ask]').length + ' errors=' + errors.slice(0,3).join(' / ') + ' sendOnclick=' + typeof sendBtn.onclick);
+        ta.value = value; d.querySelector('[data-ask] [data-yes]').click(); await sleep(200);
+      };
+      await sleep(800);
+      d.querySelector('#recSend').click();
+      await answer2('dana.builder@example.test');           // "Send the invoice to:"
+      await answer2('Mailed paper copy, left at the office'); // "Email is not set up..." note
+      await sleep(1500);
+      const gi = await api('GET', '/api/admin/invoices', null, T);
+      const inv = (gi.d.invoices || []).find(x => x.id === invId) || {};
+      check('gap 7: the invoice is Sent after the page records it', inv.status === 'Sent', 'status ' + inv.status);
+      check('gap 7: the sent date is recorded', !!inv.sent_at, 'sent_at ' + inv.sent_at);
     }
     check('the page raised no script errors', errors.length === 0, errors.slice(0, 2).join(' | '));
     dom.window.close();
